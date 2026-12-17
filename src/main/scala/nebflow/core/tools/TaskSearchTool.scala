@@ -16,8 +16,8 @@ import nebflow.core.index.TaskSearchIndex
  * 地址面（原文口径）：检索到的地址可直接续派 —— `Mail(address="delegate:<id>")`
  * 续聊该实例；`task #N` 可经 `Task` 工具继续编排。本工具只读：账本/地址簿零写。
  *
- * 授权面 = `AgentCore.RootOrchestrationTools` 单点（Nebula 固定面成员；
- * `RootExclusiveTools` 防声明逃逸——非 Nebula 身份声明不授能）。
+ * 授权面 = `AgentCore.BotOrchestrationTools` 单点（Nebula 固定面成员；
+ * `BotExclusiveTools` 防声明逃逸——非 Nebula 身份声明不授能）。
  *
  * 🔴 模型可见文案（description / 结果信封 / Mail 提示句）＝ §16 呈审串，
  * 随批落刀＋单列候追认（batch78/N1 先例）。

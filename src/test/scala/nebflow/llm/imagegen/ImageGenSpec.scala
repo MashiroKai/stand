@@ -221,8 +221,8 @@ class ImageGenSpec extends munit.FunSuite:
       nebflow.core.ImageGenSeal.CompiledIn && nebflow.service.ConfigService.imagegenEnabledForToolFace
     )
     // 件数常量钉死静态集大小（FriendsSealKit 同款纪律：期望值由交付快照推导）。
-    val constant = nebflow.agent.AgentCore.RootOrchestrationToolsExpectedSize
-    assertEquals(nebflow.agent.AgentCore.RootOrchestrationTools.size, constant)
+    val constant = nebflow.agent.AgentCore.BotOrchestrationToolsExpectedSize
+    assertEquals(nebflow.agent.AgentCore.BotOrchestrationTools.size, constant)
   }
 
   test("seal: 非 Nebula 身份永不获得 GenerateImage（防声明逃逸面）") {
@@ -230,8 +230,9 @@ class ImageGenSpec extends munit.FunSuite:
     assert(!nebflow.agent.AgentCore.fixedToolsFor(execDef).contains("GenerateImage"))
   }
 
-  test("seal: 期望常量 = 静态集大小（24；AskHostReply/AskHostClarify 在集内）") {
+  test("seal: 期望常量 = 静态集大小（26；去 root 化工具去重批后值）") {
     // 2026-12-09 Card 全会话恢复: +Card (25 → 26), +ConversationSearch (26 → 27)
-    assertEquals(nebflow.agent.AgentCore.RootOrchestrationToolsExpectedSize, 27)
+    // 2026-12-17 去 root 化批: −ChatHistorySearch −SocialRead −MemoryNote +WebSearch +WebFetch (27 → 26)
+    assertEquals(nebflow.agent.AgentCore.BotOrchestrationToolsExpectedSize, 26)
   }
 end ImageGenSpec

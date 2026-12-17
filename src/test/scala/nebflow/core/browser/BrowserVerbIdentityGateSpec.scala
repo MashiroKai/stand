@@ -117,12 +117,12 @@ class BrowserVerbIdentityGateSpec extends FunSuite:
   }
 
   test("computer-use 十三动词身份边界：temp / bot 放行（2026-12-15），subagent 仍拒") {
-    val rootDef = defn(nebflow.actor.RootAgentIdentity.Name)
+    val rootDef = defn(nebflow.actor.MainBotIdentity.Name)
     val root = ToolContext(
       projectRoot = "/tmp",
       sessionId = Some("root-session-1"),
       agentDef = Some(rootDef),
-      executionIdentity = Some(ToolExecutionIdentity.issue(rootDef.name, "root"))
+      executionIdentity = Some(ToolExecutionIdentity.issue(rootDef.name, "bot"))
     )
     val temp = layer(TempName, "temp-live-1a2b", "temp")
     val bots = List(

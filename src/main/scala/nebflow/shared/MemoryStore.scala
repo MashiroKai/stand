@@ -137,7 +137,7 @@ object MemoryStore:
    * 「已迁移 + 未迁移」两种 home 都拿到同一份内容。
    *
    * `agentName` 由调用方传入（注入闸只放行根 agent ⇒ 实际恒为
-   * `RootAgentIdentity.Name`）：**本层不硬编码该名**——`shared` 不依赖 `actor`（层序
+   * `MainBotIdentity.Name`）：**本层不硬编码该名**——`shared` 不依赖 `actor`（层序
    * shared ← actor ← agent ← core ← gateway），且根名是机制键单点，不得出现第二份字面。
    */
   def loadSoulMemory(agentName: String): Option[String] =

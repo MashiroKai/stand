@@ -1538,7 +1538,7 @@ private[gateway] object WsSessionChatHandlers:
           case Some(an) =>
             sendAgentSessionListByName(wsSend, an)
           case None =>
-            sessionService.sendSessionList(wsSend, RootAgentIdentity.Name)
+            sessionService.sendSessionList(wsSend, MainBotIdentity.Name)
         sendList
       }
       .handleErrorWith { e =>
@@ -1563,7 +1563,7 @@ private[gateway] object WsSessionChatHandlers:
           case _ => IO.raiseError(new IllegalStateException("protected-or-unknown-session-requires-review"))
         }
         .flatMap { metaOpt =>
-          val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+          val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
           // Clean up text buffers for deleted session to prevent memory leak
           stopChildDelegateActors(sessionId) *>
             sessionTextBuffers.update(_ - sessionId) *>
@@ -1601,7 +1601,7 @@ private[gateway] object WsSessionChatHandlers:
           else IO.raiseError(new IllegalStateException("protected-or-unknown-session-requires-review"))
         }
         .flatMap { metaOpt =>
-          val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+          val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
           sessionIds
             .traverse_ { sid =>
               stopChildDelegateActors(sid) *>
@@ -2463,7 +2463,7 @@ private[gateway] object WsSessionChatHandlers:
     // Manual trigger for re-fetching the unified session list on WS
     // reconnect (sessions may have been created/removed while the
     // frontend was disconnected). Same payload as the initial push.
-    sessionService.sendSessionList(wsSend, RootAgentIdentity.Name)
+    sessionService.sendSessionList(wsSend, MainBotIdentity.Name)
 
   private def handleCreateAgentSession(
     ctx: WsDispatchCtx,

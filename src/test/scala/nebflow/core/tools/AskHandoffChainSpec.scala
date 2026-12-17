@@ -11,7 +11,7 @@ import scala.collection.mutable.ListBuffer
 /* ═══════════════════════════════════════════════════════════════════════════
  * 转交通道统一批（作者 2026-12-12 裁定）· ask → Bot 链路的端到端红面
  *
- * 作者裁定：ask 会话的交办**只有一条通道** —— HandoffToBotTool / HandoffToBotPort
+ * 作者裁定：ask 会话的交办**只有一条通道** —— BotHandoff / HandoffToBotPort
  * （工具面 = HandoffToBot 与等价的 SendMessage(to="bot:...")）。旧的 ask 专属转交
  * 工具与第二条投递原语已删除，本 spec 因此不再驱动它们，改为驱动统一通道：
  *
@@ -66,7 +66,7 @@ final class AskHandoffChainSpec extends CatsEffectSuite:
     // 清理必须挂在执行态上（`try/finally` 的 finally 会在 IO 构造后就跑 = 端口先被清空）
     val run =
       for
-        res <- HandoffToBotTool.executeHandoffByQuery(
+        res <- BotHandoff.executeHandoffByQuery(
           query = "Alpha",
           taskTitle = taskTitle,
           taskDetail = taskDetail,
@@ -112,7 +112,7 @@ final class AskHandoffChainSpec extends CatsEffectSuite:
     val ctx = ctxFor("ask-1a2b3c50", tmp.toString, frames)
     val run =
       for
-        res <- HandoffToBotTool.executeHandoff(
+        res <- BotHandoff.executeHandoff(
           targetBotId = None,
           targetBotName = None,
           taskTitle = taskTitle,
@@ -152,7 +152,7 @@ final class AskHandoffChainSpec extends CatsEffectSuite:
     nebflow.core.HandoffToBotPort.clear()
     val ctx = ctxFor("ask-1a2b3c60", tmp.toString, frames)
     for
-      plain <- HandoffToBotTool.call(
+      plain <- BotHandoff.call(
         io.circe.JsonObject(
           "taskTitle" -> Json.fromString(taskTitle),
           "taskDetail" -> Json.fromString(taskDetail)
@@ -161,22 +161,22 @@ final class AskHandoffChainSpec extends CatsEffectSuite:
         ctxFor("delegate-12345678", tmp.toString, frames)
       )
       // 空白标题/正文 = 工具入口就拒（入口按 trim 后的值判，引擎内不再兜第二遍）
-      emptyTitle <- HandoffToBotTool.call(
+      emptyTitle <- BotHandoff.call(
         io.circe.JsonObject(
           "taskTitle" -> Json.fromString("  "),
           "taskDetail" -> Json.fromString(taskDetail)
         ),
         ctx
       )
-      emptyDetail <- HandoffToBotTool.call(
+      emptyDetail <- BotHandoff.call(
         io.circe.JsonObject(
           "taskTitle" -> Json.fromString(taskTitle),
           "taskDetail" -> Json.fromString("   ")
         ),
         ctx
       )
-      unknown <- HandoffToBotTool.executeHandoffByQuery("NoSuchBot", taskTitle, taskDetail, Nil, ctx, Some(store))
-      uninstalled <- HandoffToBotTool.executeHandoff(Some(bot.id), None, taskTitle, taskDetail, Nil, ctx, Some(store))
+      unknown <- BotHandoff.executeHandoffByQuery("NoSuchBot", taskTitle, taskDetail, Nil, ctx, Some(store))
+      uninstalled <- BotHandoff.executeHandoff(Some(bot.id), None, taskTitle, taskDetail, Nil, ctx, Some(store))
       _ <- IO {
         assert(plain.left.exists(_.message.contains("HANDOFF_TO_BOT_FORBIDDEN")), clue(plain))
         assert(emptyTitle.left.exists(_.message.contains("INVALID_TASK_TITLE")), clue(emptyTitle))

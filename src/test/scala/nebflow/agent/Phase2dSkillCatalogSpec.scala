@@ -256,12 +256,15 @@ class Phase2dSkillCatalogSpec extends CatsEffectSuite:
       s"executor node session must NOT carry the per-agent skill catalog (order 800 停注), got:\n${stable.take(1200)}"
     )
     assert(!stable.contains("catalog-probe"), "fixture skill must not leak into node session prompt")
-    for name <- List("messages", "plugin", "terms", "profile") do
+    for name <- List("plugin", "terms", "profile") do
       assert(stable.contains(s"stand $name"), s"embedded prefix must contain stand $name")
-    // stand-recall 已升产品 CLI 子命令（CLI 批，prefix 现行文面）：`stand recall` 形态。
+    // 提示词不教 CLI 批（2026-12-17）：recall / messages 两行已从 prefix 摘除，
+    // 检索路径改由 conversation-search 工具承担。
+    assert(!stable.contains("stand recall"), "embedded prefix must not teach the stand recall CLI")
+    assert(!stable.contains("stand messages"), "embedded prefix must not teach the stand messages CLI")
     assert(
-      stable.contains("`stand recall` searches conversation memory"),
-      "embedded prefix must carry the stand recall CLI line"
+      stable.contains("conversation-search tool"),
+      "embedded prefix must point prior decisions at the conversation-search tool"
     )
     // 密钥 CLI 行（2026-11-18 作者令）：CLI 段第六条，非 tools/ 脚本而是产品 CLI 子命令。
     assert(stable.contains("stand secrets list"), "embedded prefix must carry the secrets CLI line")
@@ -286,7 +289,7 @@ class Phase2dSkillCatalogSpec extends CatsEffectSuite:
     )
     // 2026-09-10 作者裁定翻转本断言：Pop 收归 Nebula 专属——执行 agent 节点在
     // wire 层（LLM 工具面）收不到 Pop 的 schema（定义层摘除节点固定面 +
-    // RootExclusiveTools 剥离；执行面另有 PopTool 身份闸兜底）
+    // BotExclusiveTools 剥离；执行面另有 PopTool 身份闸兜底）
     assert(
       !tools.contains("Pop"),
       s"executor node must NOT receive Pop (2026-09-10 作者裁定：Pop 收归 Nebula 专属), got keys: ${tools.keys.toList.sorted}"

@@ -78,7 +78,7 @@ object ContextRefresher:
    * 公开供 spec 断言（参照 skillCatalogEnabledFor 同文件先例）。
    */
   def agentsMdEnabledFor(projectSession: Boolean, projectRoot: Option[String], agentName: String = ""): Boolean =
-    projectSession && projectRoot.exists(_.nonEmpty) && agentName != RootAgentIdentity.Name
+    projectSession && projectRoot.exists(_.nonEmpty) && agentName != MainBotIdentity.Name
 
   /**
    * E.2 读取：`<projectRoot>/AGENTS.md`，每 turn 重读盘（对齐 rulesMd 同机制）。
@@ -261,7 +261,7 @@ object ContextRefresher:
     isBot: Boolean = false,
     isTempSession: Boolean = false
   ): Boolean =
-    !headless && !isTempSession && (isBot || agentName == RootAgentIdentity.Name)
+    !headless && !isTempSession && (isBot || agentName == MainBotIdentity.Name)
 
   /**
    * Bot unify Phase 1: build the `# Memory` block for a Bot session using:
@@ -343,7 +343,7 @@ object ContextRefresher:
    * ——两块标题即语义边界，模型能分辨「关于我」与「关于你」。
    *
    * 头部固定携带一段检索指引（2026-10-29 作者令批）：改制后记忆主库 = 对话
-   * 检索库（`~/.stand/memory-db/`），CLI = `stand recall`（全局命令，任意目录可执行）
+   * 检索库（`~/.stand/memory-db/`），检索入口 = `ConversationSearch` 工具（scope=self）
    * ——指引是固定文案，只随非空 base 渲染（主体
    * 缺省 ⇒ 整块不渲染的既有语义不变）。
    *
@@ -372,13 +372,11 @@ object ContextRefresher:
       else
         s"""# Memory
            |
-           |## Recall archive — `stand recall`
+           |## Recall archive — `ConversationSearch`
            |
-           |Your full conversation history with the user is auto-indexed into a searchable archive at `~/.stand/memory-db/`. When context is missing, a past ruling is uncertain, or compaction ate a detail you need — search FIRST, then act:
+           |Your full conversation history with the user is auto-indexed into a searchable archive at `~/.stand/memory-db/`. When context is missing, a past ruling is uncertain, or compaction ate a detail you need — call the `ConversationSearch` tool first (`query="<natural language query>"`), then act.
            |
-           |    stand recall "<natural language query>"
-           |
-           |Works from any directory. Output: relevance-ranked conversation snippets — timestamp, role, session anchor, `←`/`→` neighbor lines. Exhaust self-retrieval before asking the user: try multiple keyword rounds, switching to synonyms / English / commit hashes when words miss.
+           |Output: relevance-ranked conversation snippets — timestamp, role, session anchor, `←`/`→` neighbor lines. Exhaust self-retrieval before asking the user: try multiple keyword rounds, switching to synonyms / English / commit hashes when words miss.
            |
            |${sections.mkString("\n\n")}""".stripMargin
 
@@ -431,7 +429,7 @@ object ContextRefresher:
          |A persona file is over the 80% budget line:
          |${lines.mkString("\n")}
          |
-         |Clean it up THIS TURN (memory-consolidation skill): `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only. Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries — past work memory lives in conversation search (`stand recall`), and the write-side gate will reject appends at the hard line.""".stripMargin
+         |Clean it up THIS TURN (memory-consolidation skill): `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only. Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries — past work memory lives in conversation search (the `ConversationSearch` tool), and the write-side gate will reject appends at the hard line.""".stripMargin
     else if restartPending || compactPending then
       val cause = (restartPending, compactPending) match
         case (true, true) => "The host just restarted AND your memory was just compacted"
@@ -439,7 +437,7 @@ object ContextRefresher:
         case _ => "Your memory was just compacted"
       s"""## Memory hygiene
          |
-         |$cause. `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only — never working notes, dispatch lessons, incident records or task state. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (`stand recall`) for past work.""".stripMargin
+         |$cause. `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only — never working notes, dispatch lessons, incident records or task state. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (the `ConversationSearch` tool) for past work.""".stripMargin
     else ""
     end if
   end memoryHygieneNotice
@@ -580,14 +578,6 @@ object ContextRefresher:
         if !isTempSession && skillCatalogEnabledFor(globalDef.name) then
           SkillService.buildPerAgentCatalog(globalDef.skills)
         else IO.pure("")
-      // flowCatalog 停注（2026-09-06 工具面裁撤批）：FlowTrigger 退役后 flows
-      // 白名单目录失去消费工具——生产点置空，order 808 section（condition=
-      // nonEmpty）自然不渲染（与 skillCatalog D.1-12 同款先例）；TurnContext
-      // 字段保留至阶段 3。
-      flowCatalog = ""
-      // 团队目录注入（T4）停注：生产点置空，order 816 section（condition=nonEmpty）
-      // 自然不渲染——与 flowCatalog 同款先例；TurnContext 字段保留至阶段 3。
-      teamCatalog = ""
       // Memory: only Nebula (2026-08-31 裁定①). Team agents, standalone
       // agents get no memory block — clean context.
       // Headless (NEBFLOW_HEADLESS=1): none at all — benchmark determinism.
@@ -611,8 +601,6 @@ object ContextRefresher:
       branchReminder,
       currentBranch,
       skillCatalog,
-      teamCatalog,
-      flowCatalog,
       memoryBlock
     )
 
@@ -631,6 +619,6 @@ object ContextRefresher:
    * 裁定 8/9）；legacy agent 保留至阶段 3。公开供 spec 断言。
    */
   def skillCatalogEnabledFor(agentName: String): Boolean =
-    !AgentCore.ConvergedAgentNames.contains(agentName) || agentName == RootAgentIdentity.Name
+    !AgentCore.ConvergedAgentNames.contains(agentName) || agentName == MainBotIdentity.Name
 
 end ContextRefresher

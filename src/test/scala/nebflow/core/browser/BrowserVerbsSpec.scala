@@ -18,7 +18,7 @@ import java.nio.file.Files
  *     填充守卫（凭据红线）/ Chrome 候选路径。
  *  2. 无障碍树：解析 + 渲染（ref 只挂在有 DOM 后端的节点；忽略节点下钻；截断；循环保护）。
  *  3. 注册面：九动词登记于 TOOL_MAP（执行查表）、eq 同实例、requiresTrustedExecutionIdentity；
- *     **不在** builtins 语义面（builtinToolNames 不含）、不在 RootExclusiveTools。
+ *     **不在** builtins 语义面（builtinToolNames 不含）、不在 BotExclusiveTools。
  *  4. 授权面（插件分发裁定，作者 2026-11-22）：挂载态 engineGrantFor ⇒ 九动词；未挂载态 ⇒ 空集；
  *     插件声明越界名字被白名单拒（EngineToolWhitelist）；remoteableTools 仍不含。
  *  5. 调用面：守卫只留身份基本校验（Nebula 根 / 非空 sessionId）；匿名直调 fail-closed；凭据守卫先于会话查找。
@@ -421,8 +421,8 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   // ══════════ 4. 授权面 ══════════
 
-  test("授权（默认面）：九动词不在 RootExclusiveTools、不在 builtins 清单，任何身份默认面无名字") {
-    assert(verbNames.intersect(AgentCore.RootExclusiveTools).isEmpty, "不得再经防声明逃逸集授能")
+  test("授权（默认面）：九动词不在 BotExclusiveTools、不在 builtins 清单，任何身份默认面无名字") {
+    assert(verbNames.intersect(AgentCore.BotExclusiveTools).isEmpty, "不得再经防声明逃逸集授能")
     assert(verbNames.intersect(ToolRegistry.builtinToolNames.toSet).isEmpty, "builtins 清单不得含浏览器动词")
     assert(!nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist.exists(verbNames.contains))
     assert(RemoteExecutor.remoteableTools.intersect(verbNames).isEmpty, "remoteableTools 不得含浏览器动词")

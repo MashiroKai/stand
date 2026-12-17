@@ -45,13 +45,13 @@ class CuSessionTargetSpec extends CatsEffectSuite:
     )
 
   private def rootCtx: ToolContext =
-    val defn = AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "", tools = Nil)
+    val defn = AgentDef(name = nebflow.actor.MainBotIdentity.Name, description = "", tools = Nil)
     ToolContext(
       projectRoot = "/tmp",
       sessionId = Some("root-session-1"),
       depth = 0,
       agentDef = Some(defn),
-      executionIdentity = Some(ToolExecutionIdentity.issue(defn.name, "root"))
+      executionIdentity = Some(ToolExecutionIdentity.issue(defn.name, "bot"))
     )
 
   private def subCtx: ToolContext =
@@ -222,13 +222,13 @@ class CuSessionTargetSpec extends CatsEffectSuite:
   test("bot 会话 live 形态（agentDef=Nebula / role=root + botId）：登记；无 botId 的 root 与带 botId 的 subagent 不登记") {
     val reg = new LiveSessionRegistry()
     val fg = row("notepad", "Note", 0x30L, 9L, 300L)
-    val nebula = AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "", tools = Nil)
+    val nebula = AgentDef(name = nebflow.actor.MainBotIdentity.Name, description = "", tools = Nil)
     val liveBot = ToolContext(
       projectRoot = "/tmp",
       sessionId = Some("bot-sess-live-1"),
       depth = 0,
       agentDef = Some(nebula),
-      executionIdentity = Some(ToolExecutionIdentity.issue(nebula.name, "root")),
+      executionIdentity = Some(ToolExecutionIdentity.issue(nebula.name, "bot")),
       botId = Some("bot-123")
     )
     val subWithBot = ToolContext(

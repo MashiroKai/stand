@@ -31,7 +31,7 @@ object FriendsSealKit:
    * 静态集与件数常量不动，seal 状态只在这个消费点读一次）。
    */
   def expectedNebulaSize(delivered: Set[String]): Int =
-    val constant = nebflow.agent.AgentCore.RootOrchestrationToolsExpectedSize
+    val constant = nebflow.agent.AgentCore.BotOrchestrationToolsExpectedSize
     val friends = if delivered.contains("ListFriends") then 0 else 1
     val imageGen = if delivered.contains("GenerateImage") then 0 else 1
     constant - friends - imageGen

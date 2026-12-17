@@ -422,8 +422,6 @@ case class TurnContext(
   branchChange: Option[SystemReminder] = None,
   currentBranch: Option[String] = None,
   skillCatalog: String = "",
-  teamCatalog: String = "",
-  flowCatalog: String = "",
   memoryBlock: String = ""
 )
 

@@ -18,8 +18,10 @@ class SystemPrefixCliSpec extends FunSuite:
   private val ToolsPathRe: Regex = """(?i)\btools/[A-Za-z0-9_.-]+""".r
   private val StandCmdRe: Regex = """`stand\s+([a-z][a-z0-9-]*)\b""".r
 
+  // recall / messages are no longer taught as CLI in the prefix: conversation and
+  // message retrieval are delivered through the ConversationSearch tool instead.
   private val RequiredCliFamilies: Set[String] =
-    Set("recall", "messages", "plugin", "terms", "profile", "secrets")
+    Set("plugin", "terms", "profile", "secrets")
 
   def validatePrefix(text: String, registeredCommands: Set[String]): List[String] =
     val errors = scala.collection.mutable.ListBuffer.empty[String]
@@ -69,7 +71,7 @@ class SystemPrefixCliSpec extends FunSuite:
 
   test("negative control: unregistered stand command in System CLI fails parity check"):
     val valid = loadSeedPrefix()
-    val tampered = valid.replace("`stand recall`", "`stand nonexistent-cmd`")
+    val tampered = valid.replace("`stand terms`", "`stand nonexistent-cmd`")
     val registered = CommandRegistry.all.map(_.name).toSet
     val errors = validatePrefix(tampered, registered)
     assert(errors.exists(_.contains("nonexistent-cmd")), s"expected registry parity failure, got: $errors")

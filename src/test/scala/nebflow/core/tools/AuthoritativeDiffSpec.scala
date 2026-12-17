@@ -5,7 +5,7 @@ import io.circe.Json
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{AgentDef, RootAgentIdentity}
+import nebflow.actor.{AgentDef, MainBotIdentity}
 import nebflow.core.PermissionCardDetail
 import nebflow.core.SafetyMode
 import nebflow.shared.{MemoryPaths, PathUtil, ToolCall}
@@ -156,7 +156,7 @@ class AuthoritativeDiffSpec extends CatsEffectSuite:
     val rootCtx = ToolContext(
       projectRoot = "/workspace",
       depth = 0,
-      agentDef = Some(AgentDef(RootAgentIdentity.Name, "root", Nil))
+      agentDef = Some(AgentDef(MainBotIdentity.Name, "root", Nil))
     )
     val delegateCtx = ToolContext(
       projectRoot = "/workspace",
@@ -167,13 +167,13 @@ class AuthoritativeDiffSpec extends CatsEffectSuite:
       projectRoot = "/workspace",
       depth = 0,
       isDispatcher = true,
-      agentDef = Some(AgentDef(RootAgentIdentity.Name, "root", Nil))
+      agentDef = Some(AgentDef(MainBotIdentity.Name, "root", Nil))
     )
     val remoteCtx = ToolContext(
       projectRoot = "/workspace",
       depth = 0,
       isRemoteExec = true,
-      agentDef = Some(AgentDef(RootAgentIdentity.Name, "root", Nil))
+      agentDef = Some(AgentDef(MainBotIdentity.Name, "root", Nil))
     )
 
     assertEquals(

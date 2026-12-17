@@ -1015,7 +1015,7 @@ private[agent] object AgentIdle:
           .handleShadowFailed(agentDef, depth, state, cmd)
           .map(st => idle(agentDef, resources, depth, parentRef, st))
 
-      // §E-7/8/9：重启恢复（spawn 自投；非根会话经 RootAgentIdentity 谓词闸恒 no-op）。
+      // §E-7/8/9：重启恢复（spawn 自投；非根会话经 MainBotIdentity 谓词闸恒 no-op）。
       case AgentCommand.PingpongRecover =>
         AgentPingpong
           .recoverAtIdle(agentDef, resources, depth, state)

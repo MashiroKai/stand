@@ -1245,9 +1245,9 @@ object AgentActor extends AgentCore with AgentSession:
          else ctx.self ! AgentCommand.RecoverPersistedQueues) *>
           // 乒乓压缩重启恢复自投（主会话无感上下文压缩一期，2026-10-09 spec §E-7/8）：
           // phase=compacting → 作废重触发；phase=s-ready → S 续用换入（幂等闸防重换）。
-          // 仅根会话非 no-op（recoverAtIdle 内含 RootAgentIdentity 谓词闸，此处
+          // 仅根会话非 no-op（recoverAtIdle 内含 MainBotIdentity 谓词闸，此处
           // 同谓词预筛避免无谓 IO）；邮箱序保证先于任何外部投递处理。
-          (if !isTempOrBotSession && RootAgentIdentity.isRootAgent(Some(agentDef), depth) then
+          (if !isTempOrBotSession && MainBotIdentity.isMainBot(Some(agentDef), depth) then
              ctx.self ! AgentCommand.PingpongRecover
            else IO.unit) *>
           (if continueOnSpawn && sessionId.exists(resources.protectedExecutions.contains) then

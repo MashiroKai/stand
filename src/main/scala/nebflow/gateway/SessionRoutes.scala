@@ -227,7 +227,7 @@ private[gateway] object SessionRoutes:
             val taskTitle = cur.downField("taskTitle").as[String].getOrElse("")
             val taskDetail = cur.downField("taskDetail").as[String].getOrElse("")
             val contextRefs = cur.downField("contextRefs").as[List[Json]].getOrElse(Nil)
-            nebflow.core.tools.HandoffToBotTool
+            nebflow.core.tools.BotHandoff
               .confirmSelection(
                 sessionId = sessionId,
                 handoffId = handoffId,
@@ -238,7 +238,7 @@ private[gateway] object SessionRoutes:
                 sessionStore = sessionStore
               )
               .flatMap {
-                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome
+                case nebflow.core.tools.BotHandoff.SelectionOutcome
                       .Delivered(hid, botId, botName, deliveredAt, receipt) =>
                   wsHub
                     .broadcast(
@@ -260,7 +260,7 @@ private[gateway] object SessionRoutes:
                         "receipt" -> receipt
                       )
                     )
-                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome
+                case nebflow.core.tools.BotHandoff.SelectionOutcome
                       .AlreadyConsumed(hid, botIdOpt, botNameOpt, atOpt) =>
                   Conflict(
                     Json.obj(
@@ -271,9 +271,9 @@ private[gateway] object SessionRoutes:
                       "deliveredAt" -> atOpt.asJson
                     )
                   )
-                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome.NotFound(msg) =>
+                case nebflow.core.tools.BotHandoff.SelectionOutcome.NotFound(msg) =>
                   NotFound(Json.obj("error" -> msg.asJson))
-                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome.Failed(msg) =>
+                case nebflow.core.tools.BotHandoff.SelectionOutcome.Failed(msg) =>
                   BadRequest(Json.obj("error" -> msg.asJson))
               }
           }

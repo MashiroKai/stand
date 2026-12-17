@@ -27,8 +27,8 @@ import nebflow.shared.PathUtil
  *
  *   100-199  — fixed foundational sections (env info)
  *   350      — 文档溯源规范（唯一权威面，always）
- *   370      — 根代理路由纪律（Nebula 根会话 only，条件 isRootAgent）
- *   376      — SendMessage/Pop 边界（Nebula 根会话 only，条件 isRootAgent；同源
+ *   370      — 根代理路由纪律（Nebula 根会话 only，条件 isMainBot）
+ *   376      — SendMessage/Pop 边界（Nebula 根会话 only，条件 isMainBot；同源
  *              单点文本 = [[nebflow.shared.Defaults.SendMessageScopeRule]]）
  *   377      — 密钥教义（所有 agent 会话，always；同源单点文本 =
  *              [[nebflow.shared.Defaults.SecretsRule]]）
@@ -74,13 +74,6 @@ object PromptSections:
     deviceInfo: String = "",
     /** Pre-rendered skill catalog (per-agent, from SkillService.buildPerAgentCatalog). */
     skillCatalog: String = "",
-    /** Pre-rendered flow catalog (per-agent, from SkillService.buildPerAgentFlowCatalog). */
-    flowCatalog: String = "",
-    /**
-     * Pre-rendered team catalog — 恒空串（团队类型面删除批阶段 B2 后无生产者；
-     *  order 816 section 的 condition=nonEmpty 因此永不渲染，字段保留至阶段 3）。
-     */
-    teamCatalog: String = "",
     /** Pre-rendered memory block (from ContextRefresher.buildMemoryBlock). */
     memoryBlock: String = "",
     /** Pre-rendered active-sessions block (from formatAgentSessions). */
@@ -107,7 +100,7 @@ object PromptSections:
      * mounted-project list is Nebula-only — dispatcher/node sessions must not
      * see it, they already carry AGENTS.md / project memory).
      */
-    isRootAgent: Boolean = false,
+    isMainBot: Boolean = false,
     /** Whether this session is a lightweight temporary session (`sessionKind = "temp"`). */
     isTempSession: Boolean = false,
     /** Whether this session belongs to a resident Bot (`BotIdentityResolver` matched and not temp). */
@@ -209,7 +202,7 @@ object PromptSections:
   //
   // These are core product sections that must be available in every
   // environment (including CI). Users can OVERRIDE them by placing a
-  // .md file with the same Order value in ~/.nebflow/prompts/sections/.
+  // .md file with the same Order value in <dataRoot>/prompts/sections/ (~/.stand by default).
   //
   // 阶段 2d（§D.2）：工具用法类常量（askUserSection / readLiveSection /
   // visualReportingSection / tasksGuideSection / workerBlock）已删除——内容
@@ -304,7 +297,7 @@ object PromptSections:
       |- Provenance goes only into the filename tail: stage doc `<topic>__<YYYYMMDD>_<HHMMSS>[__<chainId>].md` (topic first, time after; no suffix when unattributed); the body carries zero metadata header.""".stripMargin
 
   // ============================================================
-  // 根代理路由纪律（冷启动路由批 2026-09-17；order 370，条件 isRootAgent）
+  // 根代理路由纪律（冷启动路由批 2026-09-17；order 370，条件 isMainBot）
   //
   // 存在理由：Nebula 的提示词字面量（现 = nebflow.core.entity.BuiltinAgents，
   // 史实 = AgentLibrary.Seeds.Nebula）里作者六句
@@ -327,8 +320,8 @@ object PromptSections:
   // 路径本身会变成新的猜测锚点。
   // ============================================================
 
-  val rootRoutingDisciplineSection: String =
-    """## Routing discipline (root agent)
+  val botRoutingDisciplineSection: String =
+    """## Routing discipline (bot agent)
       |
       |Applies to every task that reaches you, before anything else:
       |
@@ -364,8 +357,7 @@ object PromptSections:
   // 的主动转交理由，等于把执行类问题默认交出去。现改为**用户明确要求是唯一触发条件**，
   // 修改本身不再是转交理由（temp 工具面本就有 Write/Edit/Bash 全能力：
   // [[nebflow.core.ask.AskSessions.TempSessionAllowedTools]] = KernelBaseTools ++ 用户可见件）；
-  // [[nebflow.agent.BotIdentityResolver.buildTempSessionSystemPrompt]] 与
-  // [[nebflow.core.tools.HandoffToBotTool.description]] 同批对齐，三处口径不得再分叉。
+  // [[nebflow.agent.BotIdentityResolver.buildTempSessionSystemPrompt]] 同批对齐，两处口径不得再分叉。
   val tempSessionSection: String =
     """## Temporary Session Scope & Bot Handoff
       |
@@ -390,11 +382,11 @@ object PromptSections:
   //
   // 🔴 依赖声明（机械绑定，勿拆）：本段是 Schedule 工具的使用指引——工具入口 =
   // ScheduleTool.scala（nebflow.core.tools.ScheduleTool），定时/条件任务载体 =
-  // EventTaskTool.scala（nebflow.core.tools.EventTaskTool）。注册项（order 373）的
-  // 注入闸 = `ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule")`：
-  // 一旦 Schedule / EventTask 工具退役，或 bot 会话不再授予 Schedule 工具，本段自动
-  // 不再注入；此时**必须把本常量与 order-373 注册项一并删除**，不得留下无工具承载
-  // 的提示词（机械闸只保证不再注入，删代码仍需随工具退役一起做）。
+  // EventTaskTool.scala（nebflow.core.tools.EventTaskTool，内部实现、不再单独注册为
+  // 工具）。注册项（order 373）的注入闸 =
+  // `ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule")`：
+  // 一旦 Schedule 退役，或 bot 会话不再授予 Schedule 工具，本段自动不再注入；此时
+  // **必须把本常量与 order-373 注册项一并删除**，不得留下无工具承载的提示词。
   // ============================================================
   val eventTaskGuideSection: String =
     """## 自动任务使用指引（Schedule）
@@ -420,8 +412,8 @@ object PromptSections:
       body = traceSection
     ),
 
-    // --- 根代理路由纪律（冷启动路由批 2026-09-17）：条件 isRootAgent ⇒ 唯一
-    // 注入面 = 根 Nebula 会话；项目分发器 / 节点会话（isRootAgent=false）收不到
+    // --- 根代理路由纪律（冷启动路由批 2026-09-17）：条件 isMainBot ⇒ 唯一
+    // 注入面 = 根 Nebula 会话；项目分发器 / 节点会话（isMainBot=false）收不到
     // 本段，正合其义（分发器自己就是被路由到的落点，不需要「先路由」纪律）。
     // 段序 370 = 落在 stable 段之后、order-395 identity 段之前；本段
     // 必须排在 system.md 之后（所有条件段的共同前提），故不追求更早槽位——与
@@ -431,12 +423,12 @@ object PromptSections:
     // 单点 = 输入面脚注 `NodeEngine.ProtocolFootnote`，纯文本锚定。）
     PromptSection(
       370,
-      condition = ctx => ctx.isRootAgent,
-      body = rootRoutingDisciplineSection
+      condition = ctx => ctx.isMainBot,
+      body = botRoutingDisciplineSection
     ),
     PromptSection(
       371,
-      condition = ctx => ctx.isTempSession && !ctx.isRootAgent,
+      condition = ctx => ctx.isTempSession && !ctx.isMainBot,
       body = tempSessionSection
     ),
     PromptSection(
@@ -458,7 +450,7 @@ object PromptSections:
     ),
 
     // --- SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10
-    // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：条件 isRootAgent ⇒
+    // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：条件 isMainBot ⇒
     // 唯一注入面 = 根 Nebula 会话（SendMessage 的机制固定携带者 = Root 静态集，
     // 正是会误用 SendMessage 给用户发渠道消息/文件的那张面）。段体逐字引用
     // [[nebflow.shared.Defaults.SendMessageScopeRule]]；与 FriendMessageTool
@@ -466,7 +458,7 @@ object PromptSections:
     // （工具面 = 调用边界，本段 = 存在性保证）。段序 376；stable 段，生命周期节点重建时携带。
     PromptSection(
       376,
-      condition = ctx => ctx.isRootAgent,
+      condition = ctx => ctx.isMainBot,
       body = nebflow.shared.Defaults.SendMessageScopeRule
     ),
 
@@ -510,14 +502,14 @@ object PromptSections:
       condition = _ => true,
       body = nebflow.shared.Defaults.TimeDisciplineRule
     ),
-    // Memory index is a ROOT-ONLY instruction (its header says "(root agent)"):
+    // Memory index is a main-BOT instruction (its header says "(bot)"):
     // other faces get their memory context from their own prompt / brief.
     PromptSection(
       381,
-      condition = ctx => ctx.isRootAgent,
-      """## Memory index (root agent)
+      condition = ctx => ctx.isMainBot,
+      """## Memory index (bot)
 
-Read `~/.stand/Memory.md` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences) or `stand-recall` conversation search (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- <user> prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile-db <dimension>`."""
+Read `~/.stand/Memory.md` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences; query with `stand profile`) or the `ConversationSearch` tool (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- <user> prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile dimension <dimension>`."""
     ),
 
     // --- 动态插件加载用法（dynload-layer2 批，作者令三连 02:22/08:12/08:27）：
@@ -544,7 +536,7 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     // 后台纯执行 worker（nebflow / subagent / subagent-worker）与 Canvas Ask 不注入。
     PromptSection(
       383,
-      condition = ctx => ctx.availableTools.contains("AskUserQuestion") || ctx.isRootAgent || ctx.isTempSession,
+      condition = ctx => ctx.availableTools.contains("AskUserQuestion") || ctx.isMainBot || ctx.isTempSession,
       body = nebflow.shared.Defaults.AskUserHardRule
     ),
 
@@ -608,14 +600,14 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     ),
     // --- Mounted projects (progressive disclosure, 2026-09-07) ---
     // 根 Nebula 会话可见当前挂载项目清单（project.json name/description）。
-    // 分发器/节点/temp 会话不注入（isRootAgent=false）——它们已有 AGENTS.md / 项目
+    // 分发器/节点/temp 会话不注入（isMainBot=false）——它们已有 AGENTS.md / 项目
     // memory；temp 只在本轮自处理范围内用工作区上下文，不暴露全局项目清单。
     // mountedProjectsText 对根代理恒非空（无项目时渲染为占位
     // 「当前无挂载项目」），空清单也显式呈现。mid-session 挂载/卸载/新建由
     // SystemReminders.projectsReminder 增量通报（不改 systemStable 缓存）。
     PromptSection.dynamic(
       630,
-      condition = ctx => ctx.isRootAgent && ctx.mountedProjectsText.nonEmpty,
+      condition = ctx => ctx.isMainBot && ctx.mountedProjectsText.nonEmpty,
       renderer = ctx =>
         val boundaryRule =
           if ctx.mountedProjectsText.contains("[只读]") then "\n\n" + MountedProjectList.ReadOnlyBoundaryRule
@@ -624,12 +616,12 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     ),
     // --- 可用执行器段 ────────────────────────────────────────────────────
     // 主 agent 的选择输入：可用集 = GET /api/executors 检测面（快照语义）。
-    // 仅根代理注入（isRootAgent，同 Mounted Projects 判据；分发器/节点会话
+    // 仅根代理注入（isMainBot，同 Mounted Projects 判据；分发器/节点会话
     // 零面）。注入时机 = 会话装配快照（systemStable 生命周期重建时刷新；
     // 中期变化靠 Delegate 失败面的显式可用集自纠错——fail-closed，零静默回落）。
     PromptSection.dynamic(
       640,
-      condition = ctx => ctx.isRootAgent && ctx.executorsText.nonEmpty,
+      condition = ctx => ctx.isMainBot && ctx.executorsText.nonEmpty,
       renderer = ctx =>
         s"""# Available executors (Delegate)
 
@@ -643,22 +635,14 @@ External executors receive the task text only — no platform tools or plugins a
     // ——内容下迁进 TeamTask 三件 description（双轨期语义，阶段 3 随 team
     // 退役一并拆除）。team 成员人手三件，协议文本随工具定义必达。
     // 注：630 槽位现被上方的 Mounted Projects 段复用（原协议段已不存在）。
+    // flow/team catalog 段（order 808/816）同批删除——生产者早已不在
+    // （SkillService 不再产出 flow/team 目录），恒空段不得留。
 
     // --- Catalog sections ---
     PromptSection.dynamic(
       800,
       condition = _.skillCatalog.nonEmpty,
       renderer = _.skillCatalog
-    ),
-    PromptSection.dynamic(
-      808,
-      condition = _.flowCatalog.nonEmpty,
-      renderer = _.flowCatalog
-    ),
-    PromptSection.dynamic(
-      816,
-      condition = _.teamCatalog.nonEmpty,
-      renderer = _.teamCatalog
     ),
     PromptSection.dynamic(
       810,
@@ -684,7 +668,8 @@ External executors receive the task text only — no platform tools or plugins a
   )
 
   // ============================================================
-  // File-based static sections (~/.nebflow/prompts/sections/*.md)
+  // File-based static sections (<dataRoot>/prompts/sections/*.md;
+  // dataRoot is ~/.stand by default — the old ~/.nebflow name is legacy)
   // ============================================================
 
   private var cachedSections: (Long, List[PromptSection]) = (0L, Nil)

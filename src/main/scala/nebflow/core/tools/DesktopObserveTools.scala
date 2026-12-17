@@ -12,7 +12,7 @@ import nebflow.core.desktop.{DesktopObserve, DesktopPolicy}
  * desktop_open（后台启动） / desktop_displays。执行体 = nebflow.core.desktop.DesktopObserve
  * （入口平台分派：macOS=osascript 族，Windows=PowerShell+UIA 族，cu-windows-observe 批）。
  *
- * 授权面（插件分发裁定，作者 2026-11-22）：六动词**不在** builtins 与 RootExclusiveTools；
+ * 授权面（插件分发裁定，作者 2026-11-22）：六动词**不在** builtins 与 BotExclusiveTools；
  * 由 seed 插件 computer-use 的 `org.nebflow/engine-tools` 声明经 PluginMcpManager 前缀来源
  * （`plugin_computer-use_engine`）挂载授予，按插件查表 PluginRegistry.EngineToolsByPlugin。
  * 工具内侧仅做身份基本校验：DesktopPolicy.callerAllowed（挂载即授权）。
@@ -42,7 +42,7 @@ abstract class DesktopVerbTool extends Tool:
     ctx: ToolContext,
     input: JsonObject = JsonObject.empty
   )(body: IO[Either[String, String]]): IO[Either[ToolError, String]] =
-    if !DesktopPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId) then
+    if !DesktopPolicy.callerAllowed(ctx.isMainBot, ctx.sessionId) then
       IO.pure(
         Left(
           ToolError(

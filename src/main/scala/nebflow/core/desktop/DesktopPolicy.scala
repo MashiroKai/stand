@@ -27,8 +27,8 @@ object DesktopPolicy:
    * 工具内身份基本校验（插件分发裁定后收窄，同 browser-verbs-p0 BrowserPolicy.callerAllowed）：
    * 挂载 computer-use 插件即授权（授权判据在 AgentSessionExecution 的挂载腿）；此处只拒绝无会话身份的直调。
    */
-  def callerAllowed(isNebulaRoot: Boolean, sessionId: Option[String]): Boolean =
-    isNebulaRoot || sessionId.exists(_.trim.nonEmpty)
+  def callerAllowed(isMainBot: Boolean, sessionId: Option[String]): Boolean =
+    isMainBot || sessionId.exists(_.trim.nonEmpty)
 
   /** 应用名形状校验；非法返回 None。 */
   def validAppName(raw: String): Option[String] =

@@ -179,7 +179,7 @@ class WebSocketRoutes(
         case None =>
           IO.raiseError(new RuntimeException(s"ask session $sessionId: ask services unavailable"))
     else if nebflow.agent.BotIdentityResolver.isTempSessionMeta(metaOpt) then
-      sharedResources.agentLibrary.get(RootAgentIdentity.Name).flatMap {
+      sharedResources.agentLibrary.get(MainBotIdentity.Name).flatMap {
         case Some(d) =>
           IO.pure(
             d.copy(
@@ -202,13 +202,13 @@ class WebSocketRoutes(
             case None => rootFallback(agentName)
           }
         case None =>
-          sharedResources.agentLibrary.get(RootAgentIdentity.Name).flatMap {
+          sharedResources.agentLibrary.get(MainBotIdentity.Name).flatMap {
             case Some(d) => IO.pure(d)
             case None => IO.raiseError(new RuntimeException("No default agent available"))
           }
 
   private def rootFallback(agentName: String): IO[AgentDef] =
-    sharedResources.agentLibrary.get(RootAgentIdentity.Name).flatMap {
+    sharedResources.agentLibrary.get(MainBotIdentity.Name).flatMap {
       case Some(d) => IO.pure(d)
       case None => IO.raiseError(new RuntimeException(s"Agent not found: $agentName, and no default agent"))
     }
@@ -346,7 +346,7 @@ class WebSocketRoutes(
       // Resolve folder-level projectRoot and inherited rules
       folderId = metaOpt.flatMap(_.folderId)
       resolvedProjectRoot <- sharedResources.sessionStore.resolveProjectRoot(folderId)
-      agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+      agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
       // Compute effective projectRoot: folder setting → unified ~/.nebflow/projects
       effectiveProjectRoot <- resolvedProjectRoot match
         case Some(pr) => IO.pure(Some(pr))
@@ -420,7 +420,7 @@ class WebSocketRoutes(
           // （metaOpt.agentName 是可缺省的会话元数据）。其余 WS 根会话
           // （standalone 非 Nebula 聊天 / team Manager / flow 入口）保持
           // sandboxEnabled=false 现状零变化；沙箱 root 推导仍归 AgentCore。
-          sandboxEnabled = agentDef.name == RootAgentIdentity.Name,
+          sandboxEnabled = agentDef.name == MainBotIdentity.Name,
           // ctxthresh 批：会话级压缩阈值比例覆盖（仅本 root spawn 注入，见上方注释）。
           compactThresholdRatio = compactThresholdRatio,
           actorName = s"agent-$sessionId",
@@ -901,7 +901,7 @@ class WebSocketRoutes(
    */
   private def isRootIdentitySession(sessionId: String): IO[Boolean] =
     sessionStore.getSessionMeta(sessionId).map {
-      case Some(meta) => meta.agentName.getOrElse(RootAgentIdentity.Name) == RootAgentIdentity.Name
+      case Some(meta) => meta.agentName.getOrElse(MainBotIdentity.Name) == MainBotIdentity.Name
       case None => false
     }
 
@@ -1304,7 +1304,7 @@ class WebSocketRoutes(
    */
   def installHandoffToBotFace(): Unit =
     nebflow.core.HandoffToBotPort.install { req =>
-      val (rendered, metadata) = nebflow.core.tools.HandoffToBotTool.renderHandoffEnvelope(req)
+      val (rendered, metadata) = nebflow.core.tools.BotHandoff.renderHandoffEnvelope(req)
       handleBridgeAgentCommand(
         req.targetSessionId,
         AgentCommand.ExternalEvent("handoff", "inject", rendered, metadata, None)
@@ -3004,7 +3004,7 @@ class WebSocketRoutes(
                         false
                       )
                       activeMeta <- sessionStore.getActiveMeta
-                      agentName = activeMeta.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+                      agentName = activeMeta.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
                       // ⑦ (2026-08-24) 的「WS connect 即恢复已挂团队」腿已随团队面删除
                       // （团队功能删除批阶段 1），此处**只保留** root agent 的确保
                       // （ensureRootAgent 幂等，冷启 spawn / 热路径原样返回）。
@@ -3488,7 +3488,7 @@ class WebSocketRoutes(
   /** Send unified session list by looking up the session's agent name (for agentName field only). */
   private def sendAgentSessionList(wsSend: io.circe.Json => IO[Unit], sessionId: String): IO[Unit] =
     sessionStore.getSessionMeta(sessionId).flatMap { metaOpt =>
-      val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+      val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
       sendAgentSessionListByName(wsSend, agentName)
     }
 
@@ -3515,7 +3515,7 @@ class WebSocketRoutes(
   /** Push memory status for the current session to the frontend. */
   private def sendMemoryStatus(wsSend: io.circe.Json => IO[Unit], sessionId: String): IO[Unit] =
     sessionStore.getSessionMeta(sessionId).flatMap { metaOpt =>
-      val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+      val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
       wsSend(
         io.circe.Json.obj(
           "type" -> "memoryStatus".asJson,

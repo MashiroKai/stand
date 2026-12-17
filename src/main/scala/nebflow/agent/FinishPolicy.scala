@@ -1,6 +1,6 @@
 package nebflow.agent
 
-import nebflow.actor.{ActorRef, AgentCommand, AgentDef, RootAgentIdentity}
+import nebflow.actor.{ActorRef, AgentCommand, AgentDef, MainBotIdentity}
 import nebflow.core.delegate.DelegateSessions
 
 /**
@@ -40,7 +40,7 @@ object FinishPolicy:
     tempSession: Boolean = false,
     askSession: Boolean = false
   ): Boolean =
-    !RootAgentIdentity.isRootAgent(agentDef, depth) &&
+    !MainBotIdentity.isMainBot(agentDef, depth) &&
       !tempSession &&
       !askSession &&
       (parentRef.isDefined || depth > 0 || DelegateSessions.isDelegateSession(sessionId) || isFlowNode)

@@ -95,7 +95,8 @@ class RecordingCaptureRoutesSpec extends CatsEffectSuite:
     acc: SessionRecord
   ): IO[Json] =
     raw(api, cookieReq(method, uri, acc).withEntity(body)).flatMap {
-      case (status, text) if status.code / 100 == 2 => IO.fromEither(parse(text).leftMap(e => new AssertionError(e.message)))
+      case (status, text) if status.code / 100 == 2 =>
+        IO.fromEither(parse(text).leftMap(e => new AssertionError(e.message)))
       case (status, text) => IO.raiseError(new AssertionError(s"$method $uri => HTTP ${status.code}: $text"))
     }
 
@@ -110,9 +111,13 @@ class RecordingCaptureRoutesSpec extends CatsEffectSuite:
 
   private def createCapture(api: HttpRoutes[IO], acc: SessionRecord, body: Json = Json.obj()): IO[String] =
     jsonReq(api, Method.POST, "/recordings/captures", body, acc).map { j =>
-      j.hcursor.downField("captureId").as[String].toOption.getOrElse(
-        throw new AssertionError(s"captureId missing: $j")
-      )
+      j.hcursor
+        .downField("captureId")
+        .as[String]
+        .toOption
+        .getOrElse(
+          throw new AssertionError(s"captureId missing: $j")
+        )
     }
 
   private def configureEngine(api: HttpRoutes[IO], acc: SessionRecord): IO[Unit] =
@@ -341,7 +346,10 @@ class RecordingCaptureRoutesSpec extends CatsEffectSuite:
         // B 写块 / finalize / 丢弃 ⇒ 404（不暴露存在性）。
         putB <- raw(api, putChunkReq(s"/recordings/captures/$captureId/chunks/1", Array.fill[Byte](320)(2), accB))
         _ = assertEquals(putB._1, Status.NotFound)
-        finB <- raw(api, cookieReq(Method.POST, s"/recordings/captures/$captureId/finalize", accB).withEntity(Json.Null))
+        finB <- raw(
+          api,
+          cookieReq(Method.POST, s"/recordings/captures/$captureId/finalize", accB).withEntity(Json.Null)
+        )
         _ = assertEquals(finB._1, Status.NotFound)
         delB <- raw(api, cookieReq(Method.DELETE, s"/recordings/captures/$captureId", accB))
         _ = assertEquals(delB._1, Status.NotFound)
@@ -353,7 +361,10 @@ class RecordingCaptureRoutesSpec extends CatsEffectSuite:
         // 匿名 401。
         anonList <- raw(api, Request[IO](Method.GET, Uri.unsafeFromString("/recordings/captures")))
         _ = assertEquals(anonList._1, Status.Unauthorized)
-        anonCreate <- raw(api, Request[IO](Method.POST, Uri.unsafeFromString("/recordings/captures")).withEntity(Json.obj()))
+        anonCreate <- raw(
+          api,
+          Request[IO](Method.POST, Uri.unsafeFromString("/recordings/captures")).withEntity(Json.obj())
+        )
         _ = assertEquals(anonCreate._1, Status.Unauthorized)
       yield ()).unsafeRunSync()
     finally

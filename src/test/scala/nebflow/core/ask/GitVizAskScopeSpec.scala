@@ -29,8 +29,12 @@ final class GitVizAskScopeSpec extends CatsEffectSuite:
 
   // ── G1 工具面 ────────────────────────────────────────────────────────────
   test("G1 gitviz 保留图查询与交办专属能力") {
-    assert(AskSessions.AskExclusiveTools.contains("gitviz_graph"))
-    assert(AskSessions.AskExclusiveTools.contains("gitviz_handoff"))
+    assert(AskSessions.GitVizTools.contains("gitviz_graph"))
+    assert(AskSessions.GitVizTools.contains("gitviz_handoff"))
+    assert(AskSessions.GitVizAllowedTools.contains("gitviz_graph"))
+    assert(AskSessions.GitVizAllowedTools.contains("gitviz_handoff"))
+    assert(!AskSessions.AllowedTools.contains("gitviz_graph"))
+    assert(!AskSessions.AllowedTools.contains("gitviz_handoff"))
   }
 
   test("G1b gitviz_graph 对非 gitviz 会话 fail-closed（工具内侧身份闸）") {

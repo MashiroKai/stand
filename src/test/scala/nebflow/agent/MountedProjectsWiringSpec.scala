@@ -28,7 +28,7 @@ import scala.concurrent.duration.{FiniteDuration, *}
  *  ② a mid-session mount triggers the non-lifecycle snapshot delta → the next
  *     request's messages carry a "projects" reminder with a "+ <project>" line.
  *
- * The `mountedProjectsText` read is gated on `isRootAgent` (AgentCore), so the
+ * The `mountedProjectsText` read is gated on `isMainBot` (AgentCore), so the
  * section/reminder never reaches dispatcher / node sessions.
  */
 class MountedProjectsWiringSpec extends CatsEffectSuite:

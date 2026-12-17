@@ -43,7 +43,7 @@ import scala.concurrent.duration.*
  * AgentControl spec §6 C1/C2：cancel / restart 全链路 E2E。
  *
  * 真 parent AgentActor（name="Nebula"——AgentControl/Delegate 是
- * RootExclusiveTools，非 Root 名字会被 buildAllowedToolSet 剥离）驱动真
+ * BotExclusiveTools，非 Root 名字会被 buildAllowedToolSet 剥离）驱动真
  * DelegateTool spawn 真 child + BackoffSupervisor；mock LLM 按 req.sessionId
  * 路由：
  *  - parent：#1 Delegate toolcall / #2 text / #3+ ExternalEvent 唤醒轮

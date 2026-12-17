@@ -32,7 +32,7 @@ class UnifiedSendMessageSpec extends CatsEffectSuite:
     (for
       created <- store.create("Alpha Helper", intro = "Helps with tasks")
       bot = created.toOption.get
-      resByName <- HandoffToBotTool.executeHandoffByQuery(
+      resByName <- BotHandoff.executeHandoffByQuery(
         query = "Alpha Helper",
         taskTitle = "Check build",
         taskDetail = "Please check the build logs",
@@ -40,7 +40,7 @@ class UnifiedSendMessageSpec extends CatsEffectSuite:
         ctx = ctx,
         botStoreOverride = Some(store)
       )
-      resById <- HandoffToBotTool.executeHandoffByQuery(
+      resById <- BotHandoff.executeHandoffByQuery(
         query = bot.id,
         taskTitle = "Check build 2",
         taskDetail = "Second check",
@@ -51,8 +51,8 @@ class UnifiedSendMessageSpec extends CatsEffectSuite:
     yield
       assert(resByName.isRight, s"expected right, got $resByName")
       val raw1 = resByName.toOption.get
-      assert(raw1.startsWith(HandoffToBotTool.ReceiptSentinel))
-      val json1 = parse(raw1.stripPrefix(HandoffToBotTool.ReceiptSentinel)).toOption.get
+      assert(raw1.startsWith(BotHandoff.ReceiptSentinel))
+      val json1 = parse(raw1.stripPrefix(BotHandoff.ReceiptSentinel)).toOption.get
       val rcpt1 = json1.hcursor.downField("handoffReceipt")
       assertEquals(rcpt1.downField("targetKind").as[String].toOption, Some("bot"))
       assertEquals(rcpt1.downField("targetId").as[String].toOption, Some(bot.id))
@@ -63,7 +63,7 @@ class UnifiedSendMessageSpec extends CatsEffectSuite:
 
       assert(resById.isRight, s"expected right by id, got $resById")
       val raw2 = resById.toOption.get
-      assert(raw2.startsWith(HandoffToBotTool.ReceiptSentinel))
+      assert(raw2.startsWith(BotHandoff.ReceiptSentinel))
     ).guarantee(IO {
       HandoffToBotPort.clear()
       os.remove.all(tmpDir)
@@ -94,11 +94,11 @@ class UnifiedSendMessageSpec extends CatsEffectSuite:
         }
     })
 
-  test("model tool surface exposes ONLY SendMessage; HandoffToBot stays compat-callable via lookupTool"):
+  test("model tool surface exposes ONLY SendMessage; HandoffToBot is fully retired"):
     assert(ToolRegistry.ALL_TOOLS.exists(_.name == "SendMessage"))
     assert(!ToolRegistry.ALL_TOOLS.exists(_.name == "HandoffToBot"))
     assert(!ToolRegistry.builtinToolNames.contains("HandoffToBot"))
-    assertEquals(ToolRegistry.lookupTool("HandoffToBot"), Some(HandoffToBotTool))
+    assertEquals(ToolRegistry.lookupTool("HandoffToBot"), None)
     assert(nebflow.core.ask.AskSessions.TempSessionAllowedTools.contains("SendMessage"))
     assert(!nebflow.core.ask.AskSessions.TempSessionAllowedTools.contains("HandoffToBot"))
     assert(nebflow.core.ask.AskSessions.AllowedTools.contains("SendMessage"))

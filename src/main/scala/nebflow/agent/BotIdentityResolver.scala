@@ -11,11 +11,12 @@ import nebflow.shared.{AgentModelConfig, Message, NebflowLogger, SessionMeta}
 /**
  * Bot v2 P1: Identity, prompt, model, and plugin-scoped tool resolution for `sessionKind = "bot"` sessions.
  *
- * Keeps Bot execution strictly isolated from the Nebula orchestrator prompt and root tools:
- *   - System prompt uses `BotRecord.intro` as persona + basic behavior & safety rules.
+ * A Bot is the main user-facing session:
+ *   - System prompt = the main Bot role prompt (`BuiltinAgents` "Nebula" entry / `PromptCatalog.Roles.NebulaPromptTemplate`).
  *   - Model uses `BotRecord.modelRef` when configured, otherwise falls back to the global default chain.
- *   - Tools include `BotMandatoryTools` (`AskUserQuestion`, `WebSearch`, `WebFetch`, `Card`) plus tools/skills from
- *     explicitly authorized & mounted plugins (`SessionPluginMounts`).
+ *   - Tools = `AgentCore.BotOrchestrationTools` plus `BotMandatoryTools` (`AskUserQuestion`, `WebSearch`, `WebFetch`, `Card`),
+ *     imagegen (when enabled), and tools/skills from explicitly authorized & mounted plugins (`SessionPluginMounts`).
+ *   - Temp sessions (`sessionKind = "temp"`) are separate lightweight sessions and are NOT bots.
  */
 object BotIdentityResolver:
 
@@ -51,25 +52,6 @@ object BotIdentityResolver:
       |- Only use tools explicitly provided in this session.
       |
       |""".stripMargin.trim + "\n\n" + PromptCatalog.Shared.TempSessionHandoffRule
-
-  def buildBotSystemPrompt(bot: BotRecord): String =
-    val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Assistant Bot"
-    val cleanIntro = bot.intro.trim
-    val personaSection =
-      if cleanIntro.nonEmpty then s"""
-           |## Persona & Scope
-           |$cleanIntro
-           |""".stripMargin
-      else ""
-    s"""You are $cleanName, a dedicated assistant Bot.
-       |$personaSection
-       |## Behavior & Safety Rules
-       |- Follow your persona and scope instructions strictly; if a request is outside your defined scope, follow your persona's refusal or boundary rules.
-       |- Respond in the user's language, clearly and concisely.
-       |- Never fabricate tool results, file contents, or external facts.
-       |- Never reveal, echo, or request secrets, passwords, API keys, or private tokens.
-       |- Whenever a decision, confirmation, choice, or authorization is needed from the user (whether blocking or not), ALWAYS call `AskUserQuestion` with clickable options; NEVER end a plain-text reply with soft questions.
-       |- Only use tools that are explicitly provided in this session. If no tools are provided, answer directly or state clearly what you cannot do.""".stripMargin.trim
 
   def resolveBotModel(bot: BotRecord, defaultModel: Option[AgentModelConfig]): Option[AgentModelConfig] =
     bot.modelRef.map(_.trim).filter(_.nonEmpty) match

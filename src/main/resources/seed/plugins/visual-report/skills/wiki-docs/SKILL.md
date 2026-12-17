@@ -129,7 +129,7 @@ description: 项目文档库（vault）契约：文档写进 <dataRoot>/projects
 **不会多出任何工具**——这是协议事实，不是故障。词条能力由 CLI 与引擎侧接口承担：
 
 ```
-stand terms rebuild|list|show|doc|refs|stats   # 词条索引库（默认 <data_root>/wiki-index/terms.db）
+stand terms rebuild|list|show|search|doc|refs|stats   # 词条索引库（默认 <data_root>/wiki-index/terms.db）
 python3 <本skill>/scripts/check_wiki_docs.py --dump-terms   # 词条机器出口（JSON，纯导出、exit 0）
 ```
 

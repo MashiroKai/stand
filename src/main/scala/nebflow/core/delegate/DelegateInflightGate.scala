@@ -18,7 +18,7 @@ import nebflow.core.project.{DelegateFlowHosts, NodeLifecycle}
  *      作用域闸只落自己的图）。故「作用域图非终态节点数」**就是**「我派出的工作里
  *      还没结束的部分」，无需第二判据。
  *   2. **不更宽（不含它派出的其它 delegate）**：delegate 会话结构上派不出 delegate
- *      —— `Delegate` 属 `AgentCore.RootExclusiveTools`，且执行侧 `buildAllowedToolSet`
+ *      —— `Delegate` 属 `AgentCore.BotExclusiveTools`，且执行侧 `buildAllowedToolSet`
  *      的 `nebulaFiltered` 对一切非 Nebula 身份剥离该名。子委托的生命周期不属于
  *      本读数。
  *   3. **终态定义复用单点**：非终态 = `!NodeLifecycle.Terminal.contains(status)`

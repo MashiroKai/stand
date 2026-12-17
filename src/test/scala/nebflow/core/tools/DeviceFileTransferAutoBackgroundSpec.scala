@@ -5,7 +5,7 @@ import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentDef, RootAgentIdentity}
+import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentDef, MainBotIdentity}
 import nebflow.core.xfer.EgressWhitelist
 import nebflow.neblink.misc.FileTransferAction
 import nebflow.shared.{AttachContract, BashResilienceConfig, PeerInfo}
@@ -68,7 +68,7 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
   ): ToolContext =
     ToolContext(
       projectRoot = localRoot.toString,
-      agentDef = Some(AgentDef(name = RootAgentIdentity.Name, description = "", tools = Nil)),
+      agentDef = Some(AgentDef(name = MainBotIdentity.Name, description = "", tools = Nil)),
       depth = 0,
       sessionId = Some("root-test-session"),
       rootSessionId = Some("root-test-session"),

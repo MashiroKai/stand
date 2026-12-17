@@ -196,8 +196,7 @@ final class LiveSessionRegistry(
   def invalidateByTargetKey(kind: LiveKind, targetKey: String, reasonCode: String = "TARGET_CLOSED"): Int =
     var n = 0
     slots.values().asScala.foreach { slot =>
-      if slot.key.kind == kind && slot.key.targetKey == targetKey then
-        if invalidateSlot(slot, reasonCode) then n += 1
+      if slot.key.kind == kind && slot.key.targetKey == targetKey then if invalidateSlot(slot, reasonCode) then n += 1
     }
     n
 

@@ -79,7 +79,7 @@ class RootSixBaseToolsSpec extends FunSuite:
     }
     assert(!delivered.contains("NodeList"), "Nebula 交付面零 NodeList（00:48 裁定摘除）")
     assert(delivered.contains("Task"), "Nebula 交付面含 Task（注册层已挂，taskunify 合一）")
-    // 件数以单点常量 AgentCore.RootOrchestrationToolsExpectedSize 为准：
+    // 件数以单点常量 AgentCore.BotOrchestrationToolsExpectedSize 为准：
     // 17（2026-09-18 18:18 令 +Bash/Edit/Write/Glob/Grep 后值 17，builtin-def 批
     // 2026-10-03 +Delegate ⇒ 19，pop 批 −Card ⇒ 18，unified-delegate 批 −AgentFlow ⇒ 17）；
     // 沿革（史实）：16 经 #145 附件腿批 −TransferFile 退役 ⇒ 15，
@@ -97,9 +97,9 @@ class RootSixBaseToolsSpec extends FunSuite:
     // 件数第二锚（防「常量漂移而集合未动」类假绿）——本行**刻意用字面量**（常量引用会
     // 让「常量与集合一起漂移」测不出来，与原 12 行同款结构、非以裸数字替代常量）
     assertEquals(
-      AgentCore.RootOrchestrationTools.size,
-      27,
-      "RootOrchestrationTools is 27 items (26 → 27 by SocialRead)"
+      AgentCore.BotOrchestrationTools.size,
+      26,
+      "BotOrchestrationTools is 26 items (去 root 化批：−ChatHistorySearch −SocialRead −MemoryNote +WebSearch +WebFetch)"
     )
 
   // ===== ② 六件基础 ⊆ general 机制集（回归钉死）=====

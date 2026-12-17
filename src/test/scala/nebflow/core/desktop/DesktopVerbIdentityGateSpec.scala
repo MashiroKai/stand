@@ -69,7 +69,7 @@ class DesktopVerbIdentityGateSpec extends FunSuite:
       val tool = verb(n)
       assert(tool.admitsExecutionIdentity(temp), s"$n must admit a temp session")
       assert(
-        DesktopPolicy.callerAllowed(temp.isNebulaRoot, temp.sessionId),
+        DesktopPolicy.callerAllowed(temp.isMainBot, temp.sessionId),
         s"$n inner guard must admit a temp session"
       )
     }
@@ -89,7 +89,7 @@ class DesktopVerbIdentityGateSpec extends FunSuite:
         val tool = verb(n)
         assert(tool.admitsExecutionIdentity(b), s"$n must admit bot-layer session")
         assert(
-          DesktopPolicy.callerAllowed(b.isNebulaRoot, b.sessionId),
+          DesktopPolicy.callerAllowed(b.isMainBot, b.sessionId),
           s"$n inner guard must admit a bot-layer session"
         )
       }
@@ -97,12 +97,12 @@ class DesktopVerbIdentityGateSpec extends FunSuite:
   }
 
   test("root 会话：十三动词仍放行") {
-    val rootDef = defn(nebflow.actor.RootAgentIdentity.Name)
+    val rootDef = defn(nebflow.actor.MainBotIdentity.Name)
     val root = ToolContext(
       projectRoot = "/tmp",
       sessionId = Some("root-session-1"),
       agentDef = Some(rootDef),
-      executionIdentity = Some(ToolExecutionIdentity.issue(rootDef.name, "root"))
+      executionIdentity = Some(ToolExecutionIdentity.issue(rootDef.name, "bot"))
     )
     AllVerbs.foreach { n =>
       assert(verb(n).admitsExecutionIdentity(root), s"$n must still admit the root session")
@@ -110,7 +110,7 @@ class DesktopVerbIdentityGateSpec extends FunSuite:
   }
 
   test("原有限制的身份仍然拒绝：subagent / 匿名 / 名字或 depth 不匹配") {
-    val rootDef = defn(nebflow.actor.RootAgentIdentity.Name)
+    val rootDef = defn(nebflow.actor.MainBotIdentity.Name)
     val closed = List(
       subagent("subagent-worker", "delegate-abc12345", depth = 1),
       subagent("subagent-worker", "subagent-9f2", depth = 3),
@@ -142,7 +142,7 @@ class DesktopVerbIdentityGateSpec extends FunSuite:
         sessionId = Some("root-session-1"),
         depth = 1,
         agentDef = Some(rootDef),
-        executionIdentity = Some(ToolExecutionIdentity.issue(rootDef.name, "root"))
+        executionIdentity = Some(ToolExecutionIdentity.issue(rootDef.name, "bot"))
       )
       assert(!verb(n).admitsExecutionIdentity(rootAtDepth), s"$n must refuse a root identity at depth 1")
     }

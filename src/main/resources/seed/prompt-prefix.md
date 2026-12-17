@@ -10,9 +10,7 @@ When an AskHost request starts with `[BU-TAKEOVER]`, open its authorized Canvas 
 
 Global `stand <command>` entry points only (no `tools/` relative paths). Keep this section synchronized whenever CLI commands change.
 
-- `stand recall` searches conversation memory (works from any directory); use `--readonly` to query an existing index without writing; `--update`/`--rebuild` maintain the index. Example: `stand recall --readonly planning`.
-- `stand messages` queries retained message windows read-only (`--window`, `--channel`, `--sender`, `--since`/`--until`, `--keyword`, `--json`); channel bindings do not prove message origin. Example: `stand messages --window Nebula --keyword planning --json`.
 - `stand plugin` manages plugins: `list` / `available` query installed and mountable plugins read-only (zero side effects); `add <package-dir>` installs a trusted local package after confirming the data root and destination; `mount <name>` mounts it. Installing does not inject into this session — ask upstream to mount/assign it and verify injection. Unknown source, failure or unverified injection: stop and report, never claim success.
 - `stand terms` queries the wiki terms index: `rebuild`, `list`, `show`, `search`, `doc`, `refs`, `stats`; the index is a derived cache — vault documents are the source of truth. Example: `stand terms show <term>`.
-- `stand profile` queries the dimension profile store: `get`, `list`, `match`, `evidence`, `calibrate`, `decide`, `check`; read the profile first (who they are / what they expect), then `stand recall` (how it was decided). Example: `stand profile list`.
+- `stand profile` queries the dimension profile store: `get`, `list`, `match`, `evidence`, `calibrate`, `decide`, `check`; read the profile first (who they are / what they expect); prior decisions are retrieved through the conversation-search tool, not by a CLI call. Example: `stand profile list`.
 - `stand secrets list` lists the credential store's metadata only — name, variable, updated time, purpose; a value is never read, printed or echoed. Example: `stand secrets list`.
