@@ -54,6 +54,7 @@ export function revealRefusalText(v) {
   if (code === 'peer-unresolved') return t('chat.popRevealPeerUnreachable');
   if (code === 'peer-opener-failed' || code === 'peer-failed') return t('chat.popRevealPeerFailed');
   if (code === 'not-found' || code === 'not-a-file' || code === 'missing-path') return t('canvas.revealMissing');
+  if (code === 'not-absolute') return t('canvas.revealNotAbsolute');
   if (code === 'path-refused') return t('canvas.revealRefused');
   return t('canvas.revealFailed');
 }
