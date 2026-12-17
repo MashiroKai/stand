@@ -26,8 +26,10 @@ class EmergencyCleanFixSpec extends FunSuite:
 
   private def userText(t: String) = Message(MessageRole.User, Left(t))
   private def asstText(t: String) = Message(MessageRole.Assistant, Left(t))
+
   private def toolUseMsg(id: String, name: String = "Read"): Message =
     Message(MessageRole.Assistant, Right(List(ContentBlock.ToolUse(id, name, JsonObject.empty))))
+
   private def toolResultMsg(id: String, content: String): Message =
     Message(MessageRole.User, Right(List(ContentBlock.ToolResult(id, content, Some(false)))))
 
@@ -36,8 +38,15 @@ class EmergencyCleanFixSpec extends FunSuite:
       userText("task"), // 0
       toolUseMsg("old1"), // 1
       toolResultMsg("old1", "old"), // 2
-      Message(MessageRole.Assistant, Right(List(ContentBlock.ToolUse("old1b", "Read", JsonObject.empty),
-        ContentBlock.ToolUse("keepK", "Read", JsonObject.empty)))), // 3
+      Message(
+        MessageRole.Assistant,
+        Right(
+          List(
+            ContentBlock.ToolUse("old1b", "Read", JsonObject.empty),
+            ContentBlock.ToolUse("keepK", "Read", JsonObject.empty)
+          )
+        )
+      ), // 3
       toolResultMsg("old1b", "old"), // 4
       userText("m5"), // 5
       asstText("m6"), // 6
@@ -51,8 +60,8 @@ class EmergencyCleanFixSpec extends FunSuite:
     )
     val (cleaned, _) = CompactUtils.emergencyClean(msgs, keepAtEnd = 6)
     assertEquals(CompactUtils.toolPairViolations(cleaned), Nil, s"pairing must stay legal: $cleaned")
-    val useIds = cleaned.flatMap(_.content.toOption.toList.flatten).collect {
-      case ContentBlock.ToolUse(id, _, _, _) => id
+    val useIds = cleaned.flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.ToolUse(id, _, _, _) =>
+      id
     }
     assert(useIds.contains("keepK"), s"assistant carrying the surviving ToolUse must be kept: $cleaned")
     assert(!useIds.contains("old1") && !useIds.contains("old1b"))
@@ -79,13 +88,20 @@ class EmergencyCleanFixSpec extends FunSuite:
       asstText("tail")
     )
     val (cleaned, _) = CompactUtils.emergencyClean(msgs, keepAtEnd = 20)
-    val results = cleaned.flatMap(_.content.toOption.toList.flatten).collect {
-      case ContentBlock.ToolResult(id, content, _) => id -> content
-    }.toMap
+    val results = cleaned
+      .flatMap(_.content.toOption.toList.flatten)
+      .collect { case ContentBlock.ToolResult(id, content, _) =>
+        id -> content
+      }
+      .toMap
     assertEquals(results.get("call_ask"), Some(askAck), "AskUser requestId ack must survive verbatim")
     assertEquals(results.get("call_host"), Some(askHostResult), "AskHost receipt must survive verbatim")
     assertEquals(results.get("call_perm"), Some(permResult), "permission requestId receipt must survive verbatim")
-    assertEquals(results.get(bashId), Some("[Output removed to free context space]"), "ordinary tool result keeps placeholder")
+    assertEquals(
+      results.get(bashId),
+      Some("[Output removed to free context space]"),
+      "ordinary tool result keeps placeholder"
+    )
     assertEquals(CompactUtils.toolPairViolations(cleaned), Nil)
   }
 
@@ -101,7 +117,10 @@ class EmergencyCleanFixSpec extends FunSuite:
     val report = CompactUtils.emergencyCleanToBudget(msgs, targetTokens = 6000, keepAtEnd = 20)
     assert(report.belowTarget, s"budget clean must fit below target: ${report.desc}")
     assert(TokenEstimator.estimate(report.messages) <= 6000, s"estAfter=${report.estimateAfter} target=6000")
-    assert(report.messages.size < msgs.size, s"must reduce messages: ${report.beforeMessages} -> ${report.afterMessages}")
+    assert(
+      report.messages.size < msgs.size,
+      s"must reduce messages: ${report.beforeMessages} -> ${report.afterMessages}"
+    )
     assert(report.desc.contains("phase4"), s"should reach the progressive shrink phase: ${report.desc}")
     assertEquals(CompactUtils.toolPairViolations(report.messages), Nil)
   }
@@ -112,7 +131,10 @@ class EmergencyCleanFixSpec extends FunSuite:
     val report = CompactUtils.emergencyCleanToBudget(msgs, targetTokens = 9500, keepAtEnd = 20)
     assert(!report.belowTarget, s"cannot fit a single huge message below target: ${report.desc}")
     assert(report.estimateAfter > 9500)
-    assert(report.desc.contains("CANNOT reduce"), s"desc must explicitly report the unsatisfiable state: ${report.desc}")
+    assert(
+      report.desc.contains("CANNOT reduce"),
+      s"desc must explicitly report the unsatisfiable state: ${report.desc}"
+    )
     assert(report.desc.contains("cannot reduce further"), s"desc tail: ${report.desc}")
 
     assert(!CompactionState().hardGuardExhaustedAt(100), "no exhausted estimate ⇒ never suppressed")
@@ -132,7 +154,11 @@ class EmergencyCleanFixSpec extends FunSuite:
       toolUseMsg("dangling", "Read")
     )
     val repaired = CompactUtils.repairToolPairsWithReport(paired)
-    assertEquals(CompactUtils.toolPairViolations(repaired.messages), Nil, s"repaired must be legal: ${repaired.messages}")
+    assertEquals(
+      CompactUtils.toolPairViolations(repaired.messages),
+      Nil,
+      s"repaired must be legal: ${repaired.messages}"
+    )
     assertEquals(
       repaired.repairs.count(_.contains("orphan tool_result id=ghost1")),
       1,
@@ -157,7 +183,9 @@ class EmergencyCleanFixSpec extends FunSuite:
     assertEquals(CompactUtils.repairToolPairsWithReport(legal).repairs, Nil)
   }
 
-  test("F6: stripImagesToLimit removes OLDEST images down to cap, keeps newest and tool_result blocks, placeholder for image-only message") {
+  test(
+    "F6: stripImagesToLimit removes OLDEST images down to cap, keeps newest and tool_result blocks, placeholder for image-only message"
+  ) {
     val img = (s: String) => ContentBlock.Image(s, "image/png")
     val msgs: List[Message] = List(
       userText("hi"),
@@ -180,10 +208,13 @@ class EmergencyCleanFixSpec extends FunSuite:
       res.messages(1).textContent.contains("[Image removed"),
       s"the old user image message must keep a visible placeholder line: ${res.messages(1)}"
     )
-    assert(res.messages.exists(_.content.toOption.exists(_.exists {
-      case ContentBlock.ToolResult("t1", "res", _) => true
-      case _ => false
-    })), s"tool_result block beside a stripped image must stay: ${res.messages}")
+    assert(
+      res.messages.exists(_.content.toOption.exists(_.exists {
+        case ContentBlock.ToolResult("t1", "res", _) => true
+        case _ => false
+      })),
+      s"tool_result block beside a stripped image must stay: ${res.messages}"
+    )
     assertEquals(CompactUtils.toolPairViolations(res.messages), Nil)
     val unchanged = CompactUtils.stripImagesToLimit(msgs, maxImages = 10)
     assertEquals(unchanged.removedImages, 0)
@@ -194,7 +225,11 @@ class EmergencyCleanFixSpec extends FunSuite:
     val real =
       "Invalid multimodal request: 11 image items, above limit of 10 (request id: req-123)"
     assert(ImageRequestLimit.isMessage(real))
-    assert(!ImageRequestLimit.isMessage("upstream=model deepseek-v4-1-flash-261017 does not support image input; choose a vision-capable model"))
+    assert(
+      !ImageRequestLimit.isMessage(
+        "upstream=model deepseek-v4-1-flash-261017 does not support image input; choose a vision-capable model"
+      )
+    )
     assert(!ImageRequestLimit.isMessage("context window exceeded"))
     assertEquals(ImageRequestLimit.parseLimitFromText(real), Some(10))
     assertEquals(ImageRequestLimit.parseLimitFromText("Invalid multimodal request: too many images"), None)

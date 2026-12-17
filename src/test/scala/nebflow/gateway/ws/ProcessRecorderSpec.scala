@@ -446,9 +446,7 @@ class ProcessRecorderSpec extends CatsEffectSuite:
     val gw = Files.readString(Paths.get("src/main/scala/nebflow/gateway/GatewayMain.scala"))
     assert(!gw.contains("诚实边界：广播不是录制"), "GatewayMain 腿⑤注释仍说『广播不是录制……开放项』= 与 F1 现实矛盾（P4）")
     assert(gw.contains("录制面（process-recorder 批 2026-11-01 F1 收口"), "腿⑤注释必须含 recorder 收口注记")
-    val rec = Files.readString(Paths.get("src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala"))
-    assert(!rec.contains("本参数不覆盖的面"), "ProjectCrashRecovery wsSend 参数注释仍说『本参数不覆盖录制』= 与 F1 现实矛盾（P4）")
-    assert(rec.contains("录制面（process-recorder 批 2026-11-01 F1 收口"), "ProjectCrashRecovery 注释必须含 recorder 收口注记")
+    // ProjectCrashRecovery 随节点引擎退役删除，旧源码钉随之移除。
   }
 
 end ProcessRecorderSpec

@@ -7,7 +7,7 @@ import fs2.Stream
 import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.*
-import nebflow.core.compact.{CompactUtils, HistoryArchiver}
+import nebflow.core.compact.{CompactUtils, HistoryArchiver, TokenEstimator}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
@@ -159,7 +159,11 @@ class EmergencyCompactFixActorSpec extends FunSuite:
         )
         val c1 = framesAfterFirst.count(j => j.hcursor.get[String]("type").toOption.contains("compactComplete"))
         val c2 = framesAfterSecond.count(j => j.hcursor.get[String]("type").toOption.contains("compactComplete"))
-        assertEquals(c1, 0, s"zero-reduction clean must NOT emit a compactComplete card: ${framesAfterFirst.map(_.noSpaces)}")
+        assertEquals(
+          c1,
+          0,
+          s"zero-reduction clean must NOT emit a compactComplete card: ${framesAfterFirst.map(_.noSpaces)}"
+        )
         assertEquals(c2, 0, s"second turn must also stay card-free (was $c2)")
       program.unsafeRunSync()
     finally
@@ -192,9 +196,8 @@ class EmergencyCompactFixActorSpec extends FunSuite:
           )
         )
       }
-      val images = (0 until 11).toList.map(i =>
-        Message(MessageRole.User, Right(List(ContentBlock.Image(s"img$i", "image/png"))))
-      )
+      val images =
+        (0 until 11).toList.map(i => Message(MessageRole.User, Right(List(ContentBlock.Image(s"img$i", "image/png")))))
       val initial = Message(MessageRole.User, Left("hello")) :: toolPairs ++ images
 
       val program = for
@@ -240,19 +243,28 @@ class EmergencyCompactFixActorSpec extends FunSuite:
         compacts <- compactRequests.get
       yield
         val body = msgs.map(_.content.fold(identity, _ => "")).mkString("\n")
-        assert(body.contains("ANSWER-AFTER-IMAGE-LIMIT"), s"session must continue after image-cap compaction: ${body.take(600)}")
+        assert(
+          body.contains("ANSWER-AFTER-IMAGE-LIMIT"),
+          s"session must continue after image-cap compaction: ${body.take(600)}"
+        )
         assert(compacts.nonEmpty, "image-limit error must enter the compaction ladder")
         val firstCompact = compacts.head
         val imageData = firstCompact.flatMap(_.content.toOption.toList.flatten).collect {
           case ContentBlock.Image(d, _) => d
         }
-        assert(imageData.size <= 10, s"L1 compact request must carry at most the cap (10) images, got ${imageData.size}")
+        assert(
+          imageData.size <= 10,
+          s"L1 compact request must carry at most the cap (10) images, got ${imageData.size}"
+        )
         assert(imageData.nonEmpty, s"the cap is 10 (error-stated) so newest images remain: $imageData")
         assert(!imageData.contains("img0"), s"the OLDEST image must be stripped first: $imageData")
         assert(imageData.contains("img10"), s"the newest image must survive: $imageData")
-        val compactBody = firstCompact.flatMap(_.content.toOption.toList.flatten).collect {
-          case ContentBlock.ToolResult(_, c, _) => c
-        }.mkString("\n")
+        val compactBody = firstCompact
+          .flatMap(_.content.toOption.toList.flatten)
+          .collect { case ContentBlock.ToolResult(_, c, _) =>
+            c
+          }
+          .mkString("\n")
         assert(compactBody.contains("slimmed"), s"first reaction must be the L1 slim rung: ${compactBody.take(200)}")
         assertEquals(CompactUtils.toolPairViolations(msgs), Nil, s"final history must be pair-legal: $msgs")
       program.unsafeRunSync()

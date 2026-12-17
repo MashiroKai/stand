@@ -123,7 +123,7 @@ class RecoveryBindingValidationSpec extends CatsEffectSuite:
       origin = origin,
       device = origin.map(_.device)
     )
-    ProjectRuntime(pd, null, null, null, null, null)
+    ProjectRuntime(pd, null, null)
 
   test("崩溃恢复保留原绑定；项目归属变更后转 failed 并通知根会话"):
     val delegateId = "delegate-nebflow-4ca5f1f3"

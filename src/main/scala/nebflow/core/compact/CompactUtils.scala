@@ -163,8 +163,9 @@ object CompactUtils:
     if p1Freed > 0 || imagesRemoved > 0 then
       logger.info(
         s"Emergency clean phase 1: stripped tool result content${
-            if imagesRemoved > 0 then s", removed $imagesRemoved $ImageStripLabel" +
-              s" ($imageMessagesDropped image-only messages dropped)"
+            if imagesRemoved > 0 then
+              s", removed $imagesRemoved $ImageStripLabel" +
+                s" ($imageMessagesDropped image-only messages dropped)"
             else ""
           }, freed ~${p1Freed / 1024}k chars"
       )
@@ -334,10 +335,10 @@ object CompactUtils:
     }
     val c = if content == null then "" else content.trim
     byName ||
-      c.startsWith("requestId=") ||
-      c.contains("requestId=asknb-") ||
-      c.contains("requestId=perm-") ||
-      StatefulReceiptContentMarkers.exists(c.contains)
+    c.startsWith("requestId=") ||
+    c.contains("requestId=asknb-") ||
+    c.contains("requestId=perm-") ||
+    StatefulReceiptContentMarkers.exists(c.contains)
 
   /**
    * Replace ToolResult block content with a short placeholder, EXCEPT stateful

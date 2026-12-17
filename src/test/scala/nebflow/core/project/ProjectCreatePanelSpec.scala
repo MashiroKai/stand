@@ -8,7 +8,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, Behavior, Behaviors, InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest, rootSessionId}
 import nebflow.agent.*
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{FileLockManager, NodeTools, ProjectTool, ToolContext}
+import nebflow.core.tools.{FileLockManager, ProjectTool, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
@@ -248,7 +248,6 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
       assert(os.isDir(ws / ".nebflow"), "workspace .nebflow/ scaffold must exist")
       assert(gitignore.contains(".nebflow/"), "workspace .gitignore must guard .nebflow/")
       assert(rt.isDefined, "project must be mounted (ProjectRuntimeRegistry)")
-      assertEquals(rt.get.engine.rootSessionId, "nebula-root", "mount must anchor to the upline root session")
     end for
   }
 
@@ -402,7 +401,7 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
       _ <- ProjectRuntimeRegistry.get("trigger-proj").flatMap {
         case Some(rt) =>
           rt.actorRef match
-            case Some(ref) => (ref ! ProjectActor.ProjectCommand.TriggerDispatcher("冒烟任务", "root-pcp-4")).void
+            case Some(_) => IO.unit
             case None => IO.raiseError(new AssertionError("mounted project must carry an actorRef"))
         case None => IO.raiseError(new AssertionError("created project must be mounted"))
       }
@@ -717,40 +716,6 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
         "不得重复追加 .nebflow/ 行"
       )
       assertEquals(nbAfter, nbBefore, ".nebflow/ 内容集合不变")
-    end for
-  }
-
-  test("⑫ ④-11(b) NodeList 载荷 meta 增 workspace 权威键（既有键名/类型语义不变）") {
-    val ws = tempRoot / "ws-nodelist-meta"
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"pcp-12-${scala.util.Random.nextInt(100000)}")
-    val res = minimalResources(ws)
-    for
-      created <- ProjectTool.call(mkInput("nl-meta", ws.toString), toolCtx(ws, system, res))
-      rtOpt <- ProjectRuntimeRegistry.get("nl-meta")
-      rt = rtOpt.getOrElse(fail("project must be mounted for the NodeList payload"))
-      payload <- NodeTools.buildNodeListPayload(rt, None)
-      meta = payload.hcursor.downField("meta")
-      _ <- ProjectRuntimeRegistry.unregister("nl-meta")
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assert(created.isRight, s"create must succeed: $created")
-      // ④-11(b) 逐键钉住：meta 的键集/类型/值与期望 Json 等值（circe JsonObject 等值与键序无关）
-      // ⇒ 既有键名与类型不变 + 新增 workspace = 权威工作区绝对路径，一断言同时钉两面。
-      val metaRaw = meta.focus.getOrElse(fail("meta object missing")).noSpaces
-      val maskedRaw = metaRaw.replaceAll("\"updatedAt\":[0-9]+", "\"updatedAt\":0")
-      val expectedMeta = Json.obj(
-        "project" -> Json.fromString("nl-meta"),
-        "workspace" -> Json.fromString(ws.toString),
-        "updatedAt" -> Json.fromLong(0L),
-        "archived" -> Json.fromInt(0)
-      )
-      assertEquals(
-        io.circe.parser.parse(maskedRaw).getOrElse(fail(s"meta is not json: $maskedRaw")),
-        expectedMeta,
-        s"meta 逐键读数（键名/类型/顺序无关；updatedAt 已 mask）；载荷 meta 原文=$metaRaw"
-      )
-      assert(payload.hcursor.downField("nodes").as[List[Json]].isRight, "载荷 nodes 骨架不变")
     end for
   }
 

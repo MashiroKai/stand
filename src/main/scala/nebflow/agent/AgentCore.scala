@@ -10,7 +10,6 @@ import nebflow.agent.PromptSections.*
 import nebflow.core.*
 import nebflow.core.compact.*
 import nebflow.core.hooks.*
-import nebflow.core.project.{NodeRoles, ProjectRuntimeRegistry}
 import nebflow.core.tools.*
 import nebflow.llm.{Fallback, TurnBudgetExceeded}
 import nebflow.shared.*
@@ -35,18 +34,14 @@ object AgentCore:
   /**
    * 会话工具面身份（Q4/Q5 批 2026-09-13）：定义期变体选择的**唯一输入**。
    *
-   * 三个分量各有**既有单点**来源（禁在任何消费点重写判据表达式）：
+   * 两个分量各有**既有单点**来源（禁在任何消费点重写判据表达式）：
    *   - `isMainBot` ⟵ [[isMainBot]]（含 `depth` 分量）；
-   *   - `isDispatcher` ⟵ `AgentState/session.isDispatcher`（`ProjectActor` spawn 置位）；
-   *   - `nodeRole` ⟵ `SessionContext.flowNodeRole`，经 `NodeRoles` **归一 + 白名单校验**；
-   *     **缺省 / 非法 / 未登记 ⇒ `None`**（= 基础面，fail-closed）——定义层**不**
-   *     替运行期做「缺省就是 task」的身份推断：申报值域判据（已退役）曾以本字段
-   *     运行期口径，定义层据此分化会让「无身份的旁支会话」静默落到 task 变体。
+   *   - `isDispatcher` ⟵ `AgentState/session.isDispatcher`（`ProjectActor` spawn 置位）。
+   *   节点角色维度已随 #5195 节点引擎退役删除。
    */
   private[agent] final case class ToolFaceIdentity(
     isMainBot: Boolean = false,
-    isDispatcher: Boolean = false,
-    nodeRole: Option[String] = None
+    isDispatcher: Boolean = false
   )
 
   private[agent] object ToolFaceIdentity:
@@ -59,13 +54,11 @@ object AgentCore:
   private[agent] def toolFaceIdentity(
     agentDef: AgentDef,
     depth: Int,
-    flowNodeRole: Option[String],
     isDispatcher: Boolean
   ): ToolFaceIdentity =
     ToolFaceIdentity(
       isMainBot = MainBotIdentity.isMainBot(Some(agentDef), depth),
-      isDispatcher = isDispatcher,
-      nodeRole = flowNodeRole.filter(NodeRoles.isValid).map(NodeRoles.normalize)
+      isDispatcher = isDispatcher
     )
 
   /**

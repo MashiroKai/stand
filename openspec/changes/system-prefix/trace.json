@@ -1,24 +1,56 @@
 {
-  "version": 1,
-  "change": "system-prefix",
-  "mappings": [
+ "version": 1,
+ "change": "system-prefix",
+ "mappings": [
+  {
+   "requirement": "PREFIX-REQ-001",
+   "scenario": "PREFIX-SCN-001",
+   "implementation": [
+    "src/main/scala/nebflow/agent/PromptSections.scala",
+    "src/main/resources/seed/prompt-prefix.md",
+    "src/test/scala/nebflow/agent/PromptSectionsSpec.scala",
     {
-      "requirement": "PREFIX-REQ-001",
-      "scenario": "PREFIX-SCN-001",
-      "implementation": ["src/main/scala/nebflow/agent/PromptSections.scala", "src/main/resources/seed/prompt-prefix.md", "src/test/scala/nebflow/agent/PromptSectionsSpec.scala", "src/test/scala/nebflow/agent/Phase2dSkillCatalogSpec.scala", "openspec/changes/system-prefix/proposal.md", "openspec/changes/system-prefix/design.md", "openspec/changes/system-prefix/tasks.md", "openspec/changes/system-prefix/trace.json", "openspec/changes/system-prefix/specs/system-prefix/spec.md"],
-      "tests": [{"path": "src/test/scala/nebflow/agent/PromptSectionsSpec.scala", "name": "assembly prepends the classpath resource and ignores external overrides"}]
+     "path": "src/test/scala/nebflow/agent/Phase2dSkillCatalogSpec.scala",
+     "deleted": true
     },
+    "openspec/changes/system-prefix/proposal.md",
+    "openspec/changes/system-prefix/design.md",
+    "openspec/changes/system-prefix/tasks.md",
+    "openspec/changes/system-prefix/trace.json",
+    "openspec/changes/system-prefix/specs/system-prefix/spec.md"
+   ],
+   "tests": [
     {
-      "requirement": "PREFIX-REQ-001",
-      "scenario": "PREFIX-SCN-002",
-      "implementation": ["src/main/scala/nebflow/agent/PromptSections.scala"],
-      "tests": [{"path": "src/test/scala/nebflow/agent/PromptSectionsSpec.scala", "name": "assembly prepends the classpath resource and ignores external overrides"}]
-    },
-    {
-      "requirement": "PREFIX-REQ-002",
-      "scenario": "PREFIX-SCN-003",
-      "implementation": ["src/main/resources/seed/prompt-prefix.md"],
-      "tests": [{"path": "src/test/scala/nebflow/agent/Phase2dSkillCatalogSpec.scala", "name": "D.1-12: node 会话（执行 agent 模版）首条消息不含 per-agent skill 目录（order 800 停注）"}]
+     "path": "src/test/scala/nebflow/agent/PromptSectionsSpec.scala",
+     "name": "assembly prepends the classpath resource and ignores external overrides"
     }
-  ]
+   ]
+  },
+  {
+   "requirement": "PREFIX-REQ-001",
+   "scenario": "PREFIX-SCN-002",
+   "implementation": [
+    "src/main/scala/nebflow/agent/PromptSections.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/PromptSectionsSpec.scala",
+     "name": "assembly prepends the classpath resource and ignores external overrides"
+    }
+   ]
+  },
+  {
+   "requirement": "PREFIX-REQ-002",
+   "scenario": "PREFIX-SCN-003",
+   "implementation": [
+    "src/main/resources/seed/prompt-prefix.md"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "node 会话 skill 目录停注的 Scala 用例文件 Phase2dSkillCatalogSpec.scala 已随 #5195 Step4（4b429a8a9）退役 flow 节点域整批删除，场景随之无可运行断言面。",
+    "steps": "确认 4b429a8a9 删除了 Phase2dSkillCatalogSpec.scala（含 D.1-12 用例），且仓内不再有 node 会话 skill 目录注入实现。",
+    "expected": "该测试文件在树中不存在；node 会话 skill 目录停注行为无遗留可验证面。"
+   }
+  }
+ ]
 }
