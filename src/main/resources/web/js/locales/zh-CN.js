@@ -4060,6 +4060,16 @@ export default {
   // liveSessions 行的临时会话展示名。
   'liveSessions.tempSessionName': '临时会话',
   'liveSessions.entryTitle': '本会话现场（BU / CU 只读）',
-  'liveSessions.entryEmpty': '本会话暂无在线现场目标',
+  'liveSessions.entryEmpty': '今天没有正在运行的可看现场。',
+  // #5102 顶部胶囊分端 + 「查看」按需出现（设计稿 §2.2 / §3 / §7）
+  'liveSessions.viewLabel': '查看现场（{count} 个活跃目标）',
+  'liveSessions.sheetTitle': '本会话现场（{count}）',
+  'liveSessions.openingWatch': '正在打开现场…',
+  'liveSessions.watchFailed': '无法打开现场',
+  'liveSessions.inactive': '已失活',
+  'liveSessions.lastFrameArchive': '已失活 · 末帧存档（非直播）',
+  'liveSessions.readonlyTag': '只读',
+  'liveSessions.more': '更多',
+  'cuWatch.tabTitle': 'CU 窗口只读观察',
 };
 

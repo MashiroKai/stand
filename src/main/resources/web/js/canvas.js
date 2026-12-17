@@ -32,7 +32,7 @@ import { t } from './i18n.js';
 // 进度占位单源（pop-optimistic-canvas 批）：乐观打开腿在点击瞬间**同步**建签 +
 // 挂占位（不等 attachmentPreview 懒分片网络往返）⇒ 本模块静态 import 同一份实现。
 // 叶子模块（只连 i18n/canvasNotify），不成环。
-import { renderProgressPane } from './progressPane.js';
+import { renderProgressPane, renderProgressFailure } from './progressPane.js';
 import { makeReference } from './reference.js';
 import { initCanvasDrop } from './canvasDrop.js';
 import { openTermSearch, setTermSearchOpenHandler } from './termSearch.js';
@@ -3409,6 +3409,59 @@ const backgroundOpenRequests = new Map();
  *  恒带 fileContentBroadcast=true（explorer 全局处理器默认参数）——不抹除会被
  *  :2773 挡住激活（人点 = 明确的切换意图，必须切）。键命中才动作，认领即删。 */
 const explicitOpenRequests = new Map();
+
+// ── #5102 「查看」乐观打开（CU / BU 只读查看页）──────────────────────────────
+// 作者 08:42 补充需求：点击「查看」后立即开标签页（不等后端 / 实时通道就绪），内容随后填充
+// （加载态 → 实时画面）；失败有明确态（可读原因 + 重试），不是空白页。范式同
+// openOptimisticFile（点击瞬间同步 openTab + renderProgressPane，再异步取票/渲染）。
+/** 点击瞬间同步建签（或聚焦已有签）并挂加载占位；ticket 到达后由查看器 replaceChildren 填充。 */
+export function openOptimisticWatchTab({ id, itemType, title }) {
+  if (!id) return null;
+  if (!isCanvasOpen()) openCanvas();
+  const fallbackTitle = itemType === 'cu-watch'
+    ? (t('cuWatch.tabTitle') || 'CU 窗口只读观察')
+    : (title || t('browserWatch.tabTitle', { name: '' }) || '浏览器只读观察');
+  let entry = tabs.get(id);
+  if (!entry) {
+    entry = openTab(id, title || fallbackTitle, { type: itemType, pinned: true });
+  } else {
+    setActiveTab(id);
+  }
+  if (!entry) return null;
+  entry._watchPending = true;
+  entry._watchState = 'loading';
+  if (entry.paneEl) entry.paneEl.dataset.liveWatchState = 'loading';
+  renderProgressPane(entry.paneEl, t('liveSessions.openingWatch') || '正在打开现场…');
+  if (activeTabId === id) renderCanvasHeader();
+  return entry;
+}
+
+/** 已存在签则幂等聚焦（单目标点击不叠第二签）；返回 entry 或 null。 */
+export function focusWatchTab(id) {
+  const entry = tabs.get(id);
+  if (!entry) return null;
+  if (!isCanvasOpen()) openCanvas();
+  setActiveTab(id);
+  return entry;
+}
+
+/** 取票失败 / 超时：在已开占位签内给明确失败态 + 重试（不空白、不静默）。 */
+export function failWatchTab(id, message, onRetry) {
+  const entry = tabs.get(id);
+  if (!entry || !entry.paneEl) return;
+  entry._watchPending = false;
+  entry._watchState = 'failed';
+  entry.paneEl.dataset.liveWatchState = 'failed';
+  const reason = String(message || '').trim() || t('liveSessions.watchFailed') || '无法打开现场';
+  renderProgressFailure(entry.paneEl, new Error(reason), entry.title || '', () => {
+    if (!entry.paneEl?.isConnected || tabs.get(id) !== entry) return;
+    entry._watchPending = true;
+    entry._watchState = 'loading';
+    entry.paneEl.dataset.liveWatchState = 'loading';
+    renderProgressPane(entry.paneEl, t('liveSessions.openingWatch') || '正在打开现场…');
+    if (typeof onRetry === 'function') onRetry();
+  });
+}
 
 /** Open a file or workspace item in a Canvas tab.
  *  Uses the file viewer registry for rendering all file types.

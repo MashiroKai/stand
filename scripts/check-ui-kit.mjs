@@ -185,7 +185,7 @@ if (hasLegacyHeaderClose(indexHtml)) {
 // ── 5. 输出全站面板合规盘点表 ────────────────────────────────────────────────
 const inventory = [
   ['Bot 资料卡 (桌面 + 手机)', 'src/main/resources/web/js/botMode.js', 'COMPLIANT', 'ui-panel-fab-bar + createUiPillGroup + ui-btn-primary + createStandSelect'],
-  ['Bot 顶栏胶囊 (桌面 + 手机)', 'index.html / js/mobile/chatChrome.js', 'COMPLIANT', '.bot-topbar-pill 统一毛玻璃胶囊包裹 3 颗图标钮'],
+  ['Bot 顶栏胶囊 (桌面 + 手机)', 'index.html / js/mobile/chatChrome.js', 'COMPLIANT', '.bot-topbar-pill 统一毛玻璃胶囊；数量分端规范见 top-pill-spec（手机 ≤3 / 电脑允许 >3，含按需 live-view 条件项）'],
   ['角落多钮工厂 (mountCornerFabs)', 'src/main/resources/web/js/mobile/panelHeader.js', 'COMPLIANT', '2-3 颗自动合入 .stand-fab-group.is-pill'],
   ['画布左下角悬浮钮群', 'src/main/resources/web/js/viewers/shared.js', 'LEGACY', '3 颗独立 48px 圆钮，待合并为 .ui-pill-group'],
   ['桌面主顶栏右侧按钮群', 'src/main/resources/web/index.html (.header-right)', 'LEGACY', '多个独立 .icon-btn，待收拢为统一毛玻璃胶囊'],

@@ -4158,6 +4158,16 @@ export default {
   // (BU / CU read-only) and the temp-session display name for liveSessions rows.
   'liveSessions.tempSessionName': 'Temp session',
   'liveSessions.entryTitle': 'Session live view (BU / CU read-only)',
-  'liveSessions.entryEmpty': 'No live target for this session yet',
+  'liveSessions.entryEmpty': 'No live sessions running today.',
+  // #5102 device-split top pill + on-demand "view live" entry (design §2.2 / §3 / §7)
+  'liveSessions.viewLabel': 'View live ({count} active)',
+  'liveSessions.sheetTitle': 'Session live ({count})',
+  'liveSessions.openingWatch': 'Opening live view…',
+  'liveSessions.watchFailed': 'Unable to open live view',
+  'liveSessions.inactive': 'Inactive',
+  'liveSessions.lastFrameArchive': 'Inactive · last frame archive (not live)',
+  'liveSessions.readonlyTag': 'Read-only',
+  'liveSessions.more': 'More',
+  'cuWatch.tabTitle': 'CU window read-only view',
 };
 

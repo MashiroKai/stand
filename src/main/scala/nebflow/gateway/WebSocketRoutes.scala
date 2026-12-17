@@ -2430,6 +2430,7 @@ class WebSocketRoutes(
                                         Json.obj(
                                           "type" -> "liveSessionsResult".asJson,
                                           "sessions" -> Json.arr(),
+                                          "liveView" -> nebflow.core.livesession.LiveViewProjection.empty.asJson,
                                           "error" -> "未授权".asJson
                                         )
                                       )
@@ -2479,7 +2480,10 @@ class WebSocketRoutes(
                                                       Some(nebflow.core.browser.BrowserPolicy.redactUrl(t.url)),
                                                     pendingAskHostId = pending,
                                                     canObserve = true,
-                                                    canTakeover = pending.isDefined
+                                                    canTakeover = pending.isDefined,
+                                                    // #5102：轮询登记只刷新身份/标题，不刷活跃钟（活跃只由
+                                                    // 浏览器动词与在途接管请求驱动，否则按钮永不消失）。
+                                                    touchActive = false
                                                   )
                                                 }
                                               }
@@ -2488,9 +2492,14 @@ class WebSocketRoutes(
                                               ownerKey,
                                               filterAgentSid.map(Set(_))
                                             )
+                                            // 「查看」按需出现投影（#5102 · 设计稿 §2.2）：引擎单点给出
+                                            // visible/count/kinds/targets，前端零推导。
+                                            val liveView = nebflow.core.livesession.LiveSessions.registry
+                                              .liveViewForOwner(ownerKey, filterAgentSid.map(Set(_)))
                                             Json.obj(
                                               "type" -> "liveSessionsResult".asJson,
                                               "sessions" -> list.asJson,
+                                              "liveView" -> liveView.asJson,
                                               "capabilities" -> Json.obj(
                                                 "bu" -> Json.obj("observe" -> true.asJson, "takeover" -> true.asJson),
                                                 "cu" -> Json.obj(

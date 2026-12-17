@@ -67,6 +67,77 @@ object LiveSessionSummary:
     )
   }
 
+/**
+ * 「查看」按需出现投影（#5102 · 设计稿 §2.2）：由引擎单点给出，前端零推导。
+ *   - active = 目标正在被使用（CU 动词开始/结束刷新 lastActiveAtMs；BU 浏览器动词刷新
+ *     lastActiveAtMs；在途接管请求或 inFlightWrites 同样视为活跃；超 TTL 降 false）；
+ *   - viewable = `canObserve && connection === 'live'`（末帧/断开/关闭不算可查看现场）；
+ *   - visible = targets 中存在 active && viewable；count = 去重后（active && viewable）目标数。
+ * targets 保留全部未关闭（visible）目标并携带两谓词，供前端聚合清理与「已失活」置灰行使用。
+ */
+final case class LiveViewTarget(
+  kind: LiveKind,
+  taskSessionId: String,
+  deviceId: String,
+  targetKey: String,
+  generation: Long,
+  stableId: String,
+  label: String,
+  title: String,
+  agentName: Option[String],
+  url: Option[String],
+  session: Option[String],
+  tabId: Option[String],
+  active: Boolean,
+  viewable: Boolean,
+  canObserve: Boolean,
+  connection: ConnectionState,
+  controller: ControllerState
+)
+
+object LiveViewTarget:
+
+  given Encoder[LiveViewTarget] = Encoder.instance { t =>
+    Json.obj(
+      "kind" -> t.kind.wire.asJson,
+      "taskSessionId" -> t.taskSessionId.asJson,
+      "deviceId" -> t.deviceId.asJson,
+      "targetKey" -> t.targetKey.asJson,
+      "generation" -> t.generation.asJson,
+      "stableId" -> t.stableId.asJson,
+      "label" -> t.label.asJson,
+      "title" -> t.title.asJson,
+      "agentName" -> t.agentName.asJson,
+      "url" -> t.url.asJson,
+      "session" -> t.session.asJson,
+      "tabId" -> t.tabId.asJson,
+      "active" -> t.active.asJson,
+      "viewable" -> t.viewable.asJson,
+      "canObserve" -> t.canObserve.asJson,
+      "connection" -> t.connection.wire.asJson,
+      "controller" -> t.controller.wire.asJson
+    )
+  }
+
+final case class LiveViewProjection(
+  visible: Boolean,
+  count: Int,
+  kinds: List[String],
+  targets: List[LiveViewTarget]
+)
+
+object LiveViewProjection:
+  val empty: LiveViewProjection = LiveViewProjection(false, 0, Nil, Nil)
+
+  given Encoder[LiveViewProjection] = Encoder.instance { v =>
+    Json.obj(
+      "visible" -> v.visible.asJson,
+      "count" -> v.count.asJson,
+      "kinds" -> v.kinds.asJson,
+      "targets" -> v.targets.asJson
+    )
+  }
+
 enum TakeoverRejectReason(val code: String, val message: String):
   case Unauthorized extends TakeoverRejectReason("UNAUTHORIZED", "当前会话无权接管该目标")
   case TargetGone extends TakeoverRejectReason("TARGET_GONE", "目标已关闭或不存在")

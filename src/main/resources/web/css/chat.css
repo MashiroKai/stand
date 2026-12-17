@@ -335,6 +335,17 @@
   border-bottom: var(--ds-border-width) solid var(--ds-border-hairline);
 }
 .bg-dropdown-header { flex: none; }
+/* #5102 全局面板头「活动现场」按需入口（liveView.visible 才显示；见 top-pill-spec）。
+   挂合并面板载体 #bg-dropdown 首行右对齐（不挂 .bg-section-tasks：任务节 0 行时整节
+   [hidden]，挂节内会一起消失；也不做绝对定位，避免压住面板头文字）。 */
+#bg-dropdown > #live-sessions-entry-btn {
+  align-self: flex-end;
+  flex: none;
+  margin: 6px 8px 0;
+}
+#bg-dropdown > #live-sessions-entry-btn[hidden] {
+  display: none !important;
+}
 /* 分组签（子智能体节题；= bg-dropdown-header 同族小写字号语言）。
    空节整签隐藏（bgMergedPanel.js MutationObserver 置 hidden）。 */
 #bg-dropdown .mh-bg-grp {

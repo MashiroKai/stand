@@ -2,6 +2,7 @@ package nebflow.core.browser
 
 import io.circe.syntax.*
 import io.circe.{Json, parser}
+import nebflow.core.livesession.LiveSessions
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -349,6 +350,8 @@ object BrowserSessions:
         closeHandle(name)
         closeTabHandlesForSession(name)
         takeoverRegistry.remove(name)
+        // #5102：旧浏览器会话不在线/重开 ⇒ 旧 live target 立即失效（不留残留条目）。
+        LiveSessions.invalidateBrowserSession(name, "BROWSER_CLOSED")
         val ownerOpt = Option(creator.get()).filter(_.nonEmpty)
         val rec = launch(name, home).copy(owner = ownerOpt)
         ownerOpt.foreach(owner => takeoverRegistry.created(name, owner))
@@ -988,6 +991,7 @@ object BrowserSessions:
     val plan = BrowserTabPool.planOpen(poolEntries(rec), url, cap, now, BrowserTabPool.IdleTtlMs)
     plan.evict.foreach { id =>
       closeTab(rec.port, id)
+      LiveSessions.invalidateBrowserTab(name, id, "TAB_EVICTED")
       pool.lastUsed.remove(id)
       if pool.active.get.contains(id) then pool.active.set(None)
     }
@@ -1021,6 +1025,7 @@ object BrowserSessions:
         s"页签 $tabId 不在会话 '$name' 的页签列表中。先调用 browser_tabs_list 取新列表再关。"
       )
     closeTab(rec.port, tabId)
+    LiveSessions.invalidateBrowserTab(name, tabId, "TAB_CLOSED")
     closeTabHandle(name, tabId)
     pool.lastUsed.remove(tabId)
     if pool.active.get.contains(tabId) then
@@ -1069,6 +1074,8 @@ object BrowserSessions:
   /** Idempotently closes a Canvas-opened Chrome tab by tabId. */
   def closeCanvasTab(name: String, tabId: String, home: Path = homeRoot()): Boolean =
     busyCanvasTabs.remove(tabId)
+    // #5102：页签关闭（含空闲回收 reapIdleTabs）⇒ 该页签的 live target 立即失效。
+    LiveSessions.invalidateBrowserTab(name, tabId, "TAB_CLOSED")
     scala.util.Try(liveRecord(name, home)).toOption match
       case None => false
       case Some(rec) =>
@@ -1264,6 +1271,8 @@ object BrowserSessions:
     closeHandle(name)
     closeTabHandlesForSession(name)
     pools.remove(name)
+    // #5102：browser_close 工具路径 ⇒ 该浏览器会话下全部 live target 立即失效（A11 无残留）。
+    LiveSessions.invalidateBrowserSession(name, "BROWSER_CLOSED")
     readRecord(home, name) match
       case None => s"no session '$name' (nothing to close)"
       case Some(r) =>
