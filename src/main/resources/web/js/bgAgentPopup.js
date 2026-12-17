@@ -1281,13 +1281,14 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       popupOverlay,
       '--bgagent-chat-reserve',
       () => {
-        if (entry.view.stream.scrollSnapped) {
-          requestAnimationFrame(() => {
-            if (entry.view.stream.scrollSnapped && entry.container.isConnected) {
-              entry.container.scrollTop = entry.container.scrollHeight;
-            }
-          });
-        }
+        // 底栏高 / 安全区变化 ⇒ 让位带的实测预留变了：贴底判定按**让位后的底边**
+        // 重算（#5167 复核），仍在跟随或按底栏上缘判为贴底 ⇒ 重新贴到真底部。
+        requestAnimationFrame(() => {
+          if (!entry.container.isConnected) return;
+          const follow = entry.view.stream.scrollSnapped
+            || shouldFollowBottom(entry.view, entry.container, { bottomInset: followBottomInset(entry.container) });
+          if (follow) entry.container.scrollTop = entry.container.scrollHeight;
+        });
       },
     );
 
@@ -1350,7 +1351,10 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
 
   // Per-view scroll-follow machinery: row counting + "↓ N new messages" pill
   // (+ the scroll listener; the pagination gate above rides along with it).
-  initScrollFollow(entry.view, { onScroll: onScrollGate });
+  initScrollFollow(entry.view, {
+    onScroll: onScrollGate,
+    bottomInset: () => followBottomInset(entry.container),
+  });
 
   requestAnimationFrame(() => {
     entry.container.scrollTop = entry.container.scrollHeight;
@@ -1555,7 +1559,7 @@ export function interceptBgAgentStep(msg) {
   if (currentStepId === msg.nodeSessionId) {
     requestAnimationFrame(() => {
       const snapped = entry.view.stream.scrollSnapped;
-      if (snapped || shouldFollowBottom(entry.view, entry.container)) {
+      if (snapped || shouldFollowBottom(entry.view, entry.container, { bottomInset: followBottomInset(entry.container) })) {
         entry.container.scrollTop = entry.container.scrollHeight;
       }
     });
@@ -1700,7 +1704,7 @@ export function handleBgAgentHistory(msg) {
       setTimeout(refreshDurablePopupHistory, 0);
     }
 
-    const followBottom = isInitialLoad ? true : shouldFollowBottom(view, entry.container);
+    const followBottom = isInitialLoad ? true : shouldFollowBottom(view, entry.container, { bottomInset: followBottomInset(entry.container) });
     const rawMsgs = Array.isArray(msg.messages) ? msg.messages : [];
     const preserveLive = !historyCarriesRenderedRows(rawMsgs);
     const busyTail = ['running', 'thinking', 'tool', 'frozen', 'stuck'].includes(entry.meta.status);
@@ -1805,6 +1809,20 @@ export function handleBgAgentHistory(msg) {
     syncHistoryBar(entry);
   });
   return true;
+}
+
+/**
+ * 让位后可见底边（悬浮底栏上缘）距内容末端的静态净空：
+ * `CSS 底垫 − 实测底栏预留`（底垫 = `--bgagent-chat-reserve` + `--ds-space-3`）。
+ * 贴底判定传它给 shouldFollowBottom：几何腿按**让位后的底边**起算，不按视口底边
+ * 起算（#5167 复核：底部让位后新消息到达仍能正确贴底、末行不被底栏盖住）。
+ */
+function followBottomInset(container) {
+  if (!container) return 0;
+  const cs = getComputedStyle(container);
+  const pad = parseFloat(cs.paddingBottom) || 0;
+  const reserve = parseFloat(cs.getPropertyValue('--bgagent-chat-reserve')) || 0;
+  return Math.max(0, pad - reserve);
 }
 
 /** 重建后的视口落点：贴底腿交主会话同一枚「进场落底武装窗」；回看腿按节点锚复原。 */

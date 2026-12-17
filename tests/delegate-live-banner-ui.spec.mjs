@@ -37,6 +37,7 @@ const MIME = {
 
 let failures = 0;
 const checks = [];
+const bottomReadings = [];
 const ok = (name, cond, extra = '') => {
   checks.push({ name, ok: !!cond, extra });
   if (!cond) failures++;
@@ -215,6 +216,71 @@ const POPUP_READ = () => {
     statTok: rect(tokEl),
     statDiffDisplay: diffEl ? getComputedStyle(diffEl).display : null,
     statTokDisplay: tokEl ? getComputedStyle(tokEl).display : null,
+  };
+};
+
+// 底部让位读数：滚到底后量「内容区底垫 / 实测预留 / 底栏几何 / 最后一个内容节点」。
+// 底栏层清单与 js/mobile/bottomChrome.js 的 BGAGENT_BOTTOM_CHROME 同源（并集取最靠上的层）。
+const BOTTOM_READ = () => {
+  const overlay = document.querySelector('.bgagent-overlay');
+  if (!overlay) return null;
+  const chat = overlay.querySelector('.flow-agent-chat');
+  if (!chat) return null;
+  const cs = getComputedStyle(chat);
+  const chatRect = chat.getBoundingClientRect();
+  const num = (v) => (Number.isFinite(v) ? +v.toFixed(2) : null);
+  const SCAFFOLD = '.history-loader, .history-end, .history-page, .flow-history-loader, .flow-history-end';
+  const kids = [...chat.children].filter((el) => {
+    if (el.matches(SCAFFOLD)) return false;
+    return el.getBoundingClientRect().height > 0;
+  });
+  const last = kids[kids.length - 1] || null;
+  const lastRect = last ? last.getBoundingClientRect() : null;
+  const layers = [];
+  let chromeTop = Infinity;
+  for (const sel of ['#bgagent-bottom-bar', '.bgagent-stop-fab', '#bgagent-footer']) {
+    const el = overlay.querySelector(sel);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.height <= 0) continue;
+    layers.push({ sel, top: num(r.top), bottom: num(r.bottom), h: num(r.height) });
+    if (r.top < chromeTop) chromeTop = r.top;
+  }
+  const bar = overlay.querySelector('#bgagent-bottom-bar');
+  const barRect = bar ? bar.getBoundingClientRect() : null;
+  const title = overlay.querySelector('.bgagent-title-capsule') || overlay.querySelector('.bgagent-mobile-title');
+  const pill = overlay.querySelector('.bgagent-status-pill');
+  const capBottom = pill ? pill.getBoundingClientRect().bottom : (title ? title.getBoundingClientRect().bottom : chatRect.top);
+  const bubbles = [...chat.querySelectorAll('.bubble')]
+    .filter((b) => b.getBoundingClientRect().height > 20)
+    .map((b, i) => { const r = b.getBoundingClientRect(); return { i, top: num(r.top), bottom: num(r.bottom), text: (b.textContent || '').trim().slice(0, 24) }; })
+    .filter((b) => b.bottom > chatRect.top && b.top < capBottom + 1);
+  const crossing = bubbles.filter((b) => b.top < capBottom - 1 && b.bottom > capBottom + 1);
+  return {
+    mobileLayer: document.body.classList.contains('mobile-layer'),
+    reserve: num(parseFloat(cs.getPropertyValue('--bgagent-chat-reserve'))),
+    padBottom: num(parseFloat(cs.paddingBottom)),
+    scrollPadBottom: num(parseFloat(cs.scrollPaddingBottom)),
+    chat: {
+      top: num(chatRect.top), bottom: num(chatRect.bottom), h: num(chatRect.height),
+      clientH: chat.clientHeight, scrollH: chat.scrollHeight,
+      scrollTop: num(chat.scrollTop), maxScroll: num(chat.scrollHeight - chat.clientHeight),
+    },
+    bar: barRect ? { top: num(barRect.top), bottom: num(barRect.bottom), h: num(barRect.height) } : null,
+    layers,
+    chromeTop: chromeTop === Infinity ? null : num(chromeTop),
+    chromeH: chromeTop === Infinity ? 0 : num(chatRect.bottom - chromeTop),
+    last: last ? {
+      tag: last.tagName,
+      cls: String(last.className.baseVal ?? last.className).slice(0, 60),
+      top: num(lastRect.top), bottom: num(lastRect.bottom),
+      text: (last.textContent || '').trim().slice(0, 80),
+    } : null,
+    gap: lastRect && chromeTop !== Infinity ? num(chromeTop - lastRect.bottom) : null,
+    contentKids: kids.length,
+    capBottom: num(capBottom),
+    topBubbles: bubbles,
+    crossing,
   };
 };
 
@@ -657,13 +723,80 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
       && (pop.mobileLayer ? chipStable(rectBefore.statusPill, rectAfter.statusPill) : true),
     JSON.stringify({ statusChip: [rectBefore.statusChip?.w, rectAfter.statusChip?.w, rectBefore.statusChip?.x, rectAfter.statusChip?.x], statusPill: [rectBefore.statusPill?.w, rectAfter.statusPill?.w, rectBefore.statusPill?.x, rectAfter.statusPill?.x], think: [rectBefore.thinkChip?.x, rectAfter.thinkChip?.x], model: [rectBefore.modelChip?.x, rectAfter.modelChip?.x] }));
 
-  // 明暗前后截图（整页）：popup = 静止态（顶部单行标题 + 运行中胶囊），
-  // floating = 向上滚动后内容从胶囊底部穿过的悬浮效果。
+  // ── 底部让位（#5167 复核）：滚到底时最后一条消息 / 最后一行工具结果完整露在
+  // 悬浮底栏之上；内容区底垫 ≥ 底栏实测高（含安全区）；新消息到达仍按让位后的
+  // 底边判贴底。截图的两种形态都从这里滚到底后拍（末行必须完整可见）。
+  await page.evaluate(() => {
+    const c = document.querySelector('.bgagent-overlay .flow-agent-chat');
+    if (c) c.scrollTop = c.scrollHeight;
+  });
+  await page.waitForTimeout(220);
+  const bottom = await page.evaluate(BOTTOM_READ);
+  if (bottom) bottomReadings.push({ tag, phase: 'bottom', ...bottom });
+  ok(`${cTag} 底部让位：内容区底垫/实测预留 ≥ 悬浮底栏高（含安全区）`,
+    bottom && bottom.bar && bottom.last
+      && bottom.chromeH >= bottom.bar.h - 0.5
+      && bottom.reserve >= bottom.chromeH - 0.5
+      && bottom.padBottom >= bottom.chromeH - 0.5
+      && bottom.scrollPadBottom >= bottom.chromeH - 0.5
+      && bottom.reserve >= bottom.bar.h - 0.5
+      && bottom.padBottom >= bottom.bar.h - 0.5,
+    JSON.stringify(bottom && { reserve: bottom.reserve, padBottom: bottom.padBottom, scrollPadBottom: bottom.scrollPadBottom, bar: bottom.bar, chromeTop: bottom.chromeTop, chromeH: bottom.chromeH, layers: bottom.layers }));
+  ok(`${cTag} 滚到底：最后一个内容节点 bottom ≤ 底栏 top（末行完整可见）`,
+    bottom && bottom.last
+      && bottom.last.bottom <= bottom.chromeTop + 0.5
+      && bottom.gap >= 0
+      && bottom.chat.scrollTop >= bottom.chat.maxScroll - 1,
+    JSON.stringify(bottom && { last: bottom.last, chromeTop: bottom.chromeTop, gap: bottom.gap, scrollTop: bottom.chat.scrollTop, maxScroll: bottom.chat.maxScroll }));
+
+  // 新消息到达：「贴底」判定按让位后的底边（底栏上缘）算 ⇒ 仍在跟随，新末行自动贴底且完整可见。
+  const prevKids = bottom ? bottom.contentKids : 0;
+  await inject(page, { type: 'agentToolEnd', sessionId: ROOT_SID, nodeSessionId: SID, label: 'Read', summary: 'Checked bottom pin', content: 'OK:READ', isError: false, input: { file_path: 'README.md' } });
+  await page.waitForFunction((n) => {
+    const chat = document.querySelector('.bgagent-overlay .flow-agent-chat');
+    if (!chat) return false;
+    const kids = [...chat.children].filter((el) => !el.matches('.history-loader, .history-end, .history-page, .flow-history-loader, .flow-history-end') && el.getBoundingClientRect().height > 0);
+    const last = kids[kids.length - 1];
+    return kids.length > n && !!last && /Checked bottom pin/.test(last.textContent || '');
+  }, prevKids, { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(220);
+  const pinned = await page.evaluate(BOTTOM_READ);
+  if (pinned) bottomReadings.push({ tag, phase: 'pin', ...pinned });
+  ok(`${cTag} 新消息到达：按让位后的底边仍判贴底（自动滚到底、新末行 bottom ≤ 底栏 top）`,
+    pinned && pinned.last && /Checked bottom pin/.test(pinned.last.text || '')
+      && pinned.last.bottom <= pinned.chromeTop + 0.5
+      && pinned.chat.scrollTop >= pinned.chat.maxScroll - 1,
+    JSON.stringify(pinned && { last: pinned.last, chromeTop: pinned.chromeTop, gap: pinned.gap, scrollTop: pinned.chat.scrollTop, maxScroll: pinned.chat.maxScroll, kids: pinned.contentKids }));
+
+  // 让顶部气泡在底视图仍跨过胶囊底缘：floating 截图的「内容从胶囊下方穿过」语义
+  // 与「底行完整可见」同框。再落一条零 diff 工具行把内容整体上移一行（不碰统计）。
+  const prevKids2 = pinned ? pinned.contentKids : prevKids;
+  await inject(page, { type: 'agentToolEnd', sessionId: ROOT_SID, nodeSessionId: SID, label: 'Read', summary: 'Verified bottom reserve', content: 'OK:VERIFIED', isError: false, input: { file_path: 'README.md' } });
+  await page.waitForFunction((n) => {
+    const chat = document.querySelector('.bgagent-overlay .flow-agent-chat');
+    if (!chat) return false;
+    const kids = [...chat.children].filter((el) => !el.matches('.history-loader, .history-end, .history-page, .flow-history-loader, .flow-history-end') && el.getBoundingClientRect().height > 0);
+    const last = kids[kids.length - 1];
+    return kids.length > n && !!last && /Verified bottom reserve/.test(last.textContent || '');
+  }, prevKids2, { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(220);
+  const tuned = await page.evaluate(BOTTOM_READ);
+  if (tuned) bottomReadings.push({ tag, phase: 'floating-bottom', ...tuned });
+  ok(`${cTag} 底视图悬浮：顶部气泡跨胶囊底缘且底行完整露在底栏之上`,
+    tuned && tuned.last && /Verified bottom reserve/.test(tuned.last.text || '')
+      && tuned.crossing.length > 0
+      && tuned.last.bottom <= tuned.chromeTop + 0.5
+      && tuned.chat.scrollTop >= tuned.chat.maxScroll - 1,
+    JSON.stringify(tuned && { crossing: tuned.crossing, capBottom: tuned.capBottom, last: tuned.last, chromeTop: tuned.chromeTop, gap: tuned.gap, scrollTop: tuned.chat.scrollTop, maxScroll: tuned.chat.maxScroll }));
+
+  // 明暗前后截图（整页）：均滚到底拍摄（让最后一行完整露在悬浮底栏之上）。
+  // popup = 底视图（单行标题 + 运行中胶囊 + 末行完整可见）；
+  // floating = 悬浮顶带（内容在透明顶带/胶囊下方穿过）且底行完整可见。
   for (const theme of ['light', 'dark']) {
     await page.evaluate((th) => {
       document.documentElement.setAttribute('data-theme', th);
       const c = document.querySelector('.bgagent-overlay .flow-agent-chat');
-      if (c) c.scrollTop = 0;
+      if (c) c.scrollTop = c.scrollHeight;
     }, theme);
     await page.waitForTimeout(180);
     const shot = join(SHOTS, `${TAG}-${tag}-${theme}-popup.png`);
@@ -673,20 +806,19 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
       await page.screenshot({ path: shotC });
     }
     await page.evaluate(() => {
-      const overlay = document.querySelector('.bgagent-overlay');
-      const chat = overlay.querySelector('.flow-agent-chat');
-      const title = overlay.querySelector('.bgagent-title-capsule') || overlay.querySelector('.bgagent-mobile-title');
-      const pill = overlay.querySelector('.bgagent-status-pill');
-      const capBottom = pill ? pill.getBoundingClientRect().bottom : title.getBoundingClientRect().bottom;
-      const bubbles = [...chat.querySelectorAll('.bubble')].filter((b) => b.getBoundingClientRect().height > 20);
-      const target = bubbles[Math.min(3, bubbles.length - 1)];
-      if (!target) return;
-      const chatRect = chat.getBoundingClientRect();
-      const targetTopContent = target.getBoundingClientRect().top - chatRect.top + chat.scrollTop;
-      chat.scrollTop = Math.max(0, targetTopContent - (capBottom - chatRect.top - 26));
+      const c = document.querySelector('.bgagent-overlay .flow-agent-chat');
+      if (c) c.scrollTop = c.scrollHeight;
     });
     await page.waitForTimeout(160);
-    await page.screenshot({ path: join(SHOTS, `${TAG}-${tag}-${theme}-floating.png`) });
+    const shotF = join(SHOTS, `${TAG}-${tag}-${theme}-floating.png`);
+    await page.screenshot({ path: shotF });
+    const shotRead = await page.evaluate(BOTTOM_READ);
+    if (shotRead) bottomReadings.push({ tag, theme, phase: 'shot', ...shotRead });
+    ok(`${cTag} 截图(${theme})：滚到底末行完整露在底栏之上且顶部仍穿胶囊`,
+      shotRead && shotRead.last && shotRead.last.bottom <= shotRead.chromeTop + 0.5
+        && shotRead.chat.scrollTop >= shotRead.chat.maxScroll - 1
+        && shotRead.crossing.length > 0,
+      JSON.stringify(shotRead && { last: shotRead.last, chromeTop: shotRead.chromeTop, gap: shotRead.gap, crossing: shotRead.crossing }));
   }
 
   await ctx.close();
@@ -850,6 +982,6 @@ try {
   await browser.close();
 }
 
-writeFileSync(join(OUT, `${TAG}-readings.json`), JSON.stringify({ tag: TAG, webRoot: WEB_ROOT, failures, checks }, null, 2));
+writeFileSync(join(OUT, `${TAG}-readings.json`), JSON.stringify({ tag: TAG, webRoot: WEB_ROOT, failures, checks, bottomReadings }, null, 2));
 console.log(`\n[${TAG}] ${failures === 0 ? 'ALL GREEN' : `${failures} FAIL`} — checks ${checks.length} → ${join(OUT, `${TAG}-readings.json`)}`);
 process.exit(failures === 0 ? 0 : 1);
