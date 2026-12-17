@@ -313,6 +313,10 @@ final class ShellSession private (
   private[tools] def registerAuxiliaryProcess(proc: Process): IO[IO[Unit]] =
     activeProcesses.update(_ + proc).as(activeProcesses.update(_ - proc))
 
+  /** 测试观测面：当前登记在本会话活动表里的进程 pid（等辅助进程登记落定用；生产无调用方）。 */
+  private[tools] def activeProcessIds: IO[Set[Long]] =
+    activeProcesses.get.map(_.map(_.pid))
+
   private def checkAlive: IO[Unit] =
     isAlive.get.flatMap {
       case true => IO.unit

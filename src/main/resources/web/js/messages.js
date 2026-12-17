@@ -1262,8 +1262,9 @@ function rosterSignature(list) {
   // `renderList()`，本行只让签名闸与那条腿口径一致。
   parts.push(`win:${modalEls ? 1 : 0}`);
   // #5140: archive panel's "Recently deleted" section is a render input too.
+  // #5260: loading / error are render inputs as well (loading ⇄ error ⇄ rows).
   parts.push(
-    `trash:${deletedSessionsLoaded ? 1 : 0}:${deletedTtlMs}:${deletedSessions
+    `trash:${deletedSessionsLoaded ? 1 : 0}:${deletedSessionsLoading ? 1 : 0}:${deletedSessionsError ? 1 : 0}:${deletedTtlMs}:${deletedSessions
       .map((s) => `${s.id}@${s.deletedAt || 0}:${s.name || ''}`)
       .join(',')}`
   );
@@ -1360,9 +1361,12 @@ let botCacheListenerBound = false;
 let archiveViewOpen = false;
 let archiveHeaderEl = null;
 // #5140: soft-deleted conversations listed at the bottom of the archive panel.
+// #5260: loaded / loading / error are distinct render states (no silent failure).
 let deletedSessions = [];
 let deletedTtlMs = 7 * 24 * 60 * 60 * 1000;
 let deletedSessionsLoaded = false;
+let deletedSessionsLoading = false;
+let deletedSessionsError = false;
 let deletedSessionsInFlight = null;
 
 function getArchiveHeaderHost() {
@@ -1420,6 +1424,9 @@ function trashRemainingLabel(deletedAt) {
 async function refreshDeletedSessions() {
   if (deletedSessionsInFlight) return deletedSessionsInFlight;
   const scopeEpoch = getDeviceScopeEpoch();
+  deletedSessionsError = false;
+  deletedSessionsLoading = true;
+  if (archiveViewOpen) renderListIfChanged();
   deletedSessionsInFlight = (async () => {
     try {
       const resp = await fetch('/api/sessions/deleted', {
@@ -1427,59 +1434,90 @@ async function refreshDeletedSessions() {
         credentials: 'same-origin',
         headers: authHeaders(),
       });
-      if (!resp.ok) return false;
+      if (!isDeviceScopeCurrent(scopeEpoch)) return false;
+      if (!resp.ok) {
+        deletedSessionsLoaded = false;
+        deletedSessionsError = true;
+        return false;
+      }
       const data = await resp.json();
       if (!isDeviceScopeCurrent(scopeEpoch)) return false;
       deletedSessions = Array.isArray(data.sessions) ? data.sessions.filter((s) => s && s.id) : [];
       const nextTtl = Number(data.ttlMs);
       if (Number.isFinite(nextTtl) && nextTtl > 0) deletedTtlMs = nextTtl;
       deletedSessionsLoaded = true;
-      renderListIfChanged();
+      deletedSessionsError = false;
       return true;
     } catch (_) {
+      if (isDeviceScopeCurrent(scopeEpoch)) {
+        deletedSessionsLoaded = false;
+        deletedSessionsError = true;
+      }
       return false;
     } finally {
+      deletedSessionsLoading = false;
       deletedSessionsInFlight = null;
+      if (archiveViewOpen) renderListIfChanged();
     }
   })();
   return deletedSessionsInFlight;
 }
 
-function deletedSessionRow(s) {
-  const row = el('div', 'fm-row fm-deleted-row');
-  row.dataset.sessionId = String(s.id);
-  row.dataset.deletedAt = String(s.deletedAt || 0);
-  row.dataset.focusKey = `deleted:${s.id}`;
-  const meta = el('div', 'fm-row-meta');
-  meta.appendChild(el('div', 'fm-row-name', s.name || '新对话'));
-  meta.appendChild(el('div', 'fm-row-sub', trashRemainingLabel(s.deletedAt)));
-  // 按钮标准单源 = UI Kit 次级按钮（ui-kit-spec §1.2/§2；flat-button-spec §5）
-  const btn = createUiButton({
-    variant: 'secondary',
-    label: t('messages.restore'),
-    className: 'fm-deleted-restore',
-    onClick: (e) => {
-      e.stopPropagation();
-      void restoreDeletedSession(s.id);
-    },
-  });
-  btn.dataset.sessionId = String(s.id);
-  row.append(meta, btn);
-  return row;
-}
-
+/** #5260: the deleted category reuses the archive panel's existing loading /
+ *  error / empty visuals (`.fm-list-loading` / `.fm-list-error` / `.fm-empty`). */
 function buildDeletedSection() {
   const section = el('div', 'fm-deleted-section');
   section.dataset.deletedSection = '1';
   section.appendChild(el('div', 'fm-deleted-header', t('messages.trashTitle')));
+  if (deletedSessionsLoading && !deletedSessionsLoaded) {
+    const load = el('div', 'fm-empty fm-list-loading fm-deleted-loading');
+    load.dataset.deletedLoading = '1';
+    const spin = el('div', 'fm-list-spinner');
+    spin.setAttribute('aria-hidden', 'true');
+    load.appendChild(spin);
+    load.appendChild(el('div', 'fm-list-loading-text', t('messages.loading')));
+    section.appendChild(load);
+    return section;
+  }
+  if (deletedSessionsError) {
+    const errBox = el('div', 'fm-list-error fm-deleted-error');
+    errBox.dataset.deletedError = '1';
+    errBox.appendChild(el('div', 'fm-list-error-text', t('messages.listLoadFailed')));
+    const retry = createUiButton({
+      variant: 'secondary',
+      label: t('messages.retry'),
+      className: 'fm-deleted-retry',
+      onClick: () => { void refreshDeletedSessions(); },
+    });
+    errBox.appendChild(retry);
+    section.appendChild(errBox);
+    return section;
+  }
   if (deletedSessions.length === 0) {
     if (deletedSessionsLoaded) {
       section.appendChild(el('div', 'fm-empty fm-deleted-empty', t('messages.trashEmpty')));
     }
     return section;
   }
-  for (const s of deletedSessions) section.appendChild(deletedSessionRow(s));
+  for (const s of deletedSessions) section.appendChild(archiveSessionRow(s, 'deleted'));
   return section;
+}
+
+/** #5260: shared restore settle path (archived + deleted categories).
+ *  Clears the local archive marker, merges the restored session (when the API
+ *  returns it), persists the snapshot, repaints the list and syncs the badge. */
+function settleSessionRestored(sessionId, restoredSession = null) {
+  if (!sessionId) return;
+  unarchiveBotSession(sessionId);
+  if (restoredSession && restoredSession.id && Array.isArray(state.sessions)) {
+    const exists = state.sessions.some((s) => s && s.id === restoredSession.id);
+    state.sessions = exists
+      ? state.sessions.map((s) => (s && s.id === restoredSession.id ? { ...s, ...restoredSession } : s))
+      : [restoredSession, ...state.sessions];
+  }
+  writeBotSessionsSnapshot(state.sessions);
+  renderList();
+  updateBadge();
 }
 
 async function restoreDeletedSession(sessionId) {
@@ -1493,17 +1531,7 @@ async function restoreDeletedSession(sessionId) {
     if (!resp.ok) return false;
     const data = await resp.json().catch(() => ({}));
     deletedSessions = deletedSessions.filter((s) => !(s && s.id === sessionId));
-    unarchiveBotSession(sessionId);
-    const restored = data && data.session;
-    if (restored && restored.id && Array.isArray(state.sessions)) {
-      const exists = state.sessions.some((s) => s && s.id === restored.id);
-      state.sessions = exists
-        ? state.sessions.map((s) => (s && s.id === restored.id ? { ...s, ...restored } : s))
-        : [restored, ...state.sessions];
-    }
-    writeBotSessionsSnapshot(state.sessions);
-    renderList();
-    updateBadge();
+    settleSessionRestored(sessionId, data && data.session);
     try { sendWs({ type: 'listSessions' }); } catch (_) { /* socket not open */ }
     void refreshSessionPreviews();
     return true;
@@ -1701,17 +1729,28 @@ function botStatusPresentation(sid) {
   return { snap, stateCls, bubbleCls, label, title };
 }
 
-function botSessionRow(s, opts = {}) {
-  const archived = Boolean(opts && opts.archived);
-  const isPinned = sessionPinned(s);
-  const row = el('div', `fm-row fm-conv-row bot-conv-row${isPinned ? ' is-pinned' : ''}`);
+/**
+ * #5260: the single session-row skeleton shared by the main list and the
+ * archive panel's two categories (`category: 'conversation' | 'archived' | 'deleted'`).
+ * Only three things vary by category: the sub line (preview vs TTL countdown),
+ * whether the row can open the session, and the action callbacks handed to
+ * `enhanceConvRowSwipe` (mode is the matching three-state value).
+ */
+function sessionRow(s, opts = {}) {
+  const category = opts.category || (opts.archived ? 'archived' : 'conversation');
+  const archived = category === 'archived';
+  const isDeleted = category === 'deleted';
+  const isPinned = !isDeleted && sessionPinned(s);
+  const row = el('div', `fm-row fm-conv-row bot-conv-row${isDeleted ? ' fm-deleted-row' : ''}${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
-  row.setAttribute('aria-selected', String(s.id === state.activeSessionId));
+  row.setAttribute('aria-selected', String(!isDeleted && s.id === state.activeSessionId));
   row.dataset.sessionId = s.id;
   row.dataset.sessionKind = s.sessionKind || 'temp';
-  row.dataset.focusKey = `sess:${s.id}`;
+  row.dataset.focusKey = isDeleted ? `deleted:${s.id}` : `sess:${s.id}`;
   row.dataset.archived = archived ? '1' : '0';
+  row.dataset.category = category;
+  if (isDeleted) row.dataset.deletedAt = String(s.deletedAt || 0);
   row.__session = s;
   if (isPinned) row.dataset.pinned = '1';
 
@@ -1725,7 +1764,7 @@ function botSessionRow(s, opts = {}) {
   if (s.sessionKind === 'bot' || botMatch) {
     const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
     av.appendChild(fallbackAvatar);
-    if (botMatch) {
+    if (botMatch && !isDeleted) {
       // 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（本行 Bot 头像）。
       attachPetAvatar(fallbackAvatar, botMatch, {
         size: 40,
@@ -1765,11 +1804,16 @@ function botSessionRow(s, opts = {}) {
   const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
   const subRow = el('div', 'bot-conv-sub-row');
   const subEl = el('div', 'fm-conv-summary bot-conv-sub');
-  renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+  if (isDeleted) {
+    // #5260: category-specific sub line = 7-day TTL countdown.
+    subEl.textContent = trashRemainingLabel(s.deletedAt);
+  } else {
+    renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+  }
   subRow.appendChild(subEl);
-  syncBotStateWord(subRow, st);
+  if (!isDeleted) syncBotStateWord(subRow, st);
   bottom.appendChild(subRow);
-  const unread = getBotSessionUnreadCount(s.id);
+  const unread = isDeleted ? 0 : getBotSessionUnreadCount(s.id);
   if (unread > 0) {
     const b = el('span', 'fm-row-badge', unread > 99 ? '99+' : String(unread));
     b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
@@ -1777,19 +1821,24 @@ function botSessionRow(s, opts = {}) {
   }
   main.appendChild(bottom);
 
+  // #5260: deleted rows are not openable (click / Enter does not open the session;
+  // the row enhancer turns Enter/Space into the restore action panel instead).
   const open = () => openSessionInMainWindow(row.__session || s);
-  row.addEventListener('click', open);
-  row.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      open();
-    }
-  });
+  if (!isDeleted) {
+    row.addEventListener('click', open);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open();
+      }
+    });
+  }
   row.append(avatarCol, main);
   const titleText = (botMatch && botMatch.name) || s.name || '新对话';
   const sessKey = convItemKey('sess', s.id);
+  const locked = archived || isDeleted;
   enhanceConvRowSwipe(row, {
-    mode: archived ? 'archive' : 'conversation',
+    mode: isDeleted ? 'deleted' : (archived ? 'archive' : 'conversation'),
     unreadCount: unread,
     pinned: isPinned,
     deleteKind: (s.sessionKind === 'bot' || botMatch) ? 'bot' : 'temp',
@@ -1797,8 +1846,8 @@ function botSessionRow(s, opts = {}) {
     hideLabel: t('messages.archive'),
     restoreLabel: t('messages.restore'),
     title: titleText,
-    onTogglePin: archived ? null : () => toggleSessionPin(row.__session || s),
-    onPopout: archived ? null : () => {
+    onTogglePin: locked ? null : () => toggleSessionPin(row.__session || s),
+    onPopout: locked ? null : () => {
       const cur = row.__session || s;
       const curBots = getCachedBots();
       const curBot = curBots.find((b) => (cur.botId && b.id === cur.botId) || (b.sessionId || `bot-sess-${b.id}`) === cur.id);
@@ -1807,7 +1856,7 @@ function botSessionRow(s, opts = {}) {
         botId: curBot ? curBot.id : (cur.botId || ''),
       });
     },
-    onToggleRead: archived ? null : () => {
+    onToggleRead: locked ? null : () => {
       const cur = row.__session || s;
       const curUnread = getBotSessionUnreadCount(cur.id);
       // 手动标未读/已读唯一写口（作者 2026-12-12 批 ②）：与侧栏右键同一存储口径
@@ -1817,7 +1866,7 @@ function botSessionRow(s, opts = {}) {
       renderList();
       updateBadge();
     },
-    onHide: () => {
+    onHide: isDeleted ? null : () => {
       const targetId = (row.__session || s).id;
       archiveBotSession(targetId);
       writeBotSessionsSnapshot(state.sessions);
@@ -1829,19 +1878,19 @@ function botSessionRow(s, opts = {}) {
         }
       });
     },
-    onRestore: () => {
-      const targetId = (row.__session || s).id;
-      unarchiveBotSession(targetId);
-      writeBotSessionsSnapshot(state.sessions);
-      renderList();
-      void persistBotSessionArchive(targetId, false).then((res) => {
-        if (res) {
-          writeBotSessionsSnapshot(state.sessions);
-          renderListIfChanged();
-        }
-      });
-    },
-    onDelete: async () => {
+    onRestore: isDeleted
+      ? () => { void restoreDeletedSession(s.id); }
+      : () => {
+          const targetId = (row.__session || s).id;
+          settleSessionRestored(targetId);
+          void persistBotSessionArchive(targetId, false).then((res) => {
+            if (res) {
+              settleSessionRestored(targetId, res.session || null);
+              renderListIfChanged();
+            }
+          });
+        },
+    onDelete: isDeleted ? null : async () => {
       const cur = row.__session || s;
       await deleteConversationSession(cur.id);
       clearManualUnread(sessKey);
@@ -1854,6 +1903,11 @@ function botSessionRow(s, opts = {}) {
     },
   });
   return row;
+}
+
+/** #5260: archive-panel row wrapper — category is the only parameter. */
+function archiveSessionRow(s, category = 'archived') {
+  return sessionRow(s, { category });
 }
 
 /**
@@ -2205,7 +2259,7 @@ function renderListInner() {
           updateBotSessionRowInPlace(existing, entry.item);
           desiredNodes.push(existing);
         } else {
-          desiredNodes.push(botSessionRow(entry.item, { archived: true }));
+          desiredNodes.push(archiveSessionRow(entry.item, 'archived'));
         }
       }
     }
@@ -2262,7 +2316,7 @@ function renderListInner() {
         updateBotSessionRowInPlace(existing, entry.item);
         desiredNodes.push(existing);
       } else {
-        desiredNodes.push(botSessionRow(entry.item));
+        desiredNodes.push(sessionRow(entry.item));
       }
     }
   }
@@ -8998,10 +9052,18 @@ export function initMessages() {
 
   const panel = document.getElementById('panel-messages');
   if (panel) {
+    // #5260: the panel's class list also carries the archive-view toggle
+    // (`is-archive-view`). Only an inactive -> active transition is a panel
+    // open; toggling the archive category must not refetch the whole
+    // conversation list (it would re-sync archive marks from a potentially
+    // partial server snapshot and drop a just-archived row).
+    let panelWasActive = panel.classList.contains('active');
     new MutationObserver(() => {
       // ⑨ M1②：重复开面板 = 1 次往返（好友列表命中 L1 且在 TTL 内即复用；
       // 过期/为空由 refreshConversations 自动升级为 force）。
-      if (panel.classList.contains('active')) refreshConversations();
+      const isActive = panel.classList.contains('active');
+      if (isActive && !panelWasActive) refreshConversations();
+      panelWasActive = isActive;
     }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   }
 

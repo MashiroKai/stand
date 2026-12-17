@@ -2,6 +2,7 @@ package nebflow.core.browser
 
 import munit.FunSuite
 import nebflow.core.util.ProcessTree
+import nebflow.testsupport.TestWait
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
@@ -57,23 +58,20 @@ class BrowserFfmpegHangSpec extends FunSuite:
     Try(Files.readString(path).trim.toLong).toOption
 
   private def waitPidFile(path: Path, timeoutMs: Long): Option[Long] =
-    val deadline = System.currentTimeMillis + timeoutMs
     var out: Option[Long] = None
-    while out.isEmpty && System.currentTimeMillis < deadline do
+    TestWait.until(timeoutMs, 30L) {
       out = readPidOpt(path)
-      if out.isEmpty then Thread.sleep(30)
+      out.isDefined
+    }
     out
 
   private def waitGone(pid: Long, timeoutMs: Long): Boolean =
     if pid <= 0 then true
     else
-      val deadline = System.currentTimeMillis + timeoutMs
-      var alive = true
-      while alive && System.currentTimeMillis < deadline do
+      def alive: Boolean =
         val h = ProcessHandle.of(pid)
-        alive = h.isPresent && h.get().isAlive
-        if alive then Thread.sleep(50)
-      !alive
+        h.isPresent && h.get().isAlive
+      TestWait.until(timeoutMs, 50L)(!alive)
 
   private def killOwn(pid: Long): Unit =
     if pid > 0 then
@@ -86,14 +84,14 @@ class BrowserFfmpegHangSpec extends FunSuite:
       try
         var waited = 0L
         while !done.get && waited < delayMs do
-          Thread.sleep(50)
+          TestWait.pause(50)
           waited += 50
         if !done.get then
           val deadline = System.currentTimeMillis + 500
           var pid: Option[Long] = None
           while pid.isEmpty && System.currentTimeMillis < deadline do
             pid = readPidOpt(pidFile)
-            if pid.isEmpty then Thread.sleep(20)
+            if pid.isEmpty then TestWait.pause(20)
           pid.foreach(killOwn)
       catch case _: InterruptedException => ()
     val t = new Thread(runnable, "ffmpeg-hang-watchdog")
