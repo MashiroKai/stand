@@ -25,9 +25,9 @@ import scala.concurrent.duration.*
  *  1. '''unmount 三步序（停→移→零删逐断言）'''——test "unmount three-step …"：
  *    ①停（链级取消 / 死会话 running 收殓 / dispatcher 会话 / 归属 delegate 会话
  *    四腿 + 排空）②移（list 源头过滤 + registry 摘除 + project.json 两键）
- *    ③零删（无删除无移动：文件集不减、.nebflow 外逐字节不变——注意零删约束是
+ *    ③零删（无删除无移动：文件集不减、.stand 外逐字节不变——注意零删约束是
  *    「零删除零移动」，stop 步对 flow-map/台账/审计的**终态化写入**是合法副作用，
- *    且只发生在 `<ws>/.nebflow/` 内）。
+ *    且只发生在 `<ws>/.stand/` 内）。
  *  2. '''archive/unmount 语义分档'''——test "tiering …"：archive＝仅打标**不停任务**
  *    （节点仍 Running、运行时仍挂载、零删除零移动）；unmount＝先停后卸。
  *  3. '''startupMount 跳过'''——test "startup auto-mount skips …"：unmount 打标后
@@ -94,14 +94,14 @@ class ProjectUnmountSpec extends CatsEffectSuite:
       rt <- ProjectRuntimeRegistry.mount(pd, system, res, None, "root-unmount")
     yield rt
 
-  /** 用户内容件（零删断言面）：脚手架之外手造的文件（.nebflow 外逐字节比对用）。 */
+  /** 用户内容件（零删断言面）：脚手架之外手造的文件（.stand 外逐字节比对用）。 */
   private def seedUserFiles(ws: os.Path): IO[Unit] =
     IO.blocking {
       os.makeDir.all(ws / "notes")
       os.write(ws / "notes" / "a.md", "keep me")
     }
 
-  /** 相对路径 → sha256（文件集不减 + .nebflow 外逐字节不变的断言源）。 */
+  /** 相对路径 → sha256（文件集不减 + .stand 外逐字节不变的断言源）。 */
   private def shaTree(root: os.Path): Map[String, String] =
     if !os.exists(root) then Map.empty
     else os.walk(root).filter(os.isFile).map(p => p.relativeTo(root).toString -> sha256(p)).toMap
@@ -276,12 +276,12 @@ class ProjectUnmountSpec extends CatsEffectSuite:
         Set.empty[String],
         "hard constraint: zero file deletions in the workspace"
       )
-      val outsideBefore = wsBefore.filterNot(k => k._1.startsWith(".nebflow"))
-      val outsideAfter = wsAfter.filterNot(k => k._1.startsWith(".nebflow"))
+      val outsideBefore = wsBefore.filterNot(k => k._1.startsWith(".stand"))
+      val outsideAfter = wsAfter.filterNot(k => k._1.startsWith(".stand"))
       assertEquals(
         outsideAfter,
         outsideBefore,
-        "files outside .nebflow/ must be byte-identical (flow-map/ledger/audit writes are the stop step's legal inside-.nebflow side effects)"
+        "files outside .stand/ must be byte-identical (flow-map/ledger/audit writes are the stop step's legal inside-.stand side effects)"
       )
       assertEquals(
         projBefore.keySet,
@@ -498,7 +498,7 @@ class ProjectUnmountSpec extends CatsEffectSuite:
 
   /** 读 flow-map-events.jsonl 全行（审计断言面）。 */
   private def eventLines(ws: os.Path): List[String] =
-    val f = ws / ".nebflow" / "flow-map-events.jsonl"
+    val f = ws / ".stand" / "flow-map-events.jsonl"
     if os.exists(f) then os.read.lines(f).toList else Nil
 
   test(

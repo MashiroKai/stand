@@ -59,8 +59,10 @@ class BashToolSpec extends CatsEffectSuite:
   private def newSid(tag: String): String =
     s"cwd-$tag-${java.util.UUID.randomUUID().toString.take(8)}"
 
+  // Native absolute path (anchored at JVM user.dir) — a POSIX "/tmp/…" literal is
+  // normalized differently by Windows os.Path vs bash, so the fixture must be native.
   private def missingAbsPath(tag: String): String =
-    s"/tmp/nb-t2-cwd-missing-$tag-${java.util.UUID.randomUUID().toString.take(8)}"
+    new java.io.File(s"nb-t2-cwd-missing-$tag-${java.util.UUID.randomUUID().toString.take(8)}").getAbsolutePath
 
   private def absOf(p: String): String = new java.io.File(p).getAbsolutePath
 
@@ -178,7 +180,10 @@ class BashToolSpec extends CatsEffectSuite:
     ShellSession
       .forSession(sid, initialDir = Some(dir.toString))
       .flatMap { shell =>
-        shell.execute("echo t2-ok && pwd", 10.seconds).map { pr =>
+        // On Windows Git Bash, bare `pwd` prints the MSYS mount form (e.g. /tmp/…)
+        // while Java paths are native; `pwd -W` is the product's own native readout
+        // (CwdProbe uses the same). Non-Windows bash lacks -W and falls back to pwd.
+        shell.execute("echo t2-ok && (pwd -W 2>/dev/null || pwd)", 10.seconds).map { pr =>
           assertEquals(pr.exitCode, 0, s"合法 cwd 必须照常执行: ${pr.stderr}")
           assert(pr.stdout.contains("t2-ok"), s"命令输出缺失: ${pr.stdout}")
           assert(normPath(pr.stdout).contains(normPath(realDir)), s"命令必须跑在指定目录: ${pr.stdout}")

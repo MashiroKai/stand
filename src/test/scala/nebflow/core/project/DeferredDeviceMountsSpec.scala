@@ -207,7 +207,7 @@ class DeferredDeviceMountsSpec extends CatsEffectSuite:
 
   private def readAudit(project: String): IO[String] =
     IO.blocking {
-      val p = tmp / "projects" / project / "brain" / ".nebflow" / "flow-map-events.jsonl"
+      val p = tmp / "projects" / project / "brain" / ".stand" / "flow-map-events.jsonl"
       if os.exists(p) then os.read(p) else ""
     }
 

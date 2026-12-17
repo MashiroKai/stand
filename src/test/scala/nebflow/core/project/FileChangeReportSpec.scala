@@ -121,7 +121,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
       assert(two.diffText.exists(_.contains("+nb")))
   }
 
-  test("persist: writes the per-node JSON under <workspace>/.nebflow/file-changes/") {
+  test("persist: writes the per-node JSON under <workspace>/.stand/file-changes/") {
     val report = FileChangeReport.Report(
       "node-p",
       123L,
@@ -139,7 +139,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
       )
     )
     FileChangeReport.persist(ws.toString, report).map { _ =>
-      val f = ws / ".nebflow" / "file-changes" / "node-p.json"
+      val f = ws / ".stand" / "file-changes" / "node-p.json"
       assert(os.exists(f))
       val json = io.circe.parser.parse(os.read(f)).toOption.get
       assertEquals(json.hcursor.downField("nodeId").as[String].toOption, Some("node-p"))

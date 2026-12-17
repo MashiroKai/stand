@@ -99,7 +99,7 @@ class FileDiffToolLayerSpec extends CatsEffectSuite:
     }
   }
 
-  test("persisted report is a pure disk artifact under <workspace>/.nebflow/file-changes/") {
+  test("persisted report is a pure disk artifact under <workspace>/.stand/file-changes/") {
     val ws = root / "ws"
     os.makeDir.all(ws)
     val report = FileChangeReport.Report(
@@ -119,8 +119,8 @@ class FileDiffToolLayerSpec extends CatsEffectSuite:
       )
     )
     FileChangeReport.persist(ws.toString, report).map { _ =>
-      val f = ws / ".nebflow" / "file-changes" / "node-persist.json"
-      assertEquals(f.relativeTo(ws), os.rel / ".nebflow" / "file-changes" / "node-persist.json")
+      val f = ws / ".stand" / "file-changes" / "node-persist.json"
+      assertEquals(f.relativeTo(ws), os.rel / ".stand" / "file-changes" / "node-persist.json")
       val text = os.read(f)
       assert(text.contains("\"source\":\"git\""))
       assert(text.contains("\"diffText\":\"@@ -1,1 +1,1 @@\\n-x\\n+y\""))

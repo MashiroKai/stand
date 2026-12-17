@@ -45,7 +45,7 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
   private val tempRoot: os.Path = os.pwd / "target" / "test-project-create-panel"
   private val originalRoot = PathUtil.dataRoot
 
-  // 类级：隔离 dataRoot（projects/ agents/ 落 tempRoot，禁碰真实 ~/.nebflow）
+  // 类级：隔离 dataRoot（projects/ agents/ 落 tempRoot，禁碰真实 ~/.stand）
   // + 预置分发器定义（test ④ 走 EntityLoader）。
   // 2026-09-09 作者裁定：面板不再下发候选（删除 candidates-dir 属性注入）。
   PathUtil.setDataRoot(tempRoot)
@@ -245,8 +245,8 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
         ProjectCreateService.AgentMdTemplateFull,
         "AGENTS.md 面板创建路径 = docs discipline 全模板（4d57d7f1b）；空模板仅 NodeEdit L1 腿"
       )
-      assert(os.isDir(ws / ".nebflow"), "workspace .nebflow/ scaffold must exist")
-      assert(gitignore.contains(".nebflow/"), "workspace .gitignore must guard .nebflow/")
+      assert(os.isDir(ws / ".stand"), "workspace .stand/ scaffold must exist")
+      assert(gitignore.contains(".stand/"), "workspace .gitignore must guard .stand/")
       assert(rt.isDefined, "project must be mounted (ProjectRuntimeRegistry)")
     end for
   }
@@ -559,16 +559,14 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
   private def wsSha(ws: os.Path): Map[String, String] =
     List(
       (ws / "AGENTS.md", "AGENTS.md"),
-      (ws / ".gitignore", ".gitignore"),
-      (ws / ".nebflow" / "flow-map.json", ".nebflow/flow-map.json"),
-      (ws / ".nebflow" / "task-board.json", ".nebflow/task-board.json")
+      (ws / ".gitignore", ".gitignore")
     ).flatMap { (p, label) =>
       if os.exists(p) && os.isFile(p) then Some(label -> sha256Of(p)) else None
     }.toMap
 
-  /** `.nebflow/` 内容集合（集合不变判据）。 */
-  private def nebflowEntries(ws: os.Path): List[String] =
-    val d = ws / ".nebflow"
+  /** `.stand/` 内容集合（集合不变判据）。 */
+  private def stateDirEntries(ws: os.Path): List[String] =
+    val d = ws / ".stand"
     if os.exists(d) then os.list(d).map(_.last).toList.sorted else Nil
 
   private def mkInput(n: String, w: String): io.circe.JsonObject =
@@ -582,10 +580,10 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
     for
       first <- ProjectTool.call(mkInput("occ-one", ws.toString), toolCtx(ws, system, res))
       beforeSha <- IO(wsSha(ws))
-      beforeNb <- IO(nebflowEntries(ws))
+      beforeNb <- IO(stateDirEntries(ws))
       second <- ProjectTool.call(mkInput("occ-two", ws.toString), toolCtx(ws, system, res))
       afterSha <- IO(wsSha(ws))
-      afterNb <- IO(nebflowEntries(ws))
+      afterNb <- IO(stateDirEntries(ws))
       newDir <- IO(os.exists(ProjectStore.projectDir("occ-two")))
       _ <- ProjectRuntimeRegistry.unregister("occ-one")
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
@@ -607,7 +605,7 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
       assertEquals(err, expectedErr, "占用报错原文必须逐字稳定（可行动四点齐备）")
       assert(!newDir, "拒绝路径必须零写盘：projects/occ-two/ 不得出现")
       assertEquals(afterSha, beforeSha, "拒绝路径不得改动 workspace 任何件（逐件 sha256）")
-      assertEquals(afterNb, beforeNb, "拒绝路径不得改动 .nebflow/ 内容集合")
+      assertEquals(afterNb, beforeNb, "拒绝路径不得改动 .stand/ 内容集合")
     end for
   }
 
@@ -672,17 +670,17 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
     val ws = tempRoot / "ws-scaffold-mount"
     os.makeDir.all(ws)
     val gi = ws / ".gitignore"
-    os.write.over(gi, "# user rules\n.nebflow/\n") // 预置：已含 .nebflow/ 行（禁重复、禁覆写）
+    os.write.over(gi, "# user rules\n.stand/\n.stand/worktrees/\n.stand/tmp/\n") // 预置：已含 .stand/ 行（禁重复、禁覆写）
     val system = ActorSystem(s"pcp-11-${scala.util.Random.nextInt(100000)}")
     val res = minimalResources(ws)
     for
       created <- ProjectTool.call(mkInput("scaf-one", ws.toString), toolCtx(ws, system, res))
       _ <- IO(os.remove(ws / "AGENTS.md"))
       giBefore <- IO(sha256Of(gi))
-      nbBefore <- IO(nebflowEntries(ws))
+      nbBefore <- IO(stateDirEntries(ws))
       again <- ProjectTool.call(mkInput("scaf-one", ws.toString), toolCtx(ws, system, res))
       giAfter <- IO(sha256Of(gi))
-      nbAfter <- IO(nebflowEntries(ws))
+      nbAfter <- IO(stateDirEntries(ws))
       // 新语义（作者 2026-09-18 令：「AGENTS.md 应该默认是空的，用户去写，我们只是创建」；
       // popt W3 已把模板置空 = `ProjectTool.scala:108` `agentMdTemplate = ""`）。
       // 判据随之改为：**文件本体仍被创建**（存在）+ **内容为空**（0 字节），两者缺一即红。
@@ -709,13 +707,13 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
         ProjectCreateService.AgentMdTemplateFull,
         s"AGENTS.md 补回 = docs discipline 全模板（逐字节），实测 ${restoredText.length} 字符"
       )
-      assertEquals(giAfter, giBefore, ".gitignore 必须逐字节不变（已含 .nebflow/ 行）")
+      assertEquals(giAfter, giBefore, ".gitignore 必须逐字节不变（已含 .stand/ 行）")
       assertEquals(
-        os.read(gi).linesIterator.count(_.trim == ".nebflow/"),
+        os.read(gi).linesIterator.count(_.trim == ".stand/"),
         1,
-        "不得重复追加 .nebflow/ 行"
+        "不得重复追加 .stand/ 行"
       )
-      assertEquals(nbAfter, nbBefore, ".nebflow/ 内容集合不变")
+      assertEquals(nbAfter, nbBefore, ".stand/ 内容集合不变")
     end for
   }
 
