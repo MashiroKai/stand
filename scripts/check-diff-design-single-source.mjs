@@ -18,8 +18,8 @@
 //       js/diffCanvas.js（delegate diff 阅读面）、js/diffEditReview.js
 //       （diff_edit 审阅：编辑器形态外壳 + 共享差异编辑面）
 //   单源 B（纯 HTML 差异行）= js/diffRender.js 的 renderDiffHtml()/diffRowHtml()
-//     · 既有消费面：js/diffView.js（Flow Map 节点详情变更文件）、
-//       js/diffView/unifiedDiff.js 的 classifyDiffLine 复用
+//     · 既有消费面：js/diffView/unifiedDiff.js 的 classifyDiffLine 复用、
+//       js/chat 代码块 diff fence 渲染（renderDiffFenceBody）
 //
 // 本闸把「不允许第二种 diff 设计」钉成机械判据（扫描前剥注释，避免注释举例误报）：
 //   S1 单源在场：共享组件 mountDiff 导出、token 族声明、diffView.css 的差异行与
@@ -27,8 +27,7 @@
 //       --nf-dv-*（而不是写死色值）。
 //   S2 所有差异消费面必须经由既定单源：
 //       · js/diffEditReview.js 必须 import 并调用 mountDiff（来自 ./diffView/index.js）；
-//       · js/askEditReview.js、js/diffCanvas.js 同上；
-//       · js/diffView.js 必须走 renderFileChangesHtml（来自 ./diffRender.js）。
+//       · js/askEditReview.js、js/diffCanvas.js 同上。
 //   S3 禁止第二套差异行 DOM/class 实现：除单源模块（js/diffRender.js 与
 //      js/diffView/**）外，任何 JS 不得构造差异行/增删块类名（如 nf-de-line*、
 //      nf-de-block*、任意 *diff-(line|row|add|del|hunk|ctx|editor)* 自造类）。
@@ -85,7 +84,6 @@ export const REQUIRED_CONSUMERS = [
   { rel: 'diffEditReview.js', from: './diffView/index.js', importSym: 'mountDiff', call: 'mountDiff' },
   { rel: 'askEditReview.js', from: './diffView/index.js', importSym: 'mountDiff', call: 'mountDiff' },
   { rel: 'diffCanvas.js', from: './diffView/index.js', importSym: 'mountDiff', call: 'mountDiff' },
-  { rel: 'diffView.js', from: './diffRender.js', importSym: 'renderFileChangesHtml', call: 'renderFileChangesHtml' },
 ];
 
 /** 单源必须提供的 token（缺一个就意味着消费面会退回写死色值）。 */

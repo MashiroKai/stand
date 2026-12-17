@@ -151,11 +151,10 @@ check('activityBar: settings button wiring intact', activityBarSrc.includes('bin
 // （上游 a60af705d 申报 S10/S11 零复用）——原「再锚定在场」断言随面翻转为退役脸断言。
 check('main: flowAnim side-effect import removed (retired)', !/import\s+['"]\.\/flowAnim\.js['"]/.test(main));
 check('main: flowAgentPopup import kept (bg-agent popup domain)', main.includes("from './flowAgentPopup.js'"));
-const flowAnim = read('js/flowAnim.js') ?? '';
-// 文件留盘（脱离模块图，build-web ORPHAN_EXEMPTIONS 在案）候 #1229 随 REST/WS 退役批删除。
-check('flowAnim.js kept on disk (dormant, orphan-exempt, #1229 batch)', flowAnim.includes('solar-node'));
+// #5195：flowAnim.js / flowCss.js 随链视图与 Flow Map 退役删除。
+check('flowAnim.js deleted (#5195)', !existsSync(join(WEB, 'js/flowAnim.js')));
 const flowCss = read('js/flowCss.js') ?? '';
-check('flowCss.js kept (shared with projectTab list / delegate-chain views)', flowCss.includes('ensureFlowCss'));
+check('flowCss.js deleted (#5195)', !existsSync(join(WEB, 'js/flowCss.js')));
 const flowViewers = read('js/flowViewers.js') ?? '';
 check('flowViewers.js kept (agentFileViewer consumes)', flowViewers.includes('openViewerShell'));
 const ws = read('js/ws.js') ?? '';
@@ -200,10 +199,11 @@ for (const [name, re] of [
   }
   check(`retire G: ${name}`, hits.length === 0, hits.join(', '));
 }
-// 面 1（改指面在场钉）：项目卡标题入口与 delegate 行 S10 入口改指 delegate-chain。
-check('retire G: projectTab card title routes to delegate-chain',
-  /import\(['"]\.\/delegateChainView\.js['"]\)/.test(codeOnly(retireFiles['js/projectTab.js'])) &&
-  /openDelegateChainStructure/.test(codeOnly(retireFiles['js/projectTab.js'])));
+// 面 1（#5195 翻转）：delegate-chain 链视图整体退役，项目面板零引用。
+check('retire G: projectTab no longer routes to delegate-chain (#5195)',
+  !/delegateChainView/.test(codeOnly(retireFiles['js/projectTab.js'])) &&
+  !/openDelegateChainStructure/.test(codeOnly(retireFiles['js/projectTab.js'])) &&
+  !existsSync(join(WEB, 'js/delegateChainView.js')));
 // 换源即切翻转（#56 残项 · 晨裁②「并行一窗不保留」）：原「节点行/链徽标入口 ≥3 处」
 // 断言随节点区块退役——taskList 仅存 delegate 行 S10 入口（openDelegateChainTask）；
 // S11 结构入口 = 项目卡标题点击 ＋ S10 视图内结构钮（不在 taskList）。
@@ -211,27 +211,11 @@ check('retire G: taskList keeps only the delegate-row S10 entry; node-row/badge 
   (codeOnly(retireFiles['js/taskList.js']).match(/import\(['"]\.\/delegateChainView\.js['"]\)/g) || []).length === 1 &&
   /openDelegateChainTask/.test(codeOnly(retireFiles['js/taskList.js'])) &&
   !/openDelegateChainStructure/.test(codeOnly(retireFiles['js/taskList.js'])));
-// 拆出件单源确认（零重复拆出、零复制双权威；上游 a60af705d 申报＋delegate-chain-stub T6 静态钉）。
-check('retire G: fmNodeCard single source intact (flowMapTab import edge present in file kept on disk)',
-  (read('js/flowMapTab.js') ?? '').includes("from './fmNodeCard.js'") &&
-  retireFiles['js/fmNodeCard.js'].includes("from './nodeData.js'"));
-
-// 面 2：flowMapArchive 消费面——live 消费面只剩 fmNodeCard 的 isTerminalStatus 纯函数
-// 单源（T6 钉）；归档面板 face 随 flowMapTab 断链休眠（文件留盘，无豁免必要＝在图）。
-check('retire G: fmNodeCard keeps flowMapArchive isTerminalStatus single source',
-  retireFiles['js/fmNodeCard.js'].includes("from './flowMapArchive.js'"));
-
-// 面 4：状态色 token 保留＋per-project 布局面摘除。
-check('retire G: flowCss solar status tokens kept',
-  flowCss.includes('@keyframes solar-spin') && flowCss.includes('.solar-node-status') &&
-  flowCss.includes('.solar-node.blocked .solar-ring'));
-check('retire G: flowCss per-project layout face removed',
-  (() => {
-    const cssCode = codeOnly(flowCss); // 注释历史提及豁免（B 段同法）
-    return !cssCode.includes('.solar-card {') && !cssCode.includes('.solar-scroll') &&
-      !cssCode.includes('.solar-canvas') && !cssCode.includes('.solar-edges') &&
-      !cssCode.includes('@keyframes flow-dash');
-  })());
+// #5195：fmNodeCard.js / flowMapTab.js / flowMapArchive.js 随链视图与 Flow Map 退役删除。
+check('retire G: fmNodeCard/flowMapTab/flowMapArchive deleted (#5195)',
+  !existsSync(join(WEB, 'js/fmNodeCard.js')) &&
+  !existsSync(join(WEB, 'js/flowMapTab.js')) &&
+  !existsSync(join(WEB, 'js/flowMapArchive.js')));
 
 // ── H. 换源即切承接位（#56 残项 · 晨裁②「并行一窗不保留」＋入口键退役）───────
 // 原裁出处：20261006_201326 呈审稿 §2.2 REST/WS 行内嵌候裁项（并行一窗 vs 换源即切）
