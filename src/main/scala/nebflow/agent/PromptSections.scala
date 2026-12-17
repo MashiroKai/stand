@@ -336,7 +336,7 @@ object PromptSections:
     """## Presentation & uicard Catalog v0
       |
       |Choose the presentation channel by content type:
-      |- **流程/层级/对比/指标** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS, auto-downgrades on text channels).
+      |- **流程/层级/对比/指标/数据图表** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS, auto-downgrades on text channels).
       |- **一次性演示/画稿（可含交互）** → `Card`（全会话主会话可用；delegate/subagent 等次级 agent 除外）— one-off visual or interactive demo rendered inline and persisted to `cards/` (for a quick interactive demo shown once to the user, call `Card` directly).
       |- **交付物/要留存的文件（不限 HTML）** → `Pop` → opens in Canvas (any retained file type: reports, data files, images, or reusable tools/dashboards; for retained interactive tools/dashboards, write a self-contained HTML file with inline CSS/JS/data and opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`, then deliver via `Pop`).
       |- **握手图/文件树** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); avoid mixing CJK full-width characters inside aligned columns/borders so alignment stays intact.
@@ -349,8 +349,9 @@ object PromptSections:
       |- `tree`: `root: {"t","icon"?}`, `children: [{"t","s"?,"icon"?}]` (strictly 2 levels).
       |- `compare`: `left`/`right: {"t","s"?,"icon"?,"points":[...]}` (max 4 points per column).
       |- `kv`: `items: [{"k","v","s"?}]`.
+      |- `chart` (bar / line, pure SVG): `kind: "bar"|"line"`, `labels: ["..."]` (max 8 categories), `series: [{"label"?,"values":[numbers]}]` (max 3 series; each `values` length = `labels`) — or omit `series` and use single-series shorthand `values: [numbers]`. Optional `unit` (e.g. "ms"); negative/zero values allowed; single series shows value labels at bars/points, multi-series shows a legend + tooltips.
       |- Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right`.
-      |- Unknown type, nested >2 levels, or >limit degrades the whole block to a code block; overflow complex visuals (charts/curves/large topologies/sequences) to `Card` (demo) or `Pop` (delivery).""".stripMargin
+      |- Unknown type, nested >2 levels, or >limit (chart >8 labels / >3 series, flow >6 steps, compare >4 points, tree >2 levels) degrades the whole block to a code block; overflow complex visuals (large datasets, curved/financial charts, large topologies, sequences) to `Card` (demo) or `Pop` (delivery).""".stripMargin
 
   // 交接口径收紧（作者 2026-12-12 19:46 令「约束一下 temp 的提示词 只在用户明确要求交接
   // 的时候才交接」）：本段此前把「需要改代码 / 实现测试 / 部署 / 长跑编排」列为**并列**

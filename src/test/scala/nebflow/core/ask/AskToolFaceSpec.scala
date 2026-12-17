@@ -88,6 +88,7 @@ final class AskToolFaceSpec extends munit.FunSuite:
   test("F6 Canvas Ask and Ask prompts require default plain visual output") {
     val canvasPrompt = AskContextAssembler.promptFor("notes.md", "/vault/notes.md", "context")
     assert(canvasPrompt.contains("uicard"))
+    assert(canvasPrompt.contains("`uicard`（含 `chart` 柱状/折线图）"))
     assert(canvasPrompt.contains("mermaid"))
     assert(canvasPrompt.contains("Markdown 表格"))
     assert(canvasPrompt.contains("朴实"))
@@ -103,6 +104,7 @@ final class AskToolFaceSpec extends munit.FunSuite:
       )
     )
     assert(gitVizPrompt.contains("uicard"))
+    assert(gitVizPrompt.contains("`uicard`（含 `chart` 柱状/折线图）"))
     assert(gitVizPrompt.contains("mermaid"))
     assert(gitVizPrompt.contains("Markdown 表格"))
     assert(gitVizPrompt.contains("朴实"))
