@@ -101,7 +101,7 @@ class DispatcherSealSpec extends FunSuite:
     )
   }
 
-  test("S2c 端到端：真 stand.json 写 enabled 读出 Enabled，但 dispatcher 仍被 Batch 1 退役拒绝") {
+  test("S2c 端到端：真配置文件写 enabled 读出 Enabled，但 dispatcher 仍被 Batch 1 退役拒绝") {
     // 无配置文件（既有安装形态）：缺省 = 封存
     val sealedMode = DispatcherSeal.modeFromConfigNode(
       scala.util.Try(nebflow.shared.Config.loadServiceConfig().delegate).toOption.flatten

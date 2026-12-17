@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // timeWheel.js — 时间滚轮选择器（Apple 滚轮同构）· 全站时间/日期类输入面的唯一组件单源
 //
 // 设计出处（2026-11-01 设计批两波，作者令 16:14 + 16:46；两批产出物零产品代码）：
@@ -446,7 +447,7 @@ function ensurePanel() {
   el.className = 'tw-panel';
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', t('timewheel.titleRange'));
-  el.innerHTML = ''
+  setHtmlTree(el, ''
     + '<div class="tw-head">'
     + '  <button type="button" class="tw-btn tw-cancel">' + t('timewheel.cancel') + '</button>'
     + '  <div class="tw-title"></div>'
@@ -494,7 +495,7 @@ function ensurePanel() {
     + '    <div class="tw-col tw-col-day" data-role="dd"></div>'
     + '    <div class="tw-fade"></div>'
     + '  </div>'
-    + '</div>';
+    + '</div>');
   document.body.appendChild(el);
   panel = el;
 
@@ -583,7 +584,7 @@ function onWheelChange() {
 /** @param {{label:string,value:string}[]|undefined} chips */
 function buildChips(chips) {
   const host = /** @type {HTMLElement} */ (panel.querySelector('.tw-chips'));
-  host.innerHTML = '';
+  setHtmlTree(host, '');
   const list = chips || [];
   list.forEach((c) => {
     const b = document.createElement('button');
@@ -605,7 +606,7 @@ function buildDays(days) {
   const host = /** @type {HTMLElement} */ (panel.querySelector('.tw-days'));
   const allow = !!(session && session.allowDays);
   host.hidden = !allow;
-  host.innerHTML = '';
+  setHtmlTree(host, '');
   if (!allow) return;
   const label = document.createElement('span');
   label.className = 'tw-days-label';
@@ -679,7 +680,7 @@ function mountDateWheel() {
   const host = /** @type {HTMLElement} */ (panel.querySelector('.tw-col[data-role="d1"]'));
   const signature = dateValues.map((d) => d.iso).join('|');
   if (wheels.d1 && host.dataset.sig === signature) return;
-  host.innerHTML = '';
+  setHtmlTree(host, '');
   host.dataset.sig = signature;
   wheels.d1 = new Wheel(host, {
     values: dateValues.map((d) => d.label),

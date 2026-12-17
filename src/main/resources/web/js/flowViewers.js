@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // flowViewers.js — stable overlay shell (the only surviving piece of the
 // legacy viewer family).
 //
@@ -31,7 +32,7 @@ export function openViewerShell(title, opts = {}) {
   const overlay = document.createElement('div');
   overlay.className = 'flow-viewer-overlay';
   const footerHtml = opts.footer ? `<div class="flow-viewer-footer">${opts.footer}</div>` : '';
-  overlay.innerHTML = `
+  setHtmlTree(overlay, `
     <div class="flow-viewer">
       <div class="flow-viewer-header">
         <button type="button" class="flow-viewer-close ds-close-btn ui-close-btn nf-glass" id="flow-viewer-close" aria-label="Close" title="Close">${FV_CLOSE_SVG}</button>
@@ -39,7 +40,7 @@ export function openViewerShell(title, opts = {}) {
       </div>
       <div class="flow-viewer-body" id="flow-viewer-body"></div>
       ${footerHtml}
-    </div>`;
+    </div>`);
   overlayRoot().appendChild(overlay);
   overlay.addEventListener('click', (e) => {
     // 关闭钮内容已 SVG 化：命中 svg/path 子节点也要关（closest 上行替代 id 相等判定）

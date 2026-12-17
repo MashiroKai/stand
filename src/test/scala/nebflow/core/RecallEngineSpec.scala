@@ -428,12 +428,16 @@ class RecallEngineSpec extends FunSuite:
     import cats.effect.unsafe.implicits.global
     val count = new java.util.concurrent.atomic.AtomicInteger(0)
     val debounce = scala.concurrent.duration.FiniteDuration(100, TimeUnit.MILLISECONDS)
+    val delivered = new java.util.concurrent.CountDownLatch(1)
     (1 to 10).foreach { _ =>
       MemoryRecallDaemon
-        .notifySessionChangedWith("deb-sid-0001", debounce)(_ => count.incrementAndGet())
+        .notifySessionChangedWith("deb-sid-0001", debounce) { _ =>
+          count.incrementAndGet()
+          delivered.countDown()
+        }
         .unsafeRunSync()
     }
-    Thread.sleep(300L)
+    assert(delivered.await(10, java.util.concurrent.TimeUnit.SECONDS), "防抖回调没有在截止时间内被调用")
     assertEquals(count.get(), 1)
   }
 

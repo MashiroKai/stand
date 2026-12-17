@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/textReader.js — 纯文本阅读视图（2026-10-31 Canvas 改造批⑦修订）。
 //
 // 阅读器 P1 批（2026-10-30）曾把 .txt 从「code 回落直开 Monaco」转为统一阅读
@@ -33,7 +34,7 @@ function viewText(pane, ctx) {
   //     :858-861）⇒ 长文本每次切签都回顶部。
   // 两处一起收：先摘旧面，渲染后按记账还位，切签时由 canvas-tab-activated 还位。
   const keepScroll = /** @type {any} */ (pane)._nfTxtScrollPos;
-  pane.innerHTML = '';
+  setHtmlTree(pane, '');
 
   const content = String(ctx.content || '');
   const fileName = ctx.fileName || (ctx.absPath ? ctx.absPath.split(/[\\/]/).pop() : 'TXT') || 'TXT';

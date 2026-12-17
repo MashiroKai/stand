@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // activityBar.js — Vertical icon strip to the left of #sidebar.
 //
 // Layout (top → bottom):
@@ -197,7 +198,7 @@ export function setSideBarCollapsed(collapsed) {
   // expansion on a phone viewport is announced; canvas.js closes the canvas
   // drawer on it (canvas.js owns that close path).
   if (!collapsed && isMobileViewport()) {
-    document.dispatchEvent(new CustomEvent('nf:mobile-drawer-expanded'));
+    document.dispatchEvent(new CustomEvent(EVENTS.MOBILE_DRAWER_EXPANDED));
   }
 }
 
@@ -283,7 +284,7 @@ function syncPanelDom() {
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
   }
-  window.dispatchEvent(new CustomEvent('nf:side-panel-changed', {
+  window.dispatchEvent(new CustomEvent(EVENTS.SIDE_PANEL_CHANGED, {
     detail: { collapsed, activePanelId },
   }));
 }

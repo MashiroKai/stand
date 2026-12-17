@@ -1959,11 +1959,10 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 .bot-mention-name {
   font-weight: 500;
   line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   min-width: 0;
-}
+;overflow-wrap: anywhere;}
 /* `#` 待办引用 chip（待办结构化批 2026-11-05）：与 @ 提及同一蓝色系（同
    rgb(var(--sapphire))），用一条虚线底标区分「引的是待办而非项目」——不新增
    色值、不动字号，hover 由虚线转实线。 */
@@ -2136,7 +2135,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 .bubble.ai {
   max-width: 100%;
 }
-.bubble.ai img, .bubble.peer img, .bubble.injected img, .fm-msg-bubble img, .ask-bub.ai img { max-width: min(220px, 100%); max-height: 220px; height: auto; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); }
+.bubble.ai img, .bubble.peer img, .bubble.injected img, .fm-msg-bubble img, .ask-bub.ai img { max-width: min(220px, 100%); max-height: 220px; height: auto; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); overflow-y: auto; }
 
 /* 末条气泡圆角化批 2026-11-04（UI 批次审计 D 档 R71 收口批；台账 #1475⑥，作者
    recall 2026-11-03 18:30 + 2026-11-04 11:09）：会话**末条**消息的说话人尾角
@@ -4411,10 +4410,9 @@ body.mobile-layer #notification-banner .notif-item {
 }
 .html-card-footer-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .html-card-footer-path {
   display: flex;
   align-items: flex-start;
@@ -7542,10 +7540,9 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 .nf-finish-card__title {
   font-size: 12px;
   color: var(--ds-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .nf-finish-card__summary {
   font-size: 13px;
   line-height: 1.55;
@@ -7581,10 +7578,9 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   color: var(--ds-text-muted);
 }
 .nf-finish-card__chip-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .nf-finish-card__details {
   font-size: 12px;
   color: var(--ds-text-muted);

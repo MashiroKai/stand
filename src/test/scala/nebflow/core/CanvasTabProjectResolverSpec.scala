@@ -37,11 +37,11 @@ class CanvasTabProjectResolverSpec extends CatsEffectSuite:
     ProjectDef(
       name = "stand-kai",
       id = Some("proj-kai"),
-      workspace = "C:/Users/Kai/stand",
+      workspace = "C:/work/Kai/stand",
       agentFile = "AGENTS.md",
       createdAt = 1L,
       device = Some("f2b9699f-device"),
-      origin = Some(ProjectOrigin(device = "f2b9699f-device", path = "C:/Users/Kai/stand"))
+      origin = Some(ProjectOrigin(device = "f2b9699f-device", path = "C:/work/Kai/stand"))
     ),
     ProjectDef(
       name = "archived-p",
@@ -107,7 +107,7 @@ class CanvasTabProjectResolverSpec extends CatsEffectSuite:
     )
   }
 
-  test("resolves dataRoot/projects/<name>/ and ~/.stand/projects/<name>/") {
+  test("resolves dataRoot/projects/<name>/ and home/.stand/projects/<name>/") {
     val dataRootProjPath =
       if scala.util.Properties.isWin then """D:\stand-data\projects\stand\.stand\docs\Memory__20261204.md"""
       else "/stand-data/projects/stand/.stand/docs/Memory__20261204.md"
@@ -126,7 +126,7 @@ class CanvasTabProjectResolverSpec extends CatsEffectSuite:
     assertEquals(
       CanvasTabProjectResolver.resolve(
         None,
-        Some("C:/Users/admin/.stand/projects/PsCube/.stand/docs/design.md"),
+        Some("C:/work/admin/.stand/projects/PsCube/.stand/docs/design.md"),
         None,
         None,
         projects,
@@ -141,7 +141,7 @@ class CanvasTabProjectResolverSpec extends CatsEffectSuite:
     assertEquals(
       CanvasTabProjectResolver.resolve(
         None,
-        Some("C:/Users/Kai/stand/README.md"),
+        Some("C:/work/Kai/stand/README.md"),
         None,
         None,
         projects,
@@ -153,7 +153,7 @@ class CanvasTabProjectResolverSpec extends CatsEffectSuite:
     assertEquals(
       CanvasTabProjectResolver.resolve(
         None,
-        Some("C:/Users/Kai/stand/README.md"),
+        Some("C:/work/Kai/stand/README.md"),
         Some("f2b9699f-device"),
         None,
         projects,

@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // rootName.js — the ONE display-name read point for the UI (every agent identity
 // key → what the user reads).
 //
@@ -144,7 +145,7 @@ export function initRootNameProbe() {
     })
     .catch(() => { state.rootAgentFileNamed = false; state.rootAgentFileName = null; })
     .then(() => {
-      window.dispatchEvent(new CustomEvent('nebflow-root-name-change'));
+      window.dispatchEvent(new CustomEvent(EVENTS.NEBFLOW_ROOT_NAME_CHANGE));
     });
   return probePromise;
 }

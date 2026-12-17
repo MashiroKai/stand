@@ -100,7 +100,7 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
     // mac 的候选是 .app 包：只有 isDir 命中才算安装，同名普通文件不算。
     val macOnlyFile = ProjectOpenApps.detectEditors(
       ProjectOpenApps.HostOs.Mac,
-      Map("HOME" -> "/Users/dev", "PATH" -> "/usr/bin"),
+      Map("HOME" -> "/tmp/dev", "PATH" -> "/usr/bin"),
       new FakeProbe(Set("/Applications/Cursor.app"))
     )
     assertEquals(macOnlyFile, List.empty[ProjectOpenApps.App])
@@ -120,10 +120,10 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
   test("editor detection: mac app bundles and linux PATH binaries resolve per platform") {
     // 候选路径由 `Paths.get` 拼接，故期望值同样经 `Paths.get` 构造（三平台一致断言）。
     val vscodeApp = Paths.get("/Applications", "Visual Studio Code.app").toString
-    val cursorApp = Paths.get("/Users/dev/Applications", "Cursor.app").toString
+    val cursorApp = Paths.get("/tmp/dev/Applications", "Cursor.app").toString
     val macApps = ProjectOpenApps.detectEditors(
       ProjectOpenApps.HostOs.Mac,
-      Map("HOME" -> "/Users/dev", "PATH" -> "/usr/local/bin"),
+      Map("HOME" -> "/tmp/dev", "PATH" -> "/usr/local/bin"),
       new FakeProbe(Set.empty, dirs = Set(vscodeApp, cursorApp))
     )
     assertEquals(macApps.map(_.id).sorted, List("cursor", "vscode"))
@@ -134,7 +134,7 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
     val linuxBin = Paths.get("/usr/local/bin", "code").toString
     val linuxApps = ProjectOpenApps.detectEditors(
       ProjectOpenApps.HostOs.Linux,
-      Map("HOME" -> "/home/dev", "PATH" -> "/usr/local/bin"),
+      Map("HOME" -> "/tmp/linuxdev", "PATH" -> "/usr/local/bin"),
       new FakeProbe(Set(linuxBin))
     )
     assertEquals(linuxApps.map(_.id), List("vscode"))
@@ -569,13 +569,11 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
       "windows-only: PrivateExtractIcons"
     )
     ProjectOpenApps.clearIconCache()
-    def envPath(name: String, sub: String*) =
-      Option(System.getenv(name)).filter(_.nonEmpty).map(v => java.nio.file.Paths.get(v, sub*).toString)
+    // Fixed Windows system executables — no process-environment lookup needed.
     val candidates = List(
-      envPath("LOCALAPPDATA", "Programs", "ZCode", "ZCode.exe"),
-      envPath("SYSTEMROOT", "explorer.exe"),
-      envPath("SYSTEMROOT", "System32", "notepad.exe")
-    ).flatten
+      "C:/Windows/explorer.exe",
+      "C:/Windows/System32/notepad.exe"
+    )
     val source = candidates.find(ProjectOpenApps.RealProbe.isFile)
     assert(source.isDefined, s"at least one of $candidates must exist on a windows host")
     val extracted = ProjectOpenApps.windowsExeIcons(List(source.get))

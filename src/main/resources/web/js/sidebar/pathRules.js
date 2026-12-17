@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // sidebar.js 拆分(FE组件化批次二 2026-09-27):Rules + PathPicker 模态 可复用模块(行为保持)。
 // Rules Modal wiring + Path Picker Modal 两段(sidebar.js 原 :3554-3769)。
 // moveSessionToFolder(原 :3771)留守主体,不属本簇。
@@ -161,7 +162,7 @@ function buildBreadcrumb(path) {
       html += ' / ' + escapeHtml(part);
     }
   });
-  bc.innerHTML = html;
+  setHtmlTree(bc, html);
   bc.querySelectorAll('span[data-path]').forEach(span => {
     span.addEventListener('click', () => browseTo((/** @type {HTMLElement} */ (span)).dataset.path));
   });
@@ -173,7 +174,7 @@ export function handleBrowseResult(data) {
   pathPickerCurrentPath = data.path || '';
   buildBreadcrumb(pathPickerCurrentPath);
   const entries = data.entries || [];
-  list.innerHTML = '';
+  setHtmlTree(list, '');
   list.removeAttribute('data-empty');
   if (data.error) {
     list.setAttribute('data-empty', data.error);
@@ -183,7 +184,7 @@ export function handleBrowseResult(data) {
   if (pathPickerCurrentPath !== '/') {
     const parentItem = document.createElement('div');
     parentItem.className = 'pp-item';
-    parentItem.innerHTML = '<span class="pp-icon">..</span><span class="pp-name">..</span>';
+    setHtmlTree(parentItem, '<span class="pp-icon">..</span><span class="pp-name">..</span>');
     parentItem.addEventListener('click', () => {
       const parts = pathPickerCurrentPath.replace(/\/$/, '').split('/');
       parts.pop();
@@ -204,7 +205,7 @@ export function handleBrowseResult(data) {
   entries.forEach(entry => {
     const item = document.createElement('div');
     item.className = 'pp-item';
-    item.innerHTML = '<span class="pp-icon">&#128193;</span><span class="pp-name">' + escapeHtml(entry.name) + '</span>';
+    setHtmlTree(item, '<span class="pp-icon">&#128193;</span><span class="pp-name">' + escapeHtml(entry.name) + '</span>');
     item.addEventListener('click', () => browseTo(entry.path));
     list.appendChild(item);
   });

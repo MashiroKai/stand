@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // workline.js — the turn line: ONE persistent line that IS both the running
 // process and the terminal badge (stream-ux redesign, 2026-10-03 author demo).
 //
@@ -57,7 +58,7 @@ function chevronSvg() {
   const span = document.createElement('span');
   span.className = 'nf-chevron';
   span.setAttribute('aria-hidden', 'true');
-  span.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
+  setHtmlTree(span, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>');
   return span;
 }
 
@@ -290,15 +291,15 @@ function buildItem(labelText, icon, extraClass) {
   if (icon) {
     const iconEl = document.createElement('span');
     iconEl.className = 'nf-wl-icon' + (icon === 'chk' ? ' nf-wl-chk' : '');
-    if (icon === 'chk') iconEl.innerHTML = CHECK_SVG;
-    else iconEl.innerHTML = '<span class="nf-wl-spin"></span>';
+    if (icon === 'chk') setHtmlTree(iconEl, CHECK_SVG);
+    else setHtmlTree(iconEl, '<span class="nf-wl-spin"></span>');
     item.appendChild(iconEl);
   } else if (extraClass && extraClass.indexOf('is-error') !== -1) {
     // Error state: the check glyph is replaced by a plain cross so the failed
     // tool reads at a glance (the row itself stays a single line).
     const iconEl = document.createElement('span');
     iconEl.className = 'nf-wl-icon nf-wl-x';
-    iconEl.innerHTML = CROSS_SVG;
+    setHtmlTree(iconEl, CROSS_SVG);
     item.appendChild(iconEl);
   }
   const label = document.createElement('span');

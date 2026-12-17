@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // viewers/markdown.js — Markdown viewer (rendered preview + source toggle).
 // Migrated verbatim from fileViewers.js (viewMarkdown).
 //
@@ -1245,7 +1247,7 @@ async function onWikilinkClick(a, mdViewer, confirmed = false) {
       }
       if (!res.ok) throw new Error(String(res.status));
       const content = await res.text();
-      window.dispatchEvent(new CustomEvent('workspace-open-item', {
+      window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
         detail: {
           id: `remote:${resolved.remote.device}:${resolved.remote.vault}/${resolved.remote.rel}`,
           itemType: 'markdown',
@@ -1620,14 +1622,14 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     const fail = /** @type {any} */ (window).__nfMdImgFail;
     if (event.target instanceof HTMLImageElement && fail) fail(event.target);
   }, true);
-  mdHost.innerHTML = sanitizeMarkdownHtml(html);
+  setHtmlTree(mdHost, sanitizeMarkdownHtml(html));
   mdHost.querySelectorAll('img[src]').forEach((node) => {
     const img = /** @type {HTMLImageElement} */ (node);
     const match = /^__NF_TRUSTED_IMAGE_(\d+)__$/.exec(img.getAttribute('src') || '');
     if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
   });
   try {
-    pane.dispatchEvent(new CustomEvent('nf-md-rendered', {
+    pane.dispatchEvent(new CustomEvent(EVENTS.MD_RENDERED, {
       bubbles: true,
       detail: { pane, mdHost },
     }));

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // chat.js — Chat rendering module for Stand
 // All DOM manipulation for messages, bubbles, tool cards, option boxes, and status.
 
@@ -412,12 +413,12 @@ const VOICE_SVG_OFF = '<svg width="20" height="20" viewBox="0 0 24 24" fill="non
 document.querySelectorAll('.voice-toggle').forEach(btn => {
   if (VoicePlayer.muted) {
     btn.classList.add('muted');
-    btn.innerHTML = VOICE_SVG_OFF;
+    setHtmlTree(btn, VOICE_SVG_OFF);
   }
   btn.addEventListener('click', () => {
     const muted = VoicePlayer.toggleMute();
     btn.classList.toggle('muted', muted);
-    btn.innerHTML = muted ? VOICE_SVG_OFF : VOICE_SVG_ON;
+    setHtmlTree(btn, muted ? VOICE_SVG_OFF : VOICE_SVG_ON);
   });
 });
 
@@ -551,7 +552,7 @@ function createPendingSendMark() {
   mark.className = 'msg-pending-mark';
   mark.title = t('chat.pendingSend');
   mark.setAttribute('aria-label', t('chat.pendingSend'));
-  mark.innerHTML = statusIcon('clock', 11, '');
+  setHtmlTree(mark, statusIcon('clock', 11, ''));
   return mark;
 }
 
@@ -756,7 +757,7 @@ export function fmTextNode(body, spec = {}) {
   if (typeof spec.looksLikeMarkdown === 'function' && spec.looksLikeMarkdown(text)) {
     const wrap = document.createElement('div');
     wrap.className = 'fm-msg-text fm-msg-md';
-    wrap.innerHTML = window.renderMarkdown(text, { parseVoice: false, security: 'external' });
+    setHtmlTree(wrap, window.renderMarkdown(text, { parseVoice: false, security: 'external' }));
     if (typeof spec.bindExtLinks === 'function') spec.bindExtLinks(wrap);
     return wrap;
   }
@@ -927,7 +928,7 @@ export function appendAiText(text, mark) {
   if (view.stream.currentAiBubble && view.stream.currentAiBubble.classList.contains('thinking-placeholder')) {
     if (window.__stopThinkingTimer) window.__stopThinkingTimer();
     view.stream.currentAiBubble.classList.remove('thinking-placeholder');
-    view.stream.currentAiBubble.innerHTML = '';
+    setHtmlTree(view.stream.currentAiBubble, '');
   }
   if (!view.stream.currentAiBubble) {
     // 行壳 / 气泡 = messageRow 单点（批3）；流式帧写入的行内气泡由 bubbleOfRow 定位，
@@ -1014,7 +1015,7 @@ export function finishAi(durationMs, model) {
     const firstPaint = !bubble._nfRendered;
     // 显示层兼容旧数据（2026-12-16 作者裁定）：旧消息的 `<report>` 块显示时取块内
     // 正文（标签不现形）；无 report 块的内容原样渲染。启动期不再迁移历史数据。
-    bubble.innerHTML = renderMarkdownWithMath(reportFaceText(activeView.stream.aiText || ''), true);
+    setHtmlTree(bubble, renderMarkdownWithMath(reportFaceText(activeView.stream.aiText || ''), true));
     void enhanceChatMarkdownImages(bubble);
     renderTakeoverCards(bubble);
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
@@ -1193,7 +1194,7 @@ export function appendAgentText(agentId, text) {
       if (!target.bubble.isConnected) return;
       // stream:true — 这是逐帧重渲的流式快照：图围栏保持代码块，消息收尾腿才出图
       // （rich-render 批判据，见 utils.js renderMarkdownWithMath 的 opts.stream）。
-      target.bubble.innerHTML = renderMarkdownWithMath(reportFaceText(target.bubble._nfText || '', true), true, { cache: false, stream: true }) + '<span class="cursor"></span>';
+      setHtmlTree(target.bubble, renderMarkdownWithMath(reportFaceText(target.bubble._nfText || '', true), true, { cache: false, stream: true }) + '<span class="cursor"></span>');
       rafScrollChat(target);
     });
 }
@@ -1205,7 +1206,7 @@ export function finishAgent(agentId) {
     if (!a.text || a.text.trim() === '') {
       if (a.row) a.row.remove();
     } else {
-      a.bubble.innerHTML = renderMarkdownWithMath(reportFaceText(a.text));
+      setHtmlTree(a.bubble, renderMarkdownWithMath(reportFaceText(a.text)));
       void enhanceChatMarkdownImages(a.bubble);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
       // footer 落位 = messageRow 的归属实现（单点；与首帧同一条装配路径）。
@@ -1322,7 +1323,7 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
     row = pending;
     card = row.querySelector('.tool-card');
     card.classList.remove('tool-card--pending', 'ds-tool-card--pending');
-    card.innerHTML = '';
+    setHtmlTree(card, '');
   } else {
     row = document.createElement('div');
     // Pre-tucked (stream-ux redesign 2026-10-03): the card is the expand face;
@@ -1374,8 +1375,8 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
     const cLabelParts = cLocalLabel.split('\n', 2);
     const cLabelHtml = escapeHtml(cLabelParts[0]) + ' &mdash; ' + escapeHtml(cLocalSummary)
       + (cLabelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(cLabelParts[1]) + '</span>' : '');
-    card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + cIcon + '</span>' +
-      '<div class="content"><div class="label">' + cLabelHtml + '</div></div>';
+    setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + cIcon + '</span>' +
+      '<div class="content"><div class="label">' + cLabelHtml + '</div></div>');
     // Card iframe in a separate row below the tool card
     const cardRow = document.createElement('div');
     cardRow.className = 'row card-content';
@@ -1452,9 +1453,9 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
       const msg = inp.message || '';
       mailBody = msg ? '<div class="tool-mail-msg">' + renderMarkdownWithMath(msg) + '</div>' : '';
     } catch {}
-    card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+    setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
       '<div class="content"><div class="label">' + labelHtml + '</div>' +
-      (mailBody ? '<div class="body">' + mailBody + '</div>' : '') + '</div>';
+      (mailBody ? '<div class="body">' + mailBody + '</div>' : '') + '</div>');
     // 工具卡图片引用面（tool-card-image-face 批 2026-11-04）：Mail 卡 markdown
     // 正文里的图片语法被 marked 渲成真 <img> —— 工具卡是摘要面，图片一律折叠为
     // 「🖼 图片 ×N」引用件（灯箱单点），绝不内嵌渲染。utils 单点兜底。
@@ -1484,8 +1485,8 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
     const cgLabelParts = cgLocalLabel.split('\n', 2);
     const cgLabelHtml = escapeHtml(cgLabelParts[0]) + ' &mdash; ' + escapeHtml(cgLocalSummary)
       + (cgLabelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(cgLabelParts[1]) + '</span>' : '');
-    card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-      '<div class="content"><div class="label">' + cgLabelHtml + '</div></div>';
+    setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+      '<div class="content"><div class="label">' + cgLabelHtml + '</div></div>');
     // (i) Best effort: hand everything from the sentinel onward to the single
     // registry parser (cardRegistry owns the parse rules — no second copy of
     // them here). It writes nothing into the container when the payload does
@@ -1533,8 +1534,8 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
   }
   const labelHtml = escapeHtml(labelParts[0]) + ' &mdash; ' + escapeHtml(localSummary) + truncBadge + deviceTag
     + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
-  card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-    '<div class="content"><div class="label">' + labelHtml + '</div></div>';
+  setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+    '<div class="content"><div class="label">' + labelHtml + '</div></div>');
   // ═══ Finish 卡（retire-report-block PR A，design §6）══════════════════════
   // 执行面的 `Finish` 调用不画通用工具卡：参数就是交付本体，卡面 = 状态 pill +
   // summary（走同一套 markdown 管线）+ artifacts 文件片 + verification/issues 折叠。
@@ -1602,8 +1603,8 @@ export function renderToolPending(label, sessionId) {
     if (labelEl) {
       const localLabel = localizeToolLabel(label);
       const labelParts = localLabel.split('\n', 2);
-      labelEl.innerHTML = escapeHtml(labelParts[0])
-        + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
+      setHtmlTree(labelEl, escapeHtml(labelParts[0])
+        + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : ''));
     }
   }
 
@@ -1678,8 +1679,8 @@ export function renderToolPending(label, sessionId) {
   const labelParts = localLabel.split('\n', 2);
   const labelHtml = escapeHtml(labelParts[0])
     + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
-  card.innerHTML = '<span class="icon"><span class="spinner"></span></span>' +
-    '<div class="content"><div class="label">' + labelHtml + '</div></div>';
+  setHtmlTree(card, '<span class="icon"><span class="spinner"></span></span>' +
+    '<div class="content"><div class="label">' + labelHtml + '</div></div>');
   if (isFinishToolLabel(label)) {
     // Finish 在飞：参数还在到达 —— 「submitting result…」占位（design §6），
     // 解析成功后由完成面换成整卡。
@@ -2011,7 +2012,7 @@ export function appendToolStreamDelta(toolName, delta) {
       if (cgSentinelIdx >= 0) {
         let cgPh = bodyEl.querySelector('[data-cardguard="placeholder"]');
         if (!cgPh) {
-          bodyEl.innerHTML = '';
+          setHtmlTree(bodyEl, '');
           cgPh = document.createElement('div');
           cgPh.className = 'body open';
           cgPh.dataset.cardguard = 'placeholder';
@@ -2019,9 +2020,9 @@ export function appendToolStreamDelta(toolName, delta) {
         }
         cgPh.textContent = t('chat.toolCardUnavailable');
       } else if (highlighted) {
-        bodyEl.innerHTML = highlighted.replace(/<\/code><\/pre>$/, '<span class="cursor"></span></code></pre>');
+        setHtmlTree(bodyEl, highlighted.replace(/<\/code><\/pre>$/, '<span class="cursor"></span></code></pre>'));
       } else {
-        bodyEl.innerHTML = '<pre class="tool-body-pre">' + escapeHtml(displayContent) + '<span class="cursor"></span></pre>';
+        setHtmlTree(bodyEl, '<pre class="tool-body-pre">' + escapeHtml(displayContent) + '<span class="cursor"></span></pre>');
       }
 
       // Auto-scroll tool body to keep latest content visible
@@ -2054,7 +2055,7 @@ export function renderError(msg) {
   const card = document.createElement('div');
   card.className = 'error-card';
   // ui-status-redesign（S8 / 盘点 #30）：行首 circle-x 红图标 + 中性正文。
-  card.innerHTML = statusIcon('circle-x', 14, 'st-err') + '<span>' + escapeHtml(msg) + '</span>';
+  setHtmlTree(card, statusIcon('circle-x', 14, 'st-err') + '<span>' + escapeHtml(msg) + '</span>');
   row.appendChild(card);
   appendChatRow(chat, row);
   smartScroll();
@@ -2294,7 +2295,7 @@ function renderTerminalRow(sid, i18nKey, dataset = {}) {
   // ui-status-redesign（S8 同卡）：行首 circle-x 红图标，正文中性字。
   const iconSpan = document.createElement('span');
   iconSpan.setAttribute('aria-hidden', 'true');
-  iconSpan.innerHTML = statusIcon('circle-x', 14, 'st-err');
+  setHtmlTree(iconSpan, statusIcon('circle-x', 14, 'st-err'));
   card.appendChild(iconSpan);
   const text = document.createElement('span');
   text.textContent = t(i18nKey);
@@ -2378,7 +2379,7 @@ export function buildCompactCardRow(kind, label) {
   const icon = kind === 'done'
     ? `<span class="compact-card-icon ok">${compactCheckSvg}</span>`
     : `<span class="compact-card-icon err">${compactFailSvg}</span>`;
-  card.innerHTML = icon + `<span class="compact-card-label">${escapeHtml(label)}</span>`;
+  setHtmlTree(card, icon + `<span class="compact-card-label">${escapeHtml(label)}</span>`);
   row.appendChild(card);
   return row;
 }
@@ -2745,7 +2746,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
 
     const q = document.createElement('div');
     q.className = 'option-q';
-    q.innerHTML = item.question;
+    setHtmlTree(q, item.question);
     hydrateRefsInElement(q);
     wrapper.appendChild(q);
 
@@ -2910,14 +2911,14 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
       const eye = document.createElement('button');
       eye.type = 'button';
       eye.className = 'option-secret-eye';
-      eye.innerHTML = eyeSvg;
+      setHtmlTree(eye, eyeSvg);
       eye.setAttribute('aria-label', t('askUser.secretShow'));
       eye.setAttribute('aria-pressed', 'false');
       eye.title = t('askUser.secretShow');
       eye.onclick = () => {
         const show = pw.type === 'password';
         pw.type = show ? 'text' : 'password';
-        eye.innerHTML = show ? eyeOffSvg : eyeSvg;
+        setHtmlTree(eye, show ? eyeOffSvg : eyeSvg);
         eye.setAttribute('aria-pressed', String(show));
         const label = show ? t('askUser.secretHide') : t('askUser.secretShow');
         eye.setAttribute('aria-label', label);
@@ -2955,9 +2956,9 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
       const target = document.createElement('button');
       target.type = 'button';
       target.className = 'ws-pick-target';
-      target.innerHTML = WS_FOLDER_SVG +
+      setHtmlTree(target, WS_FOLDER_SVG +
         '<span class="ws-pick-texts"><span class="ws-pick-title">' + escapeHtml(t('workspacePicker.pickTitle')) + '</span>' +
-        '<span class="ws-pick-hint">' + escapeHtml(t('workspacePicker.pickHint')) + '</span></span>';
+        '<span class="ws-pick-hint">' + escapeHtml(t('workspacePicker.pickHint')) + '</span></span>');
       const echo = document.createElement('div');
       echo.className = 'ws-pick-echo';
       echo.style.display = 'none';
@@ -3147,7 +3148,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
       otherBtn.className = 'option-btn opt-other';
       if (isMulti) {
         otherBtn.dataset.other = '1';
-        otherBtn.innerHTML = '<span class="option-check"></span><span class="option-text">' + escapeHtml(t('chat.other')) + '</span>';
+        setHtmlTree(otherBtn, '<span class="option-check"></span><span class="option-text">' + escapeHtml(t('chat.other')) + '</span>');
         if (savedVal) {
           otherBtn.classList.add('picked');
           customInput.style.display = '';
@@ -3252,7 +3253,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
 
   const confirmBtn = document.createElement('button');
   confirmBtn.className = 'option-confirm';
-  confirmBtn.innerHTML = '<i data-lucide="check"></i><span>' + escapeHtml(confirmLabel) + '</span>';
+  setHtmlTree(confirmBtn, '<i data-lucide="check"></i><span>' + escapeHtml(confirmLabel) + '</span>');
   confirmBtn.disabled = !questions.every((_, qi) => !shouldShow(qi) || isAnswered(qi));
   // askuser-dragdrop 实施批（2026-10-19，批 #551）：答复附件面。只在**活卡**（有
   // onConfirm 的 live 腿；历史腿传 null）+ 有 requestId + 入口判据（`mounted` ——
@@ -4302,7 +4303,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     // 横幅只说**命中的规则**（后端判定给的人话标签），命令正文走下方正文块
     // —— 改前这里塞的是整条命令（且因解析失败恒为空），既不全也不该在这行。
     const bannerText = t(dangerConf.i18nKey, { detail: riskLabel });
-    banner.innerHTML = dangerConf.icon + '<span>' + escapeHtml(bannerText) + '</span>';
+    setHtmlTree(banner, dangerConf.icon + '<span>' + escapeHtml(bannerText) + '</span>');
     bubble.appendChild(banner);
   }
 
@@ -4323,8 +4324,8 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     const agentLabel = sourceTeam
       ? `${sourceTeam}/${sourceAgent}`
       : (botPermLabel || agentDisplayName(sourceAgent));
-    sourceBadge.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17l9.2-9.2M17 17V7H7"/></svg>' +
-      '<span>' + escapeHtml(t('chat.permSource', { agent: agentLabel, session: fullSession })) + '</span>';
+    setHtmlTree(sourceBadge, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17l9.2-9.2M17 17V7H7"/></svg>' +
+      '<span>' + escapeHtml(t('chat.permSource', { agent: agentLabel, session: fullSession })) + '</span>');
     sourceBadge.title = t('chat.permSource', { agent: agentLabel, session: fullSession });
     bubble.appendChild(sourceBadge);
   }
@@ -4602,7 +4603,7 @@ export function clearAttachmentStripAnimated(target) {
   animateStripClear(attPreview, () => {
     if (attPreview.dataset.attClearing !== '1') return; // 动画窗内来了新渲染 ⇒ 本轮清空作废
     delete attPreview.dataset.attClearing;
-    attPreview.innerHTML = '';
+    setHtmlTree(attPreview, '');
   });
 }
 
@@ -4704,7 +4705,7 @@ function renderAttachmentPreviewInner(target) {
   // 重建（pending done 靠 dataset 闸自灭）。常规路径零动画、瞬时重建。
   if (attPreview.dataset.attClearing === '1' && attachments.length === 0) return;
   if (attPreview.dataset.attClearing) delete attPreview.dataset.attClearing;
-  attPreview.innerHTML = '';
+  setHtmlTree(attPreview, '');
   // 多选引用批（2026-11-22 作者令「多选的就自动缩小为小图标」）：引用牌**条数**决定
   // 形态 —— 1 条 = 现状整卡预览（逐字节不变）；≥2 条 = 每枚缩成图标 chip（类型图标 +
   // 选择顺序号 + 定长短名 + ✕），选择顺序 = 数组顺序（= 发送时 refs 顺序）。
@@ -4959,7 +4960,7 @@ export function appendAskAnswer(delta) {
       if (!target.bubble.isConnected) return;
       const contentEl = target.bubble.querySelector('div:not(.ask-label)');
       if (contentEl) {
-        contentEl.innerHTML = renderMarkdownWithMath(reportFaceText(target.bubble._nfText || '', true), true, { cache: false, stream: true }) + '<span class="cursor"></span>';
+        setHtmlTree(contentEl, renderMarkdownWithMath(reportFaceText(target.bubble._nfText || '', true), true, { cache: false, stream: true }) + '<span class="cursor"></span>');
       }
       rafScrollChat(target);
     });
@@ -4970,7 +4971,7 @@ export function finishAskAnswer(durationMs, model) {
   if (activeView.stream.currentAskBubble) {
     const contentEl = activeView.stream.currentAskBubble.querySelector('div:not(.ask-label)');
     if (contentEl) {
-      contentEl.innerHTML = renderMarkdownWithMath(reportFaceText(activeView.stream.askAnswerText || ''));
+      setHtmlTree(contentEl, renderMarkdownWithMath(reportFaceText(activeView.stream.askAnswerText || '')));
       void enhanceChatMarkdownImages(contentEl);
     }
     if (durationMs != null && durationMs > 0) {
@@ -5077,7 +5078,7 @@ function renderStreamMarkdown(contentEl, text, parseVoice, keep, useCache, mark)
   });
   const plan = streamRenderPlan(contentEl, text, parseVoice, useCache === true, mark);
   if (plan.mode === 'full') {
-    contentEl.innerHTML = plan.html.replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src=');
+    setHtmlTree(contentEl, plan.html.replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src='));
     adoptFreshImgs(contentEl, keep);
     return;
   }
@@ -5089,7 +5090,7 @@ function renderStreamMarkdown(contentEl, text, parseVoice, keep, useCache, mark)
   const old = Array.prototype.slice.call(contentEl.childNodes, st.tailIndex);
   if (plan.append.length) {
     const tpl = document.createElement('div');
-    tpl.innerHTML = plan.append.join('').replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src=');
+    setHtmlTree(tpl, plan.append.join('').replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src='));
     const frag = document.createDocumentFragment();
     let added = 0;
     while (tpl.firstChild) { frag.appendChild(tpl.firstChild); added++; }
@@ -5105,7 +5106,7 @@ function renderStreamMarkdown(contentEl, text, parseVoice, keep, useCache, mark)
   // at most once for the tail — the same repair cost as the previous assignment,
   // minus the rebuild of every already-closed block above it.
   const holder = document.createElement('div');
-  holder.innerHTML = plan.tail.replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src=');
+  setHtmlTree(holder, plan.tail.replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src='));
   for (let n = holder.firstChild; n; n = holder.firstChild) contentEl.appendChild(n);
   adoptFreshImgs(contentEl, keep);
 }
@@ -5603,8 +5604,7 @@ export function renderModelUnavailable(msg) {
   const fail = msg.failureCode ? `${c(msg.failureLabel)}（code ${c(msg.failureCode)}）` : c(msg.failureLabel);
   host.dataset.cardType = 'modelUnavailable';
   host.dataset.cardKind = 'unified';
-  host.innerHTML =
-    `<div class="muc-head">模型不可用 · 槽 ${c(msg.slotLabel)}(${c(msg.slot)})</div>` +
+  setHtmlTree(host, `<div class="muc-head">模型不可用 · 槽 ${c(msg.slotLabel)}(${c(msg.slot)})</div>` +
     `<div class="muc-body">` +
     `<div class="muc-row">provider/model：<b>${c(msg.modelRef)}</b></div>` +
     `<div class="muc-row">失败分类：<b>${fail}</b></div>` +
@@ -5612,7 +5612,7 @@ export function renderModelUnavailable(msg) {
     (msg.test ? `<div class="muc-test">测试 LLM：${msg.test.ok ? '成功' : '失败'} · ${c(msg.test.latencyMs)}ms` +
       (msg.test.ok ? '' : ` · ${c(msg.test.failureLabel)}`) + `</div>` : '') +
     (msg.note ? `<div class="muc-note">${c(msg.note)}</div>` : '') +
-    `</div>`;
+    `</div>`);
   if (!msg.reportOnly) {
     const acts = document.createElement('div');
     acts.className = 'muc-actions';

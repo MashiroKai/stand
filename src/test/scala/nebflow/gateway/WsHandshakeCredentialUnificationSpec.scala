@@ -13,7 +13,7 @@ import org.typelevel.ci.CIString
  *
  * == 缺陷（2026-12-14 18:55:15 现场）==
  *
- * 页面开在环回直连腿（`http://127.0.0.1:6138`）：REST 带 `Authorization: Bearer`
+ * 页面开在环回直连腿（本地环回端口）：REST 带 `Authorization: Bearer`
  * （localStorage 的本机 file token）照常可用，而 `/ws` 握手被拒——被拒那一发
  * **完全没有 Cookie 头**（WsHandshakeDiagnostics 摘要为证），浏览器又无法给
  * `new WebSocket()` 加 Authorization 头 ⇒「消息能发、面板连不上、永远加载中」。
@@ -35,6 +35,7 @@ class WsHandshakeCredentialUnificationSpec extends CatsEffectSuite:
   private val sessions = GatewaySessionStore.unsafeCreate()
   private val fileToken = "file-token-for-ws-unification-spec"
   private val localIp = ip"127.0.0.1"
+  private val testHostPort = nebflow.testsupport.TestPort.free()
   private val remoteIp = ip"203.0.113.9"
 
   private def mkFaces(store: ConsoleTicketStore): PortalHostFaces =
@@ -87,7 +88,7 @@ class WsHandshakeCredentialUnificationSpec extends CatsEffectSuite:
       Request[IO](
         method = Method.GET,
         uri = Uri.unsafeFromString(s"/?ticket=$ticket"),
-        headers = org.http4s.Headers(raw("Host", "127.0.0.1:6138"))
+        headers = org.http4s.Headers(raw("Host", s"127.0.0.1:$testHostPort"))
       ),
       localIp
     )
@@ -109,8 +110,8 @@ class WsHandshakeCredentialUnificationSpec extends CatsEffectSuite:
         method = Method.GET,
         uri = Uri.unsafeFromString("/ws?clientId=abc"),
         headers = org.http4s.Headers(
-          raw("Host", "127.0.0.1:6138"),
-          raw("Origin", "http://127.0.0.1:6138"),
+          raw("Host", s"127.0.0.1:$testHostPort"),
+          raw("Origin", s"http://127.0.0.1:$testHostPort"),
           raw("Upgrade", "websocket"),
           raw(
             "User-Agent",

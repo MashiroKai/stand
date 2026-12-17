@@ -94,9 +94,14 @@ class ProjectPluginCacheSpec extends CatsEffectSuite:
       val (p2, _) = PluginRegistry.listWithRejected().unsafeRunSync()
       assertEquals(p2.map(_.digest), p1.map(_.digest))
 
-      // Editing SKILL.md updates mtime and invalidates preview + snapshot
-      Thread.sleep(20)
-      os.write.over(skillDir / "SKILL.md", "---\nname: s1\ndescription: Skill one\n---\nUpdated body")
+      // Editing SKILL.md bumps mtime explicitly (no wall-clock sleep) and invalidates preview + snapshot
+      val skillFile = skillDir / "SKILL.md"
+      val bumpedMtime = os.mtime(skillFile) + 2000L
+      os.write.over(skillFile, "---\nname: s1\ndescription: Skill one\n---\nUpdated body")
+      java.nio.file.Files.setLastModifiedTime(
+        skillFile.toNIO,
+        java.nio.file.attribute.FileTime.fromMillis(bumpedMtime)
+      )
       val (p3, _) = PluginRegistry.listWithRejected().unsafeRunSync()
       val m3 = PluginRegistry.approvalManifest(p3.head)
       assert(

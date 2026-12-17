@@ -307,7 +307,8 @@ function placeAnchor(sel) {
 function isIgnoredTarget(node) {
   const el = node && node.nodeType === 1 ? /** @type {Element} */ (node) : node?.parentElement;
   if (!el) return true;
-  if (el.closest('input, textarea, select, [contenteditable="true"], .ask-dock, .note-dock, .document-term-card, .canvas-selection-ask-btn, .cn-sel-toolbar, .cn-note-composer, .cn-notes-popover')) {
+  if (uiBridge.isInsideAskDock?.(el)) return true;
+  if (el.closest('input, textarea, select, [contenteditable="true"], .document-term-card, .canvas-selection-ask-btn, .cn-sel-toolbar, .cn-note-composer, .cn-notes-popover')) {
     return true;
   }
   return false;

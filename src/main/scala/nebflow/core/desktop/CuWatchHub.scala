@@ -63,7 +63,9 @@ private[nebflow] final class CuWatchHub(
     DesktopObserveWindows.openWindowCaptureSession(),
   pollIntervalMs: Long = 200L,
   onInvalidate: (String, String, String, String) => Unit = (sid, dev, key, reason) =>
-    LiveSessions.registry.invalidateTarget(LiveKind.Cu, sid, dev, key, reason)
+    LiveSessions.registry.invalidateTarget(LiveKind.Cu, sid, dev, key, reason),
+  onFrame: String => Unit = _ => (),
+  onPoll: () => Unit = () => ()
 ):
 
   final case class PumpKey(taskSessionId: String, deviceId: String, targetKey: String, generation: Long)
@@ -152,6 +154,8 @@ private[nebflow] final class CuWatchHub(
                 val payload = payloadOf(frame)
                 val it = subs.iterator()
                 while it.hasNext do it.next().pushFrame(payload)
+                try onFrame(payload)
+                catch case _: Throwable => ()
               else
                 unchangedStreak += 1
                 // 同帧不扇出（跳帧）；静止期订阅端保留末帧即可。
@@ -162,6 +166,8 @@ private[nebflow] final class CuWatchHub(
               if lastUnavailableCode.getAndSet(Some(code)) != Some(code) then
                 val it = subs.iterator()
                 while it.hasNext do it.next().pushStatusError(code)
+          try onPoll()
+          catch case _: Throwable => ()
           if !closed.get() && !subs.isEmpty then sleepSliced(currentInterval(System.currentTimeMillis()))
       catch
         case _: InterruptedException => ()

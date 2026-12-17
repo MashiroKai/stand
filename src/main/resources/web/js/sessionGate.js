@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // sessionGate.js — 同源鉴权拒绝（401/403）的统一可见面 + 自愈腿。
 //
 // 为什么必须有（#520 取证批 2026-10-18：作者 22:38 实报「图片我还是点不动」，
@@ -190,7 +191,7 @@ let reseatVerdict = null;
  *  主题无关恒可读）+ 行首一枚 --status-error-icon 红图标（错误色的唯一载体）
  *  + 中性白字。形态 = 一行说明（「正在重新进入」已是自愈动作，无需按钮）。 */
 function showBanner(source) {
-  if (document.getElementById('stand-session-gate')) return;
+  if (document.querySelector('[data-session-gate]')) return;
   const bar = document.createElement('div');
   bar.id = 'stand-session-gate';
   bar.dataset.sessionGate = '1';
@@ -210,11 +211,10 @@ function showBanner(source) {
   glyph.setAttribute('aria-hidden', 'true');
   glyph.style.cssText =
     'display:inline-flex;flex-shrink:0;color:var(--status-error-icon,#f26b6b);';
-  glyph.innerHTML =
-    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"' +
+  setHtmlTree(glyph, '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"' +
     ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>' +
-    '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+    '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>');
   const text = document.createElement('span');
   text.textContent = '登录状态已过期，正在重新进入控制台… / Session expired — re-entering the console…';
   bar.append(glyph, text);

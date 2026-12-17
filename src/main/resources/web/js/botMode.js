@@ -1897,7 +1897,7 @@ export function openBotProfileModal(bot) {
     setToggleBusy(pinBtn, true);
     try {
       setConvPinnedLocal(botSessKey, next);
-      window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, {
         detail: { key: botSessKey, sessionId: currentBot.sessionId || `bot-sess-${currentBot.id}`, pinned: next },
       }));
       await setConversationPinned(botSessKey, next);
@@ -3121,9 +3121,9 @@ function initBotTopbarPill() {
       e.stopPropagation();
       const action = btn.getAttribute('data-bot-action');
       if (action === 'search') {
-        document.getElementById('search-btn')?.click();
+        document.querySelector('[data-header-action="search"]')?.click();
       } else if (action === 'auto-tasks') {
-        document.getElementById('reminder-btn')?.click();
+        document.querySelector('[data-header-action="reminder"]')?.click();
       } else if (action === 'bg-agents') {
         document.getElementById('bgagent-indicator')?.click();
       }
@@ -3310,7 +3310,7 @@ export function syncMainSessionChrome() {
   const nextSid = state.activeSessionId || null;
   if (nextSid !== lastSyncedSessionId) {
     lastSyncedSessionId = nextSid;
-    window.dispatchEvent(new CustomEvent('nf:session-switched', { detail: { sessionId: nextSid } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.NF_SESSION_SWITCHED, { detail: { sessionId: nextSid } }));
   }
 }
 
@@ -3325,6 +3325,10 @@ uiBridge.getBotById = (botId) => {
   return getCachedBots().find((b) => b && b.id === botId) || null;
 };
 uiBridge.renderBotAvatarNode = renderBotAvatarNode;
+uiBridge.getCachedBots = getCachedBots;
+uiBridge.getBotBySessionId = getBotBySessionId;
+uiBridge.ensureBotsLoaded = ensureBotsLoaded;
+uiBridge.syncUpdatedBotCache = syncUpdatedBotCache;
 uiBridge.openBotProfileModal = openBotProfileModal;
 
 export function returnToMainSession() {
@@ -3364,7 +3368,7 @@ export function returnToMainSession() {
       restoreInputDraft(null);
       syncMainSessionChrome();
       queueMicrotask(() => syncMainSessionChrome());
-      window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: null } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId: null } }));
       if (botsFetchedAt === 0 && !botsFetchInFlight) {
         void ensureBotsLoaded()
           .then(() => {
@@ -3392,7 +3396,7 @@ export function returnToMainSession() {
   }
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
-  window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: target.id } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId: target.id } }));
   emit(window, EVENTS.NEBFLOW_ROOT_NAME_CHANGE);
 }
 
@@ -3443,7 +3447,7 @@ export function openSessionInMainWindow(sessionMeta) {
   }
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
-  window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: sessionMeta.id } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId: sessionMeta.id } }));
   if (document.body.classList.contains('mobile-layer')) {
     uiBridge.focusMobileChatDock?.();
   }
@@ -3578,7 +3582,7 @@ export function createTempSession(opts = {}) {
         }
         syncMainSessionChrome();
         queueMicrotask(() => syncMainSessionChrome());
-        window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: realMeta.id } }));
+        window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId: realMeta.id } }));
       }
 
       resolveWaiter(realMeta.id);
@@ -3605,7 +3609,7 @@ export function createTempSession(opts = {}) {
           restoreInputDraft(prevMeta.id);
           syncMainSessionChrome();
           queueMicrotask(() => syncMainSessionChrome());
-          window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: prevMeta.id } }));
+          window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId: prevMeta.id } }));
         } else {
           returnToMainSession();
         }

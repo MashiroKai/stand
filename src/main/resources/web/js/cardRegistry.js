@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // cardRegistry.js — Universal HTML card renderer for Stand
 // Detects ___<AGENT>_HTML___ markers and renders HTML in sandboxed iframes.
 // Theme CSS variables are injected into iframes for dark mode support.
@@ -904,7 +905,7 @@ export function renderCardWarnings(wrap, iframe, warnings) {
  */
 function suppressNotRendered(container) {
   if (container) {
-    container.innerHTML = '';
+    setHtmlTree(container, '');
     if (container.dataset) container.dataset.cardNotRendered = '1';
   }
   return true;
@@ -976,7 +977,7 @@ export function renderCardSavedBar(wrap, persist) {
  *  Additionally, <audio>/<video> elements get preload="none" so the browser
  *  never auto-fetches media files; the user must click play. */
 function renderHtmlCard(container, html, title, warnings, persist) {
-  container.innerHTML = '';
+  setHtmlTree(container, '');
   // One global listener for the whole app (idempotent) — the chat card is a
   // second producer of the same _nfOpenLocalFile / _nfOpenExternalUrl messages.
   bindLocalLinkBridge();

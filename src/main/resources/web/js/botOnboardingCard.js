@@ -1,13 +1,18 @@
+import { EVENTS } from './events.js';
 // botOnboardingCard.js — Phase 4 discrete pop-in onboarding cards for the default Bot.
 // Renders:
 //   1. `botOnboardingProfile`: Bot avatar upload/crop, Bot name, User call-name (User.md)
 //   2. `botOnboardingModel`: Model configuration status + jump to Settings model/provider section
 
 import { authHeaders } from './flowHelpers.js';
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { key } from './branding.js';
-import { syncUpdatedBotCache } from './botMode.js';
 import { renderBotAvatar } from './components/botIdentityPill.js';
+
+// P2-4 cycle cut：缓存同步经 uiBridge accessor（botMode 注册），不再静态 import botMode.js。
+function syncUpdatedBotCache(bot) {
+  uiBridge.syncUpdatedBotCache?.(bot);
+}
 
 export const PROFILE_CARD_PREFIX = '___BOT_ONBOARDING_PROFILE___';
 export const MODEL_CARD_PREFIX = '___BOT_ONBOARDING_MODEL___';
@@ -348,7 +353,7 @@ function renderModelCard(container) {
   jumpBtn.type = 'button';
   jumpBtn.className = 'nf-bot-ob-primary-btn';
   jumpBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent('nf:open-settings-models'));
+    window.dispatchEvent(new CustomEvent(EVENTS.OPEN_SETTINGS_MODELS));
   });
   actions.appendChild(jumpBtn);
   card.appendChild(actions);

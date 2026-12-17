@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // attachmentPreview.js — 好友/设备对话框附件卡 → Canvas 面板预览（作者令 2026-09-15：
 // 「然后对好友/设备对话框里的附件，点击附件要能直接在 canvas 里预览」）。
 //
@@ -233,7 +234,7 @@ export function previewLocalPath({ path, title }) {
   if (!path) return 'unsupported';
   const itemType = itemTypeForFileName(path);
   if (!itemType || EXCLUDED_ITEM_TYPES.has(itemType)) return 'unsupported';
-  window.dispatchEvent(new CustomEvent('workspace-open-item', {
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
     detail: {
       id: `file:${path}`,
       title: title || String(path).split('/').pop(),

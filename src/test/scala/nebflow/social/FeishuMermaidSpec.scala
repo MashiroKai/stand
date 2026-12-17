@@ -287,13 +287,13 @@ class FeishuMermaidSpec extends FunSuite:
 
   /**
    * 真一次 mermaid.ink 渲染（本机可达实测过）。默认跳过，避免离线环境/CI 红：
-   * 需要时 `NEBFLOW_LIVE_MERMAID=1 sbt "testOnly *FeishuMermaidSpec"`；产物路径
+   * 需要时 `sbt -Dnebflow.live.mermaid=1 "testOnly *FeishuMermaidSpec"`；产物路径
    * 打印出来供人工抽检，判据只读 PNG magic 与大小。
    */
-  test("live: 真实渲染产物是 PNG（NEBFLOW_LIVE_MERMAID=1 才跑）") {
+  test("live: 真实渲染产物是 PNG（-Dnebflow.live.mermaid=1 才跑）") {
     assume(
-      sys.env.get("NEBFLOW_LIVE_MERMAID").contains("1"),
-      "live mermaid render skipped (set NEBFLOW_LIVE_MERMAID=1)"
+      sys.props.get("nebflow.live.mermaid").contains("1"),
+      "live mermaid render skipped (set -Dnebflow.live.mermaid=1)"
     )
     val dir = os.pwd / "target" / "mermaid-live-probe"
     val render = MermaidRender.live(outputDir = () => dir)

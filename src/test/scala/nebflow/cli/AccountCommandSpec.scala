@@ -124,7 +124,7 @@ class AccountCommandSpec extends munit.FunSuite:
     assert(migHelpOut.contains("[deprecated"), s"stand migrate --help 必须标为弃用: $migHelpOut")
     assert(migHelpOut.contains("stand account migrate"), migHelpOut)
 
-    // 验证 SwitchCommand.subcommands.head.run 会先打印弃用提示（必须隔离根，绝不触碰宿主 ~/.stand 或 :6138）
+    // 验证 SwitchCommand.subcommands.head.run 会先打印弃用提示（必须隔离根，绝不触碰宿主数据根或生产端口）
     val prevMachine = PathUtil.machineRoot
     val prevData = PathUtil.dataRoot
     val temp = os.Path(Files.createTempDirectory("cli-switch-deprecation-spec-"), os.pwd)

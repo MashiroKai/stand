@@ -202,7 +202,7 @@ function buildSwitchRow(spec) {
         current && current.kind === 'friend' ? 'fm-friends-changed' : 'fm-groups-changed'
       ));
       if (spec.field === 'pinned' && current) {
-        window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+        window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, {
           detail: {
             friendUserId: current.kind === 'friend' ? current.id : '',
             key: current.kind === 'group' ? convItemKey('conv', current.id) : '',
@@ -948,7 +948,7 @@ export async function openGroupProfile(conv) {
                     kickBtn.disabled = true;
                     try {
                       await api.kickGroupMember(groupId, mem.userId);
-                      window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+                      window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
                       await paintMembers();
                     } catch {
                       kickBtn.disabled = false;

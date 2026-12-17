@@ -204,7 +204,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--color-text);
+  background: var(--color-text); overflow-y: auto;
 }
 
 .live-sessions-backdrop {
@@ -230,7 +230,7 @@
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-xl, 12px);
   box-shadow: var(--cv-shadow);
-  overflow: hidden;
+  overflow: hidden; overflow-y: auto;
 }
 .live-sessions-head {
   display: flex;
@@ -252,10 +252,9 @@
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 .live-sessions-body {
   padding: 12px 16px 16px;
   overflow-y: auto;
@@ -319,17 +318,15 @@
 .live-session-title {
   font-size: 13px;
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 .live-session-sub {
   font-size: 11px;
   color: var(--color-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 .live-sessions-empty,
 .live-sessions-unsupported {
   padding: 12px;
@@ -371,7 +368,7 @@
 .takeover-viewport { display:flex; flex-direction:column; overflow:auto; min-height:0; flex:1; padding-inline:var(--ds-space-3); padding-bottom:max(calc(var(--fab-size, 40px) + var(--ds-space-4) * 2), var(--canvas-bottom-clearance, 0px)); scroll-padding-bottom:var(--canvas-bottom-clearance, 0px); background:var(--color-bg); border-radius:var(--ds-radius-chip); box-sizing:border-box; }
 #canvas-content .cu-watch-root > .takeover-viewport.canvas-viewer-safe-top { padding-top:0; scroll-padding-top:0; }
 .takeover-stage { position:relative; width:max-content; max-width:100%; margin:auto; }
-.takeover-image { display:block; max-width:100%; max-height:calc(100vh - var(--cv-safe-top, 56px) - var(--fab-size, 40px) - var(--ds-space-4) * 3); width:auto; height:auto; object-fit:contain; touch-action:none; border-radius:var(--ds-radius-input); box-shadow:var(--cv-shadow); }
+.takeover-image { display:block; max-width:100%; max-height:calc(100vh - var(--cv-safe-top, 56px) - var(--fab-size, 40px) - var(--ds-space-4) * 3); width:auto; height:auto; object-fit:contain; touch-action:none; border-radius:var(--ds-radius-input); box-shadow:var(--cv-shadow); overflow-y: auto; }
 .takeover-elements { position:absolute; inset:0; pointer-events:none; }
 .takeover-element { position:absolute; pointer-events:auto; padding:0; border:0; background:transparent; cursor:crosshair; }
 .takeover-element[data-nf-ref-hover] { outline:2px solid var(--color-primary); outline-offset:1px; background:color-mix(in srgb,var(--color-primary) 8%,transparent); border-radius:var(--ds-radius-chip); transition:outline-width .14s ease,background-color .14s ease; }
@@ -386,6 +383,9 @@
   overflow: hidden;
   position: relative;
 }
+
+
+
 .explorer-header {
   padding: var(--ds-space-block-y) 10px var(--ds-space-1);
   display: flex;
@@ -551,10 +551,9 @@
 .fm-context-menu .fm-menu-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .fm-context-menu .fm-menu-badge {
   flex: none;
   font-size: 11px;
@@ -610,10 +609,9 @@
 .explorer-context-menu .fm-menu-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .explorer-context-menu .fm-menu-meta {
   flex: none;
   font-size: var(--ds-fs-meta, 11px);
@@ -969,6 +967,8 @@
   min-width: 0;
   flex: 0 1 auto; /* 窄栏里与标题分余量，不让动作排出排 */
 }
+
+
 .explorer-header .dev-chip {
   padding: var(--ds-space-half) var(--ds-space-1h);
   gap: 3px;
@@ -1944,13 +1944,11 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
 .canvas-title:has(.bu-header-status:not([hidden])) .t-name,
 .canvas-tab[data-tab-id^="browser-"] .canvas-tab-title {
   display: block;
-  -webkit-line-clamp: unset;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   min-width: 0;
   padding-right: 0;
-}
+;overflow-wrap: anywhere;}
 
 /* ── 胶囊环（2026-10-22 作者令追加：hover 态展开为圆环排布）──────────
    作者令：平时态 = 单胶囊（缩小）；hover 态 = 各页签胶囊沿圆环排布，
@@ -2300,7 +2298,7 @@ body.canvas-open:not(.mobile-layer) #canvas-tr-pill { display: inline-flex; }
   line-height: 14px;
   text-align: center;
   pointer-events: none;
-  box-sizing: border-box;
+  box-sizing: border-box; overflow-y: auto;
 }
 .canvas-filter-badge[hidden] { display: none; }
 
@@ -2446,17 +2444,16 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   flex-direction: column;
   border-radius: var(--ds-radius-card-md);
   background: var(--card-bg);
-  /* UI 批 ⑤：1px 硬描边退役（透明占位保布局盒不变），边缘读感交给投影羽化；
-     顶部一条内嵌高光保留玻璃体量（内高光不是描边，不产生硬边感） */
+                                             
+                                      
   border: var(--ds-border-width) solid transparent;
   box-shadow: inset 0 1px 0 var(--card-inset-hi);
-  /* uifix ③a：基础投影 = 深处档（兜底），数据 dim 档位逐卡切换；
-     数据 dim 由 deckFrame 每帧写（0=前景…3=深处）——同档零节流 */
+                                           
+                                                
   will-change: transform, opacity;
-  contain: layout style paint;
   cursor: pointer;
   overflow: hidden;
-  touch-action: none; /* 竖拖补充令：卡面拖划（横滑关闭/竖拖换卡）在触屏上走 Pointer Events，不被浏览器滚动接管；卡面纯 chrome 无滚动内容 */
+  touch-action: none; overflow-y: auto;                                                                           
 }
 .deck-card[data-dim="0"] { box-shadow: inset 0 1px 0 var(--card-inset-hi), var(--card-dim-0); }
 .deck-card[data-dim="1"] { box-shadow: inset 0 1px 0 var(--card-inset-hi), 0 6px 18px rgb(0 0 0 / 0.08), 0 22px 48px rgb(0 0 0 / 0.10); }
@@ -2532,9 +2529,8 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   border-radius: var(--ds-radius-button);
   overflow: hidden;
   position: relative;
-  contain: layout style paint;
   background: var(--th-bg);
-  border: 1px solid var(--th-border);
+  border: 1px solid var(--th-border); overflow-y: auto;
 }
 
 /* ── uifix ③e：卡面 × 关闭钮（作者最新口径，推翻精修③竖排提示方案）──
@@ -2581,9 +2577,8 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   position: absolute;
   inset: 0;
   overflow: hidden;
-  contain: layout style paint;
   pointer-events: none;
-  user-select: none;
+  user-select: none; overflow-y: auto;
 }
 .deck-card .card-snap * { pointer-events: none !important; }
 .deck-card .card-snap-inner {
@@ -2878,12 +2873,11 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
 .nf-remote-pointer-path {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  white-space: normal;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
-}
+;overflow-wrap: anywhere;}
 .nf-remote-pointer-badge.is-expanded {
   flex-wrap: wrap;
 }
@@ -4927,11 +4921,8 @@ body.mobile-layer .cn-sel-toolbar .canvas-selection-ask-btn { padding: 0 7px; }
   padding-left: 8px;
   border-left: 2.5px solid var(--accent, #3b82f6);
   margin-bottom: 8px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+  overflow: visible;
+;display: block;}
 .cn-note-composer-input {
   width: 100%;
   min-height: 62px;
@@ -5021,7 +5012,7 @@ body.mobile-layer .canvas-bl-group.is-pill > .stand-fab-pill-btn {
   font-weight: 700;
   line-height: 15px;
   text-align: center;
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
 }
 
 .cn-notes-popover {
@@ -5035,7 +5026,7 @@ body.mobile-layer .canvas-bl-group.is-pill > .stand-fab-pill-btn {
   border-radius: var(--ds-radius-xl, 12px);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: hidden; overflow-y: auto;
 }
 body.mobile-layer .cn-notes-popover {
   right: 12px;
@@ -5043,7 +5034,7 @@ body.mobile-layer .cn-notes-popover {
   width: auto;
   max-width: none;
   bottom: calc(var(--mobile-dock-top, 56px) + var(--fab-size-mobile, 48px) + 24px);
-  max-height: min(380px, calc(100dvh - 160px));
+  max-height: min(380px, calc(100dvh - 160px)); overflow-y: auto;
 }
 .cn-notes-pop-head {
   display: flex;
@@ -5145,12 +5136,9 @@ body.mobile-layer .cn-notes-popover {
   font-size: 12px;
   line-height: 1.45;
   color: var(--color-text-sub);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  overflow: visible;
   margin-bottom: 4px;
-}
+;display: block;}
 .cn-note-item-body {
   font-size: 12.5px;
   line-height: 1.5;
@@ -5255,7 +5243,7 @@ body.mobile-layer .cn-notes-popover {
   background: var(--color-surface, #ffffff);
   color: var(--color-text, #111111);
   box-shadow: var(--frost-shadow, 0 12px 36px rgba(0, 0, 0, 0.22));
-  font-family: var(--ds-font-ui, sans-serif);
+  font-family: var(--ds-font-ui, sans-serif); overflow-y: auto;
 }
 .nf-term-search-header {
   display: flex;
@@ -5274,10 +5262,9 @@ body.mobile-layer .cn-notes-popover {
   font-weight: 600;
   color: var(--color-text, #111111);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .nf-term-search-back {
   border: var(--ds-border-width) solid var(--ds-border);
   border-radius: var(--ds-radius-button);
@@ -5377,10 +5364,9 @@ body.mobile-layer .cn-notes-popover {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text, #111111);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .nf-term-item-proj {
   font-size: 11px;
   color: var(--color-text-muted, #666666);
@@ -5391,11 +5377,8 @@ body.mobile-layer .cn-notes-popover {
   font-size: 12px;
   line-height: 1.4;
   color: var(--color-text-muted, #666666);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+  overflow: visible;
+;display: block;}
 .nf-term-search-detail {
   overflow-y: auto;
   padding: 16px;
@@ -5497,10 +5480,9 @@ body.mobile-layer .cn-notes-popover {
 .nf-term-ref-raw {
   font-size: 12px;
   color: var(--color-text-muted, #666666);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .nf-term-search-panel [hidden] { display: none; }
 @media (max-width: 767px) {
   .nf-term-search-backdrop {
@@ -5513,7 +5495,7 @@ body.mobile-layer .cn-notes-popover {
     max-height: 100dvh;
     border-radius: var(--ds-radius-none);
     border: none;
-    overflow-x: hidden;
+    overflow-x: hidden; overflow-y: auto;
   }
   .nf-term-search-body {
     display: flex;
@@ -6416,7 +6398,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   box-shadow: var(--btn-shadow);
   overflow: hidden;
   flex-shrink: 1;
-  min-width: 0;
+  min-width: 0; overflow-y: auto;
 }
 .office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-primary {
   height: 100%;
@@ -6675,10 +6657,9 @@ html.nf-hide-chat-search [data-chrome="search"] {
   font-size: 9.5px;
   font-weight: 700;
   color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 .ppt-thumb-mini-lines {
   display: flex;
   flex-direction: column;
@@ -6761,7 +6742,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   max-height: 180px;
   max-width: 100%;
   border-radius: var(--ds-radius-input);
-  object-fit: contain;
+  object-fit: contain; overflow-y: auto;
 }
 .ppt-empty-hint {
   margin: 0;
@@ -6898,10 +6879,9 @@ html.nf-hide-chat-search [data-chrome="search"] {
   height: 34px;
   padding: 0 10px;
   font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 .excel-table thead th {
   position: sticky;
   top: 0;
@@ -7022,8 +7002,7 @@ body.mobile-layer .office-open-wrap .project-open-split {
   }
   .office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-primary-label {
     max-width: 72px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow: visible;
   }
   .word-workspace {
     padding: 8px 10px 92px;

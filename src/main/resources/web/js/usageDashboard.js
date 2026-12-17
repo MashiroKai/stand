@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // usageDashboard.js — #310 Token usage dashboard (spec token-dashboard-spec.md
 // v1.3). GitHub-style day×week heatmap FIXED to a full year + independent
 // stats-range summary cards + intraday 24h curve + drilldown as secondary.
@@ -360,7 +361,7 @@ function buildShell() {
   closeBtn.id = 'usage-close';
   closeBtn.title = t('usage.close');
   closeBtn.setAttribute('aria-label', t('usage.close'));
-  closeBtn.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(closeBtn, '<i data-lucide="x"></i>');
   const title = el('span', '', t('usage.title'));
   title.id = 'usage-title';
   header.append(closeBtn, title);
@@ -860,7 +861,7 @@ function syncModelPicker() {
 }
 function fillSelect(sel, keys, current, labelOf) {
   const prev = current;
-  sel.innerHTML = '';
+  setHtmlTree(sel, '');
   const all = document.createElement('option');
   all.value = '';
   all.textContent = t('usage.filterAll');
@@ -887,7 +888,7 @@ function renderSummary() {
 function renderSummaryCards() {
   const wrap = document.getElementById('usage-summary');
   if (!wrap || !lastTotals) return;
-  wrap.innerHTML = '';
+  setHtmlTree(wrap, '');
   const tot = lastTotals;
   const total = (tot.totalInput || 0) + (tot.totalOutput || 0);
   const hit = (tot.totalInput || 0) > 0 ? (tot.totalCacheRead || 0) / tot.totalInput * 100 : null;
@@ -1029,7 +1030,7 @@ function card(label, value, title, sub, trend) {
 function renderSummaryError() {
   const wrap = document.getElementById('usage-summary');
   if (!wrap) return;
-  wrap.innerHTML = '';
+  setHtmlTree(wrap, '');
   const c = el('div', 'ud-card');
   const l = el('div', 'ud-card-label', t('usage.loadError'));
   const retry = el('button', 'glass-control cfg-btn cfg-btn-sm ud-retry', t('usage.retry'));
@@ -1061,9 +1062,9 @@ function renderHeatmap() {
   const months = document.getElementById('usage-months');
   const legend = document.getElementById('usage-legend');
   if (!grid || !months || !legend) return;
-  grid.innerHTML = '';
-  months.innerHTML = '';
-  legend.innerHTML = '';
+  setHtmlTree(grid, '');
+  setHtmlTree(months, '');
+  setHtmlTree(legend, '');
 
   if (windowKeys.length === 0) return;
   const fromMs = keyToMs(windowKeys[0]);
@@ -1177,7 +1178,7 @@ function showTip(cell, e) {
   if (!tip) return;
   const k = cell.dataset.date || '';
   const b = activeDayData.get(k);
-  tip.innerHTML = '';
+  setHtmlTree(tip, '');
   const d = new Date(keyToMs(k));
   const dateStr = new Intl.DateTimeFormat(getLocale() === 'en' ? 'en-US' : 'zh-CN', { month: 'short', day: 'numeric' }).format(d);
   const line1 = el('div', 'tt-line', dateStr + ' · ' + fmtTokens(b ? totalOf(b) : 0) + ' · ' + (b ? b.count || 0 : 0) + '×');
@@ -1235,7 +1236,7 @@ async function loadCurve(dateKey) {
   const to = addDays(from, 1);
   const fp = filterParams();
   const dimFp = heatDimFilterParams();
-  curve.innerHTML = '';
+  setHtmlTree(curve, '');
 
   const header = el('div', 'ud-curve-header');
   const cTitle = el('span', 'ud-curve-title', t('usage.curveTitle', { date: fmtDateLong(from) }));
@@ -1342,7 +1343,7 @@ function renderCurveBars(body, agg, dateKey) {
     const tip = document.getElementById('usage-tooltip');
     if (!tip) return;
     const label = target.getAttribute('aria-label') || '';
-    tip.innerHTML = '';
+    setHtmlTree(tip, '');
     tip.appendChild(el('div', 'tt-line', label));
     tip.hidden = false;
     moveTip(e);
@@ -1372,7 +1373,7 @@ async function loadDrill(dateKey) {
   const dimFp = heatDimFilterParams();
   // 行内「类别明细」二次聚合沿用同一窗口（含维度过滤）。
   drillWindow = { from, to, extra: dimFp };
-  drill.innerHTML = '';
+  setHtmlTree(drill, '');
   const header = el('div', 'ud-drill-header');
   const dTitle = el('span', '', t('usage.drilldownTitle', { date: fmtDateLong(from) }));
   dTitle.id = 'usage-drill-title';
@@ -1395,7 +1396,7 @@ async function loadDrill(dateKey) {
   });
   const closeD = el('button', 'ui-close-btn nf-glass', '');
   closeD.type = 'button';
-  closeD.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(closeD, '<i data-lucide="x"></i>');
   closeD.title = t('usage.close');
   closeD.setAttribute('aria-label', t('usage.close'));
   closeD.addEventListener('click', closeDrill);
@@ -1595,7 +1596,7 @@ function renderAgentKeyCell(td, key) {
     detailRow.hidden = false;
     const cell = /** @type {HTMLElement} */ (detailRow.firstElementChild);
     if (!cell || cell.dataset.loaded === '1') return;
-    cell.innerHTML = '';
+    setHtmlTree(cell, '');
     cell.appendChild(el('div', 'ud-cat-loading', t('usage.loading')));
     try {
       const agg = await fetchAgg({
@@ -1606,7 +1607,7 @@ function renderAgentKeyCell(td, key) {
         from: drillWindow.from,
         to: drillWindow.to,
       });
-      cell.innerHTML = '';
+      setHtmlTree(cell, '');
       const list = el('div', 'ud-cat-list');
       list.appendChild(el('div', 'ud-cat-title', t('usage.cat.title')));
       const cats = (agg.buckets || []).slice().sort((a, b2) => totalOf(b2) - totalOf(a));
@@ -1624,7 +1625,7 @@ function renderAgentKeyCell(td, key) {
       cell.appendChild(list);
       cell.dataset.loaded = '1';
     } catch {
-      cell.innerHTML = '';
+      setHtmlTree(cell, '');
       cell.appendChild(el('div', 'ud-cat-empty', t('usage.loadError')));
     }
   });
@@ -1657,7 +1658,7 @@ function refreshLocale() {
   });
   const emptyEl = document.getElementById('usage-empty');
   if (emptyEl) {
-    emptyEl.innerHTML = '';
+    setHtmlTree(emptyEl, '');
     emptyEl.append(el('div', 'ud-empty-title', t('usage.empty')), el('div', 'ud-empty-hint', t('usage.emptyHint')));
   }
   const provSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('usage-filter-provider'));

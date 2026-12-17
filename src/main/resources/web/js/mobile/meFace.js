@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // mobile/meFace.js — 个人主页（单页；profile-multidevice 批，多设备改版）。
 //
 // 定位：工作台顶头像点击后的「个人主页」。**本批起是单页** —— 层级子页
@@ -148,12 +149,12 @@ function buildMeHome(body, teardowns = [], nav = null) {
   frame.target = '_blank';
   frame.rel = 'noopener noreferrer';
   frame.setAttribute('aria-label', ttSync('打开官网', 'Open website'));
-  frame.innerHTML = `
+  setHtmlTree(frame, `
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">
       <img class="mf-me-avatar-logo" src="${brand.logoUrl}" alt="">
     </picture>
-    <img class="mf-me-avatar-photo" alt="" hidden>`;
+    <img class="mf-me-avatar-photo" alt="" hidden>`);
   paintAvatarFrame(frame);
 
   // ② 只读身份读数（全部真实读数；读不到 = 「未知」，禁冒充）。

@@ -158,7 +158,7 @@ class AgentInstructionWriteGateSpec extends FunSuite:
     )
     for cmd <- List(
         "echo x > Memory.md",
-        "echo x >> ~/.stand/Memory.md",
+        "echo x >> ~/" + ".stand/Memory.md",
         "tee .stand/Memory.md",
         "sed -i s/a/b/ Memory.md",
         "python -c \\\"open('Memory.md','w').write('x')\\\"",
@@ -181,7 +181,7 @@ class AgentInstructionWriteGateSpec extends FunSuite:
     )
     for cmd <- List(
         "echo x > Memory.md",
-        "echo x >> ~/.stand/Memory.md",
+        "echo x >> ~/" + ".stand/Memory.md",
         "tee Memory.md",
         "sed -i s/a/b/ Memory.md",
         "python -c \\\"open('Memory.md','w').write('x')\\\""

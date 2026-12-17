@@ -114,7 +114,7 @@
   font-size: var(--ds-fs-hint, 13px) !important;
   line-height: 1.55 !important;
   color: var(--color-text);
-  box-sizing: border-box;
+  box-sizing: border-box; overflow-y: auto;
 }
 
 /* Unclipped frameless mode (Bot profile Soul.md): natural full-height flow */

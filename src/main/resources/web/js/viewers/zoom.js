@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/zoom.js — shared Canvas viewer zoom engine (spec: Canvas 查看器独立缩放).
 // One engine for all zoomable viewers (pdf.js pages, images, ...):
 //   - ctrl/cmd + wheel over the viewer → content zoom (preventDefault, never
@@ -103,7 +104,7 @@ export function enableViewerZoom(pane, opts) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'canvas-button canvas-zoom-btn';
-    b.innerHTML = `<i data-lucide="${icon}"></i>`;
+    setHtmlTree(b, `<i data-lucide="${icon}"></i>`);
     b.title = label;
     b.setAttribute('aria-label', label);
     b.addEventListener('click', fn);
@@ -113,7 +114,7 @@ export function enableViewerZoom(pane, opts) {
   pct.className = 'canvas-zoom-pct';
   const setPct = s => { if (barMounted) pct.textContent = Math.round(s * 100) + '%'; };
   const mkBarContent = () => {
-    bar.innerHTML = '';
+    setHtmlTree(bar, '');
     bar.appendChild(mkBtn('maximize-2', t('canvas.zoomFit'), () => { opts.reset(); setPct(opts.getScale()); }));
   };
   if (mobileGesture) {

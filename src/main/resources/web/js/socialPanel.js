@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // socialPanel.js — Social interface card panel: render + state machine + focus.
 //
 // Upstream design (read-only, do not re-derive): `socremote-design`
@@ -1124,7 +1125,7 @@ function renderAll() {
   // the rendered face and `socialChannelCount()` cannot disagree; the
   // filtered order is the visible card order (§E.3 X3). Restoring a card =
   // dropping its flag in socialChannels.js — nothing changes here.
-  list.innerHTML = visibleChannels().map(cardHTML).join('');
+  setHtmlTree(list, visibleChannels().map(cardHTML).join(''));
   createIconsIn(list);
   bindToggle(list, onToggleChange);
   applyStaticText();
@@ -1139,7 +1140,7 @@ function refreshCard(channelId) {
   const pill = card.querySelector('.social-status-pill');
   if (pill) {
     pill.setAttribute('data-status', status);
-    pill.innerHTML = pillInner(status, t(`social.status.${status}`));
+    setHtmlTree(pill, pillInner(status, t(`social.status.${status}`)));
   }
   const liveEl = card.querySelector('[data-live]');
   if (liveEl instanceof HTMLElement) liveEl.outerHTML = liveBlockHTML(ch);
@@ -1147,7 +1148,7 @@ function refreshCard(channelId) {
   const hint = cardHint(ch, status);
   if (hintEl) {
     hintEl.classList.toggle('st-err', status === 'failed' || status === 'configInvalid');
-    hintEl.innerHTML = hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : '';
+    setHtmlTree(hintEl, hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : '');
     if (hint) hintEl.removeAttribute('hidden'); else hintEl.setAttribute('hidden', '');
   }
   // The shared component only ever renders a <button> (toggle.js); assert it

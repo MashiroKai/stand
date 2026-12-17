@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // CU M2 只读窗口观察查看器（严格只读：零输入控件、零接管按钮、零重复关闭按钮）。
 // cu-align-1（2026-12-14）：缩放/平移改走共享 pointerZoom 引擎——双指捏合（中点锚）
 // + 放大后单指平移 + 双击 fit⇄2x + ctrl/cmd 滚轮锚点缩放；胶囊钮同状态机。
@@ -100,7 +102,7 @@ function mountCuWatch(pane, ctx) {
   reselectBtn.className = 'ui-btn ui-btn-secondary cu-reselect-btn';
   reselectBtn.textContent = '重选窗口';
   reselectBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent('stand:open-live-sessions', { detail: { preferCuPicker: true } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.OPEN_LIVE_SESSIONS, { detail: { preferCuPicker: true } }));
   });
   closedOverlay.append(closedBadge, closedText, reselectBtn);
 
@@ -126,9 +128,9 @@ function mountCuWatch(pane, ctx) {
   switchWindowBtn.className = 'ui-pill-btn cu-switch-window-btn';
   switchWindowBtn.title = '切换窗口';
   switchWindowBtn.setAttribute('aria-label', '切换窗口');
-  switchWindowBtn.innerHTML = '<i data-lucide="monitor"></i>';
+  setHtmlTree(switchWindowBtn, '<i data-lucide="monitor"></i>');
   switchWindowBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent('stand:open-live-sessions', { detail: { preferCuPicker: true } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.OPEN_LIVE_SESSIONS, { detail: { preferCuPicker: true } }));
   });
 
   const refreshBtn = document.createElement('button');
@@ -136,7 +138,7 @@ function mountCuWatch(pane, ctx) {
   refreshBtn.className = 'ui-pill-btn cu-refresh-btn';
   refreshBtn.title = '刷新画面';
   refreshBtn.setAttribute('aria-label', '刷新画面');
-  refreshBtn.innerHTML = '<i data-lucide="refresh-cw"></i>';
+  setHtmlTree(refreshBtn, '<i data-lucide="refresh-cw"></i>');
 
   leftPills.append(switchWindowBtn, refreshBtn);
 
@@ -151,21 +153,21 @@ function mountCuWatch(pane, ctx) {
   zoomInBtn.className = 'ui-pill-btn takeover-zoom-in';
   zoomInBtn.title = '放大画面';
   zoomInBtn.setAttribute('aria-label', '放大画面');
-  zoomInBtn.innerHTML = viewerControlIcon('plus');
+  setHtmlTree(zoomInBtn, viewerControlIcon('plus'));
 
   const zoomResetBtn = document.createElement('button');
   zoomResetBtn.type = 'button';
   zoomResetBtn.className = 'ui-pill-btn takeover-zoom';
   zoomResetBtn.title = '适应窗口';
   zoomResetBtn.setAttribute('aria-label', '适应窗口');
-  zoomResetBtn.innerHTML = viewerControlIcon('maximize');
+  setHtmlTree(zoomResetBtn, viewerControlIcon('maximize'));
 
   const fullscreenBtn = document.createElement('button');
   fullscreenBtn.type = 'button';
   fullscreenBtn.className = 'ui-pill-btn cu-fullscreen-btn';
   fullscreenBtn.title = '全屏';
   fullscreenBtn.setAttribute('aria-label', '全屏');
-  fullscreenBtn.innerHTML = '<i data-lucide="expand"></i>';
+  setHtmlTree(fullscreenBtn, '<i data-lucide="expand"></i>');
   fullscreenBtn.addEventListener('click', () => {
     if (document.fullscreenElement === root) {
       document.exitFullscreen?.().catch(() => {});

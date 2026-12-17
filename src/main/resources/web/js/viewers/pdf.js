@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // viewers/pdf.js — PDF viewer rendered with vendored pdf.js (zoomable).
 // Replaces the old <iframe src=/api/nf-file> native-plugin approach: the
 // browser's built-in PDF plugin swallows/ignores zoom gestures per-browser and
@@ -52,7 +54,7 @@ const SIZE_SAMPLE_COUNT = 50;
  *  `objectUrl` = 附件预览腿（attachmentPreview.js）：整件字节已由鉴权路由取回，
  *  blob: URL 直接交给 pdf.js（它自己发 Range，blob 后端同样支持）⇒ 不触票据链。 */
 async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
-  pane.innerHTML = '';
+  setHtmlTree(pane, '');
   pane.classList.remove('scrollable'); // .pdf-pages is the scroll region
   const wrap = document.createElement('div');
   wrap.className = 'canvas-pdf-viewer';
@@ -302,7 +304,7 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
     }
     tl.dataset.textLayerScale = String(scale);
     try {
-      pane.dispatchEvent(new CustomEvent('nf-pdf-textlayer-rendered', {
+      pane.dispatchEvent(new CustomEvent(EVENTS.PDF_TEXTLAYER_RENDERED, {
         bubbles: true,
         detail: { pane, page: n, textLayer: tl },
       }));

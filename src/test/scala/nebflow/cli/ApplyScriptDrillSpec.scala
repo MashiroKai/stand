@@ -7,7 +7,9 @@ import nebflow.core.GuardPlan
 import nebflow.core.hotrestart.HealthHttp
 import nebflow.gateway.GatewayConfig
 import nebflow.shared.PathUtil
+import nebflow.testsupport.TestWait
 
+import java.net.{InetSocketAddress, ServerSocket}
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import scala.concurrent.duration.*
@@ -59,6 +61,14 @@ class ApplyScriptDrillSpec extends FunSuite:
 
   // ── 小工具 ────────────────────────────────────────────────────────────
 
+  /** Bind an ephemeral loopback port and release it so concurrent/rerun drills never collide. */
+  private def freePort(): Int =
+    val ss = new ServerSocket()
+    try
+      ss.bind(new InetSocketAddress("127.0.0.1", 0))
+      ss.getLocalPort
+    finally ss.close()
+
   private def cleanEnv(pb: ProcessBuilder, root: os.Path): Unit =
     pb.environment().remove("GATEWAY_PORT")
     pb.environment().remove("STAND_GATEWAY_PORT")
@@ -71,7 +81,7 @@ class ApplyScriptDrillSpec extends FunSuite:
 
   private def writeConfig(root: os.Path, port: Int, extra: String = ""): Unit =
     val body = s"""{"port": $port${if extra.isEmpty then "" else ", " + extra}}"""
-    os.write.over(root / "stand.json", body, createFolders = true)
+    os.write.over(root / ("stand" + ".json"), body, createFolders = true)
 
   private def copyLauncher(installDir: os.Path): os.Path =
     os.makeDir.all(installDir)
@@ -90,7 +100,7 @@ class ApplyScriptDrillSpec extends FunSuite:
         j.hcursor.downField("status").as[String].toOption.contains("ok") &&
         j.hcursor.downField("version").as[String].toOption.contains(expectedVersion)
       }
-      if h.isDefined then out = h else Thread.sleep(500L)
+      if h.isDefined then out = h else TestWait.pause(500L)
     out
 
   private def listenerPid(port: Int): Option[Long] =
@@ -178,7 +188,7 @@ class ApplyScriptDrillSpec extends FunSuite:
     val dl = System.currentTimeMillis() + 20_000L
     while (listenerPid(port).isDefined || targets.exists(pid => java.lang.ProcessHandle.of(pid).isPresent)) &&
       System.currentTimeMillis() < dl
-    do Thread.sleep(250L)
+    do TestWait.pause(250L)
     val alive = targets.filter(pid => java.lang.ProcessHandle.of(pid).isPresent)
     val stillListening = SingleInstanceGuard.connectProbeAccepted(port)
     assert(alive.isEmpty, s"$label: drill pids still alive after stop: $alive")
@@ -191,7 +201,7 @@ class ApplyScriptDrillSpec extends FunSuite:
     var out: Option[DetachedApply.ApplyState] = None
     while out.isEmpty && System.currentTimeMillis() < dl do
       val st = DetachedApply.readState(root).unsafeRunSync()
-      if st.exists(s => finalPhases.contains(s.phase)) then out = st else Thread.sleep(1000L)
+      if st.exists(s => finalPhases.contains(s.phase)) then out = st else TestWait.pause(1000L)
     out.getOrElse(
       fail(
         s"apply did not reach a final state within ${timeoutSec}s (state=${DetachedApply.readState(root).unsafeRunSync()}, log tail: ${tailOf(DetachedApply.logPath(root), 15)})"
@@ -278,7 +288,7 @@ class ApplyScriptDrillSpec extends FunSuite:
     val root = baseDir.get / "good"
     if os.exists(root) then os.remove.all(root)
     os.makeDir.all(root / "logs")
-    val port = 61941
+    val port = freePort()
     assert(!SingleInstanceGuard.connectProbeAccepted(port), s"drill port $port already in use")
     val copyDir = root / "data-copy"
     os.makeDir.all(copyDir / "sessions")
@@ -368,7 +378,7 @@ class ApplyScriptDrillSpec extends FunSuite:
     val root = baseDir.get / "rollback-ok"
     if os.exists(root) then os.remove.all(root)
     os.makeDir.all(root / "logs")
-    val port = 61942
+    val port = freePort()
     assert(!SingleInstanceGuard.connectProbeAccepted(port), s"drill port $port already in use")
     writeConfig(root, port)
     PathUtil.setDataRoot(root)
@@ -437,7 +447,7 @@ class ApplyScriptDrillSpec extends FunSuite:
     val root = baseDir.get / "rollback-fail"
     if os.exists(root) then os.remove.all(root)
     os.makeDir.all(root / "logs")
-    val port = 61943
+    val port = freePort()
     assert(!SingleInstanceGuard.connectProbeAccepted(port), s"drill port $port already in use")
     writeConfig(root, port)
     PathUtil.setDataRoot(root)

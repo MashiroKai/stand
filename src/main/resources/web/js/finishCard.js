@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // finishCard.js — the `Finish` result card (retire-report-block PR A, design §6).
 //
 // An executor (delegate / Subagent / flow node) ends its turn by calling `Finish`;
@@ -138,7 +139,7 @@ export function renderFinishCard(payload, opts = {}) {
   if (!d || !payload) return null;
   const host = d.createElement('div');
   host.className = `${FINISH_CARD_CLASS}__host`;
-  host.innerHTML = finishCardHtml(payload, opts);
+  setHtmlTree(host, finishCardHtml(payload, opts));
   return host;
 }
 
@@ -148,7 +149,7 @@ export function renderFinishPending() {
   if (!d) return null;
   const host = d.createElement('div');
   host.className = `${FINISH_CARD_CLASS}__host`;
-  host.innerHTML = finishPendingHtml();
+  setHtmlTree(host, finishPendingHtml());
   return host;
 }
 

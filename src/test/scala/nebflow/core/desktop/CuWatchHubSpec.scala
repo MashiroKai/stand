@@ -3,7 +3,9 @@ package nebflow.core.desktop
 import cats.effect.IO
 import munit.CatsEffectSuite
 
-import java.util.concurrent.ConcurrentLinkedQueue
+import nebflow.testsupport.TestWait
+
+import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, TimeUnit}
 import scala.collection.mutable
 
 /*
@@ -27,7 +29,9 @@ class CuWatchHubSpec extends CatsEffectSuite:
 
   private def hubWith(
     frames: ConcurrentLinkedQueue[String],
-    invalidate: mutable.ListBuffer[String]
+    invalidate: mutable.ListBuffer[String],
+    onFrame: String => Unit = _ => (),
+    onPoll: () => Unit = () => ()
   ): CuWatchHub =
     new CuWatchHub(
       openCaptureSession = () =>
@@ -40,19 +44,32 @@ class CuWatchHubSpec extends CatsEffectSuite:
           def close(): Unit = ()
       ,
       pollIntervalMs = 10L,
-      onInvalidate = (sid, dev, key, reason) => invalidate.synchronized(invalidate += reason)
+      onInvalidate = (sid, dev, key, reason) => invalidate.synchronized(invalidate += reason),
+      onFrame = onFrame,
+      onPoll = onPoll
     )
 
   test("帧哈希跳帧：A A A B 序列只扇出 A 与 B；末帧为 B；poke 后仍不吐重复帧") {
     IO {
       val frames = new ConcurrentLinkedQueue[String]()
       val invalidate = mutable.ListBuffer[String]()
-      val hub = hubWith(frames, invalidate)
+      val bFanned = new CountDownLatch(1)
+      val polls = new java.util.concurrent.atomic.AtomicInteger(0)
+      val hub = hubWith(
+        frames,
+        invalidate,
+        onFrame = payload => if payload.contains("B-B-B") then bFanned.countDown(),
+        onPoll = () => polls.incrementAndGet()
+      )
       val sub = hub.subscribe("sid", "local", "win-1", 1L, 1L, 2L, 3L)
       List("A", "A", "A", "B").foreach(frames.add)
-      Thread.sleep(400) // 泵频 10ms：序列必然采完；A×3 只扇首帧，B 变化扇出
+      assert(bFanned.await(10, TimeUnit.SECONDS), "B 帧没有扇出（A A A B 序列没采完）")
+      val base = polls.get()
       hub.pokeAllActive()
-      Thread.sleep(150) // poke 后空转（末帧 B 重复）——跳帧必须吞掉
+      // 真信号：poke 之后至少再完整采 3 轮（泵频 10ms，B 重复帧必须被跳帧吞掉）。
+      assert(TestWait.until(5_000L, 5L)(polls.get() >= base + 3), "poke 后泵没有继续轮询")
+      val pokedAt = polls.get()
+      assert(TestWait.until(5_000L, 5L)(polls.get() >= pokedAt + 2), "poke 后空转轮次不足")
       sub.close()
       hub.closeAll()
       val payload = sub.takeFrame()
@@ -67,6 +84,7 @@ class CuWatchHubSpec extends CatsEffectSuite:
   test("终态回归：TARGET_GONE → invalidate + 订阅端终端标记") {
     IO {
       val invalidate = mutable.ListBuffer[String]()
+      val goneSignalled = new CountDownLatch(1)
       val hub = new CuWatchHub(
         openCaptureSession = () =>
           new DesktopObserveWindows.WindowCaptureSession:
@@ -79,10 +97,12 @@ class CuWatchHubSpec extends CatsEffectSuite:
             def close(): Unit = ()
         ,
         pollIntervalMs = 10L,
-        onInvalidate = (sid, dev, key, reason) => invalidate.synchronized(invalidate += reason)
+        onInvalidate = (sid, dev, key, reason) =>
+          invalidate.synchronized(invalidate += reason)
+          goneSignalled.countDown()
       )
       val sub = hub.subscribe("sid", "local", "win-gone", 1L, 1L, 2L, 3L)
-      Thread.sleep(200)
+      assert(goneSignalled.await(10, TimeUnit.SECONDS), "TARGET_GONE 没有触发 invalidate")
       sub.close()
       hub.closeAll()
       assertEquals(invalidate.distinct.toList, List("TARGET_GONE"))

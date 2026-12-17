@@ -874,7 +874,7 @@ body.mobile-layer .input-recovery-btn {
   width: 28px;
   height: 28px;
   border-radius: var(--ds-radius-pill);
-  background: rgba(15, 23, 42, 0.62);
+  background: rgba(15, 23, 42, 0.62); overflow-y: auto;
 }
 .att-progress-svg {
   width: 100%;
@@ -1745,11 +1745,10 @@ html[data-theme="dark"] .composer-bot-chip {
 .composer-bot-chip-name {
   font-weight: 500;
   line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   min-width: 0;
-}
+;overflow-wrap: anywhere;}
 .composer-bot-chip-remove {
   display: inline-flex;
   align-items: center;

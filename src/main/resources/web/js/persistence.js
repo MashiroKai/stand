@@ -772,7 +772,7 @@ export function restoreFromStorage(opts = {}) {
         tLabel.textContent = t('chat.thinkingLabel'); // pre-#345 label restored (2026-08-24 ruling)
         const tContent = document.createElement('div');
         tContent.className = 'thinking-content';
-        tContent.innerHTML = renderMarkdownWithMath(m.thinking);
+        setHtmlTree(tContent, renderMarkdownWithMath(m.thinking));
         // §③ 思考窗硬上限（stream-919-unify 批）：历史重放腿同窗钉限＋计数
         // 读数（与 live 腿同一入口——四写点不分家，读数与窗形一致）。
         applyThinkingWindowCap(tContent, m.thinking, !!(activeView && activeView.nfBareProcessRows));
@@ -818,7 +818,7 @@ export function restoreFromStorage(opts = {}) {
         if (m.text) {
           const bubble = bubbleOfRow(row);
           // retire-report-block PR B（design §5）：同步回放腿原文直通（无 report 面）。
-          bubble.innerHTML = renderMarkdownWithMath(reportFaceText(m.text || ''), true);
+          setHtmlTree(bubble, renderMarkdownWithMath(reportFaceText(m.text || ''), true));
           renderTakeoverCards(bubble);
           if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
@@ -892,8 +892,8 @@ export function restoreFromStorage(opts = {}) {
         const lParts = localLabel.split('\n', 2);
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary)
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         row.appendChild(card);
         chat.appendChild(row);
         const cardRow = document.createElement('div');
@@ -926,8 +926,8 @@ export function restoreFromStorage(opts = {}) {
         const lParts = localLabel.split('\n', 2);
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary)
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         const cgBody = document.createElement('div');
         cgBody.className = 'body open';
         cgBody.dataset.cardguard = 'placeholder';
@@ -952,8 +952,8 @@ export function restoreFromStorage(opts = {}) {
         if (m.input) { try { const _inp = typeof m.input === 'string' ? JSON.parse(m.input) : m.input; if (_inp.device) _deviceTag = deviceTagHtml(_inp.device); } catch {} }
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary) + _deviceTag
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         mountToolCardBody(card, { detailHtml, promptText, content: m.content, label: m.label, labelTail: lParts[1] || '' });
         row.appendChild(card);
         chat.appendChild(row);
@@ -1033,7 +1033,7 @@ export function restoreFromStorage(opts = {}) {
         const riskLabel = histWriteFace
           ? ((histDetail.reason && histDetail.reason.levelLabel) || '')
           : ((histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) || '');
-        banner.innerHTML = '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>';
+        setHtmlTree(banner, '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>');
         bubble.appendChild(banner);
       }
       row.appendChild(bubble);
@@ -1101,7 +1101,7 @@ export function restoreFromStorage(opts = {}) {
         aLabel.className = 'ask-label';
         aLabel.textContent = t('chat.askLabel');
         const aContent = document.createElement('div');
-        aContent.innerHTML = renderMarkdownWithMath(reportFaceText(m.answer));
+        setHtmlTree(aContent, renderMarkdownWithMath(reportFaceText(m.answer)));
         aBubble.appendChild(aLabel);
         aBubble.appendChild(aContent);
         aRow.appendChild(aBubble);
@@ -1120,7 +1120,7 @@ export function restoreFromStorage(opts = {}) {
       row.className = 'row ai agent-row';
       const bubble = document.createElement('div');
       bubble.className = 'bubble ai';
-      bubble.innerHTML = renderMarkdownWithMath(reportFaceText(m.text || ''));
+      setHtmlTree(bubble, renderMarkdownWithMath(reportFaceText(m.text || '')));
       if (m.agentId && m.agentId !== 'default') {
         // F1（作者 2026-09-16 决策卡）：与 chat.js 同一枚通用徽章 —— 无内联色
         // （内联色/几何全部单源化到 sapphire.css 的 `.agent-badge`），文案取同一
@@ -1452,8 +1452,8 @@ function buildHistoryRowInner(m, i, ctx) {
         const lParts = localLabel.split('\n', 2);
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary)
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         row.appendChild(card);
         fragment.appendChild(row);
         const cardRow = document.createElement('div');
@@ -1490,8 +1490,8 @@ function buildHistoryRowInner(m, i, ctx) {
           const lParts = localLabel.split('\n', 2);
           const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary)
             + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-          card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-            '<div class="content"><div class="label">' + lHtml + '</div></div>';
+          setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+            '<div class="content"><div class="label">' + lHtml + '</div></div>');
           const cgBody = document.createElement('div');
           cgBody.className = 'body open';
           cgBody.dataset.cardguard = 'placeholder';
@@ -1515,8 +1515,8 @@ function buildHistoryRowInner(m, i, ctx) {
         if (m.input) { try { const _inp2 = typeof m.input === 'string' ? JSON.parse(m.input) : m.input; if (_inp2.device) _deviceTag2 = deviceTagHtml(_inp2.device); } catch {} }
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary) + _deviceTag2
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         mountToolCardBody(card, { detailHtml, promptText, content: m.content, label: m.label, labelTail: lParts[1] || '' });
         row.appendChild(card);
         fragment.appendChild(row);
@@ -1622,7 +1622,7 @@ function buildHistoryRowInner(m, i, ctx) {
         const riskLabel = histWriteFace
           ? ((histDetail.reason && histDetail.reason.levelLabel) || '')
           : ((histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) || '');
-        banner.innerHTML = '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>';
+        setHtmlTree(banner, '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>');
         bubble.appendChild(banner);
       }
       row.appendChild(bubble);
@@ -1839,7 +1839,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
     for (; ri < end; ri++) {
       const { el, text, parseVoice, opts } = pendingRenders[ri];
       try {
-        el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
+        setHtmlTree(el, renderMarkdownWithMath(text, parseVoice, opts));
         void enhanceChatMarkdownImages(el);
         renderTakeoverCards(el);
         if (!isBgFold && el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
@@ -2087,10 +2087,10 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     const anchorChat = opts.scrollAnchor || null;
     const finishAnchor = watchHistoryPrepend(anchorChat, container, captureHistoryAnchor(anchorChat));
     const jobs = [];
-    for (const j of pendingToolBodies) jobs.push(() => { j.el.innerHTML = j.build(); });
+    for (const j of pendingToolBodies) jobs.push(() => { setHtmlTree(j.el, j.build()); });
     for (const j of pendingRenders) jobs.push(() => {
       // retire-report-block PR B（design §5）：升级批渲染正文（无 report 面）。
-      j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
+      setHtmlTree(j.el, renderMarkdownWithMath(j.text, j.parseVoice, j.opts));
       void enhanceChatMarkdownImages(j.el);
       renderTakeoverCards(j.el);
       if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
@@ -2133,7 +2133,7 @@ export function migrateLegacyIfNeeded() {
       // Re-render chat with the migrated data
       if (activeView?.dom?.chat) {
         cleanupCardIframes(activeView.dom.chat);
-        activeView.dom.chat.innerHTML = '';
+        setHtmlTree(activeView.dom.chat, '');
       }
       restoreFromStorage();
     }

@@ -519,7 +519,7 @@ class PromptSectionsSpec extends munit.FunSuite:
         ),
         MountedProjectList.MountedProjectEntry(
           name = "ios-app",
-          workspace = "/Users/kai/ios-app",
+          workspace = "/tmp/kai/ios-app",
           deviceDisplay = "MacBook",
           platform = Some("macos"),
           description = None
@@ -535,7 +535,7 @@ class PromptSectionsSpec extends munit.FunSuite:
     )
     assertEquals(
       lines,
-      "- ios-app (MacBook · macos): /Users/kai/ios-app\n" +
+      "- ios-app (MacBook · macos): /tmp/kai/ios-app\n" +
         "- legacy (linux-box): /srv/legacy — 遗留服务\n" +
         "- stand (DESKTOP-SPE3UDA · windows): D:\\stand\\stand — 主仓"
     )
@@ -870,7 +870,7 @@ class PromptSectionsSpec extends munit.FunSuite:
         ),
         MountedProjectList.entryFor(
           name = "ios-app",
-          workspace = "/Users/kai/ios-app",
+          workspace = "/tmp/kai/ios-app",
           rawDevice = "mac-1",
           isLocal = false,
           deviceNameOf = Map("mac-1" -> "M4-MacBook").get,
@@ -883,13 +883,13 @@ class PromptSectionsSpec extends munit.FunSuite:
       val selfName =
         nebflow.core.project.ProjectStore.displayDevice("self", Map("dev-self" -> "DESKTOP-SPE3UDA").get).trim
       // 本机 Windows 项目：设备名 + 平台 + 绝对路径齐备
-      assert(text.contains("- ios-app (M4-MacBook · macos): /Users/kai/ios-app"), text)
+      assert(text.contains("- ios-app (M4-MacBook · macos): /tmp/kai/ios-app"), text)
       // 远端 macOS 项目：平台取自名册、路径为设备盘绝对路径
       assert(text.contains(s"- stand ($selfName · windows): D:\\stand\\stand — 引擎主仓"), text)
       // 段装配面（根会话）：`# Mounted Projects` 头 + 上述各行
       val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true, mountedProjectsText = text))
       assert(blocks.contains("# Mounted Projects"), blocks)
-      assert(blocks.contains("- ios-app (M4-MacBook · macos): /Users/kai/ios-app"), blocks)
+      assert(blocks.contains("- ios-app (M4-MacBook · macos): /tmp/kai/ios-app"), blocks)
       // systemStable 字节级稳定：同一输入两次渲染完全相同（前缀缓存红线）
       assertEquals(MountedProjectList.renderLinesWithLocation(entries), text)
     }
@@ -918,13 +918,13 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("4a: macOS delegate target renders macOS facts and POSIX path convention (no host Windows leaks)"):
     withIsolatedDataRoot {
-      val macBinding = bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget)
+      val macBinding = bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget)
       val blocks = buildConditionalBlocks(PromptContext(projectBinding = Some(macBinding)))
       assert(blocks.contains("- Device: M4-MacBook"), blocks)
       assert(blocks.contains("- Platform: macos"), blocks)
       assert(blocks.contains("- OS: Darwin 24.0"), blocks)
       assert(blocks.contains("- Shell: bash 5.2"), blocks)
-      assert(blocks.contains("- Project root: /Users/kai/ios-app"), blocks)
+      assert(blocks.contains("- Project root: /tmp/kai/ios-app"), blocks)
       assert(blocks.contains("`/` 开头的绝对路径，无盘符"), blocks)
       assert(!blocks.contains("D:\\"), s"no Windows drive letter: $blocks")
       assert(!blocks.contains("MINGW"), s"no MINGW: $blocks")
@@ -952,7 +952,7 @@ class PromptSectionsSpec extends munit.FunSuite:
       os.write.over(envDir / "prompt.md", "## Environment\n\nHOST_WINDOWS_LEAK D:\\host")
       val blocks = buildConditionalBlocks(
         PromptContext(projectBinding =
-          Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget))
+          Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget))
         )
       )
       assert(blocks.contains("- Platform: macos"), blocks)
@@ -970,9 +970,9 @@ class PromptSectionsSpec extends munit.FunSuite:
         )
       // 子会话被派到 macOS 设备：继承的是「自己那份」绑定，环境栏必须按它重算
       val childCtx = PromptContext(
-        projectBinding = Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget)),
-        projectRoot = Some("/Users/kai/ios-app"),
-        sessionCwd = Some("/Users/kai/ios-app")
+        projectBinding = Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget)),
+        projectRoot = Some("/tmp/kai/ios-app"),
+        sessionCwd = Some("/tmp/kai/ios-app")
       )
       val parentEnv = envInfoSection(parentCtx)
       val childEnv = envInfoSection(childCtx)
