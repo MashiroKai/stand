@@ -24,7 +24,7 @@ import { sendWs } from './ws.js';
 import { midOfCarrier } from './messageIdentity.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, escapeHtml, reportFaceText, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, reportFaceText, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, isNearBottom, deviceTagHtml } from './utils.js';
 import { setHtmlTree } from './dom.js';
 import { enhanceChatMarkdownImages } from './chatMdImages.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
@@ -1166,6 +1166,8 @@ export function restoreFromStorage(opts = {}) {
   requestAnimationFrame(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } });
   setTimeout(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } }, 100);
   setTimeout(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } }, 500);
+  // #5104：装/续常驻阅读位守护（用户一旦上滑离开底部，后续异步渲染长高由守护钉住阅读位）。
+  ensureChatScrollAnchor(chat);
 }
 
 /**
@@ -1848,27 +1850,34 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
       }
     }
   }
+  // #5104：非跟随（回看中段）不再在升级批尾部把视口写回 prevScrollTop——上方升级
+  // 批长高后的阅读位由常驻守护（ensureChatScrollAnchor）逐批补偿；末尾一次绝对写回
+  // 会覆盖用户期间的手动滚动与守护补偿（整屏跳回旧位置）。
+  const stillFollowing = () => !activeView || shouldFollowBottom(activeView, chat);
   function upgradeBatch() {
     upgradeSlice(BATCH_SIZE);
     if (ri < pendingRenders.length) {
       scheduleUpgrade(upgradeBatch);
-    } else if (followBottom) {
+    } else if (followBottom && stillFollowing()) {
       chat.scrollTop = chat.scrollHeight;
       if (activeView) activeView.stream.scrollSnapped = true;
-    } else if (scrollToBottom) {
-      chat.scrollTop = prevScrollTop;
     }
   }
   if (pendingRenders.length > 0) {
     if (!isBgFold && followBottom) {
       upgradeSlice(6);
-      chat.scrollTop = chat.scrollHeight;
-      if (activeView) activeView.stream.scrollSnapped = true;
+      if (stillFollowing()) {
+        chat.scrollTop = chat.scrollHeight;
+        if (activeView) activeView.stream.scrollSnapped = true;
+      }
     }
     if (ri < pendingRenders.length) {
       scheduleUpgrade(upgradeBatch);
     }
   }
+  // #5104：装/续常驻阅读位守护（阅读中段：升级批/图片/卡片 iframe 在视口上方长高
+  // 时由守护补 scrollTop；WebKit 无原生 scroll anchoring 的兜底）。
+  ensureChatScrollAnchor(chat);
 }
 
 // ---------- Chunked-build prepend mount（perf 台账 #922 · 2026-10-26）----------
@@ -1881,10 +1890,21 @@ const MOUNT_UPGRADE_BATCH = 4;
 export function captureHistoryAnchor(chat) {
   if (!chat || !chat.isConnected) return null;
   const bounds = chat.getBoundingClientRect();
-  const row = [...chat.querySelectorAll('.row')].find((el) => {
-    const rect = el.getBoundingClientRect();
-    return rect.bottom > bounds.top && rect.top < bounds.bottom;
-  });
+  const visible = (rect) => rect.width > 0 && rect.height > 0
+    && rect.bottom > bounds.top && rect.top < bounds.bottom;
+  let row = null;
+  for (const el of chat.querySelectorAll('.row')) {
+    if (visible(el.getBoundingClientRect())) { row = el; break; }
+  }
+  if (!row) {
+    for (const el of chat.children) {
+      // 悬浮身份头是绝对定位的页装饰，不属于滚动内容；不计入锚点。
+      if (el.classList.contains('g2-chat-head') || el.classList.contains('mh-idhead')) continue;
+      const cs = getComputedStyle(el);
+      if (cs.position === 'absolute' || cs.position === 'fixed') continue;
+      if (visible(el.getBoundingClientRect())) { row = el; break; }
+    }
+  }
   return row ? { chat, row, top: row.getBoundingClientRect().top - bounds.top } : null;
 }
 
@@ -1893,7 +1913,11 @@ export function restoreHistoryAnchor(anchor) {
   const { chat, row, top } = anchor;
   const delta = row.getBoundingClientRect().top - chat.getBoundingClientRect().top - top;
   chat.scrollTop += delta;
-  historyAnchorSessions.get(chat)?.markSelfScroll();
+  const session = historyAnchorSessions.get(chat);
+  if (session) {
+    session.refresh();
+    session.markSelfScroll();
+  }
 }
 
 // Layout coordinates exclude CSS transform animations on the reading row.
@@ -1903,7 +1927,141 @@ function historyLayoutTop(el) {
   return top;
 }
 
+/** 阅读锚点在滚动内容坐标系里的位置（相对 chat 内容盒顶，排除 chat 自身 padding——
+ *  padding 由顶/底让位块自行补偿，不能被阅读位守护重复计入）。 */
+function chatContentTop(chat, el) {
+  const padTop = parseFloat(getComputedStyle(chat).paddingTop) || 0;
+  return historyLayoutTop(el) - historyLayoutTop(chat) - padTop;
+}
+
 const historyAnchorSessions = new WeakMap();
+
+/**
+ * 手机端滚动阅读位守护（#5104 · 2026-12-17）。
+ *
+ * 根因：移动端 WebKit/iOS Safari **不实现 CSS scroll anchoring（overflow-anchor）**；
+ * 桌面 Chrome 会把「阅读行上方内容长高」自动折进 scrollTop，移动端不会。分享同一份
+ * 历史渲染管线的结果是：延迟 markdown/KaTeX 升级批、图片字节到达、卡片 iframe 的
+ * 异步高度回报（lazy IO / 3s 兜底挂载）在视口上方长高时，移动端视口原地不动 ⇒
+ * 视口里正在读的那一行被推到下方，屏幕突然跳回更早的消息（若是空白卡片区 = 上方
+ * 大片空白 + 「回到底部」浮钮）。原实现只在「上滑补页挂载窗」里（watchHistoryPrepend）
+ * 补偿，且 12 帧稳定/任一用户手势即拆窗、只认增长不认回缩，管不到卡片/图片/升级批。
+ *
+ * 本守护 = 每个滚动容器一枚、常驻的阅读位不变量：
+ *   · 锚点 = 视口顶第一条可见行，记录其内容坐标 − scrollTop；
+ *   · ResizeObserver 观察 chat 的每个直子项（行 / .history-page 容器 / 卡片行——
+ *     .history-page 容器高度变化覆盖页内所有行/卡片/图片的增长），一层容器即可
+ *     覆盖整个分页页，不需观察几百行；
+ *   · MutationObserver 同步观察名单（新行/新分页容器）；
+ *   · 任何子项布局变化 ⇒ 重算行内容坐标；与不变量有差 ⇒ 用差值修正 scrollTop
+ *     （Chrome 原生已折过的差为 0，天然幂等；WebKit 无原生锚定由本守护补上）。
+ *   · 用户/程序化滚动（scrollTop 已变）⇒ 只重采锚点，绝不动滚动位；正在跟随底部
+ *     （shouldFollowBottom）⇒ 跳过，让既有贴底路径决定位置。
+ *   · 显式导航（搜索跳转）仍可经 releaseHistoryAnchor 叫停本守护。
+ */
+function ensureChatScrollAnchor(chat) {
+  if (!chat) return null;
+  const existing = historyAnchorSessions.get(chat);
+  if (existing) return existing;
+  if (typeof ResizeObserver === 'undefined' || typeof MutationObserver === 'undefined') return null;
+
+  let stopped = false;
+  let selfTarget = null;
+  /** @type {{ row: Element, offset: number } | null} */
+  let anchor = null;
+  let scrollAtAnchor = chat.scrollTop;
+  /** @type {{ refresh: () => void, markSelfScroll: () => void, stop: () => void } | null} */
+  let session = null;
+
+  const followingBottom = () => {
+    const view = state.getActiveView ? state.getActiveView() : null;
+    if (view && view.dom && view.dom.chat === chat && view.stream) {
+      return shouldFollowBottom(view, chat);
+    }
+    return isNearBottom(chat);
+  };
+
+  const refresh = () => {
+    const current = captureHistoryAnchor(chat);
+    anchor = current ? { row: current.row, offset: chatContentTop(chat, current.row) - chat.scrollTop } : null;
+    scrollAtAnchor = chat.scrollTop;
+  };
+
+  const check = () => {
+    if (stopped || !chat.isConnected) return;
+    // 滚动位已被用户或程序化写入改变 ⇒ 那是显式意图，只重采锚点，不补偿。
+    if (chat.scrollTop !== scrollAtAnchor) { refresh(); return; }
+    if (!anchor || !anchor.row.isConnected || !chat.contains(anchor.row)) { refresh(); return; }
+    if (followingBottom()) return;
+    const top = chatContentTop(chat, anchor.row);
+    const delta = top - chat.scrollTop - anchor.offset;
+    if (Math.abs(delta) < 0.5) return;
+    const max = Math.max(0, chat.scrollHeight - chat.clientHeight);
+    const next = Math.min(max, Math.max(0, chat.scrollTop + delta));
+    chat.scrollTop = next;
+    scrollAtAnchor = next;
+    anchor.offset = top - next;
+    selfTarget = next;
+  };
+
+  const onScroll = () => {
+    if (stopped) return;
+    const cur = chat.scrollTop;
+    if (selfTarget !== null && Math.abs(cur - selfTarget) <= 1) { selfTarget = null; return; }
+    selfTarget = null;
+    refresh();
+  };
+
+  const ro = new ResizeObserver(() => { check(); });
+  /** @type {Set<Element>} */
+  const observed = new Set();
+  const syncObserved = () => {
+    for (const el of [...observed]) {
+      if (!el.isConnected || el.parentElement !== chat) {
+        ro.unobserve(el);
+        observed.delete(el);
+      }
+    }
+    for (const el of chat.children) {
+      if (observed.has(el)) continue;
+      // 悬浮身份头是绝对定位页装饰，尺寸变化与滚动内容无关。
+      if (el.classList.contains('g2-chat-head') || el.classList.contains('mh-idhead')) continue;
+      observed.add(el);
+      try { ro.observe(el); } catch { observed.delete(el); }
+    }
+  };
+
+  const mo = new MutationObserver(() => {
+    if (stopped) return;
+    syncObserved();
+    if (!anchor || !anchor.row.isConnected || !chat.contains(anchor.row) || chat.scrollTop !== scrollAtAnchor) {
+      refresh();
+    } else {
+      check();
+    }
+  });
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    ro.disconnect();
+    mo.disconnect();
+    chat.removeEventListener('scroll', onScroll);
+    if (historyAnchorSessions.get(chat) === session) historyAnchorSessions.delete(chat);
+  };
+
+  session = {
+    refresh,
+    markSelfScroll: () => { selfTarget = chat.scrollTop; },
+    stop,
+  };
+  syncObserved();
+  mo.observe(chat, { childList: true });
+  chat.addEventListener('scroll', onScroll, { passive: true });
+  refresh();
+  historyAnchorSessions.set(chat, session);
+  return session;
+}
 
 /**
  * 历史行稳定指纹（chat-scroll-dup 批 2026-12-02）：分页去重账本的键。
@@ -1927,86 +2085,16 @@ export function historyRowKey(m) {
   ].join('|');
 }
 
-// One observer and one current reading position per scrolling container.
-function watchHistoryPrepend(chat, page, anchor) {
-  if (!anchor || typeof ResizeObserver === 'undefined') return () => {};
-  const layoutAnchor = a => ({ ...a, layoutTop: historyLayoutTop(a.row) - chat.scrollTop });
-  let session = historyAnchorSessions.get(chat);
-  if (!session) {
-    let stopped = false, raf = 0, stable = 0, selfTarget = null;
-    const pages = new Map();
-    const previousOverflowAnchor = chat.style.overflowAnchor;
-    chat.style.overflowAnchor = 'none';
-    const events = ['wheel', 'touchmove', 'pointerdown'];
-    const refresh = () => { const current = captureHistoryAnchor(chat); if (current) session.anchor = layoutAnchor(current); };
-    const stop = () => {
-      if (stopped) return;
-      stopped = true;
-      observer.disconnect();
-      if (raf) cancelAnimationFrame(raf);
-      chat.removeEventListener('scroll', onScroll);
-      for (const type of events) document.removeEventListener(type, stop, true);
-      document.removeEventListener('keydown', onKey, true);
-      chat.style.overflowAnchor = previousOverflowAnchor;
-      if (historyAnchorSessions.get(chat) === session) historyAnchorSessions.delete(chat);
-    };
-    const onKey = e => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) stop(); };
-    const onScroll = () => {
-      if (selfTarget !== null && Math.abs(chat.scrollTop - selfTarget) <= 1) { selfTarget = null; return; }
-      selfTarget = null;
-      refresh();
-    };
-    const observer = new ResizeObserver(entries => {
-      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
-      let growth = 0;
-      for (const entry of entries) {
-        const item = pages.get(entry.target);
-        if (!item) continue;
-        const height = entry.target.getBoundingClientRect().height;
-        growth = Math.max(growth, height - item.height);
-        item.height = height;
-      }
-      if (growth > 0) {
-        const a = session.anchor;
-        const delta = historyLayoutTop(a.row) - chat.scrollTop - a.layoutTop;
-        if (Math.abs(delta) > 0.5) {
-          chat.scrollTop += Math.max(-growth, Math.min(growth, delta));
-          selfTarget = chat.scrollTop;
-        }
-        stable = 0;
-      }
-    });
-    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, stop, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
-    historyAnchorSessions.set(chat, session);
-    chat.addEventListener('scroll', onScroll, { passive: true });
-    for (const type of events) document.addEventListener(type, stop, { capture: true, passive: true });
-    document.addEventListener('keydown', onKey, true);
-    const tick = () => {
-      if (stopped) return;
-      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
-      const ready = [...pages].every(([el, state]) => el.isConnected && state.done && [...el.querySelectorAll('img')].every(img => img.complete));
-      stable = ready ? stable + 1 : 0;
-      if (stable >= 12) return stop();
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-  }
-  session.anchor = layoutAnchor(anchor);
-  session.pages.set(page, { height: page.getBoundingClientRect().height, done: false });
-  session.observer.observe(page);
-  return () => { const state = session.pages.get(page); if (state) state.done = true; };
-}
-
 /**
  * 显式导航让路（批1 复审打回项，2026-12-12）。
  *
- * 阅读位守护的存在意义是「前置补页时把读者的阅读位置钉住」——它会为补页造成的布局
- * 增长**回写 `scrollTop`**。而搜索结果跳转是**显式导航**：目标行可能在上万像素之外，
+ * 阅读位守护的存在意义是「布局变化时把读者的阅读位置钉住」——它会为上方内容增长
+ * **回写 `scrollTop`**。而搜索结果跳转是**显式导航**：目标行可能在上万像素之外，
  * 守护的这次回写会把发起中的滚动当场取消（实测：`flashRow` +781ms 发起平滑滚动，
  * +783ms 被 `ResizeObserver` 拉回底部，目标行停在视口上方 −5522px）。
  *
  * 因此显式导航在滚动前必须先叫停它：本函数停掉该容器上的守护并摘除会话记录（之后
- * 若有新的补页挂载再建守护，它会以**当时**的布局为锚，不再回拉已经对齐的视口）。
+ * 若有新的补页挂载/历史恢复再建守护，它会以**当时**的布局为锚，不再回拉已经对齐的视口）。
  * @param {HTMLElement|null} chat 聊天滚动容器
  * @returns {boolean} 是否真的叫停了一个守护（测试与诊断用）
  */
@@ -2085,7 +2173,10 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     buildTurnSummariesForHistory(container, { busyTail: false, mainChat: activeView.dom.chat.id === 'chat', bareProcess: !!activeView.nfBareProcessRows });
     if (hooks.onBuilt && hooks.onBuilt(container) === false) return;
     const anchorChat = opts.scrollAnchor || null;
-    const finishAnchor = watchHistoryPrepend(anchorChat, container, captureHistoryAnchor(anchorChat));
+    if (anchorChat) {
+      const anchorGuard = ensureChatScrollAnchor(anchorChat);
+      if (anchorGuard) anchorGuard.refresh();
+    }
     const jobs = [];
     for (const j of pendingToolBodies) jobs.push(() => { j.el.innerHTML = j.build(); });
     for (const j of pendingRenders) jobs.push(() => {
@@ -2110,7 +2201,6 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       if (end < jobs.length) await nextMountFrame();
     }
     if (hooks.onDone) hooks.onDone();
-    finishAnchor();
   } finally {
     renderGateEnd();
   }
