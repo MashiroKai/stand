@@ -8437,29 +8437,31 @@ export function initMessages() {
   if (initialized) return;
   initialized = true;
 
-  // ios-selection-freeze-20261211: 有效非空选区落在消息视图时挂 nf-selecting，
-  // 移动端 glass.css 临时摘除 backdrop-filter；选区清空后防抖释放，防止拖拽闪烁。
+  // 有效非空选区落在消息视图时挂 nf-selecting（驱动 mobileLayer.css 悬浮头
+  // pointer-events 让位，便于拖动选区手柄）；选区清空后防抖释放，防止拖拽闪烁。
+  // 🔴 task#5171：glass.css 已不再于 nf-selecting 期摘 backdrop-filter（否则整屏
+  // 玻璃半透明且合成层重建打乱 iOS 原生选区几何）；这里的释放判据改为每次重算
+  // 「选区是否仍落在消息视图」，避免选区移出消息节点后类滞留。
   let selReleaseTimer = 0;
   const isMsgSelectionNode = (node) => {
     const el = node && (node.nodeType === 1 ? /** @type {Element} */ (node) : node.parentElement);
     return !!(el && el.closest('.fm-flow, #chat, .fm-msg, .msg, .bubble'));
   };
-  const syncMsgSelecting = () => {
+  const msgSelectionActive = () => {
     const sel = window.getSelection();
-    let active = false;
-    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-      const r = sel.getRangeAt(0);
-      active = isMsgSelectionNode(r.startContainer) || isMsgSelectionNode(r.endContainer);
-    }
-    if (active) {
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+    const r = sel.getRangeAt(0);
+    return isMsgSelectionNode(r.startContainer) || isMsgSelectionNode(r.endContainer);
+  };
+  const syncMsgSelecting = () => {
+    if (msgSelectionActive()) {
       if (selReleaseTimer) { clearTimeout(selReleaseTimer); selReleaseTimer = 0; }
       document.body.classList.add('nf-selecting');
     } else if (document.body.classList.contains('nf-selecting')) {
       if (!selReleaseTimer) {
         selReleaseTimer = setTimeout(() => {
           selReleaseTimer = 0;
-          const s2 = window.getSelection();
-          if (!s2 || s2.isCollapsed) document.body.classList.remove('nf-selecting');
+          if (!msgSelectionActive()) document.body.classList.remove('nf-selecting');
         }, 100);
       }
     }
