@@ -8,7 +8,6 @@ import nebflow.actor.{ActorRef, ActorSystem, AgentEvent, AgentKind}
 import nebflow.core.ResumeHandoff
 import nebflow.core.executor.ExecutorRegistry
 import nebflow.core.node.NodeRunner
-import nebflow.core.project.DelegateFlowHosts
 import nebflow.shared.{ContentBlock, NebflowLogger, SubAgentTask}
 
 /**
@@ -167,8 +166,7 @@ object SessionResumption:
     parentSessionId: String,
     transcriptMessages: Int,
     displayTitle: String,
-    parentLive: Boolean,
-    scopeMounted: Boolean
+    parentLive: Boolean
   )
 
   /**
@@ -430,22 +428,7 @@ object SessionResumption:
                   supervisorRef = Some(adapterRef),
                   parentSessionId = parentSid
                 )
-                // ⑤ 作用域宿主同 id 重挂（幂等；重开同一张图 ⇒ 节点归属不变）。
-                mounted <- DelegateFlowHosts
-                  .mount(
-                    delegateId = id,
-                    project = record.project,
-                    baseWorkspace = record.projectWorkspace.getOrElse(record.cwd),
-                    engineCwd = record.cwd,
-                    system = deps.system,
-                    resources = deps.resources,
-                    wsSend = Some(childWsSend)
-                  )
-                  .handleErrorWith(e =>
-                    logger
-                      .warn(s"[session-resume] flow-host remount failed for $id: ${e.getMessage}")
-                      .as(None)
-                  )
+                // ⑤ 作用域宿主重挂已随节点引擎退役删除。
                 // ⑥ 预算重挂（P3 签票清零）：`DelegateBudget.register` 墓碑壳已删——传入的
                 //    `onTimeout`（`ActorEvent.Cancelled("timeout", detectorKill(...))`）从不执行。
                 _ <- IO.unit
@@ -463,7 +446,6 @@ object SessionResumption:
                         "transcriptMessages" -> transcript.size.asJson,
                         "parentSessionId" -> parentSid.asJson,
                         "parentLive" -> parentRef.isDefined.asJson,
-                        "scopeMounted" -> mounted.isDefined.asJson,
                         "workspace" -> record.cwd.asJson
                       )
                     )
@@ -520,7 +502,7 @@ object SessionResumption:
                 )
                 _ <- logger.info(
                   s"[session-resume] resumed IN PLACE $id (transcript=${transcript.size} msgs, parentLive=${parentRef.isDefined}, " +
-                    s"scopeMounted=${mounted.isDefined}, title='$title') — same session id, chain ownership untouched"
+                    s"title='$title') — same session id"
                 )
               yield Right(
                 InPlaceOutcome(
@@ -528,8 +510,7 @@ object SessionResumption:
                   parentSessionId = parentSid,
                   transcriptMessages = transcript.size,
                   displayTitle = title,
-                  parentLive = parentRef.isDefined,
-                  scopeMounted = mounted.isDefined
+                  parentLive = parentRef.isDefined
                 )
               )
             (bindingCheck, transcriptAttempt) match
@@ -556,7 +537,7 @@ object SessionResumption:
                   }
         yield result
 
-      val failed = cleanup.get.flatten *> DelegateFlowHosts.unmount(id) *>
+      val failed = cleanup.get.flatten *>
         IO.blocking(
           DelegateRegistry.parkFrozen(
             id,
@@ -598,78 +579,7 @@ object SessionResumption:
     }
   end resumeAdmitted
 
-  // ══════════════════════════════════════════════════════════════════════════
-  // B''. 孤悬终点巡检（作者 16:51 ③：不得存在「节点 rootSessionId 指向终态会话
-  //      且无接管记录」的孤立状态——巡检可判）
-  // ══════════════════════════════════════════════════════════════════════════
-
-  /** 一条孤悬疑点。 */
-  final case class OrphanScope(
-    delegateId: String,
-    scopeDir: String,
-    openNodes: Int,
-    reason: String
-  )
-
-  /** 终态词表（这些状态的节点不算孤悬——它们已经不需要任何人收事件）。 */
-  private val TerminalStatuses = Set("completed", "failed", "cancelled", "blocked")
-
-  /** 作用域目录下**非终态**节点数（读 flow-map.json；缺文件 = 0）。 */
-  def openNodeCount(scopeDir: os.Path): Int =
-    try
-      val p = scopeDir / "flow-map.json"
-      if !os.exists(p) then 0
-      else
-        io.circe.parser.parse(os.read(p)).toOption match
-          case None => 0
-          case Some(json) =>
-            json.hcursor
-              .get[Map[String, Json]]("nodes")
-              .toOption
-              .map(_.values.count { n =>
-                val st = n.hcursor.get[String]("status").toOption.map(_.toLowerCase).getOrElse("pending")
-                !TerminalStatuses.contains(st)
-              })
-              .getOrElse(0)
-    catch case _: Throwable => 0
-
-  /** 该 delegate 是否已有归属接管记录（ChainStore `owner-migration` 行覆盖本案）。 */
-  def hasOwnerMigration(delegateId: String, taskId: Option[String]): Boolean =
-    val keys = List(ChainStore.keyFor(taskId, delegateId), delegateId).distinct
-    keys.exists { k =>
-      ChainStore
-        .readSync(k)
-        .exists(_.entries.exists { e =>
-          e.kind == "owner-migration" &&
-          (e.payload.hcursor.get[String]("to").toOption.contains(delegateId) ||
-            e.payload.hcursor.get[String]("from").toOption.contains(delegateId))
-        })
-    }
-
-  /**
-   * 孤悬终点巡检（只读、可重入）：
-   *   - **状态派生收口**（取消墓碑 ∨ [[DelegateVisibility]] 判据收口）的记录名下仍有
-   *     **非终态节点**，且
-   *   - 链账本里没有指向该会话的 `owner-migration` 接管记录，
-   * ⇒ 一条疑点。事件到达不了的形态由此机械可判（不是靠人眼比对面板）。
-   * 阶段②：原「取消墓碑 ∨ 归档旗」的成对读法改为「取消墓碑 ∨ 状态派生收口」
-   * （归档写点退役；判据同源单点，语义不变）。
-   */
-  def orphanScopeSuspects(): IO[List[OrphanScope]] =
-    IO.blocking {
-      DelegateRegistry.list().flatMap { rec =>
-        val base = rec.projectWorkspace.getOrElse(rec.cwd)
-        val dir = nebflow.core.project.ScopeHandover.scopeDir(base, rec.id)
-        val open = openNodeCount(dir)
-        val terminalOwner = rec.cancelRequestedAt.isDefined || DelegateVisibility.settledOf(rec)
-        if open > 0 && terminalOwner && !hasOwnerMigration(rec.id, rec.taskId) then
-          val why =
-            if rec.cancelRequestedAt.isDefined then "cancelled tombstone owner"
-            else "settled owner (state-derived)"
-          List(OrphanScope(rec.id, dir.toString, open, why))
-        else Nil
-      }
-    }.handleErrorWith(e => logger.warn(s"[session-resume] orphan scope sweep failed: ${e.getMessage}").as(Nil))
+  // B''. 孤悬终点巡检已随节点引擎退役删除（flow-map 节点不存在）。
 
   /**
    * Resolve the bound managed worktree for a delegate record (TaskBinding first,
