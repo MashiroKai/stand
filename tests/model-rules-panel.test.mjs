@@ -80,16 +80,16 @@ test('静态闸在真树上绿', () => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
-test('检测力：副本删去 zh-CN 的 modelRules.mode.slots ⇒ 闸红', () => {
+test('检测力：副本删去 zh-CN 的 modelRules.modeSaved ⇒ 闸红', () => {
   const dir = mkdtempSync(join(tmpdir(), 'mr-panel-neg-'));
   try {
     cpSync(join(repo, 'src'), join(dir, 'src'), { recursive: true });
     const zhPath = join(dir, 'src/main/resources/web/js/locales/zh-CN.js');
     const src = readFileSync(zhPath, 'utf8');
-    writeFileSync(zhPath, src.replace(/^.*'modelRules\.mode\.slots'.*\n/m, ''));
+    writeFileSync(zhPath, src.replace(/^.*'modelRules\.modeSaved'.*\n/m, ''));
     const r = spawnSync(process.execPath, [gate, dir], { encoding: 'utf8' });
     assert.notEqual(r.status, 0, r.stdout);
-    assert.match(r.stdout, /FAIL zh-CN 三态键/);
+    assert.match(r.stdout, /FAIL zh-CN 模式保存键/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

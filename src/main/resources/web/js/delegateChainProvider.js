@@ -1,22 +1,19 @@
 // delegateChainProvider.js — delegate 链真 provider（N1 刀3 · #1228 setSource 换源）。
 //
 // 职责（v3 设计 §9「换的只是 provider」逐字落位）：把 delegateChainStub 的 read port
-// （listDelegateRows / getChainByTask——接口形状零改动）换挂 **FlowMap 衍生投影**：
+// （listDelegateRows / getChainByTask——接口形状零改动）换挂 REST 镜像：
 //   - REST 快照：GET /api/chains（行投影：DelegateRegistry 记录 × live 活性提示 ×
 //     terminal-verdict 判词行）＋ GET /api/chains/:key（per-task：ChainStore 三行族
-//     record + delegate 作用域 FlowMap 节点投影）——端点 = N1 刀3 A8 新读面
-//     （PresenceRoutes `/api/chains*`，投影/fail-soft 语义在引擎侧 ChainsReadFace）。
-//   - WS 增量镜像：nodeCreated/nodeUpdated/nodeCompleted/nodeRemoved（delegate 作用
-//     域链经既有 node* 帧族广播——零新协议帧）到达 = 「有变化」信号 → 防抖刷一次
-//     快照（🔴 帧只当触发器，不当数据源——链/行状态权威恒在 REST，前端零派生第二
-//     权威）；断线重连（onReconnect）补一次对账刷新。
+//     record；`chain` 恒 null——#5195 节点引擎退役批移除作用域 FlowMap 投影）——
+//     端点 = N1 刀3 A8 新读面（PresenceRoutes `/api/chains*`，投影/fail-soft 语义在
+//     引擎侧 ChainsReadFace）。
+//   - WS 增量镜像：nodeCreated/nodeUpdated/nodeCompleted/nodeRemoved 到达 = 「有变化」
+//     信号 → 防抖刷一次快照（🔴 帧只当触发器，不当数据源——链/行状态权威恒在 REST，
+//     前端零派生第二权威）；断线重连（onReconnect）补一次对账刷新。
 //   - 适配层：rowFromRegistry / chainFromStoreRecord **原样复用**（stub 既有纯函数，
-//     形状不动吸收字段差异——v3 §9 逐字）；本件只加两处薄拼装：
-//     ① 行状态：verdict=ready-to-merge 时覆写（v3 §9「ready-to-merge 由 terminal-
-//        verdict 判词行供给」——rowFromRegistry 的 reportStatus/live 推导保持原样）；
-//     ② 链节点：REST `chain.nodes` 在场（作用域图存在）→ 整组替换 adapter 的单
-//        delegate 回退节点（后端已按 ChainNode 形投影，前端零字段映射）；缺席 →
-//        adapter 回退形（三行族降级投影，与 stub 期一致）。
+//     形状不动吸收字段差异——v3 §9 逐字）；本件只加一处薄拼装：
+//     行状态：verdict=ready-to-merge 时覆写（v3 §9「ready-to-merge 由 terminal-
+//     verdict 判词行供给」——rowFromRegistry 的 reportStatus/live 推导保持原样）。
 //
 // 纪律：本件零用户可见文案（无 locale 触碰）；读取口异常一律 fail-soft（镜像保旧值
 // /返回 null，绝不崩渲染面）；mirror 首刷前 = 空行集（与 stub 默认空态同观感）。
@@ -427,14 +424,11 @@ function normalizeTopology(t) {
   };
 }
 
-/** 链视图投影：三行族经 chainFromStoreRecord（原样）+ 作用域 FlowMap 节点整组替换。 */
+/** 链视图投影：三行族经 chainFromStoreRecord（原样）；作用域 FlowMap 投影已退役
+ *  （后端 `chain` 恒 null），不再用节点覆盖 adapter 视图。 */
 function projectChain(body) {
   const b = body && typeof body === 'object' ? body : {};
-  const view = chainFromStoreRecord(b.record);
-  const chain = b.chain && typeof b.chain === 'object' ? b.chain : null;
-  const nodes = Array.isArray(chain && chain.nodes) ? chain.nodes.filter((n) => n && n.id) : [];
-  if (nodes.length) return { ...view, nodes };
-  return view;
+  return chainFromStoreRecord(b.record);
 }
 
 /** 拉某键链视图入镜像（fail-soft：任何失败不动现值）。返回「镜像是否真的变了」

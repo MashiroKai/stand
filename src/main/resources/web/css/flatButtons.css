@@ -100,7 +100,7 @@
    2%，与 .ds-btn 基类同值 ⇒ 全站按下手感一致。 */
 :is(
   .panel-btn, .memory-btn, .dvp-pill,
-  .fm-fab, .proj-create-fab, .proj-flowmap-fab, .mh-search-fab,
+  .proj-create-fab, .mh-search-fab,
   .mp-mode-btn, .pp-btn, .cfg-eye-btn, .cfg-btn-save,
   .explorer-action-btn, .explorer-folder-btn,
   .session-delete, .folder-delete, .settings-collapse-toggle,
@@ -169,7 +169,7 @@
 :is(
   .ds-turn-btn, .canvas-zoom-btn, .canvas-refback-btn, .canvas-close-btn,
   .panel-btn, .panel-toggle-btn, .icon-btn, .memory-btn, .dvp-pill,
-  .fm-fab, .proj-create-fab, .proj-flowmap-fab, .mh-search-fab,
+  .proj-create-fab, .mh-search-fab,
   .mp-mode-btn, .reminder-create-btn, .cfg-eye-btn, .cfg-btn-save,
   .explorer-action-btn, .explorer-folder-btn, .session-delete, .folder-delete,
   .settings-collapse-toggle, .settings-avatar-entry, .fm-modal-title-btn,
@@ -225,7 +225,7 @@
    再顺手加回来。 */
 :is(
   .panel-btn, .memory-btn, .dvp-pill,
-  .fm-fab, .proj-create-fab, .proj-flowmap-fab, .mh-search-fab,
+  .proj-create-fab, .mh-search-fab,
   .mp-mode-btn, .pp-btn, .cfg-eye-btn, .cfg-btn-save,
   .explorer-action-btn, .explorer-folder-btn,
   .session-delete, .folder-delete, .settings-collapse-toggle,
@@ -250,7 +250,7 @@
 @media (hover: none) {
   :is(
     .canvas-close-btn, .panel-btn, .memory-btn, .dvp-pill,
-    .fm-fab, .proj-create-fab, .proj-flowmap-fab, .mh-search-fab,
+    .proj-create-fab, .mh-search-fab,
     .mp-mode-btn, .pp-btn, .cfg-eye-btn, .cfg-btn-save,
     .explorer-action-btn, .explorer-folder-btn,
     .session-delete, .folder-delete, .settings-collapse-toggle,
@@ -268,7 +268,7 @@
 @media (prefers-reduced-motion: reduce) {
   :is(
     .canvas-close-btn, .panel-btn, .memory-btn, .dvp-pill,
-    .fm-fab, .proj-create-fab, .proj-flowmap-fab, .mh-search-fab,
+    .proj-create-fab, .mh-search-fab,
     .mp-mode-btn, .pp-btn, .cfg-eye-btn, .cfg-btn-save,
     .explorer-action-btn, .explorer-folder-btn,
     .session-delete, .folder-delete, .settings-collapse-toggle,
@@ -281,7 +281,7 @@
   }
   :is(
     .canvas-close-btn, .panel-btn, .memory-btn, .dvp-pill,
-    .fm-fab, .proj-create-fab, .proj-flowmap-fab, .mh-search-fab,
+    .proj-create-fab, .mh-search-fab,
     .mp-mode-btn, .pp-btn, .cfg-eye-btn, .cfg-btn-save,
     .explorer-action-btn, .explorer-folder-btn,
     .session-delete, .folder-delete, .settings-collapse-toggle,

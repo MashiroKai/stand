@@ -289,22 +289,20 @@
       "requirement": "LGV-REQ-010",
       "scenario": "LGV-SCN-024",
       "implementation": [
-        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
-        "src/main/scala/nebflow/core/ask/AskBashGuard.scala"
+        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala"
       ],
-      "tests": [
-        {
-          "path": "src/test/scala/nebflow/llm/decision/RuleJudgeLegSpec.scala",
-          "name": "AskBashGuard waive path: metachar refusal lifts, structure still enforced"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "AskBashGuard was retired by the 2026-12-13 author ruling (c5960f08d, ask Bash returns to the generic path) and deleted in 766ffd4e2 along with the named RuleJudgeLegSpec waive test; the quoted-metachar grey-zone branch no longer exists.",
+        "steps": "No replacement test exists for this retired branch; run RuleJudgeLegSpec and RuleGuardWiringSpec to confirm the remaining two covered gates (AgentInstructionWriteGate, BashTool warning grey zone) keep deterministic red lines and fail-closed judge unavailability.",
+        "expected": "The retired AskBashGuard waive path is gone; the remaining grey-zone gates still route only designated ambiguous branches through RuleJudgeLeg and keep deterministic decisions on deny/timeout."
+      }
     },
     {
       "requirement": "LGV-REQ-010",
       "scenario": "LGV-SCN-025",
       "implementation": [
-        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
-        "src/main/scala/nebflow/core/ask/AskBashGuard.scala"
+        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala"
       ],
       "tests": [
         {

@@ -982,8 +982,8 @@ test('D19 duplicate back/close buttons audited: face-owned header controls hidde
   await expect(page.locator('.mobile-page[data-page="daemon"]')).toHaveClass(/live/);
   await settlePage(page, 'daemon');
   expect(await page.locator('#daemon-close-btn').evaluate((el) => getComputedStyle(el).display)).toBe('none');
-  // 合成节点钉 CSS 清查面：会话窗 ✕ / 任务面板 X（页面壳内作用域）/
-  // 项目页链视图返回条按钮 —— 同一条退役规则覆盖族。
+  // 合成节点钉 CSS 清查面：会话窗 ✕ / 任务面板 X（页面壳内作用域）——
+  // 同一条退役规则覆盖族（项目页链视图返回条随 #5195 退役删除）。
   const synth = await page.evaluate(() => {
     const body = document.querySelector('.mobile-page[data-page="workbench"] .mobile-page-body');
     const mk = (html) => {
@@ -998,11 +998,9 @@ test('D19 duplicate back/close buttons audited: face-owned header controls hidde
     return {
       fmClose: mk('<div class="fm-modal"><span class="fm-modal-close"></span></div>'),
       tpX: mk('<div class="mh-tpanel"><button type="button" class="tp-x"></button></div>'),
-      flowBack: mk('<div class="flowmap-nav-bar"><button type="button" class="flowmap-back-btn"></button></div>'),
     };
   });
   expect(synth.fmClose).toBe('none');
   expect(synth.tpX).toBe('none');
-  expect(synth.flowBack).toBe('none');
   expect(errors).toEqual([]);
 });

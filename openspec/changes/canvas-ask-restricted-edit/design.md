@@ -17,6 +17,14 @@ and git is limited to read-only subcommands with the pager pinned off. The allow
 validation are best-effort enforcement with parser defects as residual risk and are NOT an
 operating-system sandbox.
 
+> **Update (2026-12-17)**: `src/main/scala/nebflow/core/ask/AskBashGuard.scala` was deleted in
+> `766ffd4e2` (after the 2026-12-13 author ruling「ask Bash 退回通用路径」, `c5960f08d`), together
+> with `AskBashExecutor`/`AskBashFace` and `AskBashGuardSpec.scala`; the query-only shell face
+> has no replacement because ask Bash now runs the generic path
+> (`AgentSessionExecution.executeTool` → `BashTool`). For the successor bound-doc temp session
+> the write boundary is `src/main/scala/nebflow/core/docedit/BoundDocGuard.scala`
+> (`authorizeDiffEdit` :24-57, `ordinaryWriteDenied` :64-74) with `DocPathBoundary.scala`.
+
 ## Note (author ruling, 2026-11-19): release-line test literals
 
 On the release line `AskEditReviewSpec.scala` names the two capture refusals

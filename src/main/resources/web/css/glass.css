@@ -155,9 +155,6 @@
 /* canvas 特质批（2026-11-19）：共享差异组件的顶部标题胶囊 —— 与 `.fcv-headpill` /
    `.canvas-header` 同族（配方在本表，玻璃底/描边/折射细线在 css/diffView.css）。 */
 .nf-dv-title,
-.fm-fab,
-.fm-archive-panel,
-.fm-detail,
 .voice-overlay,
 #nf-quickinput-host .quick-input-widget,
 .nf-lightbox,
@@ -189,8 +186,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-t
 .pp-btn,
 .pp-cfg,
 .proj-create-fab,
-.proj-flowmap-fab,
-body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar,
 .dev-menu,
 #reminder-panel,
 .bubble.schedule-card,
@@ -371,7 +366,6 @@ body.mobile-layer .mh-search-bar:not(.g2-fab) {
 .flow-def-tabs,
 .flow-viewer,
 .nebflow-login-modal,
-.solar-node,
 .team-act-btn:hover,
 .team-card-header,
 #fleet-update-card {
@@ -703,9 +697,6 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base),
 #canvas-head-close,
 .proj-create-fab,
-.proj-flowmap-fab,
-.delegate-archive-fab,
-.fm-fab,
 .tfl-fab-add,
 .stand-fab,
 .g2-fab,
@@ -749,6 +740,17 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   box-shadow: none;
   border-radius: var(--ds-radius-pill);
 }
+/* #header 自身已是毛玻璃面（backdrop root）⇒ 内嵌胶囊再挂 backdrop-filter 既采样不到
+   背板（glass-runtime R2），无模糊引擎降级时又会成 α=.16 玻璃纸（R3）；内嵌档只留
+   透明承托，材质由 #header 本体承担。 */
+#header .header-actions-pill,
+#header .bot-topbar-pill {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: transparent;
+  box-shadow: none;
+}
 @media (hover: hover) {
   #header .header-actions-pill :is(#search-btn, #temp-bg-tasks-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn):hover {
     background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
@@ -779,9 +781,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   :is(.ask-fab, .ask-fab-base):hover,
   #canvas-head-close:hover,
   .proj-create-fab:hover,
-  .proj-flowmap-fab:hover,
-  .delegate-archive-fab:hover,
-  .fm-fab:hover,
   .tfl-fab-add:hover,
   .stand-fab:hover,
   .g2-fab:hover,
@@ -806,9 +805,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 :is(.ask-fab, .ask-fab-base):active,
 #canvas-head-close:active,
 .proj-create-fab:active,
-.proj-flowmap-fab:active,
-.delegate-archive-fab:active,
-.fm-fab:active,
 .tfl-fab-add:active,
 .stand-fab:active,
 .g2-fab:active,
@@ -842,8 +838,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 :is(.ask-fab, .ask-fab-base):disabled,
 #canvas-head-close:disabled,
 .proj-create-fab:disabled,
-.proj-flowmap-fab:disabled,
-.fm-fab:disabled,
 .tfl-fab-add:disabled,
 .stand-fab:disabled,
 .g2-fab:disabled {
@@ -864,8 +858,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   :is(.ask-fab, .ask-fab-base):disabled:hover,
   #canvas-head-close:disabled:hover,
   .proj-create-fab:disabled:hover,
-  .proj-flowmap-fab:disabled:hover,
-  .fm-fab:disabled:hover,
   .tfl-fab-add:disabled:hover,
   .stand-fab:disabled:hover,
   .g2-fab:disabled:hover {
@@ -889,8 +881,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 :is(.ask-fab, .ask-fab-base):focus-visible,
 #canvas-head-close:focus-visible,
 .proj-create-fab:focus-visible,
-.proj-flowmap-fab:focus-visible,
-.fm-fab:focus-visible,
 .tfl-fab-add:focus-visible,
 .stand-fab:focus-visible,
 .g2-fab:focus-visible,
@@ -1086,17 +1076,21 @@ body.mobile-layer .canvas-zoom-btn {
 .stand-fab-pill-btn:hover,
 .stand-fab-group.is-pill > .stand-fab-pill-btn:hover,
 .stand-fab-pill-btn:focus-visible,
-.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible {
+.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible,
+.canvas-zoom-btn:hover,
+.canvas-zoom-btn:focus-visible {
   background: var(--ds-control-bg-hover);
   transform: none;
 }
 .stand-fab-pill-btn:focus-visible,
-.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible {
+.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible,
+.canvas-zoom-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .stand-fab-pill-btn:active,
-.stand-fab-group.is-pill > .stand-fab-pill-btn:active {
+.stand-fab-group.is-pill > .stand-fab-pill-btn:active,
+.canvas-zoom-btn:active {
   transform: scale(0.94);
 }
 .stand-fab-pill-btn:disabled {
@@ -1342,8 +1336,6 @@ body.mobile-layer .canvas-ref-select,
 body.mobile-layer .canvas-find-toggle,
 body.mobile-layer :is(.ask-fab, .ask-fab-base),
 body.mobile-layer .proj-create-fab,
-body.mobile-layer .proj-flowmap-fab,
-body.mobile-layer .fm-fab,
 body.mobile-layer .tfl-fab-add,
 body.mobile-layer .stand-fab,
 body.mobile-layer .g2-fab {
@@ -1355,8 +1347,6 @@ body.mobile-layer .canvas-ref-select:active,
 body.mobile-layer .canvas-find-toggle:active,
 body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
 body.mobile-layer .proj-create-fab:active,
-body.mobile-layer .proj-flowmap-fab:active,
-body.mobile-layer .fm-fab:active,
 body.mobile-layer .tfl-fab-add:active,
 body.mobile-layer .stand-fab:active,
 body.mobile-layer .g2-fab:active {
@@ -1368,8 +1358,6 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-find-toggle:active,
   body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
   body.mobile-layer .proj-create-fab:active,
-  body.mobile-layer .proj-flowmap-fab:active,
-  body.mobile-layer .fm-fab:active,
   body.mobile-layer .tfl-fab-add:active,
   body.mobile-layer .stand-fab:active,
   body.mobile-layer .g2-fab:active {
@@ -1381,8 +1369,6 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-find-toggle,
   body.mobile-layer :is(.ask-fab, .ask-fab-base),
   body.mobile-layer .proj-create-fab,
-  body.mobile-layer .proj-flowmap-fab,
-  body.mobile-layer .fm-fab,
   body.mobile-layer .tfl-fab-add,
   body.mobile-layer .stand-fab,
   body.mobile-layer .g2-fab {
@@ -1467,8 +1453,6 @@ body.mobile-layer #g2-edge-fade {
   :is(.ask-fab, .ask-fab-base),
   #canvas-head-close,
   .proj-create-fab,
-  .proj-flowmap-fab,
-  .fm-fab,
   .tfl-fab-add,
   .scroll-new-pill,
   .stand-fab,
@@ -1569,13 +1553,13 @@ html.no-backdrop .canvas-find-toggle,
 html.no-backdrop :is(.ask-fab, .ask-fab-base),
 html.no-backdrop #canvas-head-close,
 html.no-backdrop .proj-create-fab,
-html.no-backdrop .proj-flowmap-fab,
-html.no-backdrop .delegate-archive-fab,
-html.no-backdrop .fm-fab,
 html.no-backdrop .tfl-fab-add,
 html.no-backdrop .scroll-new-pill,
 html.no-backdrop .stand-fab,
 html.no-backdrop .g2-fab,
+html.no-backdrop .header-actions-pill,
+html.no-backdrop .action-pill-group,
+html.no-backdrop .canvas-bl-group,
 html.no-backdrop .g2-pill:not(.g2-pill-primary),
 /* 会话页头同构批（件二+件三，2026-11-02）：见上一条 @supports 块同注 —— 身份头
    本体零背景，降级面只剩名字玻璃胶囊；三点键带 .g2-fab 已在名单。 */
@@ -1669,9 +1653,6 @@ body:not(.mobile-layer) :is(
   #usage-dashboard,
   #daemon-panel,
   #daemon-config-overlay,
-  .delegate-archive-drawer,
-  .fm-archive-panel,
-  .fm-detail,
   .ask-dock,
   .note-body,
   .gitviz-ask-dock,
@@ -1754,8 +1735,6 @@ body.mobile-layer .nf-anchor-menu,
 .profile-member-role-pill,
 .profile-subpage-title-pill,
 button.fm-add-btn,
-.delegate-archive-fab,
-html.no-backdrop .delegate-archive-fab,
 .md-doc-toggle-btn,
 .att-retry-all-btn,
 .canvas-filter-reset-btn,

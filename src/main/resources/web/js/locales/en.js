@@ -60,14 +60,6 @@ export default {
   'project.branchMergeAction': 'Merge',
   'project.branchMergeConfirm': 'Merge {branch} into {target}?',
   'project.branchMergeApprovalSent': 'Approval card sent for {target}',
-  'project.branchMergeStatus.active': 'In progress',
-  'project.branchMergeStatus.awaiting_acceptance': 'Awaiting acceptance',
-  'project.branchMergeStatus.ready_to_merge': 'Ready / gating',
-  'project.branchMergeStatus.merged': 'Merged',
-  'project.branchMergeStatus.conflict_pending': 'Conflict pending',
-  'project.branchMergeStatus.new_red_blocked': 'Blocked by new test failure',
-  'project.branchMergeStatus.needs_approval': 'Author approval required',
-  'project.branchMergeStatus.withdrawn': 'Withdrawn',
   'project.branchMergeNeedsApproval': 'Protected target: author approval requested',
   'project.branchMergeEmpty': 'No registered branches',
   'project.workspacesLoading': 'Loading workspaces…',
@@ -208,174 +200,11 @@ export default {
   'project.descCancel': 'Cancel',
   'project.descSaved': '"{name}" description updated',
   'project.descSaveFail': 'Failed to save description ({detail})',
-  'flowmap.cardRunning': 'Running…',
-  // Node card agent retirement (node-flowmap-slim): restrained empty state when no preset
-  'flowmap.presetDefault': 'Default preset',
-  // Card description overflow entry (edge-render-fix batch 2026-11-05): the description
-  // is capped at two lines, so a visible entry appears whenever it does not fit —
-  // clicking the card opens the detail panel with the full text.
-  'flowmap.descFull': 'Full text',
-  'flowmap.loading': 'Loading Flow Map…',
-  'flowmap.loadFail': 'Failed to load Flow Map',
-  'flowmap.empty': 'No nodes yet — project idle',
-  'flowmap.notMounted': 'Project not mounted (not running) — no live Flow Map',
-  'flowmap.run': 'running',
-  'flowmap.wait': 'waiting',
   'flowmap.fail': 'failed',
   'flowmap.done': 'done',
-  'flowmap.idle': 'idle',
-  // blocked（20260902 反馈路径设计 §4.2/§4.3）：状态计数 + 详情窗结构化反馈
-  'flowmap.blocked': 'blocked',
-  'flowmap.blockedRounds': 'Blocked ×{n}',
-  'flowmap.blockedDetail': 'Detail',
-  'flowmap.blockedSuggestion': 'Suggestion',
-  'flowmap.blockedRawTitle': 'Node output (raw)',
-  // deps 依赖连接（deps 设计 §1.4）：等待脚注 + 六档图例（输出边三态 × 依赖边三态）
-  'flowmap.waitingFor': 'Waiting',
-  // Archived-downgrade marker for the wait note (ruling 1: was the ✦ glyph,
-  // now plain text; covers chain-archived / TTL-expired / dangling upstream)
-  'flowmap.archivedTag': ' (archived)',
-  'flowmap.legend.outDelivered': 'Output delivered',
-  'flowmap.legend.outWaiting': 'Output in-flight',
-  'flowmap.legend.outIdle': 'Output idle',
-  'flowmap.legend.depsMet': 'Dependency met',
-  'flowmap.legend.depsWaiting': 'Dependency waiting',
-  'flowmap.legend.depsUnmet': 'Dependency unmet',
-  // 整链归档 v3（20260903_flowmap-archive-panel-spec.md；flowmap.allArchived TTL 文案下线；
-  // 2026-09-07 状态保真批：归档资格收紧为全 completed，terminalTag 退役——卡 title 改显真实状态词）
-  'flowmap.retained': '{n} retained (terminal)',
-  'flowmap.legend.terminalRetained': 'Retained (incomplete/abnormal)',
-  'flowmap.st.wiring': 'wiring',
-  'flowmap.st.pending': 'pending',
   'flowmap.st.cancelled': 'cancelled',
-  // 视图过滤（P3 占位治理，2026-09-08）：二态「全部/进行中」，纯前端派生过滤
-  'flowmap.viewFilter.activeOnly': 'Active only',
-  'flowmap.viewFilter.hint': 'Hide terminal nodes (completed/failed/cancelled/blocked) — show active only',
-  'flowmap.viewFilter.noneActive': 'No active nodes — terminal nodes are hidden by the view filter',
-  'flowmap.archive.button': 'Archived task chains ({n})',
-  'flowmap.archive.title': 'Archived task chains',
-  'flowmap.archive.ttlTitle': 'Entries are kept for 24 hours after completion, then cleaned up automatically',
-  'flowmap.archive.count': '{n} chains · {m} nodes',
-  'flowmap.archive.nodes': '{n} nodes',
-  'flowmap.archive.empty': 'No archived task chains yet',
-  'flowmap.archive.readGuide': 'Chain archived · open a member for the full result (fetched on demand)',
-  'flowmap.archive.expiringSoon': 'Expiring soon',
-  'flowmap.archive.allArchived': 'All nodes completed — results are in the archive (top-right)',
-  'flowmap.archive.close': 'Close archive panel',
-  'flowmap.archive.detailClose': 'Close node details',
-  'flowmap.archive.detailLabel': 'Node details',
-  'flowmap.archive.openMemberHint': 'Click to open details panel',
-  'flowmap.archive.chain': 'Chain',
-  'flowmap.archive.chainArchived': 'archived',
-  'flowmap.archive.chainRetained': 'chain incomplete — retained on map',
-  'flowmap.archive.chainAbnormal': 'has failed/cancelled — retained on map pending cleanup',
   'flowmap.archive.taskLabel': 'Task',
   'flowmap.archive.resultLabel': 'Result',
-  'flowmap.archive.noResult': 'No result yet',
-  // Result area explicit error state (2026-09-11 fmresult batch): the "…" placeholder
-  // must reach a terminal state — a failed full-text fetch is no longer silently folded
-  // into the empty state ("No result yet"); it shows a readable reason + an action hint.
-  'flowmap.archive.resultLoadFail': 'Failed to load result: {reason}',
-  'flowmap.archive.resultLoadFailHint': 'Close and reopen the detail panel to retry',
-  'flowmap.archive.resultFailTimeout': 'request timed out (gateway did not respond)',
-  'flowmap.archive.resultFailNetwork': 'request failed or response unreadable (network error)',
-  'flowmap.archive.resultFailHttp': 'server returned {status}',
-  'flowmap.archive.resultFailGone': 'result no longer reachable (node left active/archive area)',
-  'flowmap.archive.created': 'Created',
-  'flowmap.archive.completed': 'Completed',
-  'flowmap.archive.ttlPurged': '24h TTL cleanup: {n} chain(s) removed from archive',
-  // Node detail full configuration (2026-09-07 batch): config/topology/execution
-  // section labels and KV strings for the detail card
-  'flowmap.detail.secConfig': 'Configuration',
-  'flowmap.detail.secTopo': 'Topology',
-  'flowmap.detail.secExec': 'Execution',
-  'flowmap.detail.preset': 'Preset',
-  'flowmap.detail.plugins': 'Plugins',
-  'flowmap.detail.allocation': 'Allocation',
-  'flowmap.detail.none': 'None',
-  'flowmap.detail.in': 'Input',
-  'flowmap.detail.out': 'Output',
-  'flowmap.detail.deps': 'Dependencies',
-  'flowmap.detail.ttlLeft': 'cleaned up in {t}',
-  'flowmap.detail.ttlExpired': 'expired · pending cleanup',
-  'flowmap.detail.loop': 'Loop',
-  'flowmap.detail.loopRounds': 'up to {n} rounds',
-  'flowmap.detail.loopVerify': 'verify by {agent}',
-  'flowmap.detail.loopDisabled': 'disabled',
-  'flowmap.detail.loopState': 'Loop state',
-  'flowmap.detail.loopRoundN': 'round {n}',
-  'flowmap.detail.loopVerdict': 'Last verdict',
-  'flowmap.detail.notify': 'Dispatcher notify',
-  // Queue-position row (queuepos batch 2026-09-15): the detail panel had no queue
-  // field at all before this (author's report). Same source as the card badge
-  // (`mergeQueuePos`, unique per node, truth = SEM-2 rank ascending).
-  'flowmap.detail.yes': 'Yes',
-  'flowmap.chain.archivedToast': 'Chain "{chain}" archived ({n} nodes together)',
-  // Chain-level cancel (R2, chaincancel batch 2026-09-17): control label + the
-  // irreversible confirm card's four elements (① chain name + chainId ② doomed
-  // count + per-status breakdown ③ irreversibility ④ untouched declaration) plus
-  // the "recoverable interruptions abandoned" hint; two result toasts.
-  'flowmap.chain.cancel.label': 'Cancel the whole chain',
-  'flowmap.chain.cancel.title': 'Cancel the whole chain',
-  'flowmap.chain.cancel.chain': 'Chain "{chain}" ({id})',
-  'flowmap.chain.cancel.counts': '{n} node(s) will be cancelled ({breakdown})',
-  'flowmap.chain.cancel.irreversible': 'Irreversible: cancelled nodes cannot be reactivated — create a replacement node instead',
-  'flowmap.chain.cancel.untouched': 'Untouched: the {n} completed / failed / already-cancelled node(s) keep their results',
-  'flowmap.chain.cancel.interrupted': '{n} recoverable interruption(s) (interrupted) will be abandoned too',
-  'flowmap.chain.cancel.st.running': 'running',
-  'flowmap.chain.cancel.st.pending': 'pending',
-  'flowmap.chain.cancel.st.wiring': 'wiring',
-  'flowmap.chain.cancel.st.blocked': 'blocked',
-  'flowmap.chain.cancel.st.interrupted': 'interrupted',
-  'flowmap.chain.cancel.done': 'Chain cancel submitted ({n} node(s))',
-  'flowmap.chain.cancel.error': 'Chain cancel failed: {error}',
-  // Chain fold (P1 · spec §3.3): main-graph collapsed-chain summary card; expand =
-  // click the card body or its chevron.
-  'flowmap.chain.nodes': '{n} nodes',
-  'flowmap.chain.expand': 'Expand chain',
-  'flowmap.chain.collapse': 'Collapse chain ({chain} · {n} nodes)',
-  'flowmap.chain.cardHint': 'Collapsed chain "{chain}" ({n} nodes) — click to expand',
-  // Task panel chain badge (P1 · spec §7-B): row-level capsule (short chain title +
-  // same-chain color dot); click jumps to the node on the main graph.
-  // Special-node flag badges (badge batch 2026-09-05): head-row capsule labels;
-  // appended at the tail of the flowmap block to minimize merge-conflict surface
-  // with other locales branches in this batch
-  'flowmap.flag.merge': 'Merge',
-  'flowmap.flag.loop': 'Loop',
-  'flowmap.flag.pending': 'Awaiting',
-  // Node role chip (vchip batch 2026-09-15): `role=verifier` node identity in the
-  // Flow Map. Same capsule family as merge/loop/pending; one word, matching the
-  // `role=verifier` vocabulary (verdict domain pass/fail, `(fail)<worker>:loop`
-  // feedback edge holder) — deliberately NOT 'Reviewer' (a person) since the chip
-  // labels the node's routing role.
-  'flowmap.flag.verifier': 'Verify',
-  // Merge-window queue position (queue-position visibility batch 2026-09-14; author
-  // ruling 16:39: show the number AND the holders). Badge on the node head row,
-  // footnote on the same waiting-note line. Degradation red line: missing key /
-  // not computable / same-git-dir multi-project => never render a number.
-  //
-  // **queuepos batch 2026-09-15 fix** (author report: "they all show the same number
-  // ahead / the detail panel has nothing"): the number is now
-  // `mergeQueuePos.position` (a rank, unique per node) — `mergeQueue.ahead` is the
-  // SIZE OF THE BLOCKING SET (identical for every waiter while one merge runs), so
-  // the keys queue.ahead / badgeTitle / untrustedTitle are retired and the old
-  // "N ahead" wording is gone.
-  // Queue name (the engine supplies the token; the frontend only translates — an
-  // unknown token is echoed verbatim, never invented)
-  // LoopNode running-phase labels (2026-09-06): loop card desc line shows worker/verify
-  'flowmap.loopPhase.worker': 'Producing',
-  'flowmap.loopPhase.verify': 'Verifying',
-  // U1 multi-chain batch (2026-09-11): merge detail card row "upstream worktrees/branches"
-  // — source = worktree field of nodes in the in-edge closure; never fabricated (falls
-  // back to an explicit unavailable reason, split by upstream visibility — a single
-  // reason would assert a falsehood when the upstreams ARE loaded but unconfigured).
-  // zh/en key sets stay symmetric: None = state 1 (all reachable upstreams loaded,
-  // none configured a worktree); Absent = state 2 (no reachable upstream loaded);
-  // Mixed = state 3 (some upstreams not loaded, the visible ones unconfigured).
-  'flowmap.detail.mergeUpstreams': 'Upstream worktrees/branches',
-  'flowmap.detail.mergeUpstreamsNone': 'Unavailable (upstream nodes have no worktree configured)',
-  'flowmap.detail.mergeUpstreamsAbsent': 'Unavailable (upstream nodes not in the loaded payload)',
-  'flowmap.detail.mergeUpstreamsMixed': 'Unavailable (some upstream nodes not in the loaded payload; visible upstreams have no worktree configured)',
   'agentFile.hint': 'This file is the project workspace agent instructions (AGENTS.md at the workspace root); edit and save it.',
 
   // === Friends & messages (A2A) ===
@@ -1620,9 +1449,6 @@ export default {
   // its hint row, and settings.modelRulesTitle / settings.modelRulesHint died when the rules
   // editor moved to the /model panel — all three had zero consumers and are deleted at the root
   // (anti-resurrection pin = RETIRED_KEYS in tests/model-chain-slim.spec.mjs).
-  'modelRules.mode.follow': 'Follow all',
-  'modelRules.mode.slots': 'Per-slot',
-  'modelRules.mode.rules': 'Rules (takeover)',
   'modelRules.source': 'Source',
   'modelRules.diagramEmpty': 'No rules yet.',
   'modelRules.draftLabel': 'Rule draft',
@@ -2326,9 +2152,7 @@ export default {
   // author corrections ①②; ≤9 files / 100MB each).
   'askUser.replyAttachTitle': 'Reply attachments (optional)',
   'askUser.attachEmpty': 'Drop files or images, paste with Ctrl/⌘+V, or click to choose',
-  'askUser.attachUploading': 'Uploading {n}%',
   'askUser.attachUploadingLabel': 'Uploading…',
-  'askUser.attachAttached': 'Attached',
   'askUser.attachRetry': 'Retry',
   'askUser.attachUploadFailed': 'Failed',
   'askUser.attachCardClosed': 'Question closed',
@@ -2364,6 +2188,10 @@ export default {
   'fence.openViewer': 'Open full size',
   'chat.copied': 'Copied!',
   'chat.copy': 'Copy',
+  'chat.codeWrap': 'Wrap',
+  'chat.codeLineNumbers': 'Line numbers',
+  'chat.codePlaintext': 'Plain text',
+  'chat.codeOverlong': 'Not highlighted (too long)',
   'chat.copyFailed': 'Copy failed',
   'chat.noMoreMessages': '— No more messages —',
   'chat.loading': 'Loading...',
@@ -2611,38 +2439,6 @@ export default {
   'delegate.externalModelDefault': 'Leave empty for CLI default',
   'delegate.externalModelSaved': 'Saved',
   'delegate.externalModelError': 'Could not load or save model setting',
-  // ② S10 per-task chain view top bar back button
-  'delegate.backToTasks': 'Back to tasks',
-  // ③ S11 structure overview header
-  'delegate.structure': 'Delegate structure',
-  // ④ S11 FIFO lane header
-  // ⑤ S11 worktree seat label
-  'delegate.worktree': 'Worktree',
-  // ⑤b Device-worktree ownership fix (2026-10-30): device project without a worktree
-  // leg (device repo has no git / unreachable fallback) — the Worktree row shows the
-  // workspace path annotated as direct workspace use.
-  'delegate.workspaceSeat': 'Direct workspace use',
-  // ⑥ S16 external row exit action (openNative button title/aria)
-  'delegate.openNative': 'Open in original app',
-  // ⑦ S10 fail-soft state (chain fetch failed; row kept, click to retry)
-  'delegate.chainUnavailable': 'Chain view unavailable — click to retry',
-  // delegate-ui batch (2026-10-08 · view ④ delegate detail strip: star section
-  // header / archive entry)
-  'delegate.children': 'Sub-agents',
-  // delegate-ui revision batch (user's 9 points ③⑨ · 2026-10-09)
-  'delegate.chainSteps': 'chain · {n} steps',
-  // === delegate/flowmap two-layer batch (2026-10-09 · spec §C/§D/§E/H.4) ===
-  // Two-layer title keys (E visual signatures) + drawer/auto-archive keys (D the
-  // only archive face) + L1 empty hint. kidsBadge/flowBadge reuse existing keys:
-  // sub-agent word = delegate.children, flow stays a data word.
-  'delegate.flowmap.title': 'Delegate flow',
-  'delegate.projectflow.title': 'Project flow',
-  'delegate.archive.toast': '{n} settled',
-  'delegate.disposition.move': 'Move to history',
-  'delegate.disposition.undo': 'Undo',
-  'delegate.disposition.error': 'Could not update disposition',
-  'delegate.archive.openFlow': 'Flow →',
-  'delegate.archive.drawerTitle': 'Archived delegates',
 
   // === Chain view (chain-view compact v2 batch, 2026-10-01 · front-end face,
   //     §16 draft key table) ===
@@ -2781,6 +2577,7 @@ export default {
   'canvas.revealInExplorer': 'Show in Explorer',
   'canvas.revealInFileManager': 'Open in File Manager',
   'canvas.revealMissing': 'The file no longer exists',
+  'canvas.revealNotAbsolute': 'The path is not absolute — cannot reveal it in the file manager',
   'canvas.revealRefused': 'This location cannot be revealed in the file manager',
   'canvas.revealFailed': 'Could not open the file manager',
   // pop-file-card-ctx batch (2026-12-01): Pop file-card context menu — copy path
@@ -3579,7 +3376,6 @@ export default {
   'flowViewers.loading': 'Loading…',
   'flowViewers.saved': '✓ Saved',
   'flowViewers.saveFailed': 'Save failed: {msg}',
-  'flowList.createHint': 'Create ~/{dir}/flows/&lt;name&gt;/flow.json to define a DAG pipeline',
   // i18n sweep batch (2026-08-30): entity types / flow terminology / panel strings
   'agentManager.systemPrompt': 'System Prompt',
   'agentManager.viewSource': 'View source',
@@ -3704,22 +3500,8 @@ export default {
   // js/contentI18n.js. zh values are the server values VERBATIM (no semantic
   // rewrite); en values are translations. Keep en/zh key sets symmetric —
   // scripts/verify-i18n-sweep.cjs asserts Object.keys(zh).length === Object.keys(en).length.
-  // P1-2 batch registration (2026-10-03): the two pairs below name the retired
-  // general/kernel agents. This file is a DISPLAY-ONLY dictionary (contentI18n.js
-  // states so: the server keeps sending its original signal values and the client
-  // picks a string per locale), it never enters the LLM context; and after the
-  // builtin-merge batch the server produces neither agent id, so the keys have
-  // zero consumers. Kept under the "display/comment face — register and defer"
-  // rule; deletion belongs to the comment/text cleanup batch (the kernel line
-  // also cites the deleted `AgentCore.KernelFixedTools` constant).
-  'content.agent.general.name': 'general',
-  'content.agent.general.desc': 'General-purpose execution agent — its capabilities are determined by the plugins assigned to it',
-  'content.agent.kernel.name': 'kernel',
-  'content.agent.kernel.desc': 'Minimal kernel (Delegate kernel): the one-shot task executor that the Bot dispatches via Delegate — six base tools (Read/Write/Edit/Glob/Grep/Bash, all supporting device= for remote) plus AskUserQuestion, seven in total; no project context, no memory, and it does not dispatch sub-agents. Used for tasks that belong to no project ∧ require real execution ∧ are one-shot. Its tool surface is fixed by mechanism (AgentCore.KernelFixedTools = BaseTools + AskUserQuestion; the tools/skills declarations in this file are wholly inert because ConvergedAgentNames includes kernel).',
   'content.plugin.visual-report.name': 'visual-report',
   'content.plugin.visual-report.desc': 'Visual reporting and human-readable report pack — nodes gain the ability to produce charts with professional tools (matplotlib/graphviz/plotly), turn a human-readable report into a one-screen conclusion a person can read, and deliver artifacts to disk with an absolute path (display and opening belong to the Bot; Pop is not invoked). Use for drawing charts, architecture diagrams and flow diagrams, data visualization, producing figures for a document, visual briefings, writing reports meant for people, delivery documents, acceptance reports, research reports, retrospective reports, summaries written for the project owner, compressing an over-long report, and keeping process artifacts separate from deliverables. Bundles skill: visual-report (chart / architecture-diagram / flow-diagram generation rules: palette, typography, annotation, layout aesthetics, a budget of at most 3 figures per document; human-readable delivery conventions: four-part skeleton, length budget; md rules: inline images, jumpable tables of contents, LaTeX formulas). Not for packaging plugins (use nebflow-plugin-creator); for HTML card styling use design-cards. Component surface: no mcp.json, no tool extensions.',
-  'content.plugin.nebflow-plugin-creator.name': 'nebflow-plugin-creator',
-  'content.plugin.nebflow-plugin-creator.desc': 'Plugin packager — nodes gain the full-pipeline ability to package a capability requirement into a compliant plugin pack (three-input analysis → pack generation → mechanical self-check → delivery self-check that takes effect once written to disk). Use for packaging an existing skill or capability into a plugin, building a new plugin that does Y, writing plugin.json and SKILL.md, running a quality review of a plugin description, or running the pack validation script. Bundles skills: plugin-packaging (the three-input → generate → self-check → deliver packaging pipeline, including the handling of six forks such as name collisions and digest drift, the pre-delivery self-check, and the origin/digest reporting convention) and description-quality (the five-part manifest description spec: templates, good and bad examples, the M1-M15 criteria, and how to bound the core vocabulary). Verification and quality-review tasks use the qa plugin instead. No mcp.json, no tool extensions.',
   'content.project.general.name': 'general',
   'content.project.general.desc': 'General-purpose project for executing general tasks: any domain, one-off or recurring; the Bot dispatches, nodes execute.',
 
@@ -3921,7 +3703,6 @@ export default {
   // two panel row labels, and the two distinct empty-state facts.
   // Top floating "⋯" two-level menu (todo-mobile-topmenu batch 2026-11-06)
   // item box (impl-row-reply batch 2026-11-06)
-  'todoface.replyPh': 'Reply to this todo…',
   // ── Perception domain (mail-perception-impl batch) ──
   'perception.title': 'Perception',
   'perception.close': 'Close',
@@ -4208,7 +3989,6 @@ export default {
   'liveSessions.inactive': 'Inactive',
   'liveSessions.lastFrameArchive': 'Inactive · last frame archive (not live)',
   'liveSessions.readonlyTag': 'Read-only',
-  'liveSessions.more': 'More',
   'cuWatch.tabTitle': 'CU window read-only view',
 };
 

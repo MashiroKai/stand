@@ -64,8 +64,8 @@ export const DELEGATE_API = {
   // delegates 列表读面（delegate 视图重设计实施批 2026-10-21 · 引擎 UI 最小集）：
   // /api/chains 行投影同源（含 G1 taskStatus=merging 覆写 + mergeQueue/mergeQueuePos）
   // + `?project=` 过滤参数 + 行内 `topology` 子过程拓扑载荷（children=星扇全集 /
-  // steps=agentflow 链节点）。全景视图的数据面单缝（provider 全量拉取；过滤参数
-  // 供单项目收窄拉取）。
+  // steps 恒空数组——作用域 FlowMap 投影已退役）。全景视图的数据面单缝（provider
+  // 全量拉取；过滤参数供单项目收窄拉取）。
   list: (project) =>
     '/api/delegates' + (project ? `?project=${encodeURIComponent(String(project))}` : ''),
 };

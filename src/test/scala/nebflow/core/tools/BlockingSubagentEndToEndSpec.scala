@@ -27,11 +27,6 @@ import scala.concurrent.duration.*
  *
  * 三条读数：
  *  - Subagent（defName=subagent）：blocking run 完成，返回子文本。
- *  - ChainWrite（tool-face-agentflow-retire 批 2026-11-05 起为唯一链登记入口，
- *    ex-AgentFlow 薄壳）：nodes 走登记闸（scope 图落 pending → 入口放行 → settleDeps
- *    逐级完成；b 的 prompt 带 a 的 `=== Node a ===` 结果块）——非阻塞 ACK 即返；
- *    并钉住 `orchestrationMode` 升级写点（登记的 ACK 路径上把调用 delegate 升到
- *    `agentflow`，迁移前该写点在已删的 已删的 AgentFlow 工具 里）。
  *  - 生产者排他钉：`grep '"finalText"' src/main/scala/nebflow` 恰两个命中、且只落两个文件
  *    （`actor/AgentEvent.scala` 生产者 + `core/tools/SubagentPrimitives.scala` 读取点——
  *    dispatcher 重设计 P0「抽件」把完成桥自 `BlockingSubagent.scala` 搬进原语单点，
@@ -299,126 +294,6 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
         ids.foldLeft(IO.unit)((cleanup, id) => cleanup *> ShellSession.destroySession(id))
       }
     )
-
-  // ── ChainWrite（N1 刀2）——整链登记闸 ＋ **orchestrationMode 升级写点** e2e ──
-  // tool-face-agentflow-retire 批（2026-11-05，作者裁定二）：本用例原走 已删的 AgentFlow 工具
-  // 薄壳（已随工具退役删除），改走**唯一现役入口** ChainWriteTool。同时钉住本批的
-  // **头号判据**：`orchestrationMode = "agentflow"` 的唯一写点自 已删的 AgentFlow 工具 迁入
-  // `ChainWriteTool.registerChain` ⇒ 一次真实链登记后，读回 mode 必须已升到
-  // `agentflow`（迁移前这条升级永远不发生的形态就在这里被抓住）。
-
-  test(
-    "P0-2 ChainWrite: a two-node chain registers through the gate, the entry runs, node b settles after a — AND orchestrationMode rises to 'agentflow'"
-  ):
-    val captured = TrieMap[String, LlmRequest]()
-    val system = nebflow.actor.ActorSystem("bse2e-cw")
-    val llm = new ScriptedLlm(_ => "STEP-TEXT", captured)
-    val delegateId = "delegate-general-af11aa11"
-    val ws = tempRoot / "af-ws"
-    os.remove.all(ws)
-    os.makeDir.all(ws)
-    def waitUntil(timeout: FiniteDuration)(cond: IO[Boolean]): IO[Unit] =
-      def go(deadline: Long): IO[Unit] =
-        cond.flatMap {
-          case true => IO.unit
-          case false =>
-            if System.currentTimeMillis() >= deadline then IO.raiseError(new AssertionError("waitUntil timeout"))
-            else IO.sleep(50.millis) >> go(deadline)
-        }
-      go(System.currentTimeMillis() + timeout.toMillis)
-    (for
-      res <- SpecResources.mkResources(system, tempRoot, llm)
-      // spawn 形态记录（mode 缺省 = single）：升级秩 0 ⇒ 升 agentflow（秩 2）必然发生。
-      _ <- IO(
-        nebflow.core.delegate.DelegateRegistry.put(
-          nebflow.core.delegate.DelegateRegistry.Record(
-            id = delegateId,
-            executor = "nebflow",
-            cwd = ws.toString,
-            project = None,
-            taskId = None,
-            parentSessionId = "e2e-root",
-            title = "chain e2e",
-            createdAt = System.currentTimeMillis() - 60_000L,
-            mode = None
-          )
-        )
-      )
-      mo <- nebflow.core.project.DelegateFlowHosts.mount(
-        delegateId = delegateId,
-        project = None,
-        baseWorkspace = ws.toString,
-        engineCwd = ws.toString,
-        system = system,
-        resources = res,
-        wsSend = None,
-        reportGateHold = Some(false),
-        rootNotifyQuietMs = Some(0),
-        destroyWindowMs = Some(0L)
-      )
-      h = mo.getOrElse(fail("delegate host must mount"))
-      modeBefore <- IO(nebflow.core.delegate.DelegateRegistry.find(delegateId).flatMap(_.orchestrationMode))
-      registeredAt = System.currentTimeMillis()
-      out <- ChainWriteTool.call(
-        JsonObject.fromIterable(
-          List(
-            "chainName" -> "e2e-chain".asJson,
-            "nodes" -> io.circe.Json.arr(
-              io.circe.Json.obj("id" -> "a".asJson, "task" -> "do A".asJson),
-              io.circe.Json.obj("id" -> "b".asJson, "task" -> "do B".asJson, "deps" -> io.circe.Json.arr("a".asJson))
-            )
-          )
-        ),
-        ToolContext(
-          projectRoot = os.pwd.toString,
-          sessionId = Some(delegateId),
-          sharedResources = Some(res),
-          actorSystem = Some(system)
-        )
-      )
-      // 回执后立刻读回（升级写点就在回执路径上——登记成功 ⇒ 同步读完即应已升）
-      modeAfter <- IO(nebflow.core.delegate.DelegateRegistry.find(delegateId).flatMap(_.orchestrationMode))
-      readBackAt = System.currentTimeMillis()
-      _ <- waitUntil(60.seconds)(
-        h.store.getNode("b").map(n => n.exists(x => nebflow.core.project.NodeLifecycle.Terminal.contains(x.status)))
-      )
-      a <- h.store.getNode("a").map(_.getOrElse(fail("node a must exist")))
-      b <- h.store.getNode("b").map(_.getOrElse(fail("node b must exist")))
-      _ <- nebflow.core.project.DelegateFlowHosts.unmount(delegateId)
-    yield (out, a, b, modeBefore, modeAfter, registeredAt, readBackAt))
-      .map { case (out, a, b, modeBefore, modeAfter, registeredAt, readBackAt) =>
-        assert(out.isRight, s"the non-blocking ack must land: $out")
-        val ack = out.getOrElse("")
-        assert(ack.contains("Chain 'e2e-chain'"), s"declared chain id in the ack: $ack")
-        assert(ack.contains("released"), s"entry release declared in the ack: $ack")
-        assertEquals(a.status, nebflow.core.project.NodeLifecycle.Completed, "entry node runs to completion")
-        assertEquals(b.status, nebflow.core.project.NodeLifecycle.Completed, "downstream node settles via deps")
-        // 逐级交付证明：节点 b 的 prompt 必带节点 a 的结果块（=== Node a === 头）——
-        // 数据流沿边投递（buildInput 上游结果块）。
-        val reqTexts = captured.values.toList.flatMap(_.messages.lastOption).map(m => m.textContent).mkString("\n")
-        assert(
-          captured.size >= 2,
-          s"both nodes must actually run a turn, got ${captured.size}: ${captured.keys.toList}"
-        )
-        assert(reqTexts.contains("=== Node a ==="), s"node b's prompt must carry node a's result block: $reqTexts")
-        // 🔴 头号判据：orchestrationMode 写点迁移实测时间线（登记 → 读回 mode）。
-        assertEquals(modeBefore, None, "pre-registration the record has no orchestration mode (rank 0)")
-        assertEquals(
-          modeAfter,
-          Some(nebflow.core.delegate.DelegateRegistry.ModeAgentflow),
-          s"a successful chain registration MUST raise orchestrationMode to 'agentflow' " +
-            s"(write point migrated from the deleted 已删的 AgentFlow 工具 into ChainWriteTool.registerChain); " +
-            s"timeline: register@$registeredAt -> readback@$readBackAt (Δt=${readBackAt - registeredAt}ms)"
-        )
-        println(
-          s"[MODE-MIGRATION] mode before registration = $modeBefore; " +
-            s"chain registration @$registeredAt; mode readback @$readBackAt => $modeAfter " +
-            s"(Δt=${readBackAt - registeredAt}ms)"
-        )
-      }
-      .guarantee(
-        (nebflow.core.project.DelegateFlowHosts.unmount(delegateId) *> system.stopAll.handleErrorWith(_ => IO.unit))
-      )
 
   // ── stuck-panel 批（2026-10-06）：叶子终态回收（reap）──────────────────
   // 根因（2026-10-06 17:16 作者截图 3 个 SubTask「空闲」僵尸行）：BlockingSubagent

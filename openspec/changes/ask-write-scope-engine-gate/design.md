@@ -72,6 +72,14 @@ evidence that the boundary is being probed. The audit sink fails open **only** t
 (`AskBashFace.runAskBash`) audits every refusal with `tool = "Bash"`, so the query-only shell
 cannot become an unrecorded second write path.
 
+> **Update (2026-12-17)**: `AskBashFace`/`AskBashGuard` were retired by the 2026-12-13
+> author ruling「ask Bash 退回通用路径」(`c5960f08d`) and deleted in `766ffd4e2`; ask Bash now
+> runs the generic path (`AgentSessionExecution.executeTool` → `BashTool`), so the query-only
+> shell leg and its refusal audit no longer exist. The verdict/boundary pair itself remains
+> `AskPathBoundary` / `AskEditReviews` / `AskWriteAudit`; the successor doc-bound temp session
+> uses `src/main/scala/nebflow/core/docedit/DocPathBoundary.scala`,
+> `DocEditReviews.scala` and `BoundDocGuard.scala`.
+
 ### D4 — The handoff is structured, and it is visible
 
 A handoff carries four structured fields — `task` (required), `paths`, `reason`, `expected`.

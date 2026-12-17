@@ -354,6 +354,10 @@ let friendsGateDecided = false;
 // 的静态封存姿态（`hidden`，预绘制零闪现）。
 let voiceGateDecided = false;
 
+// Bot 预热/壳同步 latch（2026-12-17）：botEnabled() 在 configData 前保持 false
+// （防空拉 /api/bots）；配置落地后补一次预热并按真实开关刷新会话壳。
+let botConfigDecided = false;
+
 // Expose for cross-module cleanup (input.js)
 window.__stopThinkingTimer = stopThinkingTimer;
 
@@ -4103,6 +4107,12 @@ onMessage('configData', (msg, view) => {
     voiceGateDecided = true;
     applyVoiceSeal(voiceEnabled(), voiceOrbEnabled());
     if (voiceOrbEnabled()) initMicOrb();
+  }
+  // Bot 预热/壳同步推迟到配置真值落地之后（见顶部 botConfigDecided 注释）。
+  if (!botConfigDecided) {
+    botConfigDecided = true;
+    preheatBots();
+    syncMainSessionChrome();
   }
   // Wiki-graph 边栏入口封存 latch（graphseal 批，作者手写想法① 2026-10-29）：
   const editor = document.getElementById('config-editor');

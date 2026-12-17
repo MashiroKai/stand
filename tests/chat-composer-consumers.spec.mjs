@@ -468,7 +468,7 @@ test('FCC-SCN-005 reply attachment chips open their preview; remove and retry do
     // remove button (structure, so it holds in every engine).
     await expect(chipOf(files.shot)).not.toHaveAttribute('tabindex', /.*/);
     expect(await chipOf(files.shot).evaluate((chip) => [...chip.querySelectorAll('button, [tabindex]')]
-      .filter((node) => node.getAttribute('tabindex') !== '-1').map((node) => node.className))).toEqual(['ask-answer-attach-open', 'ask-answer-attach-rm']);
+      .filter((node) => node.getAttribute('tabindex') !== '-1').map((node) => node.className))).toEqual(['ask-answer-attach-open', 'att-remove ask-answer-attach-rm']);
     // And with the real key where the engine tabs to buttons (macOS Safari/WebKit skips buttons unless the user enables it).
     if (browserName !== 'webkit') {
       await openOf(files.shot).focus();
@@ -476,18 +476,29 @@ test('FCC-SCN-005 reply attachment chips open their preview; remove and retry do
       await expect(chipOf(files.shot).locator('.ask-answer-attach-rm')).toBeFocused();
     }
 
-    // A click on the chip opens the image, Enter on the preview control opens the text file; both land in one Canvas
-    // tab per item.
+    // A click on the chip opens the image in the shared media lightbox (never a Canvas tab); Enter on the preview
+    // control opens the text file in one Canvas tab.
     await chipOf(files.shot).click({ position: { x: 20, y: 12 } });
-    await expect.poll(() => hasTab(tabId(files.shot))).toBe(true);
+    await expect(page.locator('.nf-lightbox')).toBeVisible();
+    expect(await hasTab(tabId(files.shot))).toBe(false);
+    await page.locator('.nf-lightbox-close').click();
+    await expect.poll(() => page.evaluate(() => !document.querySelector('.nf-lightbox')?.classList.contains('on'))).toBe(true);
+    // Space on a type no viewer can render: the user is told, nothing is silently ignored.
+    // The message is passed to the single toast source; which host paints it (standalone toast stack or the
+    // Canvas notify slot) depends on the current surface, so observe the call at that source.
+    await page.evaluate(() => {
+      window.__fccToasts = [];
+      const orig = window.__showToast;
+      window.__showToast = (...a) => { window.__fccToasts.push(a); return orig?.(...a); };
+    });
+    await openOf(files.bundle).focus();
+    await page.keyboard.press('Space');
+    await expect.poll(() => page.evaluate(() => (window.__fccToasts || [])
+      .some((a) => String(a[0]).includes('暂不支持预览该类型：bundle.zip')))).toBe(true);
+    expect(await hasTab(tabId(files.bundle))).toBe(false);
     await openOf(files.notes).focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => hasTab(tabId(files.notes))).toBe(true);
-    // Space on a type no viewer can render: the user is told, nothing is silently ignored.
-    await openOf(files.bundle).focus();
-    await page.keyboard.press('Space');
-    await expect(page.locator('.nebflow-toast-error .nebflow-toast-msg', { hasText: '暂不支持预览该类型：bundle.zip' })).toHaveCount(1);
-    expect(await hasTab(tabId(files.bundle))).toBe(false);
 
     // The remove control removes; it does not open.
     await chipOf(files.extra).locator('.ask-answer-attach-rm').click();
@@ -495,7 +506,7 @@ test('FCC-SCN-005 reply attachment chips open their preview; remove and retry do
     await page.waitForTimeout(300);
     expect(await hasTab(tabId(files.extra))).toBe(false);
     // The retry control re-uploads; it does not open either.
-    const retry = chipOf(files.bad).locator('button', { hasText: '重试' });
+    const retry = chipOf(files.bad).locator('button.att-retry-btn');
     await expect(retry).toHaveCount(1);
     await retry.click();
     await expect.poll(() => uploads.filter((n) => n === 'bad.txt').length).toBe(2);

@@ -550,34 +550,63 @@ class PromptSectionsSpec extends munit.FunSuite:
   // 同款存在性保证机制（原 order-375 report 段已随 PR B 删除）。
   // ============================================================
 
-  test("SendMessage scope section injected for root agent (order 376, verbatim SendMessageScopeRule)"):
+  test("SendMessage scope section injected for sessions holding BOTH SendMessage and Pop (order 376, verbatim SendMessageScopeRule)"):
     withIsolatedDataRoot {
-      val ctx = PromptContext(isMainBot = true)
-      val blocks = buildConditionalBlocks(ctx)
-      assert(
-        blocks.contains(nebflow.shared.Defaults.SendMessageScopeRule),
-        "root agent systemStable must carry the SendMessage scope rule as its own section"
+      val rootCtx = PromptContext(isMainBot = true, availableTools = Set("SendMessage", "Pop"))
+      val tempCtx = PromptContext(
+        isTempSession = true,
+        availableTools = nebflow.core.ask.AskSessions.TempSessionAllowedTools
       )
-      assert(blocks.contains("── SendMessage scope ──"), "section body is the scope-rule text")
+      for (who, ctx) <- Seq("main-bot" -> rootCtx, "temp" -> tempCtx) do
+        val blocks = buildConditionalBlocks(ctx)
+        assert(
+          blocks.contains(nebflow.shared.Defaults.SendMessageScopeRule),
+          s"$who systemStable must carry the SendMessage scope rule as its own section"
+        )
+        assert(blocks.contains("── SendMessage scope ──"), s"$who: section body is the scope-rule text")
+      val rootBlocks = buildConditionalBlocks(rootCtx)
       // 段序钉：必须排在 order-370 根路由纪律段之后（PR B 删除了 375 report 段）
       assert(
-        blocks.indexOf("## Routing discipline (bot agent)") < blocks.indexOf("── SendMessage scope ──"),
+        rootBlocks.indexOf("## Routing discipline (bot agent)") < rootBlocks.indexOf("── SendMessage scope ──"),
         "SendMessage scope section must follow the root routing discipline section (order 376 > 370)"
       )
     }
 
-  test("SendMessage scope section NOT injected for non-root agents (dispatcher/node sessions)"):
+  test("SendMessage scope section NOT injected for sessions lacking either tool (SendMessage-only canvas doc / Pop-only / dispatcher/node / delegate)"):
     withIsolatedDataRoot {
+      val sendMessageOnly = PromptContext(isMainBot = true, availableTools = Set("SendMessage"))
+      assert(
+        !buildConditionalBlocks(sendMessageOnly).contains(nebflow.shared.Defaults.SendMessageScopeRule),
+        "a SendMessage-only face (no Pop) must not receive the SendMessage/Pop boundary section"
+      )
+      val popOnly = PromptContext(availableTools = Set("Pop"))
+      assert(
+        !buildConditionalBlocks(popOnly).contains(nebflow.shared.Defaults.SendMessageScopeRule),
+        "a Pop-only face (no SendMessage) must not receive the SendMessage/Pop boundary section"
+      )
+      val canvasDoc = PromptContext(
+        isCanvasDocSession = true,
+        availableTools = nebflow.core.ask.AskSessions.AllowedTools
+      )
+      assert(
+        !buildConditionalBlocks(canvasDoc).contains(nebflow.shared.Defaults.SendMessageScopeRule),
+        "canvas document ask-* sessions hold SendMessage but no Pop — section must not leak"
+      )
       val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       assert(
         !dispatcher.contains(nebflow.shared.Defaults.SendMessageScopeRule),
-        "dispatcher/node sessions carry no SendMessage tool at all — the root-only section must not leak"
+        "dispatcher/node sessions carry neither tool — section must not leak"
       )
       val nodeCtx = PromptContext(isMainBot = false, availableTools = Set("NodeEdit"))
       val node = buildConditionalBlocks(nodeCtx)
       assert(
         !node.contains(nebflow.shared.Defaults.SendMessageScopeRule),
-        "flow-node sessions must not receive the root-only section"
+        "flow-node sessions carry neither tool — section must not leak"
+      )
+      val delegateCtx = PromptContext(depth = 1, availableTools = Set("Mail", "Finish"))
+      assert(
+        !buildConditionalBlocks(delegateCtx).contains(nebflow.shared.Defaults.SendMessageScopeRule),
+        "delegate sessions carry neither tool — section must not leak"
       )
     }
 
@@ -590,7 +619,10 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Secrets discipline section injected for EVERY agent session (order 377, always, verbatim SecretsRule)"):
     withIsolatedDataRoot {
-      val root = buildConditionalBlocks(PromptContext(isMainBot = true))
+      // order-376 边界段按「同时持有 SendMessage + Pop」注入，root 必须带齐两件工具才能钉住 376→377 的段序
+      val root = buildConditionalBlocks(
+        PromptContext(isMainBot = true, availableTools = Set("SendMessage", "Pop"))
+      )
       val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       val node = buildConditionalBlocks(
         PromptContext(isMainBot = false, availableTools = Set("NodeEdit"))
@@ -1091,13 +1123,35 @@ class PromptSectionsSpec extends munit.FunSuite:
   test("uicard selection section advertises chart (bar/line) schema and limits"):
     val sec = PromptSections.uiCardSelectionSection
     assert(sec.contains("流程/层级/对比/指标/数据图表"), sec)
-    assert(sec.contains("- `chart` (bar / line, pure SVG): `kind: \"bar\"|\"line\"`"), sec)
-    assert(sec.contains("max 8 categories"), sec)
-    assert(sec.contains("max 3 series"), sec)
+    assert(sec.contains("`chart` = `{\"kind\":\"bar\"|\"line\""), sec)
+    assert(sec.contains("labels 1–8 categories"), sec)
+    assert(sec.contains("series 1–3"), sec)
     assert(sec.contains("values: [numbers]`"), sec)
     assert(sec.contains("single series shows value labels"), sec)
     assert(sec.contains("multi-series shows a legend + tooltips"), sec)
     assert(sec.contains("chart >8 labels / >3 series"), sec)
+    assert(sec.contains("the whole block stays as a code block"), sec)
+
+  test("#5210 presentation section covers all nine scenarios"):
+    val sec = PromptSections.uiCardSelectionSection
+    List(
+      "流程/层级/对比/指标/数据图表",
+      "复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）",
+      "要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）",
+      "文件树/握手图",
+      "少量多维数据",
+      "真实截图/生成示意图",
+      "结构图/流程图/时序图",
+      "重点提醒",
+      "其余"
+    ).foreach(label => assert(sec.contains(label), s"missing scenario '$label' in:\n$sec"))
+    assert(sec.contains("Applies to Bot and Temp sessions"), sec)
+    assert(sec.contains("use plain `![alt](path)`"), sec)
+    assert(sec.contains("do not wrap the image in a link"), sec)
+    assert(
+      sec.contains("Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`"),
+      sec
+    )
 
   test("temp session conditional block carries Default Plain Visual Output requirement"):
     withIsolatedDataRoot {

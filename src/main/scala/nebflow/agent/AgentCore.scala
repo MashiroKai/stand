@@ -327,12 +327,6 @@ object AgentCore:
     // 摘除：该工具已整体退役、名字离开 TOOL_MAP ⇒ 声明该名本就零授能，留条目 =
     // 表对该名永不可达的死文本（违表零膨胀纪律）。
     "Subagent",
-    // ChainWrite（N1 刀2，v3 §5 S4）：delegate 会话专属整链登记件——同享本集
-    // 【防声明逃逸】通道：插件/agent.json 声明（含 "*"）对非 delegate 会话身份
-    // 不授能（真实授能 = buildAllowedToolSet 尾段 delegateSession 腿单点）；
-    // 工具内 DelegateSessions 身份拒绝双保险（TaskBoard 同款纪律，
-    // 剥离与授能两点不相干扰）。
-    "ChainWrite",
     // TaskSearch（task-rag 批 #1227 / §Batch 7）：Nebula 专属只读检索件——
     // 同享本集【防声明逃逸】通道：agent.json/插件声明（含 "*"）对一切非 Nebula
     // 身份不授能（真实授能 = BotOrchestrationTools 单点；TaskList 同域纪律）。
