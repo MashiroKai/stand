@@ -5,6 +5,7 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
+import nebflow.actor.{AgentCommand, AgentKind, AgentRecord, Behavior, Behaviors}
 import nebflow.core.compact.{CompactUtils, HistoryArchiver}
 import nebflow.core.delegate.{DelegateFreeze, DelegateRegistry}
 import nebflow.core.task.FileTaskStore
@@ -110,6 +111,11 @@ class FormatRepairWakeSpec extends CatsEffectSuite:
       createdAt = System.currentTimeMillis() - 120_000L
     )
 
+  private def mkCmdLoop(cmds: Ref[IO, List[AgentCommand]]): Behavior[AgentCommand] =
+    def loop: Behavior[AgentCommand] =
+      Behaviors.receiveMessage(cmd => cmds.update(_ :+ cmd).as(loop))
+    loop
+
   private def mkTask(id: String, parent: String): SubAgentTask =
     SubAgentTask(
       taskId = id,
@@ -175,9 +181,57 @@ class FormatRepairWakeSpec extends CatsEffectSuite:
         saved <- fx.sessionStore.loadMessagesForSession(id)
       yield
         assertEquals(CompactUtils.toolPairViolations(saved), Nil, s"orphan removed from persisted history: $saved")
-        val ids = saved.flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.ToolResult(i, _, _) => i }
+        val ids =
+          saved.flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.ToolResult(i, _, _) => i }
         assert(!ids.contains("call_orphan"), s"orphan tool_result survived: $ids")
         assert(ids.contains("call_a") && ids.contains("call_b"), s"matched pair must survive: $ids")
+    }
+  }
+
+  test("live wake replaces the in-memory transcript BEFORE injecting the resume input") {
+    withFx("live") { fx =>
+      val id = "delegate-format-live"
+      val parentId = s"format-repair-parent-$id"
+      val transcript = List(
+        Message(MessageRole.User, Left("brief"), timestamp = 1L),
+        Message(MessageRole.Assistant, Right(List(toolUse("call_a"), toolUse("call_b"))), timestamp = 2L),
+        Message(MessageRole.User, Right(List(toolResult("call_a"), toolResult("call_b"))), timestamp = 3L),
+        Message(MessageRole.User, Right(List(toolResult("call_orphan"))), timestamp = 4L)
+      )
+      val detail =
+        "trigger=failed-event; errorType=LlmFailed; family=format-rejected; raw: " +
+          "messages.[3].tool_call_id: 'call_orphan' not found in the 'tool_calls' of messages.[1]"
+      for
+        _ <- seedFrozen(fx, id, transcript, detail)
+        cmds <- Ref.of[IO, List[AgentCommand]](Nil)
+        liveRef <- fx.system.spawn(mkCmdLoop(cmds), s"fmt-live-child-$id")
+        _ <- fx.resources.agentRegistry.update(
+          _ + (id -> AgentRecord(id, liveRef, AgentKind.Delegate, parentId, None))
+        )
+        res <- DelegateWakeLeg.wake(fx.resources, None, id, "", "format-repair-spec")
+        _ = assert(res.isRight, s"live wake must succeed: $res")
+        _ <- IO.sleep(300.millis) // actor processes the enqueued ReplaceMessages + UserInput
+        got <- cmds.get
+      yield
+        val idxReplace = got.indexWhere {
+          case _: AgentCommand.ReplaceMessages => true
+          case _ => false
+        }
+        val idxUser = got.indexWhere {
+          case _: AgentCommand.UserInput => true
+          case _ => false
+        }
+        assert(idxReplace >= 0, s"live wake must replace the in-memory transcript: $got")
+        assert(idxUser > idxReplace, s"replace must be enqueued BEFORE the resume input: $got")
+        val replaced = got(idxReplace).asInstanceOf[AgentCommand.ReplaceMessages].messages
+        assertEquals(CompactUtils.toolPairViolations(replaced), Nil)
+        assert(
+          !replaced.exists(_.content.toOption.exists(_.exists {
+            case ContentBlock.ToolResult("call_orphan", _, _) => true
+            case _ => false
+          })),
+          s"repaired in-memory transcript must drop the orphan: $replaced"
+        )
     }
   }
 

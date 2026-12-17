@@ -110,16 +110,16 @@ object DelegateWakeLeg:
         // 先修历史并 durableSwapMessages，再进入唤醒（live 注入 / revived 复活）。
         // 只改请求/持久历史 → 落盘即修复；幂等（已配对/图已剥时 repair 返回 None）。
         // 放在 route probe 通过之后：路由不可解析的拒绝腿绝不改转录。
-        def repairedTranscript: IO[List[nebflow.shared.Message]] =
+        def repairedTranscript: IO[(List[nebflow.shared.Message], Boolean)] =
           val reasonWire = record.frozenReason.getOrElse("")
           val detail = record.frozenDetail.getOrElse("")
           val isLlmFailure = nebflow.core.delegate.DelegateFreeze
             .parse(reasonWire)
             .contains(nebflow.core.delegate.DelegateFreeze.Reason.LlmFailure)
-          if !isLlmFailure then IO.pure(transcript)
+          if !isLlmFailure then IO.pure((transcript, false))
           else
             nebflow.core.delegate.FormatRepair.repairFromDetail(transcript, detail) match
-              case None => IO.pure(transcript)
+              case None => IO.pure((transcript, false))
               case Some(rep) =>
                 resources.sessionStore.durableSwapMessages(delegateId, rep.messages).attempt.flatMap {
                   case Right(_) =>
@@ -129,7 +129,7 @@ object DelegateWakeLeg:
                         s"[delegate-wake] format-repair applied to $delegateId before wake: " +
                           rep.changes.mkString("; ")
                       )
-                    IO.pure(rep.messages)
+                    IO.pure((rep.messages, true))
                   case Left(e) =>
                     nebflow.shared.NebflowLogger
                       .forName("stand.agent.delegate-wake")
@@ -137,11 +137,11 @@ object DelegateWakeLeg:
                         s"[delegate-wake] format-repair durable swap failed for $delegateId " +
                           s"(${e.getMessage}) — continuing the wake with the repaired in-memory transcript"
                       )
-                    IO.pure(rep.messages)
+                    IO.pure((rep.messages, true))
                 }
 
         def wakeAdmitted(): IO[Result] =
-          repairedTranscript.flatMap { currentTranscript =>
+          repairedTranscript.flatMap { case (currentTranscript, repaired) =>
             val frozenSince = record.frozenSince.getOrElse(0L)
             val banner = nebflow.core.delegate.DelegateFreeze.wakeBanner(
               delegateId,
@@ -169,6 +169,10 @@ object DelegateWakeLeg:
                       nebflow.core.ResumeHandoff
                         .logPlan(delegateId, handoff, nebflow.core.ResumeHandoff.Cause.Freeze)
                     ) *>
+                      // #5248 live 腿：durableSwap 只改了盘；活跃 idle actor 仍持旧 state.messages
+                      // ⇒ 先把修好的历史换进内存，再注入 ResumeHandoff（同一发送者 FIFO 保序）。
+                      (if repaired then live.ref ! nebflow.actor.AgentCommand.ReplaceMessages(currentTranscript)
+                       else IO.unit) *>
                       (live.ref ! nebflow.core.ResumeHandoff.userInput(
                         handoff,
                         replyTo = live.supervisorRef,

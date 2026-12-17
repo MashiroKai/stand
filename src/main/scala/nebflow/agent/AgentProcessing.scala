@@ -1563,6 +1563,10 @@ private[agent] object AgentProcessing:
       case AgentCommand.Retry(reason) =>
         retryFromCheckpoint(agentDef, resources, depth, parentRef, state, reason)
 
+      // #5248 — frozen-delegate wake handed the repaired transcript to a live actor.
+      case AgentCommand.ReplaceMessages(messages) =>
+        IO.pure(processing(agentDef, resources, depth, parentRef, state.withMessages(messages), pending))
+
       // --- Supervisor restart ---
       case AgentCommand.RestartAgent(level) =>
         logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "restart", s"level=${level.toString}")
