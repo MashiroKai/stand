@@ -1,6 +1,7 @@
 package nebflow.core.util
 
 import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import nebflow.shared.NebflowLogger
 
 import java.util.concurrent.TimeUnit
@@ -102,6 +103,21 @@ object ProcessTree:
    * `TermThenKill` (the historical behaviour, verbatim) everywhere else.
    */
   def killProcessTree(p: Process): IO[Unit] = killProcessTree(p.toHandle)
+
+  /**
+   * 同步调用面（黄项最小修复：waitFor 超时后从阻塞工具代码里直接回收子进程树）。
+   * 复用同一 [[killProcessTree]] 实现（Windows taskkill /F /T、POSIX TERM→KILL）。
+   */
+  def killProcessTreeNow(p: Process): Unit =
+    try killProcessTree(p).unsafeRunSync()
+    catch case _: Throwable => ()
+
+  def killProcessTreeNow(pid: Long): Unit =
+    if pid > 0 then
+      ProcessHandle.of(pid).ifPresent { h =>
+        try killProcessTree(h).unsafeRunSync()
+        catch case _: Throwable => ()
+      }
 
   /**
    * PID-based variant of [[killProcessTree]] — for stale-process reclaim when
