@@ -10,6 +10,9 @@
   <title>stream-block-freeze harness</title>
   <link rel="stylesheet" href="/src/main/resources/web/css/base.css">
   <link rel="stylesheet" href="/src/main/resources/web/css/chat.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/stand-tokens.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/diffView.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/design-system.css">
   <style>
     html, body { margin: 0; height: 100%; background: var(--color-bg, #101418); }
     #chat {
@@ -19,6 +22,7 @@
     }
   </style>
   <script defer src="/src/main/resources/web/vendor/marked.min.js"></script>
+  <script defer src="/src/main/resources/web/vendor/highlight.min.js"></script>
 </head>
 <body>
   <div id="chat"></div>
@@ -34,6 +38,7 @@
     state.ws = { readyState: 1, send: () => {} };
 
     const chatMod = await import(`${WEB}/chat.js`);
+    window.__chatMod = chatMod;
     const utilsMod = await import(`${WEB}/utils.js`);
     const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 

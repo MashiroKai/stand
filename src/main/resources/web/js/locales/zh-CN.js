@@ -2275,6 +2275,10 @@ export default {
   'perm.detail.noRule': '该闸的固定确认项（无命中规则）',
   'chat.copied': '已复制！',
   'chat.copy': '复制',
+  'chat.codeWrap': '换行',
+  'chat.codeLineNumbers': '行号',
+  'chat.codePlaintext': '纯文本',
+  'chat.codeOverlong': '未着色（超长）',
   'human.details': '细节',
   // 认知二期产品批①选档器（§6.2 五档参数表产品化；档名/档价值观/覆盖参数）
   // rich-render 批（2026-11-05）：图围栏 / SVG 围栏 / 公式共用的失败态与读数。

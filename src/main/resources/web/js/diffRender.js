@@ -74,6 +74,51 @@ export function renderDiffHtml(diffText) {
   return `<div class="nf-diff"><pre class="nf-diff-body">${rows.map(diffRowHtml).join('')}</pre></div>`;
 }
 
+/** Normalize one `---` / `+++` header path: drop the tab-separated timestamp,
+ *  surrounding quotes and git's `a/` / `b/` prefix; `/dev/null` → ''. */
+function diffHeaderPath(raw) {
+  let p = String(raw ?? '').split('\t')[0].trim();
+  if (!p || p === '/dev/null') return '';
+  if (p.length >= 2 && p.startsWith('"') && p.endsWith('"')) p = p.slice(1, -1);
+  return p.replace(/^[ab]\//, '');
+}
+
+/** Display file name of a unified diff (`b/utils.js` in the `+++` header → `utils.js`).
+ *  Scans only the header block before the first hunk so added/removed content
+ *  lines that happen to start with `++`/`--` are never mistaken for headers. */
+export function diffFileLabel(diffText) {
+  let plus = '';
+  let minus = '';
+  for (const line of String(diffText ?? '').split('\n')) {
+    if (line.startsWith('@@')) break;
+    if (line.startsWith('--- ')) minus = diffHeaderPath(line.slice(4));
+    else if (line.startsWith('+++ ')) plus = diffHeaderPath(line.slice(4));
+  }
+  return plus || minus || '';
+}
+
+/** +/- line counts of a unified diff body (shared classifier). */
+export function diffStats(diffText) {
+  let added = 0;
+  let removed = 0;
+  for (const row of parseUnifiedDiff(diffText)) {
+    if (row.kind === 'add') added += 1;
+    else if (row.kind === 'del') removed += 1;
+  }
+  return { added, removed, file: diffFileLabel(diffText) };
+}
+
+/** Render a ```diff / ```patch Markdown fence body on the SAME diff surface
+ *  as the review faces (`renderDiffHtml` rows + `.nf-diff*` styles), but with
+ *  a <div> body so the Markdown <pre> wrapper never re-wraps it. Trailing
+ *  newline of the fence payload is not a content line. */
+export function renderDiffFenceBody(diffText) {
+  const text = String(diffText ?? '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+  const rows = parseUnifiedDiff(text);
+  if (!rows.length) return '';
+  return `<div class="nf-diff"><div class="nf-diff-body nf-diff-fence-body">${rows.map(diffRowHtml).join('')}</div></div>`;
+}
+
 /** Change-type badge for a file row. */
 function changeBadge(changeType) {
   const t = String(changeType || 'modified');

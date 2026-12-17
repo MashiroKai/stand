@@ -210,13 +210,6 @@ function sameColor(a, b) {
   return near(x.r, y.r) && near(x.g, y.g) && near(x.b, y.b) && near(x.a, y.a);
 }
 
-/** 从 box-shadow / 边框简写里抠出颜色并按同值判定比对。 */
-function colorInValue(value, token) {
-  const v = String(value || '');
-  const hits = v.match(/rgba?\([^)]*\)|color\(\s*srgb[^)]*\)/gi) || [];
-  return hits.some((h) => sameColor(h, token));
-}
-
 const VIEWPORTS = [
   { id: 'desktop-light', w: 1440, h: 900, scheme: 'light', mobile: false },
   { id: 'desktop-dark', w: 1440, h: 900, scheme: 'dark', mobile: false },
@@ -288,18 +281,18 @@ try {
     ok(`F4b${tag}`, 'HTML 增行底 = --nf-dv-add-bg（令牌解色）',
       !!E.htmlAdd && sameColor(E.htmlAdd.bg, T['dv-add-bg'].bg),
       `el=${E.htmlAdd && E.htmlAdd.bg} token=${T['dv-add-bg'].bg}`);
-    ok(`F4c${tag}`, 'HTML 增行左缘条 = --nf-dv-accept-fg（令牌解色）',
-      !!E.htmlAdd && colorInValue(E.htmlAdd.shadow, T['dv-accept-fg'].color),
-      `shadow=${E.htmlAdd && E.htmlAdd.shadow} token=${T['dv-accept-fg'].color}`);
+    ok(`F4c${tag}`, 'HTML 增行无左缘强调条（作者 2026-12-17 裁定去掉，底色/前缀表达）',
+      !!E.htmlAdd && E.htmlAdd.shadow === 'none',
+      `shadow=${E.htmlAdd && E.htmlAdd.shadow}`);
     ok(`F5a${tag}`, 'CM 删行底 = --nf-dv-del-bg（令牌解色）',
       !!E.cmDel && sameColor(E.cmDel.bg, T['dv-del-bg'].bg),
       `el=${E.cmDel && E.cmDel.bg} token=${T['dv-del-bg'].bg}`);
     ok(`F5b${tag}`, 'HTML 删行底 = --nf-dv-del-bg（令牌解色）',
       !!E.htmlDel && sameColor(E.htmlDel.bg, T['dv-del-bg'].bg),
       `el=${E.htmlDel && E.htmlDel.bg} token=${T['dv-del-bg'].bg}`);
-    ok(`F5c${tag}`, 'HTML 删行左缘条 = --nf-dv-reject-fg（令牌解色）',
-      !!E.htmlDel && colorInValue(E.htmlDel.shadow, T['dv-reject-fg'].color),
-      `shadow=${E.htmlDel && E.htmlDel.shadow} token=${T['dv-reject-fg'].color}`);
+    ok(`F5c${tag}`, 'HTML 删行无左缘强调条（作者 2026-12-17 裁定去掉，底色/前缀表达）',
+      !!E.htmlDel && E.htmlDel.shadow === 'none',
+      `shadow=${E.htmlDel && E.htmlDel.shadow}`);
 
     // ── F6 hunk 头 ────────────────────────────────────────────────────
     ok(`F6a${tag}`, 'hunk 头底 = --nf-dv-hunk-bg（令牌解色；改前该令牌不存在）',
