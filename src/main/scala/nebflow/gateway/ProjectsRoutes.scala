@@ -8,7 +8,6 @@ import io.circe.syntax.*
 import nebflow.actor.*
 import nebflow.core.*
 import nebflow.core.project.*
-import nebflow.core.tools.NodeTools
 import nebflow.shared.PathUtil
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -16,24 +15,19 @@ import org.http4s.dsl.io.*
 
 /**
  * 项目域(projects,F 步 2026-09-24):原 RestApiRoutes.routes 巨型 match 的
- * /projects 全族 case(列表/归档/flow-map 快照/归档批次/节点结果全文/
- * agent.md 读写)逐字迁入,行为保持;经 RestApiRoutes.routes 级联挂载,
- * 各臂首段路径字面量与其余域互不重叠。
+ * /projects 全族 case(列表/归档/描述/卸载重挂/agent.md/git-graph/交付配置/
+ * 变更队列等)迁入,经 RestApiRoutes.routes 级联挂载,各臂首段路径字面量与
+ * 其余域互不重叠。
  */
 private[gateway] object ProjectsRoutes:
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
-      // ── Project + Flow Map REST（#28 阶段 0，前端 Project 面板 + Flow Map 视图数据源）──
-      // 契约（同步 Frontend，与 NodeList 工具同 shape）：
+      // ── Project REST（前端 Project 面板数据源）──
+      // 契约：
       //   GET /projects → 200 {projects:[{name, workspace, agentFile, description, createdAt}]}
       //                   （归档项目不在列——ProjectStore.list 源头过滤，迁移方案 v2 §6.1）
-      //   GET /projects/<name>/flow-map → 200 {nodes:[...], worktrees:[...], meta:{...}}
-      //                   （2026-09-05 载荷收敛：节点条目=元数据 only——无 result 全文/摘要，
-      //                   hasResult 标记 + description/taskPreview；结果全文按需取 ↓）
-      //   GET /projects/<name>/flow-map/archive → 200 {batches:[...], ttlMs, count}
-      //                   （裁定④「TTL 分开」批：归档面板数据源；显示窗 24h 内批次聚合）
       //   GET/PUT /projects/<name>/agent.md → 200 {content} / {saved:true}
       //   POST /projects/<name>/archive → 200 {archived:true, archivedAt}（§6.1 显式人工
       //                   归档：仅 project.json 打标记，零删除零移动；幂等；单程无取消）
@@ -1004,212 +998,6 @@ private[gateway] object ProjectsRoutes:
           }
         }
 
-      // ── 链控三端点（chainview 批 2026-10-01 · 引擎面）────────────────────────
-      //
-      // POST /projects/<name>/chains/<chainId>/{pause|resume|cancel}
-      //
-      // 契约（与本文件既有 projects 族逐条同形）：
-      //   · 需 auth（withAuth）；路径相对 Router("/api") 挂载（见文件头注，禁写 "api" 段）；
-      //   · 项目未挂载 → 404 {"error": "project '<name>' not mounted"}
-      //   · 引擎返回可行动错误（CHAIN_NOT_FOUND / CHAIN_SINGLE_MEMBER / CHAIN_CANCELLED）
-      //     → 404 {"error": "<码>: <可行动说明>"}（链不存在是「找不到资源」；
-      //     CHAIN_SINGLE_MEMBER / CHAIN_CANCELLED 是「现存资源不适用该动作」——
-      //     两者都是可行动的 refusal，不是服务端故障，故不用 5xx）
-      //   · 成功 → 200 {"chainId", "title", "status", "memberIds", "pausedAt", "cancelledAt"}
-      //   · **零派生纪律**（与 chainCancel 腿同款 V8）：本腿只把面板传来的 chainId 当
-      //     查找键；成员 / 状态 / 级联闭包**全在后端单点**解析
-      //     （`FlowMapStore.chainMembersOf` + `ChainLedgerStore.chainControlOf`）
-      //     ⇒ 🔴 本文件**禁**出现 topologicalChains / combinedNodes / memberIds /
-      //     ChainInfo（判据见 ChainCascadeSpec V8 守卫的同款口径）。
-      //   · 每条成功腿发一帧 `chainState`（`ProjectActor.chainStateFrame` 单点），
-      //     经**既有** wsHub.broadcast 全连接广播（与上方 archive 腿同面，🔴 零第二套推送面）。
-
-      /**
-       * 三端点共用的骨架见 object 级 [[chainControlRoute]]（本块内**禁**放 `def`：
-       * 路由块的 case 序列是单个部分函数字面量，case 之间不容许定义）。
-       */
-
-      case req @ POST -> Root / "projects" / name / "chains" / chainId / "pause" =>
-        withAuth(req) {
-          chainControlRoute(
-            ctx,
-            name,
-            chainId,
-            (rt, cid) => rt.engine.pauseChain(cid),
-            FlowMapEventLog.ChainStateChangedType,
-            ctl => FlowMapEventLog.chainStateChangedSummary(ctl.status, ctl.pausedAt.getOrElse(0L))
-          )
-        }
-
-      case req @ POST -> Root / "projects" / name / "chains" / chainId / "resume" =>
-        withAuth(req) {
-          chainControlRoute(
-            ctx,
-            name,
-            chainId,
-            (rt, cid) => rt.engine.resumeChain(cid),
-            FlowMapEventLog.ChainStateChangedType,
-            ctl => FlowMapEventLog.chainStateChangedSummary(ctl.status, System.currentTimeMillis())
-          )
-        }
-
-      // cancel：复用既有链级取消原语（级联闭包 / 逐节点终态化 / 聚合通知 / chain-cancelled
-      // 审计全套零重写），**仅在全成功后**追加台账 cancelled 状态（`cancelChainAndRecord`）。
-      case req @ POST -> Root / "projects" / name / "chains" / chainId / "cancel" =>
-        withAuth(req) {
-          chainControlRoute(
-            ctx,
-            name,
-            chainId,
-            (rt, cid) =>
-              rt.engine
-                .cancelChainAndRecord(
-                  cid,
-                  CancelSource.User,
-                  s"cancelled from REST chain control (project=$name)"
-                )
-                .map(_.map(_._2)),
-            FlowMapEventLog.ChainStateChangedType,
-            ctl => FlowMapEventLog.chainStateChangedSummary(ctl.status, ctl.cancelledAt.getOrElse(0L))
-          )
-        }
-
-      case req @ GET -> Root / "projects" / name / "flow-map" =>
-        withAuth(req) {
-          ProjectRuntimeRegistry.get(name).flatMap {
-            case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-            case Some(rt) =>
-              // M2 缓存语义小刀（v2 §3.1 ① · 快照行）：ETag = **结构键** `meta.updatedAt`
-              // （FlowMapStore.mutate 每次变更必 bump 的变更计数——载荷自版本化）。不用
-              // 内容 hash：载荷含逐秒演算的 TTL 展示读数（NodePayload 的 ttlLeft 族），
-              // 内容 hash 永不命中。键变 ⇒ 快照真变 ⇒ 304 语义零漏。
-              NodeTools.buildNodeListPayload(rt).flatMap { payload =>
-                val updatedAt = payload.hcursor.downField("meta").downField("updatedAt").as[Long].toOption.getOrElse(0L)
-                val nodeCount = payload.hcursor.downField("nodes").as[List[Json]].toOption.map(_.size).getOrElse(0)
-                HttpCache.conditionalOk(req, payload, HttpCache.ofSeed(s"flow-map:$updatedAt:$nodeCount"))
-              }
-          }
-        }
-
-      // GET /projects/<name>/flow-map/archive — Flow Archive 分批内容（裁定④「TTL 分开」批
-      // 2026-09-07）：归档面板（右上角「已归档任务链」入口）的后端数据源。聚合返回显示窗
-      // （24h = NodeEngine.TtlDisplayMs，与前端 ARCHIVE_TTL_MS 同值，服务端单点把关）内
-      // 全部批次；成员 = NodePayload 元数据（结果全文走 nodes/<id>/result 按需通道，归档
-      // 节点由 findNode 兜底命中）。选聚合不选按批拉取：面板需全量列表，24h 窗口规模小，
-      // 与 flow-map 快照一次性拉取模式一致。批次按 completedAt 倒序。未挂载 → 404 {error}。
-      case req @ GET -> Root / "projects" / name / "flow-map" / "archive" =>
-        withAuth(req) {
-          ProjectRuntimeRegistry.get(name).flatMap {
-            case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-            case Some(rt) =>
-              for
-                arch <- rt.store.archiveSnapshot
-                bt <- rt.store.archiveBatches
-                now <- IO(System.currentTimeMillis())
-                inWindow = bt.values.toList
-                  .flatMap { meta =>
-                    val members = meta.nodeIds.flatMap(id => arch.nodes.get(id)).toList.sortBy(_.createdAt)
-                    val completedAt = members.flatMap(_.completedAt).foldLeft(0L)(math.max)
-                    if members.isEmpty || (completedAt > 0L && now - completedAt > NodeEngine.TtlDisplayMs) then None
-                    else
-                      Some(
-                        Json.obj(
-                          "id" -> meta.id.asJson,
-                          "archivedAt" -> meta.archivedAt.asJson,
-                          "completedAt" -> completedAt.asJson,
-                          "members" -> members.map(n => NodePayload.buildNodeJson(n, now)).asJson
-                        )
-                      )
-                  }
-                  .sortBy(j => -(j.hcursor.get[Long]("completedAt").toOption.getOrElse(0L)))
-                // M2 缓存语义小刀（v2 §3.1 ① · 归档行）：ETag = **结构键**
-                // （批数 + 最大 archivedAt/completedAt——归档一经落库不改，键稳定）。
-                // ⚠ 申报一处设计偏差：v2 §3.1 表该行写 `Cache-Control: private,
-                // immutable`（TTL=24h）；本实现改用 ETag/304 + `private, no-cache`——
-                // 路由响应是**滚动 24h 窗聚合**（窗内批次随时间自然出窗），immutable
-                // 会让浏览器在 max-age 窗内完全跳过再验证 ⇒ flowMapArchive 的「新增
-                // 链 id diff」新鲜性面（toast/脉冲）最长冻结 24h，既有功能破防。
-                // 批级不可变语义留给未来的按批端点（登记为后续项，非本批裁）。
-                payload = Json.obj(
-                  "batches" -> inWindow.asJson,
-                  "ttlMs" -> NodeEngine.TtlDisplayMs.asJson,
-                  "count" -> inWindow.size.asJson
-                )
-                maxArchived = inWindow.flatMap(_.hcursor.get[Long]("archivedAt").toOption).foldLeft(0L)(math.max)
-                maxCompleted = inWindow.flatMap(_.hcursor.get[Long]("completedAt").toOption).foldLeft(0L)(math.max)
-                resp <- HttpCache.conditionalOk(
-                  req,
-                  payload,
-                  HttpCache.ofSeed(s"archive:${inWindow.size}:$maxArchived:$maxCompleted")
-                )
-              yield resp
-          }
-        }
-
-      // GET /projects/<name>/flow-map/nodes/<nodeId>/result — 节点结果全文按需单点取
-      // （2026-09-04 作者反馈「归档详情窗节点结果要能完整显示」；2026-09-05 载荷收敛后
-      // 这是结果全文的两条按需通道之一，另一条 = NodeList(detail=<nodeId>) 工具参数，
-      // 同源：FlowMapStore 内存 result = 加载时从 per-node 文件 results/<nodeId>.md
-      // 水合的全文）。快照/WS 事件统一走 NodePayload.buildNodeJson 的元数据 only 载荷
-      // （无 result 键），hasResult 标记驱动前端按需拉取。FlowMapStore.findNode 活动
-      // 区优先、归档区兜底。未挂载/节点不存在 → 404 {error}（前端静默回退）。
-      case req @ GET -> Root / "projects" / name / "flow-map" / "nodes" / nodeId / "result" =>
-        withAuth(req) {
-          ProjectRuntimeRegistry.get(name).flatMap {
-            case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-            case Some(rt) =>
-              rt.store.findNode(nodeId).flatMap {
-                case None => NotFound(Json.obj("error" -> s"node '$nodeId' not found".asJson))
-                case Some(n) =>
-                  // 裁定②历史参照 REST 通道（20260907 上下文经济学批）：默认载荷仅
-                  // blocked 态携带 blockedFeedback——非 blocked 终态的历史残留经本
-                  // 端点按需取（条件键：无历史反馈的节点不带，键集零漂移）。
-                  val histFeedback = n.blockedFeedback.toList.map(bf => "blockedFeedback" -> bf.asJson)
-                  // 裁定⑤c 双层化：长描述仅 detail 通道（同 NodeList detail=，条件键）
-                  val descLong = n.descriptionLong.toList.map(d => "descriptionLong" -> d.asJson)
-                  Ok(
-                    Json
-                      .obj(
-                        "id" -> n.id.asJson,
-                        "name" -> n.name.asJson,
-                        "status" -> n.status.asJson,
-                        "result" -> n.result.asJson
-                      )
-                      .deepMerge(Json.obj((histFeedback ++ descLong)*))
-                  )
-              }
-          }
-        }
-
-      // GET /projects/<name>/flow-map/nodes/<nodeId>/file-changes — per-node changed-
-      // file diff report (file-diff feature: written by FileChangeReport at node
-      // completion; per-file path/changeType/added/removed/source + diffText or a
-      // degradation reason). Pure disk read: missing (legacy nodes / zero changes)
-      // or corrupt file → 404 {error}; the frontend silently skips the diff section.
-      case req @ GET -> Root / "projects" / name / "flow-map" / "nodes" / nodeId / "file-changes" =>
-        withAuth(req) {
-          ProjectRuntimeRegistry.get(name).flatMap {
-            case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-            case Some(rt) =>
-              IO.blocking {
-                // 跨设备批（2026-10-25）：引擎本机存储座位（本机项目 = workspace；
-                // 设备项目 = brain 根——设备路径不是本机盘路径）。
-                val f = os.Path(
-                  ProjectStore.brainWorkspace(rt.project),
-                  PathUtil.dataRoot
-                ) / ".stand" / FileChangeReport.FileChangesDirName / s"$nodeId.json"
-                if os.exists(f) then Right(os.read(f))
-                else Left(())
-              }.flatMap {
-                case Right(text) =>
-                  io.circe.parser.parse(text) match
-                    case Right(json) => Ok(json)
-                    case Left(_) => NotFound(Json.obj("error" -> s"file-change report for '$nodeId' is corrupt".asJson))
-                case Left(_) => NotFound(Json.obj("error" -> s"no file-change report for node '$nodeId'".asJson))
-              }
-          }
-        }
-
       // GET /projects/<name>/agent.md — 项目 agent 指令读取（#27「点击查看」；仿 team rules.md）。
       // E.3 双轨移除（裁定 13）：只读工作区根 AGENTS.md（canonical）——旧位
       // `.nebflow/Agent.md` 优先逻辑删除，迁移由 ProjectStore.load 统一执行
@@ -1288,52 +1076,6 @@ private[gateway] object ProjectsRoutes:
 
     }
   end routes
-
-  /**
-   * 链控三端点（pause / resume / cancel）共用的「挂载解析 + 链查找 + 审计 + 状态帧 + 响应」
-   * 骨架（单点，禁三处各拼一份）。
-   *
-   * 🔴 为什么是 object 级私有方法而**不是** `HttpRoutes.of { ... }` 跨 case 的 `def`：
-   * 路由块的 `case` 序列是**单个部分函数字面量**（`{ CaseClauses }`），Scala 3 不允许在
-   * case 之间插 `def` 定义 —— 放在块内是编译错，不是风格问题。故本方法留在块外，
-   * `ctx` 经参数显式传入（原本由块内 `import ctx.*` 隐式带入）。
-   */
-  private def chainControlRoute(
-    ctx: RestApiCtx,
-    name: String,
-    chainId: String,
-    action: (ProjectRuntime, String) => IO[Either[String, ChainLedger.ChainControl]],
-    auditType: String,
-    auditSummary: ChainLedger.ChainControl => String
-  ): IO[Response[IO]] =
-    import ctx.*
-    if chainId.trim.isEmpty then BadRequest(Json.obj("error" -> "chainId is required".asJson))
-    else
-      ProjectRuntimeRegistry.get(name).flatMap {
-        case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-        case Some(rt) =>
-          action(rt, chainId).flatMap {
-            case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-            case Right(ctl) =>
-              // 台账审计留痕（失败只 WARN——审计面 best-effort，与链族既有写点同纪律）
-              FlowMapEventLog
-                .append(
-                  // 引擎本机存储座位（跨设备批 2026-10-25）：设备项目 = brain 根。
-                  ProjectStore.brainWorkspace(rt.project),
-                  rt.project.name,
-                  "",
-                  auditType,
-                  auditSummary(ctl),
-                  Some(ctl.chainId)
-                )
-                .handleErrorWith(e => logger.warn(s"$auditType audit append failed: ${e.getMessage}"))
-                .flatTap(_ => wsHub.broadcast(ProjectActor.chainStateFrame(rt.project.name, ctl)))
-                .flatMap(_ => NodeTools.chainControlPayload(rt, ctl))
-                .flatMap(Ok(_))
-          }
-      }
-    end if
-  end chainControlRoute
 
   private[gateway] def classifyRemoteGitGraphError(targetDevice: String, err: String): (Status, String, String) =
     val m = Option(err).getOrElse("")
