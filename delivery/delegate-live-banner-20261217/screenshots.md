@@ -3,7 +3,7 @@
 ## Viewport
 
 - Desktop `1440 × 900`，Mobile `390 × 844`（`isMobile: true`, `hasTouch: true`），各 light / dark 两主题，dpr 1。
-- `before*.png` = 基线 `feat/base`（`b3b6146d6` 导出的 web 树）；`after*.png` = 本分支最终树（已对齐 `b3b6146d6`）。
+- `before*.png` = 基线 `feat/base`（`a02b849da` 导出的 web 树）；`after*.png` = 本分支最终树（已对齐 `a02b849da`）。
 - 四组合源图（含 `-light-light-*` 真明色 / `-dark-dark-*` 真暗色，以及 `composer` 视图）在
   `.stand/tmp/5165-delegate-followup-20261217/evidence/shots/`；读数在同目录上一级 `after-readings.json`
   （`bottomReadings` 字段含每个视图的底部让位实测）。
@@ -15,7 +15,7 @@
   `provider/very-long-model-name-abcdefghijklmnopqrstuvwxyz-0123456789`），注入 `agentStart` 进入运行态，
   依次喂 `delegateStatsUpdate` / `usageUpdate` / `agentToolEnd` 实时帧；`floating` 视图与 `popup` 视图
   都是同一弹窗**滚到底**后的画面（`scrollTop = scrollHeight`）。
-- `before.png`（基线 `b3b6146d6`，桌面 light popup）：上一轮把标题改成折行后，头部被撑成两行（原样式被破坏），
+- `before.png`（基线 `a02b849da`，桌面 light popup）：上一轮把标题改成折行后，头部被撑成两行（原样式被破坏），
   正下方多出一枚独立统计小胶囊 `+159 -69 60.4k tok`；底栏状态胶囊无 diff/token。该独立小胶囊
   （`.bgagent-live-capsule`）同时是 `check-glass-unify` 的 G7a 违规：顶带半透明底 α=0.160 且无模糊。
 - `before-mobile.png`（基线，手机 light popup）：标题折成 4 行撑高 heading，状态胶囊被推到折行标题之下，另有独立统计小胶囊。
@@ -42,10 +42,10 @@
 ## Fixture or command
 
 ```bash
-# 基线取证（feat/base b3b6146d6 web 树导出；按预期红，展示旧缺陷现场）
-git archive feat/base src/main/resources/web | tar -x -C <tmp>/base-web-b3b6146d6 --strip-components=4
+# 基线取证（feat/base a02b849da web 树导出；按预期红，展示旧缺陷现场）
+git archive a02b849da src/main/resources/web | tar -x -C <tmp>/base-web-a02b849da --strip-components=4
 node tests/delegate-live-banner-ui.spec.mjs \
-  --web-root D:/stand/stand/.stand/tmp/5165-delegate-followup-20261217/base-web-b3b6146d6 \
+  --web-root D:/stand/stand/.stand/tmp/5165-delegate-followup-20261217/base-web-a02b849da \
   --tag before --out D:/stand/stand/.stand/tmp/5165-delegate-followup-20261217/evidence
 
 # 本分支实跑：118/118 ALL GREEN（截图与 after-readings.json 同目录）
