@@ -104,6 +104,13 @@
     },
     {
       "file": "js/lightbox.js",
+      "fn": "galGo",
+      "callee": "ticketUrl",
+      "category": "stream",
+      "reason": "画廊本地 poster 静帧（item.posterPath）：<video poster> 原生加载的独立图片路径，无 cid 可内容寻址 ⇒ 走与 src 同族票腿；失败回落既有封面腿（#5235）"
+    },
+    {
+      "file": "js/lightbox.js",
       "fn": "loadGalleryAv>resolveUrl",
       "callee": "reMint",
       "category": "self-heal",
@@ -187,11 +194,11 @@
       "reason": "Pop 媒体账本腿失败回落：既有票据 URL 挂 src（失败面已可见；绕过 cid 不可变缓存）"
     },
     {
-      "file": "js/viewers/docx.js",
-      "fn": "viewDocx",
-      "callee": "reMint",
-      "category": "self-heal",
-      "reason": "docx viewer 旧票据失败重铸一次（T3 自愈语义）"
+      "file": "js/popArtifacts.js",
+      "fn": "mediaFace",
+      "callee": "ticketUrl",
+      "category": "stream",
+      "reason": "Pop 视频本地 poster 静帧（item.posterPath）：<video poster> 原生加载的独立图片路径，无 cid 可内容寻址 ⇒ 走与 src 同族票腿；失败回落既有封面腿（#5235）"
     },
     {
       "file": "js/viewers/epub.js",
@@ -222,11 +229,11 @@
       "reason": "mobi viewer 旧票据失败重铸一次"
     },
     {
-      "file": "js/viewers/pptx.js",
-      "fn": "viewPptx",
+      "file": "js/viewers/officeShell.js",
+      "fn": "readOfficeBlob",
       "callee": "reMint",
       "category": "self-heal",
-      "reason": "pptx viewer 旧票据失败重铸一次"
+      "reason": "Office 三件套（docx/pptx/xlsx）共用 readOfficeBlob 取字节：blob.size=0（旧票空体）重铸一次后重读（T3 自愈语义；由 docx/pptx/xlsx 各自 viewXxx 腿收敛而来）"
     },
     {
       "file": "js/viewers/shared.js",
@@ -248,13 +255,6 @@
       "callee": "reMint",
       "category": "self-heal",
       "reason": "视频 viewer Range/流式失败重铸重试"
-    },
-    {
-      "file": "js/viewers/xlsx.js",
-      "fn": "viewXlsx",
-      "callee": "reMint",
-      "category": "self-heal",
-      "reason": "xlsx viewer 旧票据失败重铸一次"
     },
     {
       "file": "js/lightbox.js",

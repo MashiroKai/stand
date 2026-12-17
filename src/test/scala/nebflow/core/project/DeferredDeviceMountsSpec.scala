@@ -160,14 +160,8 @@ class DeferredDeviceMountsSpec extends CatsEffectSuite:
         expectsMail: Boolean = false,
         rootSessionId: String = "",
         freezeExempt: Boolean = false,
-        isFlowNode: Boolean = false,
-        userFacingNode: Boolean = false,
-        flowNodeId: Option[String] = None,
         isDispatcher: Boolean = false,
-        flowNodeRole: Option[String] = None,
         projectName: Option[String] = None,
-        flowNodeName: Option[String] = None,
-        flowChainId: Option[String] = None,
         sandboxEnabled: Boolean = false,
         sandboxRoot: Option[String] = None,
         sessionCwd: Option[String] = None,
@@ -213,7 +207,7 @@ class DeferredDeviceMountsSpec extends CatsEffectSuite:
 
   private def readAudit(project: String): IO[String] =
     IO.blocking {
-      val p = tmp / "projects" / project / "brain" / ".nebflow" / "flow-map-events.jsonl"
+      val p = tmp / "projects" / project / "brain" / ".stand" / "flow-map-events.jsonl"
       if os.exists(p) then os.read(p) else ""
     }
 

@@ -48,9 +48,10 @@ const AGENT_FROZEN = RUBY(join('agent', 'AgentFrozen.scala'));
 const WAKE_LEG = RUBY(join('agent', 'DelegateWakeLeg.scala'));
 const SWEEP = RUBY(join('agent', 'FreezeAlertSweep.scala'));
 const NOTICE = RUBY(join('core', 'delegate', 'FreezeNotice.scala'));
-const DISPATCH_NOTIFY = RUBY(join('core', 'project', 'DispatchNotify.scala'));
+// DispatchNotify.scala（flow 节点 dispatch-notify 腿）随 #5195 Step4（4b429a8a9）
+// 退役 flow-node 域整批删除，原 ③ 项判据随之收缩（本闸不再扫该文件）。
 
-for (const p of [MODULE, MAIN_JS, STATE_JS, BG_AGENTS, BACKOFF, AGENT_FROZEN, WAKE_LEG, SWEEP, NOTICE, DISPATCH_NOTIFY, ...LOCALES]) {
+for (const p of [MODULE, MAIN_JS, STATE_JS, BG_AGENTS, BACKOFF, AGENT_FROZEN, WAKE_LEG, SWEEP, NOTICE, ...LOCALES]) {
   if (!existsSync(p)) {
     console.error(`环境错误：缺少 ${relative(ROOT, p)}`);
     process.exit(2);
@@ -117,20 +118,13 @@ check('② agent 级升级链对 provider 故障族不通知上级', () => {
   return 'providerFamily 排除在升级链之外';
 });
 
-// ── ③ flow-notify：基础设施故障不向上汇报 ─────────────────────────────────
-check('③ flow-notify 对基础设施故障不投递（判据单点 + 调用点）', () => {
+// ── ③（已收缩）flow-notify 基础设施故障静默：DispatchNotify 腿随 #5195 Step4 退役 ─
+// 原 ③ 项钉 DispatchNotify.suppressFailedNotifyForInfraFault 的 Failed 守卫链；
+// flow 节点域退役后该面不存在，infraFault 判据单点仍在 FreezeNotice（本闸 NOTICE 面）。
+check('③ infraFault 判据单点仍在 FreezeNotice（DispatchNotify 腿已随 node 域退役）', () => {
   const notice = read(NOTICE);
   assert(/def infraFault\(detail: String\): Boolean/.test(notice), 'FreezeNotice.infraFault 判据必须存在');
-  const dn = read(DISPATCH_NOTIFY);
-  assert(/def suppressFailedNotifyForInfraFault\(node: NodeDef, silenceOn: Boolean\): Boolean/.test(dn),
-    'dispatch-notify 必须暴露纯函数判据');
-  assert(/DispatchNotify\.suppressFailedNotifyForInfraFault\(/.test(dn),
-    'failed 守卫必须调用该判据（否则只是死代码）');
-  const guardIdx = dn.indexOf('case NotifyReason.Failed =>');
-  const callIdx = dn.indexOf('DispatchNotify.suppressFailedNotifyForInfraFault(');
-  assert(callIdx > guardIdx, '判据必须用在 Failed 守卫里');
-  assert(/markSent\(node\.id\)\.as\(false\)/.test(dn), '抑制后必须落 notifySentAt（否则 30s 拍反复重试）');
-  return 'Failed 守卫 → infraFault 判据 → markSent 止重扫';
+  return 'infraFault 判据单点在场';
 });
 
 // ── ④ 自动续跑：既有唤醒腿、不花重启预算、上限 + 递增间隔 ────────────────

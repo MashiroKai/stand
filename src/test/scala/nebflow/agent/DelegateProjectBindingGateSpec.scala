@@ -104,8 +104,8 @@ class DelegateProjectBindingGateSpec extends CatsEffectSuite:
 
   private def mkRuntime(name: String, workspace: String, origin: Option[ProjectOrigin] = None): ProjectRuntime =
     val defn = ProjectDef(name = name, workspace = workspace, agentFile = "", createdAt = 0L, origin = origin)
-    // 本 spec 只消费 rt.project（revalidate 的判据源）；engine/store/system 与本批判据无关。
-    ProjectRuntime(project = defn, store = null, engine = null, system = null, resources = null)
+    // 本 spec 只消费 rt.project（revalidate 的判据源）；system/resources 与本批判据无关。
+    ProjectRuntime(project = defn, system = null, resources = null)
 
   private def bashCall(command: String, extra: (String, Json) = "" -> Json.Null): ToolCall =
     val base = JsonObject("command" -> command.asJson)

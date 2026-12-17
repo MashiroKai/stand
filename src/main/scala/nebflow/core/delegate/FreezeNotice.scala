@@ -79,16 +79,17 @@ object FreezeNotice:
    * 一屏。
    */
   def tierOfReason(r: DelegateFreeze.Reason, detail: String = ""): Tier =
-    val fd = FreezeDisplay.ofWire(s"${DelegateFreeze.WirePrefix}:${DelegateFreeze.wire(r)}")
+    val fd = FreezeDisplay.ofWire(s"${DelegateFreeze.WirePrefix}:${DelegateFreeze.wire(r)}", detail = detail)
     if fd.autoRecoverable then Tier.Silent else Tier.Escalate
 
   /** 线值 → 通知面分类（全量词表，actor 级族同表判读）。 */
   def tierOfLine(line: String, detail: String = ""): Tier =
-    val fd = FreezeDisplay.ofWire(Option(line).getOrElse(""))
+    val fd = FreezeDisplay.ofWire(Option(line).getOrElse(""), detail = detail)
     if fd.autoRecoverable then Tier.Silent else Tier.Escalate
 
   /** 呈现面判定（面板/审计统一读这里，杜绝两套表）。 */
-  def displayOf(line: String): FreezeDisplay = FreezeDisplay.ofWire(Option(line).getOrElse(""))
+  def displayOf(line: String, detail: String = ""): FreezeDisplay =
+    FreezeDisplay.ofWire(Option(line).getOrElse(""), detail = detail)
 
   // ── ①' 合并窗口的归并键 = 错误类型族（provider 冻结告警合并窗批 2026-11-05 19:08）──
 
@@ -364,6 +365,11 @@ object FreezeNotice:
           val detail = r.frozenDetail.getOrElse("")
           val since = r.frozenSince.getOrElse(now)
           val wire = DelegateFreeze.wire(reason)
+          // #5248: an unrepairable format-rejected freeze is a deterministic defect,
+          // not an infra wait — it must not be counted as auto-recoverable / probed.
+          val formatNoAuto =
+            nebflow.shared.FormatRepairText.isFormatRejected(detail) &&
+              !nebflow.shared.FormatRepairText.isRepairable(detail)
           Item(
             delegateId = r.id,
             parentSessionId = r.parentSessionId,
@@ -372,7 +378,8 @@ object FreezeNotice:
             detail = detail,
             tier = tierOfReason(reason, detail),
             // 基础设施判据读剥掉诊断前缀的正文（前缀字样不得替正文选族）。
-            infra = FreezeDisplay.isInfraReasonCode(wire) || infraFault(DelegateFreeze.stripTriggerDiagnosis(detail)),
+            infra = !formatNoAuto &&
+              (FreezeDisplay.isInfraReasonCode(wire) || infraFault(DelegateFreeze.stripTriggerDiagnosis(detail))),
             frozenSince = since,
             ageMs = math.max(0L, now - since),
             workspace = Option(r.worktree.getOrElse(r.cwd)).getOrElse(""),

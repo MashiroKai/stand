@@ -20,10 +20,13 @@
 //                                                             ≥2 件 = 叠卡组）
 //
 //   `src` / `poster` 两种来源都支持：
-//     · 远端 URL（`https://…` / `data:…` / 任意 `scheme:`）→ 元素 `src` 直取；
-//     · 本地路径（`/abs/x.png`、`~/x.png`）→ 折进 `path`，走消息面既有票腿
-//       （`hydrateMedia` 的 `/api/nf-file` 链）——字节永不进模型上下文。
-//     判据单点 = 本文件的 [[normalizeAskMedia]]（URL_SCHEME）。
+//     · 本地路径（Windows 盘符 `D:/…`/`D:\…`、UNC `\\server\share`、`/abs/x.png`、
+//       `~/x.png`）**先于** URL scheme 判定（`D:` 是盘符不是协议）⇒ 折进 `path` /
+//       `posterPath`，走消息面既有票腿（`hydrateMedia` 的 `/api/nf-file` 链）
+//       ——字节永不进模型上下文；
+//     · 其余带 scheme 的真 URL（`https://…` / `data:…` / `blob:…`）→ 元素 `src` /
+//       `poster` 直取。
+//     判据单点 = 本文件的 [[normalizeAskMedia]] + `popArtifacts.isLocalMediaPath`。
 //
 // ── 视频交互形态（本批选定，附理由）────────────────────────────────────
 //   **静帧 + 可播放**（不是自动静音循环）：
@@ -36,11 +39,18 @@
 //
 // 媒体区独立于选项选择：媒体操作打开共享画廊或操作叠卡，不触发选项。
 
-import { buildMediaStack, buildMediaFlat, openMediaLightbox } from './popArtifacts.js';
+import { buildMediaStack, buildMediaFlat, openMediaLightbox, isLocalMediaPath } from './popArtifacts.js';
 import { t } from './i18n.js';
 
-/** 带 scheme 的串 = URL（`https:` / `data:` / `blob:` …）；其余视作本地路径。 */
+/** 带 scheme 的串 = URL（`https:` / `data:` / `blob:` …）；但本地路径判定必须先
+ *  行（`D:` 是 Windows 盘符，不是协议 `d:`）—— 见 [[normalizeAskMedia]]。 */
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** True URL (non-local-path with a scheme) that the element may take directly. */
+/** @param {string} s @returns {boolean} */
+function isDirectUrl(s) {
+  return !!s && !isLocalMediaPath(s) && URL_SCHEME.test(s);
+}
 
 /**
  * 预览形态分类（chat.js 据此决定「旧小缩略」还是「新媒体面」）：
@@ -66,7 +76,7 @@ export function askPreviewKind(pv) {
  * 一件媒体件的**规范化形态**（对外契约；待办等宿主按同一形状造数据即可复用）。
  * @param {any} m
  * @param {string} [fallbackKind]
- * @returns {{kind:'image'|'video', src:string, path:string, poster:string, name:string}|null}
+ * @returns {{kind:'image'|'video', src:string, path:string, poster:string, posterPath:string, name:string}|null}
  */
 export function normalizeAskMedia(m, fallbackKind) {
   if (!m || typeof m !== 'object') return null;
@@ -74,15 +84,19 @@ export function normalizeAskMedia(m, fallbackKind) {
   if (kind !== 'image' && kind !== 'video') return null;
   const src = typeof m.src === 'string' && m.src.trim() ? m.src.trim() : '';
   const path = typeof m.path === 'string' && m.path.trim() ? m.path.trim() : '';
-  const isUrl = !!src && URL_SCHEME.test(src);
+  // 本地路径先于 scheme 判定（`D:/…` 的 `D:` 是盘符，不是 URL scheme `d:`）。
+  const srcIsUrl = isDirectUrl(src);
   if (!src && !path) return null;
-  const poster = typeof m.poster === 'string' && m.poster.trim() ? m.poster.trim() : '';
+  const posterRaw = typeof m.poster === 'string' && m.poster.trim() ? m.poster.trim() : '';
+  const posterIsUrl = isDirectUrl(posterRaw);
   return {
     kind,
-    src: isUrl ? src : '',
-    // `src` 是裸本地路径（无 scheme）⇒ 折进 path 走票腿；显式 path 优先。
-    path: path || (isUrl ? '' : src),
-    poster,
+    src: srcIsUrl ? src : '',
+    // 本地路径（盘符 / UNC / POSIX 绝对 / ~/）⇒ 折进 path 走票腿；显式 path 优先。
+    path: path || (srcIsUrl ? '' : src),
+    poster: posterIsUrl ? posterRaw : '',
+    // 本地 poster 与媒体同一票腿（poster 同理，不再把盘符路径直接塞给 video.poster）。
+    posterPath: posterRaw && !posterIsUrl ? posterRaw : '',
     name: typeof m.name === 'string' ? m.name : '',
   };
 }

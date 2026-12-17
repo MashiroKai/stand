@@ -84,12 +84,9 @@ class ProjectCreateRootSessionSpec extends CatsEffectSuite:
     yield
       assert(result.isRight, result.toString)
       assert(rt.isDefined, "project must be mounted")
-      assertEquals(
-        rt.get.engine.rootSessionId,
-        "nebula-root",
-        "engine rootSessionId must be the true top-level root, not the caller session"
-      )
-      assert(rt.get.engine.rootSessionId != "qa-backend-sid", "must NOT anchor to the mounting caller")
+      // 节点引擎随 #5195 退役：ProjectRuntime 不再持有 engine（rootSessionId 锚定面随之删除）；
+      // 挂载成功与 registry 注册仍成立。
+      assertEquals(rt.get.project.name, "root-test")
   }
 
   test("idempotent mount: existing project Project → mounts with upline rootSessionId; repeat call is stable") {
@@ -125,8 +122,8 @@ class ProjectCreateRootSessionSpec extends CatsEffectSuite:
       assert(third.isRight, s"repeat call must be stable: $third")
       assert(second.toOption.get.contains("already exists"), "idempotent path must report already-exists semantics")
       assert(rt1.isDefined && rt2.isDefined, "project must be mounted after both calls")
-      assertEquals(rt1.get.engine.rootSessionId, "nebula-root")
-      assertEquals(rt2.get.engine.rootSessionId, "nebula-root")
+      assertEquals(rt1.get.project.name, "root-test-dup")
+      assertEquals(rt2.get.project.name, "root-test-dup")
     end for
   }
 

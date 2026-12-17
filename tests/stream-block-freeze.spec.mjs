@@ -9,7 +9,8 @@
 //      冻结复用；跨空行结构与引用定义不再逼回整段重渲（旧实现的反例场景）。
 //   F3 流式过程不丢块/不重复/不闪烁：逐帧标记恰好一次、文本单调增长、首个已闭合
 //      块 DOM 节点跨帧存活（append-only，不重建）。
-//   F4 ask / agent 两条流式入口同样消费分块结果，定稿帧与全量渲染一致。
+//   F4 agent 流式入口同样消费分块结果，定稿帧与全量渲染一致（ask 腿已随产品
+//      退役——appendAskAnswer/finishAskAnswer 已从 chat.js 删除——用例随删）。
 //   F5 缓存失效：段标识变更（round/block）与渲染环境变更（locale）触发重建且
 //      最终帧仍与全量渲染一致。
 
@@ -306,27 +307,11 @@ test.describe('F2/F3 — 只重解析尾部 + 流式过程稳定', () => {
   });
 });
 
-test.describe('F4 — ask / agent 流式入口消费分块结果', () => {
+test.describe('F4 — agent 流式入口消费分块结果', () => {
   const long = buildLongReply();
   const SHORT_BLOCKS = long.blocks.slice(0, 18);
   const SHORT_TEXT = SHORT_BLOCKS.join('\n\n');
   const shortParts = SHORT_BLOCKS.map((b, i) => (i < SHORT_BLOCKS.length - 1 ? `${b}\n\n` : b));
-
-  test('ask answer streams block-incrementally and finalizes to the full render', async ({ browser }) => {
-    const { context, page, pageErrors } = await newPage(browser);
-    const { stats } = await page.evaluate((p) => window.__streamAsk(p), shortParts);
-    await page.evaluate(() => window.__finishAsk());
-    const finalHtml = await page.evaluate(() => window.__readAsk());
-    const ref = await page.evaluate((t) => window.__fullRender(t), SHORT_TEXT);
-    expect(pageErrors).toEqual([]);
-    expect(stats.frames).toBeGreaterThanOrEqual(SHORT_BLOCKS.length - 1);
-    expect(stats.frozenBlocks, 'ask leg froze closed blocks').toBeGreaterThanOrEqual(SHORT_BLOCKS.length - 3);
-    expect(stats.maxParseCallsPerFrame, 'ask leg parses at most tail + one newly closed block')
-      .toBeLessThanOrEqual(4);
-    expect(stats.maxParsedCharsPerFrame).toBeLessThan(SHORT_TEXT.length * 0.4);
-    expect(finalHtml, 'ask terminal content equals the one-shot render').toBe(ref);
-    await context.close();
-  });
 
   test('agent text streams block-incrementally and finalizes to the full render', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);

@@ -7,6 +7,9 @@
 
 import { EVENTS } from './events.js';
 import { appendDeviceRouteQuery } from './deviceScope.js';
+// #5213：链接预览后台取数走全局后台闸（≤2 并发 + 超时），不再让一条消息里的
+// 多个链接同时占满同源 6 连接、把用户操作挤在浏览器队尾。
+import { bgFetch } from './bgFetch.js';
 
 const FILE_ICON_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
@@ -335,10 +338,10 @@ function fetchUnfurl(url) {
   if (cached) unfurlCache.delete(url);
   if (inFlightUnfurl.has(url)) return inFlightUnfurl.get(url);
 
-  const p = fetch('/api/link/unfurl?url=' + encodeURIComponent(url), {
+  const p = bgFetch('/api/link/unfurl?url=' + encodeURIComponent(url), {
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
-  })
+  }, { timeoutMs: 20_000 })
     .then((res) => (res.ok ? res.json() : { url, status: 'pending_verify', reason: 'http-' + res.status }))
     .catch(() => ({ url, status: 'pending_verify', reason: 'network-error' }))
     .then((data) => {

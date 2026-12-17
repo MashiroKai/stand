@@ -222,7 +222,7 @@ function sendOlderHistoryRequest(sid, beforeOffset) {
   if (!pv?.pagination || !sid || pv.pagination.loading) return;
   if (beforeOffset > 0) {
     pv.pagination.loading = true;
-    showHistoryLoader();
+    showHistoryLoaderAtTop();
   }
   if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && beforeOffset > 0) {
     void getLocalBotHistoryPage(sid, 'before:' + beforeOffset).then((bHit) => {
@@ -270,7 +270,8 @@ import {
 import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard, syncCenterRecoveryOverlay } from './errorRecovery.js';
 import { handleFlowAgentHistory, handleFlowAgentHistoryError, openStepPopup as openFlowStepPopup } from './flowAgentPopup.js';
 import { handleBgAgentHistory, handleBgAgentHistoryError, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
-import { sendTrackedGetHistory, matchHistoryResponse, scheduleHistoryRetry, releaseInFlightPagination } from './chat/historyPagination.js';
+import { matchHistoryResponse, scheduleHistoryRetry, releaseInFlightPagination } from './chat/historyPagination.js';
+import { fetchPrimaryHistory, showPrimaryHistoryFailure } from './chat/primaryHistoryFetch.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
 import { fmtUptime, isFailedSnapshotStatus } from './managePanel.js';
 import { initNeblink } from './neblink.js';
@@ -327,7 +328,7 @@ import { applyVoiceSeal } from './voiceSeal.js';
 // window.* 挂钩行与顶层 setInterval/addEventListener 挂点保留在 main.js 原位置)。
 import { stopThinkingTimer } from './main/thinkingTimer.js';
 import { applyLocalFreeze, setFrozenBarState, skipCurrentFreeze } from './main/freeze.js';
-import { showHistoryLoader, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators, showHistoryLoadFailed } from './main/historyIndicators.js';
+import { showHistoryLoader, showHistoryLoaderAtTop, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators } from './main/historyIndicators.js';
 import { updateBgAgentIndicator, bgPanelRowCount, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators, clearBgTerminalGrace, isBgTerminalGraceActive, BG_TERMINAL_GRACE_MS } from './main/bgAgents.js';
 // 术语统一批（2026-11-06 作者令「统一 根据英文」）：身份/类型徽标词只从单源词表取
 // （js/termWords.js）——后台任务面板的 mode chip 不再走 locale 键。
@@ -2629,52 +2630,15 @@ onMessage('sessionList', (msg, view) => {
 /** P1-1 页字节上限（与后端 `WsSessionChatHandlers.DefaultHistoryMaxBytes` = 512 KiB 对齐）。 */
 const HISTORY_PAGE_MAX_BYTES = 512 * 1024;
 
-/**
- * P1-1（2026-12-16 大数据断链审查）：主会话历史加载**可见失败态 + 手动重试**。
- * 超时/错误在自动重试耗尽（或不可重试）后显示同一条 `.history-loader` 行上的
- * 「加载失败 · 点击重试」；点击重置 retryCount 并重发同一请求。重试期间不静默
- * 隐藏 loading 指示。
- */
-function showPrimaryHistoryFailure(view, sid, retryOpts) {
-  if (!view || !view.pagination || view.sessionId !== sid) return;
-  showHistoryLoadFailed(t('bgagent.historyLoadFailed'), () => {
-    if (view.sessionId !== sid) return;
-    view.pagination.retryCount = 0;
-    view.pagination.loading = true;
-    view.pagination.pendingReconcile = false;
-    showHistoryLoader();
-    fetchPrimaryHistory(view, sid, retryOpts);
-  });
-}
-
-function fetchPrimaryHistory(view, sid, opts = {}) {
-  if (!view?.pagination || !sid) return null;
-  if (opts.beforeIndex != null) {
-    view.pagination.loading = true;
-    showHistoryLoader();
-  }
-  return sendTrackedGetHistory(view, sid, opts, {
-    onTimeout: (_v, _sid, _rid, _opts, willRetry) => {
-      if (willRetry) showHistoryLoader(); // 保持 loading 可见，不静默隐藏
-    },
-    onFailed: (v, targetSid, _rid, retryOpts) => {
-      if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
-      showPrimaryHistoryFailure(v, targetSid, retryOpts);
-    },
-    onRetry: (v, targetSid, retryOpts) => {
-      if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
-      if (retryOpts.beforeIndex != null && (!v.pagination.hasMore || v.pagination.offset <= 0)) return;
-      fetchPrimaryHistory(v, targetSid, retryOpts);
-    },
-  });
-}
-
 function handlePrimaryHistoryError(msg, view) {
   if (handleBgAgentHistoryError(msg)) return;
   if (handleFlowAgentHistoryError(msg)) return;
   const sid = msg?.sessionId;
   if (!view || !matchHistoryResponse(view, msg)) return;
   const cursor = msg.requestedBeforeIndex ?? view.pagination.activeRequestCursor ?? null;
+  // 初载/对账请求（无 beforeIndex 游标）：自动重试在飞期间保留 pending 标志（下面
+  // canRetry 分支重新立起），让重试成功的全量帧按初载重放而不是被「无进展」守卫跳过。
+  const wasInitialRequest = cursor == null;
   view.pagination.loading = false;
   view.pagination.pendingInitialLoad = false;
   view.pagination.pendingReconcile = false;
@@ -2702,6 +2666,10 @@ function handlePrimaryHistoryError(msg, view) {
     });
     if (scheduled) {
       view.pagination.loading = true;
+      if (wasInitialRequest) {
+        view.pagination.pendingInitialLoad = true;
+        view.pagination.pendingReconcile = true;
+      }
       showHistoryLoader();
     } else {
       showPrimaryHistoryFailure(view, sid, retryOpts);
@@ -3028,9 +2996,13 @@ onMessage('historyPage', (msg, view) => {
           if (child.classList.contains('row')) child.classList.add('prepend-skip-anim');
         }
         const anchor = captureHistoryAnchor(chat);
+        const loader = chat.querySelector(':scope > .history-loader');
+        // 补页挂载口在 loader 规范位（首位）之后：初载对账窗可能把同一条 loader 暂挂
+        // 到流尾（showInitialHistoryLoadingIn），先归位再插页（锚已在归位前采好，恢复
+        // 时会把 36px 的位移一并补偿），旧页才不会接到流尾。
+        if (loader && chat.firstElementChild !== loader) chat.prepend(loader);
         const previousOverflowAnchor = chat.style.overflowAnchor;
         chat.style.overflowAnchor = 'none';
-        const loader = chat.querySelector(':scope > .history-loader');
         if (loader) loader.after(container);
         else chat.prepend(container);
         restoreHistoryAnchor(anchor);
@@ -3133,9 +3105,10 @@ onMessage('historyAnchorResult', (msg, view) => {
         if (child.classList.contains('row')) child.classList.add('prepend-skip-anim');
       }
       const anchor = captureHistoryAnchor(chat);
+      const loader = chat.querySelector(':scope > .history-loader');
+      if (loader && chat.firstElementChild !== loader) chat.prepend(loader);
       const previousOverflowAnchor = chat.style.overflowAnchor;
       chat.style.overflowAnchor = 'none';
-      const loader = chat.querySelector(':scope > .history-loader');
       if (loader) loader.after(container);
       else chat.prepend(container);
       restoreHistoryAnchor(anchor);
@@ -6609,7 +6582,7 @@ onMessage('activeAgents', (msg) => {
             'engine-fault': t('subagents.frozenReasonEngine'),
             'cancelled-by-quota': t('subagents.frozenReasonQuota'),
           }[code] || code),
-          frozenDetail: (prev && prev.frozenDetail) || '',
+          frozenDetail: a.frozenDetail || (prev && prev.frozenDetail) || '',
           wakeAddress: a.wakeAddress || ((prev && prev.wakeAddress) || ('delegate:' + String(a.sessionId || ''))),
           dormantHours: (prev && prev.dormantHours) || 0,
         };

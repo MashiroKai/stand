@@ -69,6 +69,7 @@ import {
   freezeReasonLabelKey,
   delegateFreezeWire,
   delegateFreezeIsInfra,
+  delegateFreezeFormatKind,
   delegateFreezeCodeOf,
   storeFreezeInfoOf,
 } from '../freezeState.js';
@@ -2689,6 +2690,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       const dwire = delegateFreezeWire(info);
       if (dwire) {
         const infra = delegateFreezeIsInfra(info);
+        const fmtKind = delegateFreezeFormatKind(info);
         const whyKey = freezeReasonLabelKey(dwire);
         const why = info.frozenReasonLabel || (whyKey ? t(whyKey) : '');
         const detail = String(info.frozenDetail || '');
@@ -2698,7 +2700,12 @@ export function bgTaskRowHtml(id, info, opts = {}) {
         // 修复批 2026-11-06：可恢复 ↔ 真失败在**词**上就不许同形。
         //   · infra（可恢复：llm-failure / 额度）⇒「等待恢复中」+ 自愈说明，无「待你处理」；
         //   · tool-failure / engine-fault（真失败）⇒「已冻结 … 待你处理」+ 唤醒按钮。
-        tip.push(t(infra ? 'subagents.freezeRecoveringTip' : 'subagents.frozenTip'));
+        // #5248：format-rejected 不用「等供应商恢复」的 InfraHint——可修 / 不可修分开说。
+        tip.push(t(fmtKind === 'repairable'
+          ? 'subagents.frozenFormatRepairTip'
+          : fmtKind === 'no-auto'
+            ? 'subagents.frozenFormatNoAutoTip'
+            : infra ? 'subagents.freezeRecoveringTip' : 'subagents.frozenTip'));
         if (why) tip.push(t('subagents.frozenReason', { reason: why }));
         if (detail) tip.push(detail);
         if (tries > 0) tip.push(t('subagents.frozenAutoResumes', { n: String(tries) }));
@@ -2717,13 +2724,19 @@ export function bgTaskRowHtml(id, info, opts = {}) {
           ? t('subagents.frozenModelHint')
           : '';
         if (muHint) tip.push(muHint);
+        // #5248：format-rejected 的可照做指引上屏（不只藏 tooltip），样式复用 .bg-task-sub。
+        const fmtHint = fmtKind
+          ? t(fmtKind === 'repairable' ? 'subagents.frozenFormatRepairTip' : 'subagents.frozenFormatNoAutoTip')
+          : '';
+        if (fmtHint) tip.push(fmtHint);
+        const hint = muHint || fmtHint;
         // Diagnostic text is appended to the existing status label; no style or layout changes.
         const labelWithDetail = label + diagnostic;
         return '<span class="bg-task-frozen" role="status" title="' + escapeHtml(tip.join('\n')) + '">'
           + statusIcon('snowflake', 11, 'st-warn')
           + escapeHtml(labelWithDetail)
           + '</span>'
-          + (muHint ? '<span class="bg-task-sub">' + escapeHtml(muHint) + '</span>' : '')
+          + (hint ? '<span class="bg-task-sub">' + escapeHtml(hint) + '</span>' : '')
           + (wakeableOf(info) ? '<button class="bg-task-wake" type="button" data-bg-wake="'
           + escapeHtml(String((info && info.sessionId) || '').replace(/^team-/, ''))
           + '" title="' + escapeHtml(t('subagents.wakeTip')) + '">'

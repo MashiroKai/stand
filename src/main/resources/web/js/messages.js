@@ -163,6 +163,10 @@ import { createUnreadCursor, jumpToRow, flashArrival, PRUNE_STEP_PX, getEffectiv
 // `navController.watchChatModal` re-parent 进页面体（迁移即把 scrollTop 归零），
 // 钉底写在迁移之前就等于没写。原语与选型理由见 chat/settleBottom.js 头注。
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
+// 进场恢复阅读位置（作者 2026-12-17 22:10）：上次查看位置的本机持久化 + 锚点落位武装窗
+// （与 settleBottom 同形态；见 messages/readingPosition.js 与 chat/settleAnchor.js 头注）。
+import { getReadingPosition, saveReadingPosition, clearReadingPosition } from './messages/readingPosition.js';
+import { settleAnchor } from './chat/settleAnchor.js';
 // 设备会话统一批 MVP-1（2026-09-15）：设备腿的**数据面**访问器（唯一属主 = dropbox.js，
 // 含 WS 帧 `dropbox-history`/`dropbox-message` + L2 缓存 + 附件队列/闸位）。本模块只
 // **消费**它们，不复制任何取数/合并/落盘逻辑（卡 §6.2：否则造第三实现）。
@@ -469,6 +473,15 @@ function chatMsgById(id) {
 let oldestLoadedId = 0;         // keyset anchor for load-more
 let hasMoreHistory = false;
 let loadingHistory = false;
+
+// ── 进入会话回到上次查看位置（作者 2026-12-17 22:10）────────────────────────
+// readingRestore = 本窗待恢复的锚点（convKey + messageId + 顶边偏移）；只在开窗后的
+// 「用户尚未表达滚动意图」时间片里有效。resolveReadingRestore 负责在锚点不在当前
+// 已加载窗口时沿既有分页链拉旧页，找不到/拉不到则清记录并落底。
+/** @type {null | { key: string, convId: string, messageId: string, offset: number, done: boolean, cancel: (() => void) | null }} */
+let readingRestore = null;
+/** 滚动节流保存定时器（离开/换窗时同步 flush，见 flushReadingPositionNow）。 */
+let fmReadingSaveTimer = 0;
 
 function loggedIn() { return !!getNeblinkState().loggedIn; }
 
@@ -2083,8 +2096,13 @@ function syncNoteNode(kind) {
     ? t('messages.syncOffline')
     : t('messages.syncStale', { when: fmtTime(convSync ? convSync.lastSyncedAt : 0) });
   note.appendChild(el('span', 'fm-sync-note-text', text));
-  const retry = el('button', 'glass-control fm-sync-retry', t('messages.retry'));
-  retry.addEventListener('click', () => { void refreshConversations({ friends: 'force' }); });
+  // 按钮标准单源 = UI Kit 次级按钮（ui-kit-spec §1.2/§2；flat-button-spec §5）
+  const retry = createUiButton({
+    variant: 'secondary',
+    label: t('messages.retry'),
+    className: 'fm-sync-retry',
+    onClick: () => { void refreshConversations({ friends: 'force' }); },
+  });
   note.appendChild(retry);
   return note;
 }
@@ -2407,6 +2425,7 @@ function convRow(conv) {
         if (openConvId === conv.conversationId) {
           closeChat({ focusRow: false });
         }
+        clearReadingPosition(convKeyOf(cur));
         renderList();
         updateBadge();
       },
@@ -2513,8 +2532,11 @@ function rerenderConvRow(conversationId) {
  *  `navController.closePageFace('conversation')` 以动态 import 调本函数（禁第二套
  *  关窗实现；桌面零变化 —— 桌面 caller 仍走内部引用）。 */
 export function closeChat(opts) {
-  // The draft of the conversation being left is kept for its next opening.
-  if (modalEls && modalEls.conv) setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
+  // The draft and the reading position of the conversation being left are kept for its next opening.
+  if (modalEls && modalEls.conv) {
+    flushReadingPositionNow();
+    setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
+  }
   // Every close path (ESC, backdrop, ×, post-send) funnels through here —
   // detach the document listener centrally so open/close cycles stay
   // symmetric (D4, mem-diag 20260907). removeEventListener is idempotent.
@@ -2541,6 +2563,7 @@ export function closeChat(opts) {
   if (modalEls) {
     // 进场落底武装窗同拍拆：容器即将脱离文档，窗口期内不许再有写入（幂等拆除）。
     cancelSettleBottom(modalEls.flow);
+    cancelReadingRestore();
     modalEls.overlay.remove();
     modalEls = null;
   }
@@ -2575,6 +2598,199 @@ export function closeChat(opts) {
 function convKeyOf(conv) {
   if (conv && conv.conversationId) return String(conv.conversationId);
   return '__pending__' + (conv && conv.friend && conv.friend.userId);
+}
+
+// ── 进入会话回到上次查看位置（作者 2026-12-17 22:10）────────────────────────
+// 单一实现：记录（滚动节流 + 离开/换窗 flush）与恢复（锚点落位 + 更早页拉取 +
+// 失效回落底部）都在本块；会话类型（好友 / 群 / 设备）共用同一份逻辑。
+
+/** 当前流里消息 id 对应的行节点（只认直接子节点，与 keyedDiff 的身份面同源）。 */
+function messageNodeById(flow, messageId) {
+  for (const n of flow.children) {
+    const el = /** @type {HTMLElement} */ (n);
+    if (el.dataset && el.dataset.messageId === messageId) return el;
+  }
+  return null;
+}
+
+/** 视口顶边所在的那条消息：按文档序第一个「底边越过 scrollTop」的消息行。 */
+function firstVisibleMessageNode(flow) {
+  const flowRect = flow.getBoundingClientRect();
+  if (flowRect.height <= 0) return null;
+  const scrollTop = flow.scrollTop;
+  for (const n of flow.children) {
+    const el = /** @type {HTMLElement} */ (n);
+    if (!el.dataset || !el.dataset.messageId) continue;
+    const r = el.getBoundingClientRect();
+    if (r.height <= 0) continue;
+    const topInContent = r.top - flowRect.top + scrollTop;
+    if (topInContent + r.height > scrollTop + 0.5) return el;
+  }
+  return null;
+}
+
+/** 记录当前视口顶边锚点（在底部 / 空流不记）。 */
+function captureReadingPosition(conv, flow) {
+  if (!conv || !flow) return;
+  const key = convKeyOf(conv);
+  if (!key) return;
+  const gap = flow.scrollHeight - flow.scrollTop - flow.clientHeight;
+  if (gap <= 2) {
+    // 真底部（或内容不足一屏）：不保留锚点 ⇒ 下次进入落最底部（既有行为）。
+    clearReadingPosition(key);
+    return;
+  }
+  const anchor = firstVisibleMessageNode(flow);
+  if (!anchor || !anchor.dataset.messageId) return;
+  const flowRect = flow.getBoundingClientRect();
+  const nodeRect = anchor.getBoundingClientRect();
+  if (flowRect.height <= 0 || nodeRect.height <= 0) return;
+  const offset = Math.round((nodeRect.top - flowRect.top) * 100) / 100;
+  saveReadingPosition(key, { messageId: String(anchor.dataset.messageId), offset });
+}
+
+/** 离开会话 / 换窗前同步落盘（在飞节流定时器一并取消）。 */
+function flushReadingPositionNow() {
+  if (fmReadingSaveTimer) {
+    clearTimeout(fmReadingSaveTimer);
+    fmReadingSaveTimer = 0;
+  }
+  if (!modalEls || !modalEls.conv || !modalEls.flow) return;
+  // 恢复窗口还没落定：不拿中间态覆盖已存锚点。
+  if (readingRestore && !readingRestore.done && readingRestore.key === convKeyOf(modalEls.conv)) return;
+  captureReadingPosition(modalEls.conv, modalEls.flow);
+}
+
+/** 滚动中节流保存（轨迹末尾由离开/换窗的同步 flush 收口）。 */
+function scheduleReadingPositionSave() {
+  if (fmReadingSaveTimer) return;
+  fmReadingSaveTimer = setTimeout(() => {
+    fmReadingSaveTimer = 0;
+    if (!modalEls || !modalEls.conv || !modalEls.flow) return;
+    if (readingRestore && !readingRestore.done && readingRestore.key === convKeyOf(modalEls.conv)) return;
+    captureReadingPosition(modalEls.conv, modalEls.flow);
+  }, 120);
+}
+
+/** 拆掉当前恢复窗口（不删已存记录；显式跳转/换窗/关窗用）。 */
+function cancelReadingRestore() {
+  const rs = readingRestore;
+  if (!rs) return;
+  readingRestore = null;
+  rs.done = true;
+  const off = rs.cancel;
+  rs.cancel = null;
+  if (off) off();
+}
+
+/** 开窗起始：读取该会话保存的锚点，武装一个待恢复状态（无记录 ⇒ null = 落底）。 */
+function beginReadingRestore(conv) {
+  cancelReadingRestore();
+  const key = conv && convKeyOf(conv);
+  const saved = key ? getReadingPosition(key) : null;
+  if (!saved) return;
+  readingRestore = {
+    key,
+    convId: String((conv && conv.conversationId) || key),
+    messageId: saved.messageId,
+    offset: saved.offset,
+    done: false,
+    cancel: null,
+  };
+}
+
+/** 恢复窗口是否仍属当前显示的会话。 */
+function readingRestoreStillCurrent(rs) {
+  if (!rs || rs.done || !modalEls || readingRestore !== rs) return false;
+  const conv = currentConv();
+  return !!conv && convKeyOf(conv) === rs.key;
+}
+
+/** 锚点行已在 DOM ⇒ 启动/续用锚点落位窗；返回是否已接管视口。 */
+function applyPendingReadingRestore(flow, rs) {
+  if (!rs || rs.done || !flow) return false;
+  const anchor = messageNodeById(flow, rs.messageId);
+  if (!anchor) return false;
+  if (rs.cancel) return true;
+  cancelSettleBottom(flow);
+  const off = settleAnchor(flow, () => messageNodeById(flow, rs.messageId), rs.offset, {
+    onDone: () => {
+      if (readingRestore === rs) {
+        rs.done = true;
+        rs.cancel = null;
+      }
+    },
+  });
+  rs.cancel = off;
+  return true;
+}
+
+/** 锚点不可达（已撤回 / 删除 / 拉不到）：清失效记录并落最底部。 */
+function finishReadingRestoreFallback(flow, rs) {
+  if (readingRestore === rs) readingRestore = null;
+  rs.done = true;
+  const off = rs.cancel;
+  rs.cancel = null;
+  if (off) off();
+  clearReadingPosition(rs.key);
+  if (!modalEls || modalEls.flow !== flow) return;
+  cancelSettleBottom(flow);
+  flow.scrollTop = flow.scrollHeight;
+  settleBottom(flow);
+  fmSyncFollowPill();
+}
+
+/** 开窗后的恢复收口：锚点在已加载窗口 ⇒ 直接落位；不在 ⇒ 沿既有分页链拉更早页；
+ *  仍找不到 / 拉不到 ⇒ 回落底部。以 rs 身份守卫，换窗/关窗/显式跳转自动止损。 */
+async function resolveReadingRestore(conv) {
+  const rs = readingRestore;
+  if (!rs || rs.done || !modalEls) return;
+  if (!conv || convKeyOf(conv) !== rs.key) return;
+  const flow = modalEls.flow;
+  if (applyPendingReadingRestore(flow, rs)) return;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  if (conv.kind === 'device') {
+    // 设备 legacy 腿的历史由 dropbox-history 回包异步灌入；等它落地再判失效。
+    for (let i = 0; i < 50; i++) {
+      if (!readingRestoreStillCurrent(rs)) return;
+      if (applyPendingReadingRestore(flow, rs)) return;
+      const pending = !conv.sourceServer && conv.device && deviceHistoryPending(conv.device.deviceId);
+      if (!pending) break;
+      await wait(100);
+    }
+    if (!readingRestoreStillCurrent(rs)) return;
+    if (applyPendingReadingRestore(flow, rs)) return;
+    finishReadingRestoreFallback(flow, rs);
+    return;
+  }
+
+  // 好友 / 群：锚点可能落在本地窗口裁掉的更早一页（localStore 每会话封顶 200 条）
+  // ⇒ 复用既有 loadOlderMessages / probeOlderHistory 分页链，最多 25 轮防呆。
+  let rounds = 0;
+  while (readingRestoreStillCurrent(rs)) {
+    if (applyPendingReadingRestore(flow, rs)) return;
+    if (chatMsgs.some((m) => String(m.id) === rs.messageId)) break;
+    if (rounds >= 25) break;
+    if (loadingHistory) {
+      await wait(50);
+      continue;
+    }
+    if (!hasMoreHistory) {
+      if (oldestLoadedId > 1) {
+        await probeOlderHistory(rs.convId, oldestLoadedId);
+        if (!readingRestoreStillCurrent(rs)) return;
+        if (!hasMoreHistory) break;
+      } else {
+        break;
+      }
+    }
+    rounds += 1;
+    await loadOlderMessages();
+  }
+  if (!readingRestoreStillCurrent(rs)) return;
+  if (applyPendingReadingRestore(flow, rs)) return;
+  finishReadingRestoreFallback(flow, rs);
 }
 
 /** Give a text that was not sent back to the conversation it was typed in: into the input of the window that shows that
@@ -2893,6 +3109,7 @@ export async function openConversation(conversationId, rowEl) {
     // unreadjump 批：热路径的跨会话定位在增量补齐之后收口（见 fmResolvePendingJump）。
     fmResolvePendingJump(conv);
     persistConversation(conv);
+    void resolveReadingRestore(conv);
     return;
   }
 
@@ -2912,6 +3129,7 @@ export async function openConversation(conversationId, rowEl) {
       await syncConversation(conversationId, { pages: MAX_SYNC_PAGES, trigger: 'open_b_engine' });
       fmResolvePendingJump(conv);
       persistConversation(conv);
+      void resolveReadingRestore(conv);
       return;
     }
   }
@@ -2950,6 +3168,7 @@ export async function openConversation(conversationId, rowEl) {
     probeOlderHistory(conversationId, oldestLoadedId);
   }
   persistConversation(conv);
+  void resolveReadingRestore(conv);
 }
 
 /** 窗头/弹窗标题单点（群 = 群名；单聊 = 既有 personLabel 链，备注 > 显示名）。 */
@@ -3086,8 +3305,12 @@ function renderChatModal(conv) {
   // `markConvRead` 把它清零（现役「窗开着 ⇒ 即已读」，messages.js openConversation
   // 两处调用点），清零之后这个数字就只存在于本游标里了。
   fmUnreadBase = Math.max(0, Math.floor(Number(conv && conv.unreadCount) || 0));
-  // Replacing the conversation that is shown: it keeps its draft.
-  if (modalEls && modalEls.conv) setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
+  // Replacing the conversation that is shown: it keeps its draft and reading position.
+  if (modalEls && modalEls.conv) {
+    flushReadingPositionNow();
+    cancelReadingRestore();
+    setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
+  }
   // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
   // 禁跨窗残留；文本草稿的保留腿不受影响 —— 队列本就不进草稿）。
   if (modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
@@ -3388,7 +3611,10 @@ function renderChatModal(conv) {
   // 贴底判定单源 = msgScrollAnchor.isAtBottom（AT_BOTTOM_PX=40，取值理由在那边）。
   // 本窗滚动判定点**只有这一处**监听：每次滚动重读贴底态并同步胶囊（回底即清零）；
   // 只读几何 + 胶囊态，**不写滚动位**（锚点补偿仍归 preserveScrollAnchor 单点）。
-  flow.addEventListener('scroll', () => fmSyncFollowPill(), { passive: true });
+  flow.addEventListener('scroll', () => {
+    fmSyncFollowPill();
+    scheduleReadingPositionSave();
+  }, { passive: true });
   // 胶囊 = **唯一组件**（单实现批 2026-11-06，作者令「回到底部的按钮不要自己造，
   // 要跟新消息通知 搜索聊天记录跳转 使用同一套」）：本体/显隐口径/落位/平滑贴底
   // 全在 `js/scrollPill.js`，主会话面（utils.js `syncScrollPill`）与搜索回跳
@@ -3575,10 +3801,10 @@ function renderChatModal(conv) {
   oldestLoadedId = 0;
   hasMoreHistory = false;
   loadingHistory = false;
+  // 进入会话回到上次查看位置（作者 2026-12-17 22:10）：有记录 ⇒ 锚点定位，无记录 ⇒ 落底。
+  beginReadingRestore(conv);
 
   // A conversation that was shown before gets its draft back (both desktop and mobile).
-  // Every opening lands at the bottom (author ruling 2026-12-16 01:17): no reading
-  // position is restored, so the newest message is what the user sees first.
   const draftToRestore = getDraft(convDraftKey(conv)) || '';
   if (draftToRestore) {
     setComposerText(input, draftToRestore);
@@ -6193,6 +6419,17 @@ function renderMessages(msgs, { stickBottom = true } = {}) {
     syncQuoteStates(flow);
     createIconsIn(flow);
   };
+  // 上次查看位置待恢复：不钉底（避免先闪底部再跳）；锚点已在 DOM 就交给 settleAnchor，
+  // 不在（更早页/历史在飞）就保持当前位置，由 resolveReadingRestore 拉页后落位。
+  const restore = readingRestore && !readingRestore.done && readingRestore.key === convKeyOf(conv)
+    ? readingRestore : null;
+  if (restore) {
+    apply();
+    if (!applyPendingReadingRestore(flow, restore)) {
+      cancelSettleBottom(flow);
+    }
+    return;
+  }
   if (stickBottom) {
     // 开窗首帧 / 本机发送：钉到底部。
     // 🔴 进场落顶修复批（2026-11-02）：同步钉底**必配**一个落底武装窗 ——
@@ -6422,6 +6659,7 @@ export function conversationSnapshot() { return conversations.slice(); }
  */
 export async function revealMessage(messageId) {
   if (!modalEls) return false;
+  cancelReadingRestore(); // 显式搜索回跳优先于「回到上次查看位置」
   const id = String(messageId);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let rounds = 0;
@@ -6582,6 +6820,7 @@ function fmJumpToFirstUnread() {
   const flow = modalEls.flow;
   const target = fmUnread.first();
   if (!target) return false;
+  cancelReadingRestore(); // 显式「跳到未读」优先于「回到上次查看位置」
   cancelSettleBottom(flow); // 进场落底武装窗在场 ⇒ 否则下一帧就把视口拉回底部
   if (!jumpToRow(flow, target)) return false;
   flashArrival(target);
@@ -6650,6 +6889,7 @@ function fmResolvePendingJump(conv) {
  *  `smooth:false` —— 这是**程序化跟随**不是用户点击，不该有缓动。 */
 function fmFollowBottom() {
   if (!modalEls) return;
+  cancelReadingRestore();
   const flow = modalEls.flow;
   fmUnread.clear();
   if (fmPill) fmPill.scrollToBottom({ smooth: false });
@@ -10044,6 +10284,7 @@ async function openDeviceConversation(conv, rowEl) {
     renderMessages(deviceMsgs);
     markDeviceConvRead(conv); // 窗开着 ⇒ 已读（同时触发回执读面刷新）
     if (modalEls) modalEls.input.focus({ preventScroll: true });
+    void resolveReadingRestore(conv);
     return;
   }
   const deviceId = conv.device.deviceId;
@@ -10061,6 +10302,7 @@ async function openDeviceConversation(conv, rowEl) {
   if (!hydrated && deviceHistoryPending(deviceId)) showFlowLoading(); // 无缓存 ⇒ 可见加载态
   requestDeviceHistory(deviceId);
   if (modalEls) modalEls.input.focus({ preventScroll: true });
+  void resolveReadingRestore(conv);
 }
 
 /** 设备行/联系人设备段的共用开窗入口（联系人面板与消息面板都调它）。 */

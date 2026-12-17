@@ -18,7 +18,7 @@ import nebflow.shared.AgentModelConfig
  *   · 无插件授予：零变化。
  */
 object PluginExecutionGateProbe extends AgentCore:
-  def allowed(defn: AgentDef): Set[String] = buildAllowedToolSet(defn, isFlowNode = true)
+  def allowed(defn: AgentDef): Set[String] = buildAllowedToolSet(defn)
 
 class DynamicToolLoadWiringSpec extends FunSuite:
 
@@ -31,18 +31,16 @@ class DynamicToolLoadWiringSpec extends FunSuite:
      */
     def planFor(
       defn: AgentDef,
-      isFlowNode: Boolean = false,
       dynCfg: nebflow.core.DynamicToolLoadConfig.Snapshot = nebflow.core.DynamicToolLoadConfig.LegacyOff
     ): nebflow.llm.DynamicToolLoad.Plan =
-      buildToolPlan(defn, isFlowNode = isFlowNode, dynCfg = dynCfg)
+      buildToolPlan(defn, dynCfg = dynCfg)
 
-    def allowed(defn: AgentDef, isFlowNode: Boolean = false): Set[String] =
-      buildAllowedToolSet(defn, isFlowNode = isFlowNode)
+    def allowed(defn: AgentDef): Set[String] =
+      buildAllowedToolSet(defn)
 
     def roleAllowed(defn: AgentDef, role: String): Set[String] =
       buildAllowedToolSet(
         defn,
-        isFlowNode = role == "flow",
         isDispatcher = role == "dispatcher",
         delegateSession = role == "delegate",
         askSession = role == "ask",

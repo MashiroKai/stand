@@ -92,10 +92,6 @@ object PromptSections:
     agentsMd: Option[String] = None,
     /** 轨道二 #5: dedicatedAgents guardrails flag (hot-read per turn). */
     guardrailsOn: Boolean = false,
-    /** 轨道二 #5: true when this agent is a flow DAG node (#406). */
-    isFlowNode: Boolean = false,
-    /** 轨道二 #5: this flow node's userFacing whitelist declaration. */
-    userFacingNode: Boolean = false,
     /** Whether this session's agent is the team lead (Manager). */
     isTeamLead: Boolean = false,
     /**
@@ -596,7 +592,7 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     // temp 第三类，工具面不含 AskUserQuestion）不注入。
     PromptSection(
       383,
-      condition = ctx => ctx.availableTools.contains("AskUserQuestion") && !ctx.isFlowNode,
+      condition = ctx => ctx.availableTools.contains("AskUserQuestion"),
       body = nebflow.shared.Defaults.AskUserHardRule
     ),
 
@@ -609,8 +605,7 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
       395,
       condition = ctx => ctx.guardrailsOn,
       renderer = ctx =>
-        if ctx.isFlowNode then flowWorkerIdentityBlock(ctx.userFacingNode)
-        else if !ctx.isTeamLead && ctx.agentCategory == "team" then teamMemberIdentityBlock
+        if !ctx.isTeamLead && ctx.agentCategory == "team" then teamMemberIdentityBlock
         else ""
     ),
 

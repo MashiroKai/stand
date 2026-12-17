@@ -204,7 +204,6 @@ status: active
 | `.explorer-folder-btn` | 按禁hover过减 | — |
 | `.fm-attach-btn` | 焦 | — |
 | `.fm-device-desc-btn` | 焦 | — |
-| `.fm-fab` | 按禁hover过减 | — |
 | `.fm-gs-open` | 按焦禁hover过减 | — |
 | `.fm-modal-close` | 按焦禁hover过减 | — |
 | `.fm-modal-title-btn` | 按禁hover过减 | — |
@@ -222,7 +221,6 @@ status: active
 | `.panel-toggle-btn` | 按禁 | — |
 | `.pp-btn` | 按焦hover过减 | — |
 | `.proj-create-fab` | 按禁hover过减 | — |
-| `.proj-flowmap-fab` | 按禁hover过减 | — |
 | `.project-desc-edit-btn` | 按禁hover过减 | — |
 | `.project-link-btn` | 按禁hover过减 | — |
 | `.project-unmount-btn` | 按禁hover过减 | — |

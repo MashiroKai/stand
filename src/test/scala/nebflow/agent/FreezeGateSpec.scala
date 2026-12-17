@@ -1070,8 +1070,12 @@ class FreezeGateSpec extends CatsEffectSuite:
 
   end TransientFailNThenOkLlm
 
-  /** 恒抛 Timeout（classifyError → Permanent）——不冻结直接 fatal 的对照 mock。 */
-  private class PermanentFailLlm(counter: cats.effect.Ref[IO, Int]) extends LlmHandle[IO]:
+  /**
+   * 恒抛 Fatal 类错误（StuckAbort：classifyError → Fatal）——不冻结直接 fatal 的对照 mock。
+   * （2026-12-16 扩容批起 400 context_length_exceeded 改走压缩阶梯而非 fatal，
+   * 旧夹具会无限压缩循环；这里用真正的 Fatal 形状回到 fatal 路径。）
+   */
+  private class FatalFailLlm(counter: cats.effect.Ref[IO, Int]) extends LlmHandle[IO]:
 
     def send(req: LlmRequest): IO[LlmResponse] =
       IO.raiseError(new RuntimeException("send not expected in this test"))
@@ -1081,7 +1085,7 @@ class FreezeGateSpec extends CatsEffectSuite:
       onAttempt: Option[FallbackAttempt => IO[Unit]] = None
     ): Stream[IO, StreamChunk] =
       Stream.eval(counter.update(_ + 1)) >>
-        Stream.raiseError[IO](sttp.client4.HttpError("context_length_exceeded", sttp.model.StatusCode.BadRequest))
+        Stream.raiseError[IO](new nebflow.llm.StuckAbort("freeze-er4"))
 
   /**
    * #692 场景① mock：前 failCount 次抛**类型化**网络不可达（ConnectException，
@@ -1321,7 +1325,7 @@ class FreezeGateSpec extends CatsEffectSuite:
     end try
   }
 
-  test("ER-4: Permanent failure does NOT freeze — fatal path (error event, no frozen event)") {
+  test("ER-4: Fatal failure does NOT freeze — fatal path (error event, no frozen event)") {
     val system = ActorSystem("freeze-er4")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
@@ -1334,7 +1338,7 @@ class FreezeGateSpec extends CatsEffectSuite:
         requests <- IO.ref(List.empty[LlmRequest])
         events <- IO.ref(List.empty[Json])
         schedRef <- IO.ref(openConfig)
-        resources <- mkResources(system, tmp, PermanentFailLlm(counter), schedRef)
+        resources <- mkResources(system, tmp, FatalFailLlm(counter), schedRef)
         sid = "freeze-er4-agent"
         ref <- system.spawn(
           AgentActor(
@@ -1348,13 +1352,13 @@ class FreezeGateSpec extends CatsEffectSuite:
           sid
         )
         _ <- resources.agentRegistry.update(_ + (sid -> AgentRecord(sid, ref, AgentKind.Root, sid, None)))
-        _ <- ref ! AgentCommand.UserInput("permanent failure")
+        _ <- ref ! AgentCommand.UserInput("fatal failure")
         _ <- IO.sleep(800.millis)
         evs <- events.get
-        _ = assert(!frozenEventOf(evs).isDefined, "Permanent failure must NOT emit frozen")
+        _ = assert(!frozenEventOf(evs).isDefined, "Fatal failure must NOT emit frozen")
         _ = assert(
           evs.exists(_.hcursor.downField("type").as[String].contains("error")),
-          "Permanent failure must emit error (fatal path)"
+          "Fatal failure must emit error (fatal path)"
         )
       yield ()
       program.unsafeRunSync()

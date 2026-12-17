@@ -58,6 +58,7 @@ const PLUGIN_CSP = [
 ].join('; ');
 
 /** Design token bridge (SPEC §3.3): host CSS vars → plugin `--token` names. */
+/** @type {Array<[string, string[]]>} */
 const THEME_TOKEN_SOURCES = [
   ['--surface', ['--color-surface', '--color-bg']],
   ['--box', ['--color-bg', '--color-sidebar-bg', '--color-surface']],
@@ -150,7 +151,8 @@ function sortByPriority(list) {
  * Pick the plugin viewer for a file name / itemType.
  * Order (SPEC §3.2): user "open with" memory → plugin viewers by priority.
  * Returns { viewer, explicit } where explicit = itemType named the viewer.
- * @returns {{ viewer: any|null, explicit: boolean, requestedFullId: string }}
+ * @param {{ itemType?: string, fileName?: string }} [target]
+ * @returns {Promise<{ viewer: any|null, explicit: boolean, requestedFullId: string }>}
  */
 export async function resolvePluginViewerTarget({ itemType, fileName } = {}) {
   const state = await loadPluginViewerState();
@@ -445,9 +447,7 @@ export async function renderPluginViewer(pane, ctx, opts = {}) {
   async function loadBytes() {
     if (bytesCache) return bytesCache;
     if (fileInfo.size > MAX_FILE_BYTES) {
-      const e = new Error('file exceeds the 64MB plugin viewer limit');
-      e.code = 'FILE_TOO_LARGE';
-      throw e;
+      throw Object.assign(new Error('file exceeds the 64MB plugin viewer limit'), { code: 'FILE_TOO_LARGE' });
     }
     const url = await nfViewerUrl({ absPath: ctx.absPath || null, objectUrl: ctx.objectUrl || null, size: ctx.size || 0 });
     if (!url) throw new Error('file bytes unavailable');
@@ -745,16 +745,21 @@ export async function renderPluginViewer(pane, ctx, opts = {}) {
 
   // Handshake: the injected bootstrap announces itself (__standViewerHello);
   // the host answers with the port transfer (__standViewerInit) and host.init.
-  const initPayload = {
-    protocolVersion: PROTOCOL_VERSION,
-    hostVersion: (/** @type {any} */ (window).__NF_CLIENT_VERSION__) || '',
-    locale: getLocale(),
-    theme: { tokens },
-    safeArea: { tokens: safeAreaTokens },
-    file: fileInfo,
-    viewer: { id: viewer.id, fullId: viewer.fullId, plugin, label: viewerLabel(viewer) },
-    permissions,
-  };
+  // Build the payload at handshake time (not when the frame is created): pane
+  // safe-area/theme observers may already have published updated tokens before
+  // the iframe announces itself, and a stale snapshot would overwrite them.
+  function buildInitPayload() {
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      hostVersion: (/** @type {any} */ (window).__NF_CLIENT_VERSION__) || '',
+      locale: getLocale(),
+      theme: { tokens },
+      safeArea: { tokens: safeAreaTokens },
+      file: fileInfo,
+      viewer: { id: viewer.id, fullId: viewer.fullId, plugin, label: viewerLabel(viewer) },
+      permissions,
+    };
+  }
   let initSent = false;
   function onFrameHello(ev) {
     if (!frameAlive || initSent) return;
@@ -764,8 +769,15 @@ export async function renderPluginViewer(pane, ctx, opts = {}) {
     initSent = true;
     try {
       if (iframe.contentWindow) {
+        // Re-read the pane right before announcing (bottom clearance may land
+        // between renderPluginViewer start and the iframe's first hello).
+        const fresh = collectSafeAreaTokens(pane);
+        if (JSON.stringify(fresh) !== JSON.stringify(safeAreaTokens)) {
+          safeAreaTokens = fresh;
+          safeAreaKey = JSON.stringify(fresh);
+        }
         iframe.contentWindow.postMessage({ __standViewerInit: true }, '*', [channel.port2]);
-        hostPort.postMessage({ v: PROTOCOL_VERSION, kind: 'host.init', payload: initPayload });
+        hostPort.postMessage({ v: PROTOCOL_VERSION, kind: 'host.init', payload: buildInitPayload() });
       }
     } catch (err) {
       showError(err);

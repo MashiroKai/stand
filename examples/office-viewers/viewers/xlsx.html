@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>电子表格（插件查看器）</title>
+<style>
+  html, body { box-sizing: border-box; height: 100%; }
+  body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: var(--text, #1f2328);
+    background: var(--box, #f5f6f8);
+  }
+  .op-top {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 0 2px 8px;
+  }
+  .op-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .op-badge {
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border: 1px solid var(--line, #d0d7de);
+    border-radius: 6px;
+    color: var(--text-sub, #57606a);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .excel-tabs {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 4px;
+    padding: 0 2px 8px;
+    overflow-x: auto;
+  }
+  .excel-tab {
+    flex: 0 0 auto;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--line, #d0d7de);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-sub, #57606a);
+    font: inherit;
+    cursor: pointer;
+  }
+  .excel-tab.is-active {
+    border-color: var(--accent, #6b7cff);
+    color: var(--text, #1f2328);
+    background: var(--surface, #ffffff);
+    font-weight: 600;
+  }
+  .excel-tab:focus-visible { outline: 2px solid var(--accent, #6b7cff); outline-offset: 1px; }
+  .op-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    border: 1px solid var(--line, #d0d7de);
+    border-radius: 10px;
+    background: var(--surface, #ffffff);
+  }
+  .op-loading, .op-error { padding: 24px 16px; color: var(--text-sub, #57606a); text-align: center; }
+  .op-error { color: #c0392b; white-space: pre-wrap; }
+  .excel-table { border-collapse: collapse; min-width: 100%; font-size: 13px; }
+  .excel-table th, .excel-table td {
+    border: 1px solid var(--line, #e1e4e8);
+    padding: 5px 8px;
+    text-align: left;
+    vertical-align: top;
+    white-space: pre-wrap;
+    max-width: 360px;
+    word-break: break-word;
+  }
+  .excel-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--box, #f5f6f8);
+    color: var(--text-sub, #57606a);
+    font-weight: 600;
+    text-align: center;
+  }
+  .excel-row-no {
+    background: var(--box, #f5f6f8);
+    color: var(--text-sub, #57606a);
+    font-weight: 500;
+    text-align: right !important;
+    white-space: nowrap;
+  }
+  .excel-empty { padding: 24px 16px; color: var(--text-sub, #57606a); text-align: center; }
+</style>
+</head>
+<body>
+  <header class="op-top">
+    <span class="op-badge">XLSX</span>
+    <span class="op-title" id="title">工作簿</span>
+  </header>
+  <div class="excel-tabs" id="tabs" role="tablist" aria-label="工作表"></div>
+  <main class="op-main" id="main" aria-label="电子表格内容">
+    <div class="op-loading" data-cv-hint="loading">加载 Excel 表格中…</div>
+  </main>
+<script>
+(function () {
+  'use strict';
+  var api = window.__standViewer;
+  var titleEl = document.getElementById('title');
+  var tabsEl = document.getElementById('tabs');
+  var mainEl = document.getElementById('main');
+  if (!api) { mainEl.textContent = 'Host bridge unavailable'; return; }
+
+  api.ready();
+  var fileName = 'workbook.xlsx';
+
+  function fail(err) {
+    var msg = String((err && err.message) || err || 'render failed');
+    mainEl.innerHTML = '';
+    var box = document.createElement('div');
+    box.className = 'op-error';
+    box.setAttribute('data-nf-error', '1');
+    box.textContent = msg;
+    mainEl.appendChild(box);
+    api.error({ message: msg });
+  }
+
+  function readAllBytes(info) {
+    var CHUNK = 1024 * 1024;
+    function chunked() {
+      var parts = [];
+      var off = 0;
+      function next() {
+        return api.readFileChunk(off, CHUNK).then(function (res) {
+          var ab = res && res.data ? res.data : new ArrayBuffer(0);
+          if (ab.byteLength) { parts.push(new Uint8Array(ab)); off += ab.byteLength; }
+          if (ab.byteLength < CHUNK) {
+            var total = 0;
+            parts.forEach(function (p) { total += p.byteLength; });
+            var out = new Uint8Array(total);
+            var at = 0;
+            parts.forEach(function (p) { out.set(p, at); at += p.byteLength; });
+            return out.buffer;
+          }
+          return next();
+        });
+      }
+      return next();
+    }
+    if (info && info.size > 16 * 1024 * 1024) return chunked();
+    return api.readFullFile().then(function (res) {
+      if (res && res.data) return res.data;
+      if (res && typeof res.text === 'string') return new TextEncoder().encode(res.text).buffer;
+      throw new Error('empty workbook');
+    }).catch(function (err) {
+      if (/16MB|too large|readFileChunk/i.test(String((err && err.message) || err))) return chunked();
+      throw err;
+    });
+  }
+
+  function loadAssetScript(path, globalName) {
+    if (globalName && window[globalName]) return Promise.resolve(window[globalName]);
+    return api.readAsset(path).then(function (res) {
+      if (!res || !res.data) throw new Error('asset missing: ' + path);
+      return new Promise(function (resolve, reject) {
+        var url = URL.createObjectURL(new Blob([res.data], { type: 'text/javascript' }));
+        var s = document.createElement('script');
+        s.src = url;
+        s.onload = function () {
+          URL.revokeObjectURL(url);
+          if (globalName && !window[globalName]) reject(new Error('asset global missing: ' + globalName));
+          else resolve(window[globalName] || true);
+        };
+        s.onerror = function () { URL.revokeObjectURL(url); reject(new Error('asset load failed: ' + path)); };
+        document.head.appendChild(s);
+      });
+    });
+  }
+
+  function colLetters(c) {
+    var s = '';
+    var n = c + 1;
+    while (n > 0) {
+      var rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+
+  function renderSheet(sheet) {
+    mainEl.innerHTML = '';
+    if (!sheet.rows.length) {
+      var empty = document.createElement('div');
+      empty.className = 'excel-empty';
+      empty.textContent = '（空工作表）';
+      mainEl.appendChild(empty);
+      return;
+    }
+    var table = document.createElement('table');
+    table.className = 'excel-table';
+    var thead = document.createElement('thead');
+    var headRow = document.createElement('tr');
+    var corner = document.createElement('th');
+    corner.className = 'excel-row-no';
+    corner.textContent = '#';
+    headRow.appendChild(corner);
+    for (var c = 0; c < sheet.cols; c++) {
+      var th = document.createElement('th');
+      th.textContent = colLetters(c);
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    var tbody = document.createElement('tbody');
+    sheet.rows.forEach(function (row, ri) {
+      var tr = document.createElement('tr');
+      var no = document.createElement('td');
+      no.className = 'excel-row-no';
+      no.textContent = String(ri + 1);
+      tr.appendChild(no);
+      for (var ci = 0; ci < sheet.cols; ci++) {
+        var td = document.createElement('td');
+        var v = row[ci];
+        td.textContent = v == null ? '' : String(v);
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    mainEl.appendChild(table);
+  }
+
+  function buildSheets(XLSX, buf) {
+    var wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+    var names = wb.SheetNames || [];
+    var sheets = names.map(function (name) {
+      var ws = wb.Sheets[name];
+      var raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      var cols = Math.max(1, raw.reduce(function (m, r) { return Math.max(m, Array.isArray(r) ? r.length : 0); }, 0));
+      var rows = raw.length ? raw.map(function (r) {
+        var a = Array.isArray(r) ? r.slice() : [];
+        while (a.length < cols) a.push('');
+        return a;
+      }) : [new Array(cols).fill('')];
+      return { name: name || 'Sheet1', rows: rows, cols: cols };
+    });
+    if (!sheets.length) sheets.push({ name: 'Sheet1', rows: [['']], cols: 1 });
+
+    tabsEl.innerHTML = '';
+    if (sheets.length > 1) {
+      sheets.forEach(function (sh, idx) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'excel-tab' + (idx === 0 ? ' is-active' : '');
+        btn.textContent = sh.name;
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+        btn.addEventListener('click', function () {
+          Array.prototype.forEach.call(tabsEl.children, function (b) { b.classList.remove('is-active'); b.setAttribute('aria-selected', 'false'); });
+          btn.classList.add('is-active');
+          btn.setAttribute('aria-selected', 'true');
+          renderSheet(sh);
+        });
+        tabsEl.appendChild(btn);
+      });
+    } else {
+      tabsEl.hidden = true;
+    }
+    renderSheet(sheets[0]);
+    return sheets;
+  }
+
+  function loadAndRender() {
+    var info = {};
+    api.getFileInfo().then(function (i) {
+      info = i || {};
+      fileName = info.name || fileName;
+      titleEl.textContent = fileName;
+      return Promise.all([readAllBytes(info), loadAssetScript('viewers/vendor/xlsx.full.min.js', 'XLSX')]);
+    }).then(function (pair) {
+      var sheets = buildSheets(pair[1], pair[0]);
+      api.rendered({ title: fileName, format: 'xlsx', sheets: sheets.length });
+    }).catch(fail);
+  }
+
+  if (typeof api.onInit === 'function') api.onInit(loadAndRender);
+  else fail('Host init channel missing');
+  if (typeof api.onDispose === 'function') {
+    api.onDispose(function () { mainEl.innerHTML = ''; tabsEl.innerHTML = ''; });
+  }
+})();
+</script>
+</body>
+</html>

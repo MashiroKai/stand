@@ -269,6 +269,69 @@ const hydrationTimers = new WeakMap();
 const POP_HEAL_BACKOFF_MS = [300, 1000, 3000];
 const NON_RETRYABLE_REASONS = new Set(['not-found', 'outside-root', 'path-denied', 'forbidden-ext', 'too-large', 'invalid-path']);
 
+/**
+ * True when `p` is a local filesystem path — Windows drive (`D:/…` / `D:\…`),
+ * UNC (`\\server\share`), POSIX absolute (`/…`) or home-relative (`~/…`).
+ *
+ * 🔴 The drive-letter colon is NOT a URL scheme: local-path detection must run
+ * BEFORE any scheme test (same order as mdLinkImages.WIN_ABS_RE — `D:` is a
+ * drive, not protocol `d:`). A local path in a media `src` rides the
+ * `/api/nf-file` ticket leg exactly like `path`; assigning it to `el.src`
+ * directly makes the browser resolve scheme `d:` and fail with zero server
+ * requests (AskUser video previews, 2026-12-17).
+ * @param {unknown} p
+ * @returns {boolean}
+ */
+export function isLocalMediaPath(p) {
+  if (typeof p !== 'string') return false;
+  const s = p.trim();
+  if (!s) return false;
+  if (/^[a-zA-Z]:[\\/]/.test(s)) return true; // Windows drive absolute
+  if (/^\\\\[^\\]/.test(s)) return true;      // UNC \\server\share
+  if (s.startsWith('/')) return true;         // POSIX absolute (also //server/share)
+  if (s.startsWith('~/')) return true;        // home-relative
+  return false;
+}
+
+/** HTMLMediaElement.error.code → its spec name (readable in the failure note). */
+/** @type {Record<number, string>} */
+const MEDIA_ERR_NAMES = {
+  1: 'MEDIA_ERR_ABORTED',
+  2: 'MEDIA_ERR_NETWORK',
+  3: 'MEDIA_ERR_DECODE',
+  4: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
+};
+
+/** Reason string for a direct-src load failure: video/audio carry a media
+ *  error code; `<img>` has none ⇒ the stable token `direct-src-load-failed`. */
+function directSrcFailureReason(el) {
+  const mediaEl = /** @type {{ error?: { code?: number } | null }} */ (/** @type {any} */ (el));
+  const code = mediaEl.error && typeof mediaEl.error.code === 'number' ? mediaEl.error.code : 0;
+  return MEDIA_ERR_NAMES[code] || 'direct-src-load-failed';
+}
+
+/** Failure face for the direct `src` leg (never silent): same failed state and
+ *  note line as the ticket leg, and the note carries the source + reason via
+ *  `dataset.nfFailSource` / `dataset.nfFailReason` (read by appendFailureNote). */
+function failDirectMedia(el, onFail, src) {
+  if (el.dataset && el.dataset.nfMediaFailed === '1') return;
+  const reason = directSrcFailureReason(el);
+  el.classList.add('nf-img-failed');
+  if (el.dataset) {
+    el.dataset.nfMediaFailed = '1';
+    el.dataset.nfFailSource = src;
+    el.dataset.nfFailReason = reason;
+  }
+  if (el.tagName === 'IMG') el.removeAttribute('src');
+  if (typeof onFail === 'function') {
+    onFail(el);
+    return;
+  }
+  // No caller onFail (e.g. quote strips): still leave a visible note line.
+  const host = el.closest('.pop-media') || el.parentElement;
+  if (host) noteMediaFailure(el, host, t('chat.popMediaFailed'), src + ' · ' + reason, null);
+}
+
 function cancelHydrationTimer(el) {
   const tid = hydrationTimers.get(el);
   if (tid) {
@@ -282,7 +345,10 @@ function healBackoffDelays() {
   return Array.isArray(custom) ? custom : POP_HEAL_BACKOFF_MS;
 }
 
-/** Hydrate one media element's bytes. `src` (data URI) wins; otherwise the
+/** Hydrate one media element's bytes. `src` (a real URL / data URI) is set
+ *  directly — and a load error there is still a visible failure note (source +
+ *  reason), never silent; a `src` that looks like a local path (Windows drive
+ *  / UNC / POSIX absolute / `~/…`) falls back to the ticket leg. Otherwise the
  *  path rides an /api/nf-file ticket, re-minted once on a load error. On the
  *  TERMINAL failure the element is marked (`nf-img-failed` +
  *  `dataset.nfMediaFailed`) and `onFail` runs — the .pop-img/.pop-video family
@@ -303,8 +369,23 @@ function healBackoffDelays() {
  *  本函数，与 Pop 脸同一取字节链；静态 import 会成环，故走动态导入）。 */
 export function hydrateMedia(el, item, onFail) {
   if (item.src) {
-    el.src = item.src;
-    return;
+    const directSrc = String(item.src).trim();
+    if (isLocalMediaPath(directSrc)) {
+      // 兜底：本地路径形态的 src 不得直连（浏览器把 `D:` 当 URL scheme `d:`）
+      // —— 折进票腿，与 item.path 同一条取字节链。
+      item = { ...item, src: '', path: item.path || directSrc };
+    } else {
+      // 真 URL 直连腿：失败不得静默 —— error 监听给可见失败占位 + 注记
+      // （来源 = 该 src，原因 = 媒体错误码 / direct-src-load-failed）。
+      const onDirectError = () => {
+        el.removeEventListener('error', onDirectError);
+        failDirectMedia(el, onFail, directSrc);
+      };
+      el.addEventListener('error', onDirectError);
+      el.dataset.nfHydrated = '1';
+      el.src = directSrc;
+      return;
+    }
   }
   // dry 腿（fm-att-card-unify 批 2026-11-02）：`item.dry` = 面先出、字节由调用方自填
   // （社交三窗的鉴权 id 路由 / 设备字节源都是异步腿，拿不到同步 URL）——本函数对
@@ -464,7 +545,12 @@ export function hydrateMedia(el, item, onFail) {
 function appendFailureNote(face, el, retry) {
   if (!face || face.querySelector('.nf-media-failed-note')) return;
   const name = (el && (el.alt || el.dataset.nfName)) || '';
-  noteMediaFailure(el, face, t('chat.popMediaFailed'), name, retry);
+  // Direct-src failures carry their source + reason (set by failDirectMedia).
+  const extra = el && el.dataset
+    ? [el.dataset.nfFailSource || '', el.dataset.nfFailReason || ''].filter(Boolean).join(' · ')
+    : '';
+  const detail = [name, extra].filter(Boolean).join(' · ');
+  noteMediaFailure(el, face, t('chat.popMediaFailed'), detail, retry);
 }
 
 /** What is shown, per failed element, besides the failed state itself: the note line and the retry
@@ -584,8 +670,12 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     // 任何一帧」时显示，故与既有「内容封面」抓帧（videoCover.js，解出帧后覆盖层
     // 淡出让位）天然分工：poster 先行、抓帧随后、两者都缺 ⇒ 现状黑底 + 播放键。
     // 单点在此 ⇒ 叠卡面 / 展开面 / 单件 flat 面三个宿主同时获得该支持。
-    const ownPoster = typeof item.poster === 'string' && item.poster.trim();
-    if (ownPoster) video.poster = item.poster.trim();
+    const posterRaw = typeof item.poster === 'string' && item.poster.trim() ? item.poster.trim() : '';
+    const posterPathRaw = typeof item.posterPath === 'string' && item.posterPath.trim()
+      ? item.posterPath.trim()
+      : (isLocalMediaPath(posterRaw) ? posterRaw : '');
+    const ownPoster = posterRaw && !posterPathRaw ? posterRaw : '';
+    if (ownPoster) video.poster = ownPoster;
     // Expanded face: native controls from the start. Stack face: the ring is
     // the affordance while paused; controls appear while playing.
     video.controls = expandedFace;
@@ -654,9 +744,8 @@ function mediaFace(item, interactive, natural, hydrate = true) {
         coverAttached = true;
         attachVideoCover(video, { alt: item.name || '', path: item.path || '' });
       };
-      if (ownPoster) {
-        // 调用方已有封面：不抓帧（避免 preload=none 下无意义的 4s 等待）。
-      } else if (item.path) {
+      const probeServerPoster = () => {
+        if (!item.path) { attachCover(); return; }
         videoPosterUrl(item.path).then((url) => {
           if (!url || !video.isConnected) { if (!url) attachCover(); return; }
           // 先探一张图确认 poster 存在（404 ⇒ 静默回退抓帧；浏览器按 immutable 缓存）。
@@ -665,8 +754,19 @@ function mediaFace(item, interactive, natural, hydrate = true) {
           probe.onerror = () => attachCover();
           probe.src = url;
         }).catch(() => attachCover());
+      };
+      if (ownPoster) {
+        // 调用方已有 URL 封面：不抓帧（避免 preload=none 下无意义的 4s 等待）。
+      } else if (posterPathRaw) {
+        // 本地 poster 与媒体同一票腿（不再把盘符路径直接塞给 video.poster）；
+        // 铸票失败 ⇒ 回退既有内容封面腿（服务端 ?poster=1 → 抓帧）。
+        ticketUrl(posterPathRaw).then((url) => {
+          if (!video.isConnected) return;
+          if (/[?&]ticket=/.test(url)) video.poster = url;
+          else probeServerPoster();
+        }).catch(() => probeServerPoster());
       } else {
-        attachCover();
+        probeServerPoster();
       }
     }
   } else {

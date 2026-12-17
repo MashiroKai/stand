@@ -1240,6 +1240,11 @@ export function readCanvasSafeAreaEdges(pane) {
     probe.className = 'canvas-viewer-safe-top cv-safe-pad';
     probe.setAttribute('aria-hidden', 'true');
     probe.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;overflow:hidden;margin:0;border:0;';
+    // 手机档 dock 是悬浮浮层（不占位），mobileLayer 给自持滚动面留
+    // --mobile-scroll-end（dock + 浮钮 + 输入条）。插件 iframe 是整面宿主，
+    // 底部同样要抬到 dock 之上：与 mobileLayer `.canvas-viewer-safe-bottom`
+    // 同一 max() 形态（桌面 --mobile-scroll-end 未定义 ⇒ 0，无变化）。
+    probe.style.paddingBottom = 'max(var(--cv-safe-bottom), var(--mobile-scroll-end, 0px))';
     pane.appendChild(probe);
     slot._nfSafeAreaEdgesProbe = probe;
   }

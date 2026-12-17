@@ -20,6 +20,7 @@
 import { t } from '../i18n.js';
 import { escapeHtml } from '../utils.js';
 import { authHeaders } from '../flowHelpers.js';
+import { bgFetch } from '../bgFetch.js';
 
 /** 前端进程内记忆（与引擎侧 TTL 同拍；失败读数也被记住，短 TTL 防打点风暴）。 */
 const TTL_MS = 60_000;
@@ -55,11 +56,12 @@ function refreshQuota(name) {
   if (existing) return existing;
   const p = (async () => {
     try {
-      const resp = await fetch('/api/provider/quota', {
+      // #5213：后台低优先级 + 超时（全局 ≤2 并发，不与用户操作抢连接）。
+      const resp = await bgFetch('/api/provider/quota', {
         method: 'POST',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
-      });
+      }, { timeoutMs: 15_000 });
       if (!resp.ok) return null;
       const data = await resp.json();
       cache.set(name, { at: Date.now(), data, ok: !!data.ok });
@@ -72,6 +74,40 @@ function refreshQuota(name) {
   })();
   refreshInFlight.set(name, p);
   return p;
+}
+
+/**
+ * 批量额度查询（#5213）：一次 POST 带上全部待查 provider 名，服务端批内去重 +
+ * 单飞 + 缓存；旧引擎不支持批量体（400 Missing required field: name）时返回 null，
+ * 调用方回落到逐名 leg（仍受后台闸 ≤2 并发约束）。
+ * @param {string[]} names
+ * @returns {Promise<Map<string, any>|null>}
+ */
+async function refreshQuotaBatch(names) {
+  const list = Array.from(new Set((names || []).filter(Boolean)));
+  if (list.length === 0) return new Map();
+  try {
+    const resp = await bgFetch('/api/provider/quota', {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ names: list }),
+    }, { timeoutMs: 20_000 });
+    if (!resp.ok) return null;
+    const body = await resp.json().catch(() => null);
+    if (!body || typeof body !== 'object' || !body.results || typeof body.results !== 'object') return null;
+    const out = new Map();
+    const at = Date.now();
+    for (const name of list) {
+      if (Object.prototype.hasOwnProperty.call(body.results, name)) {
+        const data = body.results[name];
+        cache.set(name, { at, data, ok: !!(data && data.ok) });
+        out.set(name, data);
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 /** 窗口种类 → locale 键（后端 kinds 单源；未登记种类露原词面，漂移可见）。 */
@@ -173,32 +209,50 @@ export function quotaChipHTML(data) {
  */
 export async function decorateQuotaCards(cards) {
   if (!Array.isArray(cards) || cards.length === 0) return;
-  await Promise.all(
-    cards.map(async (card) => {
-      if (!(card instanceof HTMLElement)) return;
-      const name = card.dataset.provider || '';
-      if (!name || card.dataset.quotaPending === '1') return;
-      card.dataset.quotaPending = '1';
-      const paint = (data) => {
-        if (!card.isConnected) return;
-        const html = quotaChipHTML(data);
-        const meta = card.querySelector('.cfg-card-meta');
-        if (html && meta) {
-          const cur = card.querySelector('.cfg-quota-chip');
-          if (cur) cur.outerHTML = html; // SWR：刷新读数原位替换
-          else meta.insertAdjacentHTML('beforeend', html);
-        }
-      };
-      const peek = peekQuota(name);
-      if (peek) paint(peek.data); // stale 也先上屏（零等待）
-      if (peek?.fresh) {
-        card.dataset.quotaPending = '';
-        return; // 终态：TTL 内，零打点
-      }
-      const fresh = await refreshQuota(name);
+  const paint = (card, data) => {
+    if (!card.isConnected) return;
+    const html = quotaChipHTML(data);
+    const meta = card.querySelector('.cfg-card-meta');
+    if (html && meta) {
+      const cur = card.querySelector('.cfg-quota-chip');
+      if (cur) cur.outerHTML = html; // SWR：刷新读数原位替换
+      else meta.insertAdjacentHTML('beforeend', html);
+    }
+  };
+  const targets = [];
+  for (const card of cards) {
+    if (!(card instanceof HTMLElement)) continue;
+    const name = card.dataset.provider || '';
+    if (!name || card.dataset.quotaPending === '1') continue;
+    card.dataset.quotaPending = '1';
+    const peek = peekQuota(name);
+    if (peek) paint(card, peek.data); // stale 也先上屏（零等待）
+    if (peek?.fresh) {
       card.dataset.quotaPending = '';
-      if (!fresh) return; // 刷新失败：stale 保持原样 / 无 stale 则静默
-      paint(fresh);
-    })
-  );
+      continue; // 终态：TTL 内，零打点
+    }
+    targets.push({ card, name });
+  }
+  if (targets.length === 0) return;
+  // #5213：全部待查 provider 合成一次批量请求（单飞/去重/缓存都在服务端）；
+  // 旧引擎 400 ⇒ 回落逐名 leg（仍走后台闸，≤2 并发）。
+  const batch = await refreshQuotaBatch(targets.map((x) => x.name));
+  const missing = [];
+  if (batch) {
+    for (const { card, name } of targets) {
+      card.dataset.quotaPending = '';
+      if (batch.has(name)) {
+        const data = batch.get(name);
+        if (data) paint(card, data);
+      }
+    }
+  } else {
+    for (const { card, name } of targets) missing.push({ card, name });
+  }
+  await Promise.all(missing.map(async ({ card, name }) => {
+    const fresh = await refreshQuota(name);
+    if (card.isConnected) card.dataset.quotaPending = '';
+    if (!fresh) return; // 刷新失败：stale 保持原样 / 无 stale 则静默
+    paint(card, fresh);
+  }));
 }
