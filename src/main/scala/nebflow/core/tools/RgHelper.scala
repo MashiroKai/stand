@@ -340,9 +340,9 @@ object RgHelper:
     truncateOnOverflow: Boolean
   ): IO[Either[ToolError, (String, String, Int, Boolean)]] =
     for
-      outR <- outF.join
-      errR <- errF.join
-      waitR <- waitF.join
+      outR <- outF.joinWithNever
+      errR <- errF.joinWithNever
+      waitR <- waitF.joinWithNever
     yield
       val elapsedMs = (System.nanoTime() - startedAtNanos) / 1_000_000L
       if timedOut.get() then Left(ToolError(timeoutMessage(elapsedMs, timeoutMs)))

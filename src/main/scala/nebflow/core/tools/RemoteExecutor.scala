@@ -2785,6 +2785,22 @@ class RemoteExecutor(
    *
    * One P2P HTTP dispatch against one concrete endpoint.
    */
+  /** 沿 cause 链找超时特征：sttp sync backend 会把 JDK HttpTimeoutException 包成
+   *  「Exception when sending request」而丢掉顶层 timeout 字样。 */
+  private def timeoutLike(t: Throwable): Boolean =
+    var cur = t
+    var depth = 0
+    var found = false
+    while cur != null && depth < 8 && !found do
+      val cls = cur.getClass.getName.toLowerCase
+      val msg = Option(cur.getMessage).getOrElse("").toLowerCase
+      found =
+        cls.contains("timeout") || cls.contains("sockettimeout") ||
+          msg.contains("timeout") || msg.contains("timed out")
+      cur = cur.getCause
+      depth += 1
+    found
+
   private[tools] def p2pExecuteAt(
     peer: PeerInfo,
     endpoint: String,
@@ -2853,8 +2869,7 @@ class RemoteExecutor(
             Left(ToolError(s"Invalid response from remote: ${err.getMessage}"))
     }.handleErrorWith { e =>
       val msg = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
-      val lower = msg.toLowerCase
-      if lower.contains("timeout") || lower.contains("timed out") then
+      if timeoutLike(e) then
         IO.pure(Left(ToolError(s"Command timed out on ${peer.deviceName} after ${timeout.toSeconds}s: $msg")))
       else IO.pure(Left(ToolError(s"Cannot reach ${peer.deviceName} at $endpoint: $msg")))
     }
