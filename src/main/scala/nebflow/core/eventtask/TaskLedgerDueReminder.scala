@@ -13,6 +13,8 @@ import java.nio.file.{Files, StandardCopyOption}
 import java.time.Instant
 import java.util.UUID
 
+import scala.collection.mutable
+
 /**
  * 阶段三：任务账本到期/超期提醒监视器（接入既有 `ScheduledTaskService` 注入管线，不另起第二套定时体系）。
  *
@@ -36,33 +38,29 @@ final class TaskLedgerDueReminder(
 
   private val lock = new Object
 
-  def tick(nowMs: Long = System.currentTimeMillis()): IO[Option[DueDispatch]] =
+  /**
+   * Evaluate due tasks once and return one [[DueDispatch]] per group key
+   * (`groupOf` resolves each entry to its target route). Backoff / global cooldown
+   * state stays keyed by task id globally; per-group summary counts / top alerts are
+   * recomputed for the group.
+   */
+  def tickGrouped[K](nowMs: Long, groupOf: TaskEntry => K): IO[List[(K, DueDispatch)]] =
     IO.blocking {
       lock.synchronized {
         val tasks = scala.util.Try(loadTasks()).getOrElse(Nil)
         val prevState = readState(stateFile)
-        val (summary, nextState) = evaluateSummary(tasks, prevState, nowMs, maxItems, backoffMs, globalCooldownMs)
+        val (alerts, nextState) = evaluateAlerts(tasks, prevState, nowMs, backoffMs, globalCooldownMs)
         if nextState != prevState then writeState(stateFile, nextState)
-        if summary.isEmpty then None
+        if alerts.isEmpty then Nil
         else
-          val payload = formatSummaryPayload(summary)
-          val meta = JsonObject(
-            "kind" -> "task-ledger-due".asJson,
-            "count" -> summary.totalCount.asJson,
-            "shownCount" -> summary.topAlerts.size.asJson,
-            "coalesced" -> true.asJson,
-            "taskIds" -> summary.topAlerts.map(_.task.id).asJson,
-            "triggeredAt" -> nowMs.asJson
-          ).asJson
-          Some(
-            DueDispatch(
-              alerts = summary.topAlerts,
-              payload = payload,
-              scheduleMeta = meta,
-              correlationId = firingKey(summary.topAlerts, nowMs),
-              totalCount = summary.totalCount
-            )
-          )
+          val grouped = mutable.LinkedHashMap.empty[K, mutable.ListBuffer[DueAlert]]
+          alerts.foreach { alert =>
+            grouped.getOrElseUpdate(groupOf(alert.task), mutable.ListBuffer.empty) += alert
+          }
+          grouped.toList.map { case (key, groupAlerts) =>
+            val summary = summarizeGroup(groupAlerts.toList, maxItems)
+            (key, buildDispatch(summary, nowMs))
+          }
       }
     }
 
@@ -192,23 +190,14 @@ object TaskLedgerDueReminder:
     val (summary, nextState) = evaluateSummary(tasks, state, nowMs, maxItems, backoffMs, globalCooldownMs)
     (summary.topAlerts, nextState)
 
-  /**
-   * 纯评估函数（合并摘要版）：
-   * - 非 open 任务或不再命中任何触发条件的任务自动从状态表清除（消警）；
-   * - 已通过更新 `lastEvidenceAt` / `phase` / `nextCheckAt` / `staleAfter` 核验的任务在退避窗内不再重复打扰，
-   *   除非新设定的 `nextCheckAt` 到期；
-   * - 未核验任务在同档位内受 `backoffMs` 退避，仅当档位升级（如 T-7d → T-3d → T-0 → overdue）或退避期满才再次触发；
-   * - 单次周期内所有命中任务合并为 1 条 `DueSummary`（展示前 `maxItems` 条），并将全部命中任务记入退避状态表，
-   *   同时受 `globalCooldownMs` 全局冷却窗口约束，杜绝分批连发与高频唤醒。
-   */
-  def evaluateSummary(
+  /** 评估本轮所有到期告警并推进按任务 id 记录的退避/全局冷却状态。 */
+  private def evaluateAlerts(
     tasks: List[TaskEntry],
     state: ReminderState,
     nowMs: Long,
-    maxItems: Int = DefaultMaxItems,
-    backoffMs: Long = DefaultBackoffMs,
-    globalCooldownMs: Long = DefaultGlobalCooldownMs
-  ): (DueSummary, ReminderState) =
+    backoffMs: Long,
+    globalCooldownMs: Long
+  ): (List[DueAlert], ReminderState) =
     val byId = tasks.map(t => t.id -> t).toMap
     // 1. 清理已关闭/完成/不存在/不再触发的任务记录（自动消警）
     val prunedRecords = state.records.filter { case (id, _) =>
@@ -266,11 +255,8 @@ object TaskLedgerDueReminder:
       }
 
     if inGlobalCooldown || allSorted.isEmpty then
-      (DueSummary.empty, ReminderState(updatedRecords, state.lastDispatchedAt))
+      (Nil, ReminderState(updatedRecords, state.lastDispatchedAt))
     else
-      val topAlerts = allSorted.take(maxItems.max(1))
-      val tierCounts = allSorted.groupBy(_.tier).view.mapValues(_.size).toMap
-      val importanceCounts = allSorted.groupBy(a => a.task.importance.getOrElse(3)).view.mapValues(_.size).toMap
       val finalRecords = allSorted.foldLeft(updatedRecords) { (acc, alert) =>
         val t = alert.task
         acc.updated(
@@ -286,13 +272,57 @@ object TaskLedgerDueReminder:
           )
         )
       }
-      val summary = DueSummary(
-        topAlerts = topAlerts,
-        totalCount = allSorted.size,
-        tierCounts = tierCounts,
-        importanceCounts = importanceCounts
-      )
-      (summary, ReminderState(finalRecords, Some(nowMs)))
+      (allSorted, ReminderState(finalRecords, Some(nowMs)))
+
+  /**
+   * 纯评估函数（合并摘要版）：
+   * - 非 open 任务或不再命中任何触发条件的任务自动从状态表清除（消警）；
+   * - 已通过更新 `lastEvidenceAt` / `phase` / `nextCheckAt` / `staleAfter` 核验的任务在退避窗内不再重复打扰，
+   *   除非新设定的 `nextCheckAt` 到期；
+   * - 未核验任务在同档位内受 `backoffMs` 退避，仅当档位升级（如 T-7d → T-3d → T-0 → overdue）或退避期满才再次触发；
+   * - 单次周期内所有命中任务合并为 1 条 `DueSummary`（展示前 `maxItems` 条），并将全部命中任务记入退避状态表，
+   *   同时受 `globalCooldownMs` 全局冷却窗口约束，杜绝分批连发与高频唤醒。
+   */
+  def evaluateSummary(
+    tasks: List[TaskEntry],
+    state: ReminderState,
+    nowMs: Long,
+    maxItems: Int = DefaultMaxItems,
+    backoffMs: Long = DefaultBackoffMs,
+    globalCooldownMs: Long = DefaultGlobalCooldownMs
+  ): (DueSummary, ReminderState) =
+    val (allSorted, nextState) = evaluateAlerts(tasks, state, nowMs, backoffMs, globalCooldownMs)
+    if allSorted.isEmpty then (DueSummary.empty, nextState)
+    else (summarizeGroup(allSorted, maxItems), nextState)
+
+  private def summarizeGroup(alerts: List[DueAlert], maxItems: Int): DueSummary =
+    val topAlerts = alerts.take(maxItems.max(1))
+    val tierCounts = alerts.groupBy(_.tier).view.mapValues(_.size).toMap
+    val importanceCounts = alerts.groupBy(a => a.task.importance.getOrElse(3)).view.mapValues(_.size).toMap
+    DueSummary(
+      topAlerts = topAlerts,
+      totalCount = alerts.size,
+      tierCounts = tierCounts,
+      importanceCounts = importanceCounts
+    )
+
+  private def buildDispatch(summary: DueSummary, nowMs: Long): DueDispatch =
+    val payload = formatSummaryPayload(summary)
+    val meta = JsonObject(
+      "kind" -> "task-ledger-due".asJson,
+      "count" -> summary.totalCount.asJson,
+      "shownCount" -> summary.topAlerts.size.asJson,
+      "coalesced" -> true.asJson,
+      "taskIds" -> summary.topAlerts.map(_.task.id).asJson,
+      "triggeredAt" -> nowMs.asJson
+    ).asJson
+    DueDispatch(
+      alerts = summary.topAlerts,
+      payload = payload,
+      scheduleMeta = meta,
+      correlationId = firingKey(summary.topAlerts, nowMs),
+      totalCount = summary.totalCount
+    )
 
   private def formatAlertLine(a: DueAlert): String =
     val t = a.task

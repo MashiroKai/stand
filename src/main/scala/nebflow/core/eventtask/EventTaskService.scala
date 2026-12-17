@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
 import nebflow.core.{BotRecord, BotStore, BotTaskIsolation, InjectionChannel, SessionStorePort}
+import nebflow.core.project.TaskEntry
 import nebflow.shared.{NebflowLogger, UiMessage}
 
 import java.time.format.DateTimeFormatter
@@ -46,6 +47,8 @@ class EventTaskService(
     output: Option[String],
     probeFailure: Option[String]
   )
+
+  private final case class LedgerRoute(botId: String, sessionId: Option[String])
 
   def notifyTaskChange(): IO[Unit] =
     wakeSignal.set(true)
@@ -99,26 +102,56 @@ class EventTaskService(
 
   private def fireTaskLedgerDueReminders(nowMs: Long): IO[Unit] =
     taskLedgerDueReminder.traverse_ { monitor =>
-      monitor
-        .tick(nowMs)
-        .flatMap {
-          case None => IO.unit
-          case Some(dispatch) =>
-            sessionStore.getActiveId.flatMap { sid =>
-              if sid.trim.isEmpty then IO.unit
-              else
-                val event = AgentCommand.ExternalEvent(
-                  source = "event-task",
-                  eventType = "trigger",
-                  payload = dispatch.payload,
-                  metadata = dispatch.scheduleMeta.asObject.getOrElse(JsonObject.empty),
-                  correlationId = Some(dispatch.correlationId)
-                )
-                injectAndBroadcast(sid, dispatch.payload, event, dispatch.scheduleMeta, nowMs)
+      bots
+        .handleError(_ => Nil)
+        .flatMap { botList =>
+          monitor
+            .tickGrouped(nowMs, entry => resolveLedgerRoute(entry, botList))
+            .flatMap { groups =>
+              groups.traverse_ { case (route, dispatch) =>
+                deliverLedgerDispatch(route, dispatch, nowMs)
+              }
             }
         }
         .handleErrorWith(e => logger.warn(s"TaskLedgerDueReminder tick failed: ${e.getMessage}"))
     }
+
+  private def resolveLedgerRoute(entry: TaskEntry, botList: List[BotRecord]): LedgerRoute =
+    val ownerBotId = BotTaskIsolation.taskLedgerOwnerBotId(entry.ownerBotId, entry.project, botList)
+    val sessionOpt = BotTaskIsolation.botSessionId(ownerBotId, botList)
+    val canonicalBotId = sessionOpt
+      .flatMap(sid => botList.find(b => BotTaskIsolation.effectiveSessionId(b).trim == sid).map(_.id))
+      .getOrElse(ownerBotId)
+    LedgerRoute(canonicalBotId, sessionOpt)
+
+  private def deliverLedgerDispatch(
+    route: LedgerRoute,
+    dispatch: TaskLedgerDueReminder.DueDispatch,
+    nowMs: Long
+  ): IO[Unit] =
+    val taskIds = dispatch.alerts.map(_.task.id).mkString(",")
+    route.sessionId match
+      case None =>
+        logger.warn(
+          s"TaskLedgerDueReminder: no target session for owner bot=${route.botId} kind=task-ledger-due " +
+            s"tasks=${dispatch.totalCount} taskIds=$taskIds — recorded in state, delivery skipped"
+        )
+      case Some(sid) =>
+        val event = AgentCommand.ExternalEvent(
+          source = "event-task",
+          eventType = "trigger",
+          payload = dispatch.payload,
+          metadata = dispatch.scheduleMeta.asObject.getOrElse(JsonObject.empty),
+          correlationId = Some(dispatch.correlationId)
+        )
+        logger.info(
+          s"TaskLedgerDueReminder delivered sessionId=$sid botId=${route.botId} kind=task-ledger-due tasks=${dispatch.totalCount}"
+        ) *> injectAndBroadcast(sid, dispatch.payload, event, dispatch.scheduleMeta, nowMs).handleErrorWith { e =>
+          logger.warn(
+            s"TaskLedgerDueReminder delivery failed sessionId=$sid botId=${route.botId} kind=task-ledger-due " +
+              s"tasks=${dispatch.totalCount} taskIds=$taskIds: ${e.getMessage}"
+          )
+        }
 
   private def processDueTasks(due: List[EventTask], now: Long): IO[Unit] =
     for
@@ -629,7 +662,14 @@ class EventTaskService(
     )
     val extra = JsonObject("timestamp" -> now.asJson, "schedule" -> meta)
     for
-      _ <- InjectionChannel.deliver(sessionStore, broadcast, resolvedSessionId, row, extra = extra)
+      outcome <- InjectionChannel.deliver(sessionStore, broadcast, resolvedSessionId, row, extra = extra)
+      _ <- outcome match
+        case InjectionChannel.Outcome.Failed(appendFailed, broadcastFailed) =>
+          logger.warn(
+            s"Injection failed for session=$resolvedSessionId eventType=$eventType " +
+              s"appendFailed=$appendFailed broadcastFailed=$broadcastFailed"
+          )
+        case _ => IO.unit
       _ <- routeToAgent(resolvedSessionId, event).handleErrorWith(e =>
         logger.warn(s"Failed to route event task to agent: ${e.getMessage}")
       )

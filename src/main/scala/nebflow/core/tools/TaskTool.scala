@@ -3,6 +3,7 @@ package nebflow.core.tools
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
+import nebflow.core.BotTaskIsolation
 import nebflow.core.project.{TaskLedgerHistory, TaskLedgerRenderer, TaskLedgerStore}
 import nebflow.shared.PathUtil
 
@@ -111,6 +112,7 @@ object TaskTool:
         )
       )
     else
+      val ownerBotId = Some(BotTaskIsolation.normalizeBotId(ctx.botId).getOrElse(BotTaskIsolation.DefaultBotId))
       action match
         case "create" =>
           ledger.createSync(
@@ -132,7 +134,8 @@ object TaskTool:
             importance = importance,
             nextCheckAt = nextCheckAt,
             lastEvidenceAt = lastEvidenceAt,
-            staleAfter = staleAfter
+            staleAfter = staleAfter,
+            ownerBotId = ownerBotId
           )
         case "update" =>
           id match
@@ -161,7 +164,8 @@ object TaskTool:
                 importance = importance,
                 nextCheckAt = nextCheckAt,
                 lastEvidenceAt = lastEvidenceAt,
-                staleAfter = staleAfter
+                staleAfter = staleAfter,
+                ownerBotId = ownerBotId
               )
         case "complete" =>
           id match
