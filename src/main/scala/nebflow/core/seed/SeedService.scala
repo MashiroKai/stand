@@ -28,7 +28,9 @@ import scala.jdk.CollectionConverters.*
  * agent（Nebula / nebflow / subagent / subagent-worker）已整体转为**代码定义**
  * ——`nebflow.core.entity.BuiltinAgents` 单点，磁盘 agent.json/system.md 对这四名
  * 是死信，`project-dispatcher` 已在 Batch 1/2 退役移除；seed/agents/ 资源树与 `agents:` manifest 条目同批退役）：
- *  - 系统插件：收缩后默认集（visual-report / slideblocks，c7501470），
+ *  - 系统插件：默认预装集（manifest `plugins:*` items，当前为 visual-report /
+ *    web-search-toolkit / browser-use / computer-use / document-production；slideblocks
+ *    已于 2026-12-17 按作者令移出内置插件集），
  *    预装 + trusted（复用 PluginRegistry.approve）
  *  - 默认通用项目：id=general，workspace=`<root>/projects/general`，启动前挂载
  *    （`project:` 条目 + `seed/projects/general/AGENTS.md` 模板，`<DATA_ROOT>` 占位

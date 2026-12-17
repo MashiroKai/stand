@@ -2,7 +2,7 @@
 
 本件 = **仓内来源 / 授权依据 / 条款处置形态登记件**（仓根 `NOTICE.md`，随仓库跟踪）。
 
-登记缘起（现读）：仓内此前**无**来源台账件 —— `git ls-files | grep -iE 'license|notice|third|provenance|attribution'` 命中仅：本仓 `LICENSE`（MIT）、`src/main/resources/seed/plugins/slideblocks/skills/slideblocks/LICENSE`（上游随包件）、以及三处与来源无关的代码/Spec 文件。故本批三包按「无 ⇒ 在最近似台账位置登记」的口径，以本件为登记落点（`docs/**` 现读被 `.gitignore:30` 忽略 ⇒ 不作落点）。
+登记缘起（现读）：仓内此前**无**来源台账件 —— `git ls-files | grep -iE 'license|notice|third|provenance|attribution'` 命中仅：本仓 `LICENSE`（MIT）、`src/main/resources/seed/plugins/slideblocks/skills/slideblocks/LICENSE`（上游随包件，已随 slideblocks 移出内置插件集而删除）、以及三处与来源无关的代码/Spec 文件。故本批三包按「无 ⇒ 在最近似台账位置登记」的口径，以本件为登记落点（`docs/**` 现读被 `.gitignore:30` 忽略 ⇒ 不作落点）。
 
 ## 1. 本批三包的来源与落点
 
@@ -54,5 +54,6 @@
 ## 6. 边界与未做项
 
 - 本件不改写、不摘要、不替换任何源许可条款文字；不删改上游已落的条款/署名件。
-- 与 `scripts/seed-upstream.json`（slideblocks 上游跟随基线表）**无写入关系**：该表按 git 基线字段登记（`upstreamRepo` / `upstreamDir` / `baseline` / `baselineFull`），本批三包来源为**本机缓存目录（非 git 仓、无 commit）** ⇒ 按现读体例无法登记，且**不臆造字段**；故本件为本批三包的登记落点。
+- 与 `scripts/seed-upstream.json`（种子插件上游跟随基线表）**无写入关系**：该表按 git 基线字段登记（`upstreamRepo` / `upstreamDir` / `baseline` / `baselineFull`），本批三包来源为**本机缓存目录（非 git 仓、无 commit）** ⇒ 按现读体例无法登记，且**不臆造字段**；故本件为本批三包的登记落点。
+- slideblocks 及其上游随包 `LICENSE` 已按作者令（#5125，2026-12-17）移出内置插件集并删除整目录；该包不再随 seed 分发。
 - 本件不是许可证本身，也不替代 §3 的四件条款原文。

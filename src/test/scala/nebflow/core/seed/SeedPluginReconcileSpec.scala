@@ -38,12 +38,12 @@ class SeedPluginReconcileSpec extends FunSuite:
     os.remove.all(home)
 
   private def ensure(): Unit = SeedService.ensureSeeded().unsafeRunSync()
-  private def pluginDir: os.Path = home / "plugins" / "slideblocks"
+  private def pluginDir: os.Path = home / "plugins" / "web-search-toolkit"
   private def rm(p: os.Path): Unit = if os.exists(p) then os.remove.all(p)
 
   // ── fixtures ───────────────────────────────────────────────
   /** seed 资源字节面（rel → bytes），直接从 test classpath 读（与 SeedService 同源）。 */
-  private def seedDir: os.Path = seedDirOf("slideblocks")
+  private def seedDir: os.Path = seedDirOf("web-search-toolkit")
 
   /** 任意种子插件的 classpath 目录（test classpath 上 `src/main/resources/seed/` 的实件）。 */
   private def seedDirOf(name: String): os.Path =
@@ -73,14 +73,14 @@ class SeedPluginReconcileSpec extends FunSuite:
     }
 
   private def approveRuntime(): String =
-    PluginRegistry.approve("slideblocks").unsafeRunSync()
+    PluginRegistry.approve("web-search-toolkit").unsafeRunSync()
     recordSha.get
 
   /**
    * 信任记录落库 sha256（approve 时刻基准；目录漂移不影响记录本身）。
    * 注意不用 TrustStatus/resolve——漂移即 untrusted，取不到基准。
    */
-  private def recordSha: Option[String] = recordShaOf("slideblocks")
+  private def recordSha: Option[String] = recordShaOf("web-search-toolkit")
 
   /** 同上，任意包名的读面（②b 官方 namespace 用例用 nebflow-plugin-creator）。 */
   private def recordShaOf(name: String): Option[String] =
@@ -158,7 +158,8 @@ class SeedPluginReconcileSpec extends FunSuite:
     assert(backups.size == 1, s"exactly one pre-sync backup dir, got: ${backups.map(_.last)}")
     val backup = backups.head
     assert(
-      backup.last.endsWith("_pre-sync-slideblocks") && backup.last.length > "_pre-sync-slideblocks".length,
+      backup.last.endsWith("_pre-sync-web-search-toolkit") &&
+        backup.last.length > "_pre-sync-web-search-toolkit".length,
       s"backup name carries stamp + source face + package: ${backup.last}"
     )
     // 备份件 == 被覆盖前内容（逐字节）⇒ 覆盖结果与旧行为内容面等价（正控：逐件 blob 对照）。
@@ -180,7 +181,7 @@ class SeedPluginReconcileSpec extends FunSuite:
     // 留痕件形态 = agents 面既有形态（仅来源面名词不同）。
     val manifest = os.read(backup / "PRE-SHA256.txt")
     assert(
-      manifest.startsWith("# plugin=slideblocks  sampled="),
+      manifest.startsWith("# plugin=web-search-toolkit  sampled="),
       "manifest header carries source face + package + stamp"
     )
     mutatedOldRuntime.foreach { (rel, bytes) =>
@@ -206,14 +207,14 @@ class SeedPluginReconcileSpec extends FunSuite:
    */
   test("clean runtime carrying a runtime-only file: the seed mirror deletes it and cleans the emptied dir"):
     makeIsolatedHome()
-    val legacyRel = "skills/slideblocks/legacy/LEGACY-NOTE.md"
+    val legacyRel = "skills/web-search/legacy/LEGACY-NOTE.md"
     val withExtra = mutatedOldRuntime.updated(legacyRel, "kept outside the seed tree\n".getBytes(UTF_8))
     writePlugin(withExtra)
     // 仲裁基准含 runtime 独有件 ⇒ 判为「干净运行时」（自 approve 后零漂移）
     val trusted = approveRuntime()
     assert(trusted == dirDigest(pluginDir), "precondition: approve recorded the digest incl. the runtime-only file")
     assert(
-      os.exists(pluginDir / "skills" / "slideblocks" / "legacy" / "LEGACY-NOTE.md"),
+      os.exists(pluginDir / "skills" / "web-search" / "legacy" / "LEGACY-NOTE.md"),
       "precondition: the runtime-only file is on disk before reconcile"
     )
 
@@ -221,12 +222,12 @@ class SeedPluginReconcileSpec extends FunSuite:
 
     // 镜像删除分支（负控：删除步被注掉即红）
     assert(
-      !os.exists(pluginDir / "skills" / "slideblocks" / "legacy" / "LEGACY-NOTE.md"),
+      !os.exists(pluginDir / "skills" / "web-search" / "legacy" / "LEGACY-NOTE.md"),
       "the runtime-only file is removed by the seed mirror (mirror-delete branch)"
     )
     // 清删空目录步：只装 runtime 独有件的目录一并消失
     assert(
-      !os.exists(pluginDir / "skills" / "slideblocks" / "legacy"),
+      !os.exists(pluginDir / "skills" / "web-search" / "legacy"),
       "the directory emptied by that deletion is cleaned up"
     )
     // 删除面与写面同判据：镜像结果逐字节等于种子
@@ -236,7 +237,7 @@ class SeedPluginReconcileSpec extends FunSuite:
     val backupDirs = os.list(home / "plugins-backups").filter(os.isDir)
     assert(backupDirs.size == 1, s"exactly one pre-sync backup dir, got: ${backupDirs.size}")
     assert(
-      os.exists(backupDirs.head / "skills" / "slideblocks" / "legacy" / "LEGACY-NOTE.md"),
+      os.exists(backupDirs.head / "skills" / "web-search" / "legacy" / "LEGACY-NOTE.md"),
       "the pre-sync backup holds the deleted runtime-only file (rollback material)"
     )
 
@@ -245,7 +246,7 @@ class SeedPluginReconcileSpec extends FunSuite:
     makeIsolatedHome()
     writePlugin(seedMap)
     val pristine = approveRuntime()
-    val skillPath = pluginDir / "skills" / "slideblocks" / "SKILL.md"
+    val skillPath = pluginDir / "skills" / "web-search" / "SKILL.md"
     os.write.append(skillPath, "\n<!-- user edit marker -->")
     val userDigest = dirDigest(pluginDir)
     assert(userDigest != pristine, "precondition: user edit diverges from trusted digest")
@@ -337,15 +338,15 @@ class SeedPluginReconcileSpec extends FunSuite:
     val myproj = home / "projects" / "myproj"
     os.makeDir.all(myproj)
     os.write.over(myproj / "project.json", """{"name":"myproj"}""")
-    // 既有形态：装了一部分默认集（visual-report），另两包（browser-use / document-production）缺失
+    // 既有形态：装了一部分默认集（visual-report），另两包（browser-use / web-search-toolkit）缺失
     copySeedPlugin("visual-report")
     assert(!os.exists(home / "plugins" / "browser-use"), "precondition: browser-use absent")
-    assert(!os.exists(home / "plugins" / "slideblocks"), "precondition: slideblocks absent")
+    assert(!os.exists(home / "plugins" / "web-search-toolkit"), "precondition: web-search-toolkit absent")
 
     ensure()
 
     // ① 缺失的默认集插件被自愈安装（整目录实件 + trusted）——author home 的缺口机制解
-    for name <- List("browser-use", "slideblocks")
+    for name <- List("browser-use", "web-search-toolkit")
     do
       assert(os.exists(home / "plugins" / name / "plugin.json"), s"default-set plugin '$name' self-healed")
       assert(PluginRegistry.resolve(name).unsafeRunSync().isRight, s"self-healed '$name' is trusted (approved)")
@@ -367,16 +368,16 @@ class SeedPluginReconcileSpec extends FunSuite:
 
     ensure()
 
-    // 种子树里但不在默认集的 5 包：零安装（种子文件保留可手动装；
-    // 默认集 = 6 包：作者裁定 2026-10-05 方案A 锚点 4→7，2026-11-01 源化批 stand-dev 迁出 seed ⇒ 6。
-    // 2026-11-18 single-source-rehome 批：原设计语言整包迁进 stand-dev 插件（seed 树 -1 ⇒ 非默认集 5 包）。
+    // 种子树里但不在默认集的包：零安装（种子文件保留可手动装；
+    // 默认集 = 5 包：作者裁定 2026-10-05 方案A 锚点 4→7，2026-11-01 源化批 stand-dev 迁出 seed ⇒ 6，
+    // 2026-12-17 #5125 作者令 slideblocks 移出内置插件集 ⇒ 5）。
     for name <- List("design-cards", "engineering-methods", "explorer-toolkit", "design-spec")
     do
       assert(
         !os.exists(home / "plugins" / name),
         s"non-default seed plugin '$name' NOT installed by self-heal (no area expansion)"
       )
-    // 落盘面积恰为默认集六条（枚举目录，防「遍历种子树全集」式实现）。
+    // 落盘面积恰为默认集五条（枚举目录，防「遍历种子树全集」式实现）。
     // 🔴 stand-dev 恒不在种子自愈面（2026-11-01 源化批）：它由 PluginSourceSync 按源声明
     // 装回，两条分发面互不越界——这里同时钉死「seed 侧不装它」。
     val installed = os.list(home / "plugins").filter(os.isDir).map(_.last).toList.sorted
@@ -385,11 +386,10 @@ class SeedPluginReconcileSpec extends FunSuite:
         "browser-use",
         "computer-use",
         "document-production",
-        "slideblocks",
         "visual-report",
         "web-search-toolkit"
       ),
-      s"existing-home plugin area == default preinstall set (6), got: ${installed.mkString(", ")}"
+      s"existing-home plugin area == default preinstall set (5), got: ${installed.mkString(", ")}"
     )
 
   // ── ⑧ 已存在目录零覆盖（自愈不改既有目录）─────────────────
@@ -443,6 +443,37 @@ class SeedPluginReconcileSpec extends FunSuite:
     ensure()
     assert(dirDigest(optDir) == userDigest, "user-modified optional seed plugin is never overwritten")
     assert(os.exists(optDir / "USER-CUSTOM.md"), "user file in optional seed plugin preserved")
+
+  // ── ⑩ 退役内置包兼容（#5125）：旧 slideblocks 已装保留/可装载，缺席不安装 ──
+  test("retired built-in slideblocks: an existing install is preserved and still resolvable, an absent one is not seeded"):
+    makeIsolatedHome()
+    val myproj = home / "projects" / "myproj"
+    os.makeDir.all(myproj)
+    os.write.over(myproj / "project.json", """{"name":"myproj"}""")
+
+    // (a) absent ⇒ retired built-in is not self-healed back
+    ensure()
+    assert(!os.exists(home / "plugins" / "slideblocks"), "retired built-in slideblocks is not seeded")
+
+    // (b) pre-existing install from an older home: byte-identical after boot + still loadable
+    val legacy = home / "plugins" / "slideblocks"
+    os.makeDir.all(legacy / "skills" / "slideblocks")
+    os.write.over(
+      legacy / "plugin.json",
+      """{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"slideblocks","version":"0.9.0-legacy","description":"legacy install","author":{"name":"User"}}"""
+    )
+    os.write.over(legacy / "skills" / "slideblocks" / "SKILL.md", "---\nname: slideblocks\ndescription: legacy\n---\n\nLegacy body\n")
+    os.write.over(legacy / "USER-NOTE.md", "kept\n")
+    val before = treeAsText(legacy)
+
+    ensure()
+
+    assert(treeAsText(legacy) == before, "existing slideblocks install left byte-identical (no delete/overwrite)")
+    PluginRegistry.invalidateCache()
+    assert(
+      PluginRegistry.resolve("slideblocks").unsafeRunSync().isRight,
+      "existing slideblocks still resolves after removal from the built-in set"
+    )
 
   private def treeAsText(d: os.Path): Map[String, String] =
     os.walk(d).filter(os.isFile).map(p => p.relativeTo(d).toString -> new String(os.read.bytes(p), UTF_8)).toMap
