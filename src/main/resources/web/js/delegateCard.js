@@ -6,7 +6,7 @@
 import { onMessage } from './ws.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
-import { createCounterScheduler } from './chat/liveCounterScheduler.js';
+import { createCounterScheduler, createSecondTicker } from './chat/liveCounterScheduler.js';
 
 /**
  * @typedef {Object} DelegateCardState
@@ -46,10 +46,10 @@ const inflightHydrations = new Map();
 const throttledRefreshTimers = new Map();
 
 const STREAM_THROTTLE_MS = 1500;
-const ELAPSED_TICK_MS = 1000;
 
 let wsSubscribed = false;
-let elapsedTimerId = null;
+/** @type {ReturnType<typeof createSecondTicker>|null} */
+let elapsedTicker = null;
 
 /** @type {Set<string>} */
 const pendingStatRefreshes = new Set();
@@ -70,7 +70,9 @@ const statRefreshScheduler = createCounterScheduler({
   apply: () => {
     const ids = Array.from(pendingStatRefreshes);
     pendingStatRefreshes.clear();
-    for (const id of ids) refreshCardsForId(id);
+    // 计数更新只刷 meta 行（数字/翻转字），不重走整卡文本写入——避免
+    // token/diff 帧打断耗时走字或造成无谓的 DOM/布局抖动。
+    for (const id of ids) refreshStatsForId(id);
   },
 });
 
@@ -92,7 +94,12 @@ function ensureStatVisibilityBinding() {
 function resumeStatRefresh() {
   if (statRefreshPaused()) return;
   statRefreshScheduler.resume();
+  elapsedTicker?.resume();
   tickElapsedCards();
+}
+
+function setTextIfChanged(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
 }
 
 /** 统计数字刷新队列：按 delegate 去重，下一动画帧统一落地。 */
@@ -451,27 +458,36 @@ function tickElapsedCards() {
   for (const [id, els] of cardElements.entries()) {
     const st = delegateStates.get(id);
     if (!st) continue;
-    if (isRunningLike(st.status)) {
-      stillRunning = true;
-      const text = computeElapsedText(st, now);
-      for (const el of els) {
-        if (el.isConnected) {
-          el.dataset.nfMounted = '1';
-        } else if (el.dataset.nfMounted === '1') {
-          els.delete(el);
-          continue;
-        }
-        const elapsedEl = el.querySelector('.nf-dc-elapsed');
-        if (elapsedEl && elapsedEl.textContent !== text) {
-          elapsedEl.textContent = text;
-        }
+    if (!isRunningLike(st.status)) continue;
+    stillRunning = true;
+    const text = computeElapsedText(st, now);
+    for (const el of els) {
+      if (el.isConnected) {
+        el.dataset.nfMounted = '1';
+      } else if (el.dataset.nfMounted === '1') {
+        els.delete(el);
+        continue;
       }
+      const elapsedEl = el.querySelector('.nf-dc-elapsed');
+      if (elapsedEl) setTextIfChanged(elapsedEl, text);
     }
   }
-  if (!stillRunning && elapsedTimerId !== null) {
-    window.clearInterval(elapsedTimerId);
-    elapsedTimerId = null;
+  if (!stillRunning) stopElapsedTicker();
+}
+
+function firstRunningStartedAt() {
+  for (const [id, els] of cardElements.entries()) {
+    if (!els || els.size === 0) continue;
+    const st = delegateStates.get(id);
+    if (st && isRunningLike(st.status) && st.startedAt) return st.startedAt;
   }
+  return 0;
+}
+
+function stopElapsedTicker() {
+  if (!elapsedTicker) return;
+  elapsedTicker.stop();
+  elapsedTicker = null;
 }
 
 function syncElapsedTimer() {
@@ -489,29 +505,71 @@ function syncElapsedTimer() {
     }
   }
 
-  if (hasRunning && elapsedTimerId === null) {
-    elapsedTimerId = window.setInterval(tickElapsedCards, ELAPSED_TICK_MS);
-  } else if (!hasRunning && elapsedTimerId !== null) {
-    window.clearInterval(elapsedTimerId);
-    elapsedTimerId = null;
+  if (!hasRunning) {
+    stopElapsedTicker();
+    return;
   }
+  if (!elapsedTicker) {
+    // 对齐秒针：整秒边界一拍（不再用固定 1000ms interval 累积漂移/跳秒）。
+    elapsedTicker = createSecondTicker({
+      anchor: firstRunningStartedAt,
+      isPaused: statRefreshPaused,
+      tick: tickElapsedCards,
+    });
+  }
+  elapsedTicker.resume();
 }
 
 /** @type {WeakMap<HTMLElement, { sig: string, addText: string, addNum: number, delText: string, delNum: number, tokText: string, tokNum: number }>} */
 const prevMetaState = new WeakMap();
 
 export function renderFlipText(targetEl, nextText, prevText, dir) {
-  targetEl.textContent = '';
-  const shouldFlip = Boolean(prevText && prevText !== nextText);
-  if (!shouldFlip) {
+  // 文本未变 ⇒ 一个节点都不动（帧合并后重复 push 不产生 DOM 变更）。
+  if (targetEl.textContent === nextText) return;
+  if (!prevText || prevText === nextText) {
     targetEl.textContent = nextText;
     return;
   }
+  const flipCls = dir === 'down' ? 'is-flipping-down' : 'is-flipping-up';
+  // 等长就地更新：只改变化的字符节点（不再整块清空重建——大幅压低 DOM 变异
+  // 记录数与重排，数字逐格翻转也更顺）。
+  const children = targetEl.childNodes;
+  if (children.length === prevText.length && prevText.length === nextText.length) {
+    for (let i = 0; i < nextText.length; i++) {
+      const ch = nextText[i];
+      const node = children[i];
+      if (ch === ' ') {
+        if (node.nodeType !== 3 || node.data !== ' ') {
+          targetEl.replaceChild(document.createTextNode(' '), node);
+        }
+        continue;
+      }
+      let span = node.nodeType === 1 ? /** @type {HTMLElement} */ (node) : null;
+      if (!span) {
+        span = document.createElement('span');
+        span.className = 'nf-dc-flip-char';
+        targetEl.replaceChild(span, node);
+      }
+      if (span.textContent !== ch) {
+        span.textContent = ch;
+        if (/[0-9.]/.test(ch)) {
+          span.dataset.prev = prevText[i] || ' ';
+          const cls = `nf-dc-flip-char ${flipCls}`;
+          if (span.className !== cls) span.className = cls;
+        }
+      } else if (span.className !== 'nf-dc-flip-char') {
+        span.className = 'nf-dc-flip-char';
+        if (span.dataset.prev) delete span.dataset.prev;
+      }
+    }
+    return;
+  }
+  const frag = document.createDocumentFragment();
   const offset = nextText.length - prevText.length;
   for (let i = 0; i < nextText.length; i++) {
     const ch = nextText[i];
     if (ch === ' ') {
-      targetEl.appendChild(document.createTextNode(' '));
+      frag.appendChild(document.createTextNode(' '));
       continue;
     }
     const span = document.createElement('span');
@@ -521,10 +579,12 @@ export function renderFlipText(targetEl, nextText, prevText, dir) {
     const prevCh = prevIdx >= 0 && prevIdx < prevText.length ? prevText[prevIdx] : '';
     if (prevCh !== ch && /[0-9.]/.test(ch)) {
       span.dataset.prev = prevCh || ' ';
-      span.classList.add(dir === 'down' ? 'is-flipping-down' : 'is-flipping-up');
+      span.classList.add(flipCls);
     }
-    targetEl.appendChild(span);
+    frag.appendChild(span);
   }
+  targetEl.textContent = '';
+  targetEl.appendChild(frag);
 }
 
 function renderMetaRow(el, st) {
@@ -555,48 +615,83 @@ function renderMetaRow(el, st) {
     el.appendChild(metaEl);
   }
 
-  metaEl.textContent = '';
-
+  // 就地更新：只重建真正变化的字段（diff/token 各自独立），不整块清空 meta 行。
+  let modelEl = /** @type {HTMLElement|null} */ (metaEl.querySelector('.nf-dc-model'));
   if (modelName) {
-    const modelEl = document.createElement('span');
-    modelEl.className = 'nf-dc-model';
-    modelEl.textContent = modelName;
-    modelEl.title = st.model && st.model !== modelName ? `${st.model}` : modelName;
-    metaEl.appendChild(modelEl);
+    if (!modelEl) {
+      modelEl = document.createElement('span');
+      modelEl.className = 'nf-dc-model';
+      metaEl.insertBefore(modelEl, metaEl.firstChild);
+    }
+    setTextIfChanged(modelEl, modelName);
+    const modelTitle = st.model && st.model !== modelName ? `${st.model}` : modelName;
+    if (modelEl.title !== modelTitle) modelEl.title = modelTitle;
+  } else if (modelEl) {
+    modelEl.remove();
   }
 
+  let rightEl = /** @type {HTMLElement|null} */ (metaEl.querySelector('.nf-dc-meta-right'));
   if (diff || usage) {
-    const rightEl = document.createElement('span');
-    rightEl.className = 'nf-dc-meta-right';
-
-    if (diff) {
-      const diffEl = document.createElement('span');
-      diffEl.className = 'nf-dc-diff';
-      const filesPart = diff.files > 0 ? `变更 ${diff.files} 个文件 · ` : '';
-      diffEl.title = `${filesPart}+${diff.additions} / -${diff.deletions}`;
-
-      if (addText) {
-        const addEl = document.createElement('span');
-        addEl.className = 'nf-dc-diff-add';
-        const dir = prev && diff.additions < prev.addNum ? 'down' : 'up';
-        renderFlipText(addEl, addText, prev ? prev.addText : '', dir);
-        diffEl.appendChild(addEl);
-      }
-      if (delText) {
-        const delEl = document.createElement('span');
-        delEl.className = 'nf-dc-diff-del';
-        const dir = prev && diff.deletions < prev.delNum ? 'down' : 'up';
-        renderFlipText(delEl, delText, prev ? prev.delText : '', dir);
-        diffEl.appendChild(delEl);
-      }
-      rightEl.appendChild(diffEl);
+    if (!rightEl) {
+      rightEl = document.createElement('span');
+      rightEl.className = 'nf-dc-meta-right';
+      metaEl.appendChild(rightEl);
     }
 
+    let diffEl = /** @type {HTMLElement|null} */ (rightEl.querySelector('.nf-dc-diff'));
+    if (diff) {
+      if (!diffEl) {
+        diffEl = document.createElement('span');
+        diffEl.className = 'nf-dc-diff';
+        rightEl.insertBefore(diffEl, rightEl.firstChild);
+      }
+      const filesPart = diff.files > 0 ? `变更 ${diff.files} 个文件 · ` : '';
+      const diffTitle = `${filesPart}+${diff.additions} / -${diff.deletions}`;
+      if (diffEl.title !== diffTitle) diffEl.title = diffTitle;
+
+      let addEl = /** @type {HTMLElement|null} */ (diffEl.querySelector('.nf-dc-diff-add'));
+      if (addText) {
+        if (!addEl) {
+          addEl = document.createElement('span');
+          addEl.className = 'nf-dc-diff-add';
+          diffEl.appendChild(addEl);
+        }
+        if (!prev || prev.addText !== addText) {
+          const dir = prev && diff.additions < prev.addNum ? 'down' : 'up';
+          renderFlipText(addEl, addText, prev ? prev.addText : '', dir);
+        }
+      } else if (addEl) {
+        addEl.remove();
+      }
+      let delEl = /** @type {HTMLElement|null} */ (diffEl.querySelector('.nf-dc-diff-del'));
+      if (delText) {
+        if (!delEl) {
+          delEl = document.createElement('span');
+          delEl.className = 'nf-dc-diff-del';
+          diffEl.appendChild(delEl);
+        }
+        if (!prev || prev.delText !== delText) {
+          const dir = prev && diff.deletions < prev.delNum ? 'down' : 'up';
+          renderFlipText(delEl, delText, prev ? prev.delText : '', dir);
+        }
+      } else if (delEl) {
+        delEl.remove();
+      }
+    } else if (diffEl) {
+      diffEl.remove();
+    }
+
+    let tokEl = /** @type {HTMLElement|null} */ (rightEl.querySelector('.nf-dc-tokens'));
     if (usage) {
-      const tokEl = document.createElement('span');
-      tokEl.className = 'nf-dc-tokens';
-      const dir = prev && usage.displayTokens < prev.tokNum ? 'down' : 'up';
-      renderFlipText(tokEl, tokText, prev ? prev.tokText : '', dir);
+      if (!tokEl) {
+        tokEl = document.createElement('span');
+        tokEl.className = 'nf-dc-tokens';
+        rightEl.appendChild(tokEl);
+      }
+      if (!prev || prev.tokText !== tokText) {
+        const dir = prev && usage.displayTokens < prev.tokNum ? 'down' : 'up';
+        renderFlipText(tokEl, tokText, prev ? prev.tokText : '', dir);
+      }
       const parts =
         usage.hasNetTokens && usage.netTokens !== usage.totalTokens
           ? [
@@ -613,11 +708,13 @@ function renderMetaRow(el, st) {
       if (usage.cacheReadTokens > 0) {
         parts.push(`缓存命中 ${usage.cacheReadTokens.toLocaleString('en-US')}`);
       }
-      tokEl.title = parts.join(' · ');
-      rightEl.appendChild(tokEl);
+      const tokTitle = parts.join(' · ');
+      if (tokEl.title !== tokTitle) tokEl.title = tokTitle;
+    } else if (tokEl) {
+      tokEl.remove();
     }
-
-    metaEl.appendChild(rightEl);
+  } else if (rightEl) {
+    rightEl.remove();
   }
 
   prevMetaState.set(el, {
@@ -632,12 +729,11 @@ function renderMetaRow(el, st) {
 }
 
 function renderCardElement(el, st) {
-  el.dataset.status = st.status || 'unknown';
+  const status = st.status || 'unknown';
+  if (el.dataset.status !== status) el.dataset.status = status;
 
-  const nameEl = el.querySelector('.nf-dc-name');
-  if (nameEl) {
-    nameEl.textContent = st.name || st.delegateId;
-  }
+  const nameText = st.name || st.delegateId;
+  setTextIfChanged(el.querySelector('.nf-dc-name'), nameText);
 
   let projEl = /** @type {HTMLElement|null} */ (el.querySelector('.nf-dc-proj'));
   if (st.project) {
@@ -649,36 +745,44 @@ function renderCardElement(el, st) {
         statusEl.parentNode.insertBefore(projEl, statusEl);
       }
     }
-    projEl.textContent = st.project;
+    setTextIfChanged(projEl, st.project);
   } else if (projEl) {
     projEl.remove();
   }
 
   const statusLabel = getStatusLabel(st);
-  const statusEl = el.querySelector('.nf-dc-status');
-  if (statusEl) {
-    statusEl.textContent = statusLabel;
-  }
+  setTextIfChanged(el.querySelector('.nf-dc-status'), statusLabel);
 
   const phaseText = computePhaseText(st);
   const phaseEl = el.querySelector('.nf-dc-phase');
   if (phaseEl) {
-    phaseEl.textContent = phaseText;
-    phaseEl.title = phaseText;
+    setTextIfChanged(phaseEl, phaseText);
+    if (phaseEl.title !== phaseText) phaseEl.title = phaseText;
   }
 
   const elapsedText = computeElapsedText(st);
-  const elapsedEl = el.querySelector('.nf-dc-elapsed');
-  if (elapsedEl) {
-    elapsedEl.textContent = elapsedText;
-  }
+  setTextIfChanged(el.querySelector('.nf-dc-elapsed'), elapsedText);
 
   renderMetaRow(el, st);
 
-  el.setAttribute(
-    'aria-label',
-    `${st.name || st.delegateId} · ${statusLabel} · ${phaseText}`
-  );
+  const aria = `${st.name || st.delegateId} · ${statusLabel} · ${phaseText}`;
+  if (el.getAttribute('aria-label') !== aria) el.setAttribute('aria-label', aria);
+}
+
+/** 计数帧专用刷新：只重绘 meta 行（diff/token），其余字段与耗时走字零触碰。 */
+function refreshStatsForId(delegateId) {
+  const st = delegateStates.get(delegateId);
+  const els = cardElements.get(delegateId);
+  if (!st || !els) return;
+  for (const el of els) {
+    if (el.isConnected) {
+      el.dataset.nfMounted = '1';
+    } else if (el.dataset.nfMounted === '1') {
+      els.delete(el);
+      continue;
+    }
+    renderMetaRow(el, st);
+  }
 }
 
 function refreshCardsForId(delegateId) {

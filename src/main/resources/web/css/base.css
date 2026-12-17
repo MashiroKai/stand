@@ -926,6 +926,159 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   margin-top: 2px;
 }
 
+/* chart (P1-B #5180): pure SVG shapes + HTML text overlay, theme tokens only */
+.nf-chart {
+  --nf-chart-1: var(--accent, #2563eb);
+  --nf-chart-2: var(--status-success-icon, #2e7d32);
+  --nf-chart-3: var(--status-warn-icon, #b45309);
+  margin-top: var(--s2);
+}
+.nf-chart-s1 { --nf-chart-c: var(--nf-chart-1); }
+.nf-chart-s2 { --nf-chart-c: var(--nf-chart-2); }
+.nf-chart-s3 { --nf-chart-c: var(--nf-chart-3); }
+.nf-chart-plot {
+  position: relative;
+  height: 150px;
+  margin: 20px 6px 0 48px;
+}
+.nf-chart-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  block-size: 100%;
+  overflow: visible;
+  display: block;
+}
+.nf-chart-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.nf-chart-zero {
+  stroke: var(--text-sub);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+.nf-chart-bar {
+  fill: var(--nf-chart-c);
+}
+.nf-chart-bar-dim {
+  opacity: 0.45;
+}
+.nf-chart-line {
+  fill: none;
+  stroke: var(--nf-chart-c);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.nf-chart-yaxis {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: 42px;
+  margin-right: 6px;
+  pointer-events: none;
+}
+.nf-chart-ytick {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--text-sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.nf-chart-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.nf-chart-vlabel {
+  position: absolute;
+  transform: translate(var(--nf-chart-tx, -50%), calc(-100% - 4px));
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--text-sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+.nf-chart-vlabel.nf-chart-edge-l { --nf-chart-tx: -18%; }
+.nf-chart-vlabel.nf-chart-edge-r { --nf-chart-tx: -82%; }
+.nf-chart-vmax {
+  color: var(--text);
+  font-weight: 600;
+}
+.nf-chart-dot {
+  position: absolute;
+  width: 7px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--nf-chart-c);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+.nf-chart-dot-max {
+  box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 4px var(--accent-soft);
+}
+.nf-chart-xaxis {
+  display: grid;
+  grid-template-columns: repeat(var(--nf-chart-cols, 1), minmax(0, 1fr));
+  gap: 2px;
+  margin: 6px 6px 0 48px;
+}
+.nf-chart-xlabel {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-sub);
+  text-align: center;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+.nf-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  margin-top: var(--s2);
+  padding-left: 48px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-sub);
+}
+.nf-chart-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.nf-chart-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ds-radius-thin);
+  background: var(--nf-chart-c);
+  flex: 0 0 auto;
+}
+@media (max-width: 420px) {
+  .nf-chart-plot {
+    height: 132px;
+    margin-left: 42px;
+  }
+  .nf-chart-yaxis {
+    width: 36px;
+  }
+  .nf-chart-xaxis {
+    margin-left: 42px;
+  }
+  .nf-chart-legend {
+    padding-left: 42px;
+  }
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
    Link Layer v0.1 (2026-12-08): URL chip + LinkCard + Source cluster + Internal chip
    Global singleton across Ask, Bot, Temp sessions & Canvas; isomorphic with .msg-token-chip

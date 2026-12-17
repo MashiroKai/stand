@@ -376,6 +376,13 @@ case class SharedResources(
   /** fix3618 清除面（端口成员实现——读装配期注入的 [[pendingAskClearRef]]）。 */
   override def pendingAskClear: IO[Option[String => IO[Option[String]]]] = pendingAskClearRef.get
 
+  /**
+   * #5175 主会话规范唤醒面（端口成员实现——读装配期注入的 [[ensureSessionActorRef]]；
+   * GatewayMain 接入 `WebSocketRoutes.ensureSessionActor`）。未接线 = None。
+   */
+  override def mainSessionEnsurer: IO[Option[String => IO[Option[ActorRef[AgentCommand]]]]] =
+    ensureSessionActorRef.get
+
   override def isProtectedExecution(sessionId: String): Boolean = protectedExecutions.contains(sessionId)
 
   private[agent] def activeProtectedRecovery(sessionId: String): IO[Option[ActiveProtectedRecovery]] =
@@ -565,31 +572,35 @@ case class SharedResources(
             }
       }
 
+  /**
+   * 会话列表出口的**批量有效档位解析**（#5151 单一权威修复）。
+   *
+   * 每一行的 wire `safetyMode` 必须与工具闸门（[[effectiveSafetyModeFor]] ⇒
+   * [[resolveSafetyModeChain]]）的读数逐字相同 —— 否则「界面显示一档、闸门执行
+   * 另一档」。改前两处出口各自实现了一版不等价的解析：
+   *   · `SessionService.sendSessionList` 只报全局档（override / bot 默认 / Ask
+   *     覆盖 / Delegate 继承全部被抹平）；
+   *   · 本类 `overlaySessionList` 的旧内联解析缺 Ask registry 覆盖与 Delegate
+   *     父链，且只看 meta.safetyModeOverride 不看内存 overrides。
+   * 现在统一调用同一个 [[resolveSafetyModeChain]]（有界并发 16），从构造上保证
+   * 列表出口 = 闸门读数。
+   */
+  def effectiveSafetyModesFor(sessions: List[nebflow.shared.SessionMeta]): IO[Map[String, String]] =
+    import cats.effect.syntax.all.*
+    sessions
+      .parTraverseN(16)(m =>
+        resolveSafetyModeChain(m.id, Set.empty).map(mode => m.id -> nebflow.core.SafetyMode.toString(mode))
+      )
+      .map(_.toMap)
+
   def overlaySessionList(sessions: List[nebflow.shared.SessionMeta]): IO[io.circe.Json] =
     for
       global <- effectiveSafetyMode
-      overrides <- sessionSafetyOverrides.get
-      bots <- botStore.list.handleErrorWith(_ => IO.pure(Nil))
-      botsById = bots.map(b => b.id -> b).toMap
-      botsBySessionId = bots.map(b => b.sessionId -> b).toMap
+      resolvedModes <- effectiveSafetyModesFor(sessions)
+      globalStr = nebflow.core.SafetyMode.toString(global)
       base = nebflow.shared.SessionMeta.withEffectiveSafetyModesFor(
         sessions,
-        m =>
-          val resolved =
-            overrides
-              .get(m.id)
-              .orElse(m.safetyModeOverride.flatMap(nebflow.core.SafetyMode.fromWire))
-              .orElse {
-                if m.sessionKind.exists(_.trim.equalsIgnoreCase("bot")) then
-                  m.botId
-                    .flatMap(botsById.get)
-                    .orElse(botsBySessionId.get(m.id))
-                    .flatMap(_.safetyMode)
-                    .flatMap(nebflow.core.SafetyMode.fromWire)
-                else None
-              }
-              .getOrElse(global)
-          nebflow.core.SafetyMode.toString(resolved)
+        m => resolvedModes.getOrElse(m.id, globalStr)
       )
       res <- agentRegistry.get.flatMap { reg =>
         val attribution =
@@ -612,6 +623,8 @@ case class SharedResources(
               // OOM 根因修复（2026-12-16）：预览取数不再对每个 bot/temp 无脑
               // getHistoryPage —— 缺 .ui.json 直接空预览；按 id+revision 缓存并
               // 单飞合并；全局有界并发（SessionStore.lastUiPreview）。
+              // #5161：预览回扫整段渲染史（不再只看末 10 帧），无聊天文本时回落
+              // 主转录；缓存容量放大到覆盖整张会话清单（不再 512 挤兑）。
               botOrTemp
                 .parTraverseN(SessionStore.PreviewLoadConcurrency.max(1)) { m =>
                   sessionStore
@@ -1039,6 +1052,28 @@ case class SharedResources(
         yield restored.copy(execution = restored.execution.copy(messages = restored.execution.messages ++ pending))
       case _ => Left("recovery-checkpoint-unavailable")
     }
+
+  /**
+   * #5138: role-aware revival definition. A temp session is revived with the temp role
+   * definition (single source of the temp prompt = BotIdentityResolver; same shape as
+   * WebSocketRoutes.resolveAgentDef) instead of the root Nebula definition.
+   */
+  override def resolveSessionRoleAgentDef(
+    session: nebflow.shared.SessionMeta,
+    fallback: AgentDef
+  ): IO[AgentDef] =
+    if BotIdentityResolver.isTempSessionMeta(Some(session)) then
+      agentLibrary.get(MainBotIdentity.Name).map {
+        case Some(d) =>
+          d.copy(
+            name = BotIdentityResolver.TempSessionAgentName,
+            displayName = None,
+            skills = Nil,
+            systemPrompt = BotIdentityResolver.buildTempSessionSystemPrompt
+          )
+        case None => fallback
+      }
+    else IO.pure(fallback)
 
   /** 共享 spawn:readTracker/fileHistory 创建 + AgentActor spawn(NodeRunner 原体)。 */
   def spawnAgentActor(system: ActorSystem, p: NodeRunner.SpawnParams): IO[ActorRef[AgentCommand]] =

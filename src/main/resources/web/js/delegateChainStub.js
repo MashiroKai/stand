@@ -99,7 +99,7 @@ const PENDING_N1_KINDS = new Set([FRAME_KINDS.CHAIN_REGISTERED, FRAME_KINDS.CHAI
  *                                     （DelegateRegistry.Record.name，≤12 字）——后台
  *                                     智能体面板 delegate 组头行首扫读名；'' = 无名/
  *                                     旧盘 ⇒ 行回落既有标题截断显示（零迁移）
- * @property {string} executor          执行器 id（nebflow|zcode|claude-code|codex|hermes；'' = 未知）
+ * @property {string} executor          执行器 id（nebflow|zcode|claude-code|codex|qoder-cn|hermes；'' = 未知）
  * @property {string} status            ROW_STATUS 值域
  * @property {boolean} external         外部执行器（executor ≠ nebflow）⇒ S16 粗粒度行
  * @property {string} project           挂载项目名（'' = 默认 general 目录）

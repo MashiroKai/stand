@@ -111,6 +111,22 @@ private[gateway] object SessionRoutes:
           }
         }
 
+      // #5140: soft-deleted conversations (archive panel's "Recently deleted" section).
+      case req @ GET -> Root / "sessions" / "deleted" =>
+        withAuth(req) {
+          sessionStore.listDeletedSessions.flatMap { deleted =>
+            sharedResources.overlaySessionList(deleted).flatMap { sessionsJson =>
+              Ok(
+                Json.obj(
+                  "sessions" -> sessionsJson,
+                  "ttlMs" -> nebflow.core.SessionStore.deletedTtlMs.asJson,
+                  "ttlDays" -> nebflow.core.SessionStore.deletedTtlDays.asJson
+                )
+              )
+            }
+          }
+        }
+
       // Session history — **paged** (手机面板卡顿修复批 2026-11-21 · 根因二b).
       //
       // 修前本腿写死 `getUiMessages(sessionId, 0, 0)`（`limit=0` = 不限量）⇒ 客户端
@@ -377,6 +393,32 @@ private[gateway] object SessionRoutes:
           }
         }
 
+      // #5140: restore a soft-deleted session back into the normal session list.
+      case req @ POST -> Root / "sessions" / sessionId / "restore" =>
+        withAuth(req) {
+          sessionStore.restoreSession(sessionId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"session not found: $sessionId".asJson))
+            case Some(meta) =>
+              val payload = Json.obj(
+                "type" -> "sessionRestored".asJson,
+                "sessionId" -> sessionId.asJson,
+                "restoredAt" -> System.currentTimeMillis().asJson
+              )
+              wsHub.broadcast(payload).handleError(_ => ()) *>
+                sharedResources.overlaySessionList(List(meta)).flatMap { sessionsJson =>
+                  val sessionJson = sessionsJson.asArray.flatMap(_.headOption).getOrElse(meta.asJson)
+                  Ok(
+                    Json.obj(
+                      "ok" -> true.asJson,
+                      "sessionId" -> sessionId.asJson,
+                      "restored" -> true.asJson,
+                      "session" -> sessionJson
+                    )
+                  )
+                }
+          }
+        }
+
       // Mark session unread (persist to sessions/_index.json + broadcast to connected clients)
       case req @ POST -> Root / "sessions" / sessionId / "unread" =>
         withAuth(req) {
@@ -426,13 +468,34 @@ private[gateway] object SessionRoutes:
           }
         }
 
-      // Delete session
+      // Delete session (#5140: soft-delete by default, `?permanent=1` purges now)
       case req @ DELETE -> Root / "sessions" / sessionId =>
         withAuth(req) {
           // 2026-09-13（permshield S1）：此处原为"清该会话的内存权限覆盖条目"。覆盖层
           // 删除后档位是应用级的 ⇒ 删除会话**不得**（也无从）改动档位，本清理点移除。
-          sessionStore.deleteSession(sessionId) *>
-            Ok(Json.obj("deleted" -> true.asJson))
+          if req.params.get("permanent").contains("1") then
+            sessionStore.deleteSession(sessionId) *>
+              Ok(Json.obj("deleted" -> true.asJson, "permanent" -> true.asJson))
+          else
+            sessionStore.softDeleteSession(sessionId).flatMap {
+              case None => Ok(Json.obj("deleted" -> true.asJson, "softDeleted" -> false.asJson))
+              case Some(meta) =>
+                val payload = Json.obj(
+                  "type" -> "sessionDeleted".asJson,
+                  "sessionId" -> sessionId.asJson,
+                  "deletedAt" -> meta.deletedAt.asJson,
+                  "ttlMs" -> nebflow.core.SessionStore.deletedTtlMs.asJson
+                )
+                wsHub.broadcast(payload).handleError(_ => ()) *>
+                  Ok(
+                    Json.obj(
+                      "deleted" -> true.asJson,
+                      "softDeleted" -> true.asJson,
+                      "deletedAt" -> meta.deletedAt.asJson,
+                      "ttlMs" -> nebflow.core.SessionStore.deletedTtlMs.asJson
+                    )
+                  )
+            }
         }
 
     }

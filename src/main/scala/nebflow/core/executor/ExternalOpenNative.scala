@@ -11,7 +11,8 @@ package nebflow.core.executor
  *   - Linux：探测 x-terminal-emulator / gnome-terminal / konsole / xterm 之一
  *     （`-e` 形态执行）。
  * resume 命令 = 适配器的 interactiveResumeCommand（claude `--resume <sid>` /
- * codex `resume <tid>` / zcode `--resume <sid>`；无锚点 = 裸启动该 CLI）。
+ *     codex `resume <tid>` / zcode `--resume <sid>` / qoder-cn `--resume <sid>`；
+ *     无锚点 = 裸启动该 CLI）。
  *
  * 执行面 = PresenceRoutes `POST /api/delegates/:id/open-native`（fire-and-forget，
  * 响应带回显命令行供面板确认）。防注入：cliSessionId 白名单字符校验（与

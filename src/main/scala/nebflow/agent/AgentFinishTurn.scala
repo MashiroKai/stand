@@ -53,20 +53,55 @@ private[agent] object AgentFinishTurn:
     result: ConsumeResult,
     pending: List[AgentCommand]
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    // 执行面判据（design §1 单点谓词）：本会话是否把结果交给监督者而不是人。
+    // 一次求值供本方法的回合边界分支使用（与工具面 `buildAllowedToolSet` 的追加
+    // 判据同一份实现）。Temp / ask 身份从 session store / 会话前缀解析——#5138：
+    // 昔此处漏传 tempSession/askSession，MailTool 冷激活的 temp 会话（depth=1 +
+    // parentRef）被误判为执行面，收到「Call Finish now」提醒而工具面没有 Finish。
+    (state.sessionId match
+      case Some(sid) => resources.sessionStore.getSessionMeta(sid).handleError(_ => None)
+      case None => IO.pure(None)
+    ).map { metaOpt =>
+      val isExecutorTurnFace = FinishPolicy.isExecutorSession(
+        Some(agentDef),
+        depth,
+        parentRef,
+        state.sessionId,
+        state.isFlowNode,
+        tempSession = BotIdentityResolver.isTempSessionMeta(metaOpt),
+        askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
+        botSession = BotIdentityResolver.isBotSession(metaOpt)
+      )
+      isExecutorTurnFace
+    }.flatMap { isExecutorTurnFace =>
+      handleLlmCompleteBranchWithFace(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state,
+        replyTo,
+        result,
+        pending,
+        isExecutorTurnFace
+      )
+    }
+
+  private def handleLlmCompleteBranchWithFace(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult,
+    pending: List[AgentCommand],
+    isExecutorTurnFace: Boolean
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     // ── pi-logic 接线点 5（轮 A 织入）：六分支分类（classifyLlmComplete 只读镜像下方
     //     ladder 条件——分类结果仅入事件载荷，不参与路由）+ 非工具分支的 TurnEnded
     //     审计行。工具分支（tool-batch）的轮收束在 ToolsComplete（接线点 6）——影子
     //     事件序随主链真实序（决策先于批，pilogic 循环序批先于决策——映射差异 D-A 记录）。──
-    // 执行面判据（design §1 单点谓词）：本会话是否把结果交给监督者而不是人。
-    // 一次求值供本方法的回合边界分支使用（与工具面 `buildAllowedToolSet` 的追加
-    // 判据同一份实现）。
-    val isExecutorTurnFace = FinishPolicy.isExecutorSession(
-      Some(agentDef),
-      depth,
-      parentRef,
-      state.sessionId,
-      state.isFlowNode
-    )
     // 保护执行面没有第 2 层提醒通道（design §4「protected / external executors have no
     // reminder path ⇒ they go straight to layer 3」；见 handleExecutorTextEnding 类注）。
     // 其纯文本收尾直接落 finishTurnBody 的 protected 终态分支，不数提醒、不再开模型轮
@@ -168,7 +203,7 @@ private[agent] object AgentFinishTurn:
         )
     else handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
     end if
-  end handleLlmCompleteBranch
+  end handleLlmCompleteBranchWithFace
 
   // ============================================================
   // Executor turn boundary + Finish

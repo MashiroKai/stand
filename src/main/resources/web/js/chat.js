@@ -24,7 +24,8 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, markdownRenderEnvKey, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { splitStreamBlocks, STREAM_TAIL_BLOCKS } from './chat/streamBlocks.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
@@ -1012,6 +1013,9 @@ export function finishAi(durationMs, model) {
     const askBox = activeView.stream.aiStreamAskBox || activeView.stream.currentAiBubble.querySelector('.option-box');
     if (askBox) askBox.remove();
     const bubble = activeView.stream.currentAiBubble;
+    // 终态全量渲染校正前清掉流式块缓存（P0 块级冻结 #5183）：本气泡此后不再有
+    // 增量状态，避免下一段复用同一节点时 tailIndex 与整段重建的 DOM 失配。
+    _streamMdState.delete(bubble);
     const firstPaint = !bubble._nfRendered;
     // 显示层兼容旧数据（2026-12-16 作者裁定）：旧消息的 `<report>` 块显示时取块内
     // 正文（标签不现形）；无 report 块的内容原样渲染。启动期不再迁移历史数据。
@@ -1194,7 +1198,10 @@ export function appendAgentText(agentId, text) {
       if (!target.bubble.isConnected) return;
       // stream:true — 这是逐帧重渲的流式快照：图围栏保持代码块，消息收尾腿才出图
       // （rich-render 批判据，见 utils.js renderMarkdownWithMath 的 opts.stream）。
-      setHtmlTree(target.bubble, renderMarkdownWithMath(reportFaceText(target.bubble._nfText || '', true), true, { cache: false, stream: true }) + '<span class="cursor"></span>');
+      // P0 块级冻结 (#5183)：与主窗正文/思考流共用同一增量渲染器，只重解析尾块。
+      const visible = reportFaceText(target.bubble._nfText || '', true);
+      renderStreamMarkdown(target.bubble, visible, true, imgKeepFor(target.bubble), false, null);
+      target.bubble.insertAdjacentHTML('beforeend', '<span class="cursor"></span>');
       rafScrollChat(target);
     });
 }
@@ -1206,6 +1213,7 @@ export function finishAgent(agentId) {
     if (!a.text || a.text.trim() === '') {
       if (a.row) a.row.remove();
     } else {
+      _streamMdState.delete(a.bubble);
       setHtmlTree(a.bubble, renderMarkdownWithMath(reportFaceText(a.text)));
       void enhanceChatMarkdownImages(a.bubble);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
@@ -4388,16 +4396,21 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     { label: allowLabel, desc: hasFacts ? '' : (summary || '') },
     { label: denyLabel, desc: '' }
   ];
-  /* Permission escalation chain (Backend contract a56f7437; target changed by
-     permshield S1, 2026-09-13): when the card's mode is one step below the
-     tool's class, offer an upgrade option that approves this call AND changes
-     the mode — now the **application-level persisted** mode (global), not a
-     session override, so it applies to every session and survives a restart
-     (`WebSocketRoutes.applyPermissionUpgrade` → `setSafetyDefaultMode`):
-       confirm-edits + Write/Edit -> auto-edits; auto-edits + Bash/Curl -> auto-all.
+  /* Permission escalation chain (Backend contract a56f7437; #5151 口径对齐):
+     when the card's mode is one step below the tool's class, offer an upgrade
+     option that approves this call AND changes the mode — the mode is the
+     **session-level persisted override** (3-tier model, ba6f1bebb; backend
+     `WebSocketRoutes.applyPermissionUpgrade` writes SessionMeta.safetyModeOverride
+     + Ask registry + broadcasts `sessionSafetyModeSet`). It applies to THIS
+     session only and survives a restart; it does NOT change the global default
+     (Settings / `safety.defaultMode`). The old copy promised "全局档位·所有
+     会话生效" while the backend wrote a session override — that lie was one of
+     the #5151 display-vs-actual mismatches.
+       confirm-edits + Write/Edit/ask_edit/ask_write -> auto-edits;
+       auto-edits + Bash/Curl -> auto-all.
      Missing/unknown safetyMode (older backend) -> no upgrade option.
-     The card frame's mode is the same global value the shield renders
-     (`AgentCore.askUserPermission` → `SharedResources.effectiveSafetyMode`). */
+     The card frame's mode is the session's effective mode
+     (`AgentCore.askUserPermission` → `SharedResources.effectiveSafetyModeFor`). */
   let upgradeLabel = null;
   let upgradeMode = null;
   if (toolName === 'stand plugin mount') {
@@ -4405,12 +4418,12 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
        之后，就应该不弹卡」）：`stand plugin mount` 是宿主合成的会话级动作卡，引擎侧
        判定（`ToolReversibility.askReason`）在全部放行档**根本不出卡** ⇒ 这张卡只可能
        出现在 confirm-edits / auto-edits 两档，故唯一的升级落点就是 auto-all（点了即
-       经 applyPermissionUpgrade 落全局档位，后续挂载走「不弹卡」腿）。其余工具类
-       （Write/Edit、Bash/Curl）仍走下面那张既有的逐级梯子。 */
+       经 applyPermissionUpgrade 落**本会话**覆盖档位，后续挂载走「不弹卡」腿）。其余工具类
+       （Write/Edit/ask_edit/ask_write、Bash/Curl）仍走下面那张既有的逐级梯子。 */
     upgradeMode = 'auto-all';
     upgradeLabel = t('chat.permUpgradeAutoAll');
     permOptions.splice(1, 0, { label: upgradeLabel, desc: t('chat.permUpgradeAutoAllDesc'), cls: 'perm-upgrade-option' });
-  } else if (safetyMode === 'confirm-edits' && (toolName === 'Write' || toolName === 'Edit')) {
+  } else if (safetyMode === 'confirm-edits' && (toolName === 'Write' || toolName === 'Edit' || toolName === 'ask_edit' || toolName === 'ask_write')) {
     upgradeMode = 'auto-edits';
     upgradeLabel = t('chat.permUpgradeAutoEdits');
     permOptions.splice(1, 0, { label: upgradeLabel, desc: t('chat.permUpgradeAutoEditsDesc'), cls: 'perm-upgrade-option' });
@@ -4451,16 +4464,20 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     });
     if (requestId) removePendingAsk(requestId);
     if (doUpgrade) {
-      // The escalation lands on the SAME application-level persisted mode as the
-      // shield (permshield S1: `applyPermissionUpgrade` → ConfigService
-      // `.setSafetyDefaultMode` + `configUpdated` broadcast) — it is NOT a
-      // session-scoped override and it survives a restart. Mirror it globally
-      // (optimistic; the configData broadcast is authoritative) and refresh the
-      // shield so the header agrees with the card the user just answered.
-      if (state.applyGlobalSafetyMode) state.applyGlobalSafetyMode(doUpgrade);
-      // 🔴 No silent persistence: the option label no longer promises "this time
-      // only", so the click has to say what actually happened — the app-wide
-      // mode changed and it stays changed after a restart.
+      // #5151: escalation writes a **session-level** persisted override on the
+      // backend (SessionMeta.safetyModeOverride / Ask registry). Mirror it on
+      // THIS session only (optimistic; the server's `sessionSafetyModeSet`
+      // broadcast is authoritative) — never applyGlobalSafetyMode(), which used
+      // to paint every session with the new mode while the global default was
+      // untouched.
+      state.sessionSafetyOverrides ||= {};
+      state.safetyModes ||= {};
+      state.sessionSafetyOverrides[targetSid] = doUpgrade;
+      state.safetyModes[targetSid] = doUpgrade;
+      state.updateSafetyToggle?.();
+      window.__composerCapsules?.refresh?.();
+      // 🔴 No silent persistence: say exactly what changed — this session's
+      // mode, and that it survives a restart.
       window.__showToast?.(t('chat.permUpgradeApplied', { mode: t(UPGRADE_MODE_LABEL[doUpgrade] || 'bypass.autoEdits') }), 'success');
     }
     // Track answered permission: prevents re-creating interactive prompt on
@@ -4960,7 +4977,10 @@ export function appendAskAnswer(delta) {
       if (!target.bubble.isConnected) return;
       const contentEl = target.bubble.querySelector('div:not(.ask-label)');
       if (contentEl) {
-        setHtmlTree(contentEl, renderMarkdownWithMath(reportFaceText(target.bubble._nfText || '', true), true, { cache: false, stream: true }) + '<span class="cursor"></span>');
+        // P0 块级冻结 (#5183)：ask 流式帧同样走增量渲染器（已闭合块缓存复用）。
+        const visible = reportFaceText(target.bubble._nfText || '', true);
+        renderStreamMarkdown(contentEl, visible, true, imgKeepFor(contentEl), false, null);
+        contentEl.insertAdjacentHTML('beforeend', '<span class="cursor"></span>');
       }
       rafScrollChat(target);
     });
@@ -4971,6 +4991,7 @@ export function finishAskAnswer(durationMs, model) {
   if (activeView.stream.currentAskBubble) {
     const contentEl = activeView.stream.currentAskBubble.querySelector('div:not(.ask-label)');
     if (contentEl) {
+      _streamMdState.delete(contentEl);
       setHtmlTree(contentEl, renderMarkdownWithMath(reportFaceText(activeView.stream.askAnswerText || '')));
       void enhanceChatMarkdownImages(contentEl);
     }
@@ -5050,12 +5071,12 @@ function imgKeepFor(bubble) {
  *  - 首次出现的图才真正拿到 src 去加载，失败时挂 `.nf-img-failed`（稳定失败占位，
  *    CSS 在 chat.css）——**不重试**（🔴 禁无限重试）。
  *
- * 修法 1（渲染路径优化，2026-09-30）：流式帧**不再**对整段累积文本做全量
- * `renderMarkdownWithMath` —— 那是 O(n²) 自旋（诊断 chain-fe-perf：rAF 回调内整段
- * 重解析，单帧成本随 streak 变长而超过帧预算 ⇒ 100% 单核）。改为**只重画变化尾段**：
- * 文本按「安全块边界」切成**已闭合块**与**未闭合尾块**，已闭合块的 HTML 逐块缓存、
- * 每帧复用，只有尾块重解析。安全边界判定见 streamSplitPoint（保守 —— 拿不准就不用，
- * 退回全量路径），因此结果与全量路径**逐字节等价**（判据 1/2 的 oracle）。
+ * 修法 1（渲染路径优化，2026-09-30）→ P0 块级冻结（#5183）：流式帧**不再**对整段
+ * 累积文本做全量 `renderMarkdownWithMath` —— 那是 O(n²) 自旋（诊断 chain-fe-perf）。
+ * 改为**块级冻结**：顶层块按 Markdown 语义切分（chat/streamBlocks.js：空行边界，
+ * 围栏/数学块/HTML 块/宽松列表/引用/缩进代码内部空行不切），已闭合块 HTML 逐块缓存，
+ * 每帧只重解析尾部 STREAM_TAIL_BLOCKS(=2) 个顶层块（含未闭合围栏，整块留在尾段）。
+ * 定稿帧走全量渲染校正（保证最终 DOM 与一次性全量渲染逐字节等价）。
  *
  * @param {HTMLElement} contentEl 流式渲染目标（.thinking-content）
  * @param {string} text 累积文本
@@ -5136,165 +5157,173 @@ function adoptFreshImgs(root, keep) {
   });
 }
 
-// ── 修法 1：增量流式渲染状态 ──────────────────────────────────────────
-// 每个流式容器一份状态：已闭合块（文本长度 + 其 HTML）与已渲染前缀长度。键为容器
-// 元素（WeakMap ⇒ 随气泡回收，无跨气泡 / 跨会话泄漏）。
+// ── 修法 1（P0 块级冻结，#5183）：增量流式渲染状态 ──────────────────────
+// 每个流式容器一份状态：已冻结的顶层块（源偏移 + HTML）、冻结前缀结束偏移
+// `frozenEnd`、已写入 DOM 的冻结块数 `rendered`、DOM 里属于冻结块的前缀节点数
+// `tailIndex`，以及缓存失效用的源前缀 `prevText` / 渲染环境指纹 `env` / 段标识
+// `seg`。键为容器元素（WeakMap ⇒ 随气泡回收，无跨气泡 / 跨会话泄漏）。
+//
+// 块界线的唯一来源 = chat/streamBlocks.js 的 splitStreamBlocks（Markdown 块语义
+// 保守切分：围栏/数学块/HTML 块/宽松列表/引用/缩进代码跨空行不切）。每帧只切
+// 未冻结的后缀，保留尾部 STREAM_TAIL_BLOCKS(=2) 个顶层块在尾段重解析；其余全部
+// 冻结并只渲染一次。最终帧（finish* 的 full 腿）走一次性全量渲染校正，保证与
+// 「整段一次渲染」逐字节等价（跨块引用式链接/脚注在流式期按字面显示、定稿帧自愈）。
+/**
+ * @typedef {{ start: number, end: number, html: string }} FrozenBlock
+ * @typedef {{
+ *   blocks: FrozenBlock[], frozenEnd: number, rendered: number, tailIndex: number,
+ *   prevText: string, env: string, seg: string
+ * }} StreamState
+ * @typedef {{
+ *   frames: number, finalFrames: number, resets: number, frozenBlocks: number,
+ *   tailChars: number, parseCalls: number, parsedChars: number,
+ *   maxParseCallsPerFrame: number, maxParsedCharsPerFrame: number
+ * }} StreamBlockStats
+ */
+/** @type {WeakMap<HTMLElement, StreamState>} */
 const _streamMdState = new WeakMap();
 
-// 链接引用定义是**文档级**的：[a]: /x 出现在前面而 [y][a] 出现在后面时，前缀/尾块
-// 分开解析会得到与整段解析不同的结果。检测到任一引用定义 ⇒ 本段文本退回全量路径。
-const RE_REF_DEF = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*\S/m;
-// 行首「块级构造」判据：列表项 / 引用 / 围栏 / 表格行 / 缩进代码。安全边界两侧都不
-// 得是这些（宽松列表、跨空行引用会在空行处继续，分开解析会改变结构）。
-const RE_BLOCK_OPEN = /^[ \t]*(?:[-*+][ \t]|\d+[.)][ \t]|>|```|~~~|\||(?:[ \t]{4,}\S))/;
-
-/** Last non-blank line of `s` (trimmed), or '' when there is none. */
-function lastNonBlankLine(s) {
-  const lines = s.split('\n');
-  for (let i = lines.length - 1; i >= 0; i--) if (lines[i].trim() !== '') return lines[i];
-  return '';
-}
-
-/** First non-blank line of `s` (trimmed), or '' when there is none. */
-function firstNonBlankLine(s) {
-  for (const line of s.split('\n')) if (line.trim() !== '') return line;
-  return '';
-}
-
-/** True when `s`'s math delimiters are balanced (no dangle across a split). */
-function mathBalanced(s) {
-  const noCode = s.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`\n]*?`+)/g)
-    .map((seg, i) => (i % 2 === 1 ? '' : seg)).join('');
-  if (noCode.includes('$$')) return false;
-  if ((noCode.match(/\\\(/g) || []).length !== (noCode.match(/\\\)/g) || []).length) return false;
-  if ((noCode.match(/\\\[/g) || []).length !== (noCode.match(/\\\]/g) || []).length) return false;
-  if ((noCode.match(/(^|[^\\$])\$/g) || []).length % 2 !== 0) return false;
-  return true;
-}
-
-/** True when `s` has no unclosed `<report>` tag outside code blocks. */
-function reportBalanced(s) {
-  if (s.indexOf('<report>') === -1 && s.indexOf('</report>') === -1) return true;
-  const noCode = s.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`\n]*?`+)/g)
-    .map((seg, i) => (i % 2 === 1 ? '' : seg)).join('');
-  let open = false;
-  const re = /<\/?report>/g;
-  let m;
-  while ((m = re.exec(noCode)) !== null) {
-    if (m[0] === '<report>') {
-      if (open) return false;
-      open = true;
-    } else {
-      if (!open) return false;
-      open = false;
-    }
-  }
-  return !open;
-}
+/** @type {StreamBlockStats|null} */
+let _streamBlockStats = null;
 
 /**
- * Offset just past the LAST blank-line boundary in `text` that is provably safe
- * to split at, or -1 when none qualifies. Conservative by design: any ambiguity
- * (list/quote/fence/table/code adjacency, unclosed math, reference definitions)
- * disqualifies the boundary, and a disqualified split means the caller falls
- * back to the full-render path — never a guess.
+ * Enable/reset block-freeze diagnostics (spec/bench hook; zero cost when off).
+ * Counts how much source each stream frame actually sends through the markdown
+ * parser, plus how many top-level blocks are frozen for reuse.
+ * @returns {StreamBlockStats}
  */
-function streamSplitPoint(text) {
-  if (text.length < 2) return -1;
-  if (RE_REF_DEF.test(text)) return -1;      // document-level refs ⇒ never split
-  let best = -1;
-  let idx = 0;
-  while (true) {
-    const b = text.indexOf('\n\n', idx);
-    if (b < 0) break;
-    const p = b + 2;
-    const before = text.slice(0, p);
-    const after = firstNonBlankLine(text.slice(p));
-    const prev = lastNonBlankLine(text.slice(0, p));
-    if (
-      after !== '' &&
-      !RE_BLOCK_OPEN.test(after) &&
-      !RE_BLOCK_OPEN.test(prev) &&
-      mathBalanced(before) &&
-      reportBalanced(before) &&
-      !hasOpenFence(before)
-    ) {
-      best = p;
-    }
-    idx = p;
-  }
-  return best;
+export function enableStreamBlockStats() {
+  _streamBlockStats = {
+    frames: 0, finalFrames: 0, resets: 0, frozenBlocks: 0, tailChars: 0,
+    parseCalls: 0, parsedChars: 0, maxParseCallsPerFrame: 0, maxParsedCharsPerFrame: 0,
+  };
+  return _streamBlockStats;
 }
 
-/** True when `s` contains an odd number of fence-opening lines (unclosed fence). */
-function hasOpenFence(s) {
-  let n = 0;
-  for (const line of s.split('\n')) if (/^\s{0,3}(?:```|~~~)/.test(line)) n++;
-  return n % 2 === 1;
+/** Stop block-freeze diagnostics and return the accumulated counters. */
+export function disableStreamBlockStats() {
+  const s = _streamBlockStats;
+  _streamBlockStats = null;
+  return s;
 }
 
 /**
- * Plan for one stream frame. Same decision tree as before, but expressed as a
- * *write plan* so the caller can touch only the DOM that actually changed:
+ * Plan for one stream frame, expressed as a *write plan* so the caller touches
+ * only the DOM that actually changed:
  *   { mode: 'full', html }                       — replace the whole subtree
- *   { mode: 'incr', append: [html…], tail, st }  — append new closed chunks,
- *                                                  re-render only the open tail
+ *   { mode: 'incr', append: [html…], tail, st }  — append newly frozen block HTML,
+ *                                                  re-render only the tail
  *
- * Why the DOM has to be incremental too (2026-10-01, 判据 3): the old path
- * assigned `contentEl.innerHTML` every frame, which destroys and rebuilds the
- * whole subtree — Layout + RecalcStyle dominated the frame cost (measured
- * 21.4 s / 7.3 s of 57 s CPU over a 426-frame stream) and did NOT shrink when
- * only the parse was cached. Chunk HTML is therefore appended ONCE and never
+ * P0 block-level freeze (#5183): the accumulated source is split into top-level
+ * Markdown blocks (splitStreamBlocks). Every closed block except the trailing
+ * STREAM_TAIL_BLOCKS blocks is rendered ONCE and cached in `st.blocks`; each
+ * frame re-parses only the tail slice (last 2 blocks, including any unclosed
+ * fence / list / table / math / uicard / mermaid block). The split is
+ * append-only: `frozenEnd` only advances, so the per-frame work is bounded by
+ * the tail size instead of the whole reply length.
+ *
+ * Why the DOM has to be incremental too (2026-10-01, 判据 3): assigning
+ * `contentEl.innerHTML` every frame destroyed and rebuilt the whole subtree —
+ * Layout + RecalcStyle dominated the frame cost and did NOT shrink when only
+ * the parse was cached. Frozen block HTML is therefore appended ONCE and never
  * rewritten; only the tail's nodes are swapped (they start at `st.tailIndex`).
- * The resulting innerHTML is byte-identical to the concatenation the previous
- * implementation produced, so 判据 1/2 equivalence is preserved.
+ *
+ * Cache invalidation (all three drop the cache and rebuild from offset 0):
+ *   - segment mark (B2): a new (round, block) identity that does not continue
+ *     the cached segment;
+ *   - source prefix: `text` is no longer an append-only extension of
+ *     `prevText` (shrink / rewrite / message switch);
+ *   - render environment: locale, loaded marked/katex, mention/todo list
+ *     generation, safe/stream/images flags (`markdownRenderEnvKey`), so a
+ *     mid-stream locale switch can never serve stale frozen HTML.
+ * The final frame (`final=true`) deletes the cache and does one full render
+ * with the LRU cache on, self-healing document-level constructs (reference
+ * links / footnotes) across freeze boundaries.
+ *
  * @param {HTMLElement} contentEl
  * @param {string} text
  * @param {boolean} parseVoice
  * @param {boolean} final
  * @param {{round:number,block:number}|null} [mark] B2 frame identity (see
- *   renderStreamMarkdown). When it is present and does NOT continue the identity
- *   the cache was built under, the segment is provably new ⇒ the closed-chunk
- *   cache is dropped. That makes the reset DETERMINISTIC: B1 could only infer a
- *   new segment from `text` shrinking (`split < st.closedLen`), so a new segment
- *   whose text happens to be longer than the previous one's closed prefix kept a
- *   stale chunk cache. An absent/equal-or-advancing mark leaves B1's behavior
- *   byte-for-byte unchanged (the conservative fallback path is untouched).
+ *   renderStreamMarkdown). When present and NOT continuing the identity the
+ *   cache was built under, the segment is new ⇒ the frozen-block cache is
+ *   dropped deterministically.
+ * @returns {{ mode: 'full', html: string } | { mode: 'incr', append: string[], tail: string, st: StreamState }}
  */
 function streamRenderPlan(contentEl, text, parseVoice, final, mark) {
+  const stats = _streamBlockStats;
   if (final) {
+    if (stats) stats.finalFrames += 1;
     _streamMdState.delete(contentEl);
     return { mode: 'full', html: renderMarkdownWithMath(text, parseVoice, { cache: true }) };
   }
   let st = _streamMdState.get(contentEl);
-  if (!st) { st = { chunks: [], closedLen: 0, rendered: 0, tailIndex: 0, seg: '' }; _streamMdState.set(contentEl, st); }
-  const reset = () => { st.chunks.length = 0; st.closedLen = 0; st.rendered = 0; st.tailIndex = 0; };
-  // B2: `sameSegment` says whether this frame continues the segment the cache was
-  // built under — same round AND a strictly larger block. Anything else (round
-  // moved on, block did not advance, or either side carries no identity) means
-  // the cached closed chunks belong to a DIFFERENT segment and must be dropped.
-  // B1 could only infer this from `text` shrinking, so a new segment whose text
-  // is longer than the old closed prefix (e.g. a second thinking block reusing
-  // the container) silently kept stale chunks; the mark closes that gap.
+  if (!st) {
+    st = { blocks: [], frozenEnd: 0, rendered: 0, tailIndex: 0, prevText: '', env: '', seg: '' };
+    _streamMdState.set(contentEl, st);
+  }
+  const reset = () => {
+    st.blocks.length = 0;
+    st.frozenEnd = 0;
+    st.rendered = 0;
+    st.tailIndex = 0;
+  };
   const seg = segKey(mark);
-  if (seg && st.seg && !sameSegment(st.seg, seg)) reset();
-  const split = streamSplitPoint(text);
-  if (split <= 0) {
-    // Not safely splittable — drop the cache and do the honest full render.
+  const env = markdownRenderEnvKey(parseVoice, { stream: true });
+  let didReset = false;
+  if (
+    (st.env && st.env !== env) ||
+    (st.prevText && !text.startsWith(st.prevText)) ||
+    (seg && st.seg && !sameSegment(st.seg, seg))
+  ) {
     reset();
-    st.seg = seg;
-    return { mode: 'full', html: renderMarkdownWithMath(text, parseVoice, { cache: false, stream: true }) };
+    didReset = true;
   }
-  if (split < st.closedLen) reset();  // text shrank ⇒ new message
   st.seg = seg;
-  if (split > st.closedLen) {
-    st.chunks.push({ len: split, html: renderMarkdownWithMath(text.slice(st.closedLen, split), parseVoice, { cache: false, stream: true }) });
-    st.closedLen = split;
+  st.env = env;
+  st.prevText = text;
+
+  let calls = 0;
+  let chars = 0;
+  /** @param {string} slice @returns {string} */
+  const renderSlice = (slice) => {
+    calls += 1;
+    chars += slice.length;
+    return renderMarkdownWithMath(slice, parseVoice, { cache: false, stream: true });
+  };
+
+  if (text) {
+    // Only the unfrozen suffix is tokenized each frame; the last 2 top-level
+    // blocks stay in the tail, everything before them freezes permanently.
+    const blocks = splitStreamBlocks(text, st.frozenEnd);
+    const freezeCount = Math.max(0, blocks.length - STREAM_TAIL_BLOCKS);
+    for (let i = 0; i < freezeCount; i++) {
+      const b = blocks[i];
+      if (b.open) break; // an unclosed construct is never frozen
+      const html = renderSlice(text.slice(b.start, b.end));
+      st.blocks.push({ start: b.start, end: b.end, html });
+      st.frozenEnd = b.end;
+    }
   }
+
+  /** @type {string[]} */
   const append = [];
-  for (let i = st.rendered; i < st.chunks.length; i++) append.push(st.chunks[i].html);
-  st.rendered = st.chunks.length;
-  return { mode: 'incr', append, tail: renderMarkdownWithMath(text.slice(split), parseVoice, { cache: false, stream: true }), st };
+  for (let i = st.rendered; i < st.blocks.length; i++) append.push(st.blocks[i].html);
+  st.rendered = st.blocks.length;
+  const tailSlice = text.slice(st.frozenEnd);
+  const tail = tailSlice ? renderSlice(tailSlice) : '';
+
+  if (stats) {
+    stats.frames += 1;
+    if (didReset) stats.resets += 1;
+    stats.frozenBlocks = st.blocks.length;
+    stats.tailChars = tailSlice.length;
+    stats.parseCalls += calls;
+    stats.parsedChars += chars;
+    if (calls > stats.maxParseCallsPerFrame) stats.maxParseCallsPerFrame = calls;
+    if (chars > stats.maxParsedCharsPerFrame) stats.maxParsedCharsPerFrame = chars;
+  }
+  return { mode: 'incr', append, tail, st };
 }
 
 // ── §③ 思考窗硬上限（stream-919-unify 批 · 作者 2026-10-07 10:10 澄清令）──────

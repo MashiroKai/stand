@@ -86,18 +86,28 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
       task
     })
 
-  /** Upsert by (name, kind) when name is non-empty; preserves id & createdAt on replacement. */
-  def upsertByName(task: EventTask): IO[(EventTask, Option[EventTask])] =
+  /**
+   * Upsert by (name, kind) when name is non-empty; preserves id & createdAt on replacement.
+   * Bot isolation (#5168): replacement only considers entries owned by the same bot scope
+   * (derived with `bots` + the new task's owner), so one bot can never overwrite another
+   * bot's routine that happens to share a name.
+   */
+  def upsertByName(
+    task: EventTask,
+    bots: List[nebflow.core.BotRecord] = Nil
+  ): IO[(EventTask, Option[EventTask])] =
     withStoreLock(IO.blocking {
       val existing = loadUnlocked()
       val keyOpt = task.name.map(_.trim).filter(_.nonEmpty)
+      val taskOwner = nebflow.core.BotTaskIsolation.taskOwnerBotId(task, bots)
       keyOpt match
         case None =>
           saveUnlocked(existing.filterNot(_.id == task.id) :+ task)
           (task, None)
         case Some(k) =>
           existing.find(e =>
-            e.name.exists(_.trim == k) && e.kind == task.kind && e.status != EventTaskStatus.Completed
+            e.name.exists(_.trim == k) && e.kind == task.kind && e.status != EventTaskStatus.Completed &&
+              nebflow.core.BotTaskIsolation.taskOwnerBotId(e, bots) == taskOwner
           ) match
             case None =>
               saveUnlocked(existing.filterNot(_.id == task.id) :+ task)

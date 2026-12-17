@@ -6,6 +6,7 @@ import { getCacheAccount } from '../fmMessageCache.js';
 import { key as brandKey } from '../branding.js';
 import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 import { authHeaders } from '../flowHelpers.js';
+import { t } from '../i18n.js';
 import state from '../state.js';
 
 const LS_MANUAL_UNREAD = brandKey('conv_manual_unread');
@@ -343,15 +344,15 @@ function deleteConfirmCopy(deleteKind, title) {
   const label = title ? `「${title}」` : '该会话';
   if (deleteKind === 'bot') {
     return {
-      title: `清空 ${label} 的聊天记录？`,
-      desc: '将清空该常驻 Bot 的全部聊天记录与对话上下文并从消息列表移除；常驻 Bot 本身（Soul、头像、项目绑定与插件）不会被删除，可随时从联系人重新发起对话。',
+      title: t('messages.trashDeleteBotTitle', { label }),
+      desc: t('messages.trashDeleteBotDesc'),
       confirmLabel: '确认清空',
     };
   }
   if (deleteKind === 'temp') {
     return {
-      title: `删除临时会话 ${label}？`,
-      desc: '将永久删除该临时会话及其全部聊天记录，无法恢复。',
+      title: t('messages.trashDeleteTempTitle', { label }),
+      desc: t('messages.trashDeleteTempDesc'),
       confirmLabel: '确认删除',
     };
   }

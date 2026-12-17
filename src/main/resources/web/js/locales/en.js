@@ -82,7 +82,6 @@ export default {
   'project.agentFileLabel': 'AGENTS.md',
   'project.agentFileOpen': 'View / edit',
   'project.runningAgents': 'Running agents',
-  'project.openFlowMap': 'Open "{name}" Flow Map',
   'project.idle': 'Idle',
   'project.empty': 'No projects yet',
   'project.emptyHint': 'Ask any Bot in chat to create a project for you, or click "+" above to create one.',
@@ -95,7 +94,6 @@ export default {
   'project.notMounted': 'Not mounted',
   'project.backToProjects': 'Back to projects',
   'project.noNodes': 'No nodes',
-  'project.noNodesHint': '"{name}" has no nodes yet — Flow Map unavailable',
   'project.archive': 'Archive',
   'project.archiveTitle': 'Archive "{name}"',
   'project.archiveConfirm': 'Archive "{name}"? It will disappear from the Projects panel. Workspace files are all kept — nothing is deleted or moved.',
@@ -461,6 +459,10 @@ export default {
   // fact only — the retry control carries the next step.
   'messages.listLoadFailed': "Couldn't load conversations",
   'messages.retry': 'Retry',
+  // #5156 console-switch loading state (old console cleared, waiting for target device).
+  'console.switching': 'Switching to the target console…',
+  'console.switchSlow': 'The target console is not responding — make sure the device is online',
+  'console.switchRetry': 'Retry connection',
   // Local-first conversation list (batch 2026-12-14), distinct from both keys
   // above: rows ARE shown, only the sync state is reported. No implementation
   // words (snapshot / upstream) in user-facing copy.
@@ -473,6 +475,16 @@ export default {
   'messages.delete': 'Delete',
   'messages.back': 'Back',
   'messages.openArchive': 'Archived Sessions',
+  // #5140: archive panel's "Recently deleted" section (7-day TTL).
+  'messages.trashTitle': 'Recently Deleted',
+  'messages.trashEmpty': 'No deleted conversations',
+  'messages.trashRemainingDays': '{n} days left',
+  'messages.trashRemainingHours': '{n} hours left',
+  'messages.trashExpiring': 'Deleting soon',
+  'messages.trashDeleteBotTitle': 'Delete chat history for {label}?',
+  'messages.trashDeleteBotDesc': 'Moves to Recently Deleted; restorable for 7 days. The bot itself is unchanged.',
+  'messages.trashDeleteTempTitle': 'Delete conversation {label}?',
+  'messages.trashDeleteTempDesc': 'Moves to Recently Deleted; restorable for 7 days, then permanently deleted.',
   // 🔴 `systemNowFriends` belongs to the **friend-acceptance** context (its only
   // legal consumer = the `friend_accepted` branch of `onFriendEvent` in
   // messages.js) ⇒ the two group keys below are the **key split** product
@@ -1693,6 +1705,18 @@ export default {
   'model.infoLabel': '{label} info',
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
+  // Bot default executor (#5146): dropdown lists only locally installed executors; empty = follow global executor.default.
+  'bot.defaultExecutor': 'Default executor',
+  'bot.defaultExecutorFollow': 'Follow global default',
+  'bot.defaultExecutorFollowDesc': 'Use the global default executor',
+  'bot.defaultExecutorVersion': 'Version {version}',
+  'bot.defaultExecutorLoading': 'Detecting local executors…',
+  'bot.defaultExecutorUnavailableOption': 'Current value unavailable (not detected on this machine)',
+  'bot.defaultExecutorUnavailableHint': '"{id}" is unavailable: install its CLI and add it to PATH, then reopen this profile.',
+  'bot.defaultExecutorNoneInstalled': 'No installed executors detected on this machine. Install an executor CLI and add it to PATH, then reopen this profile.',
+  'bot.defaultExecutorNoExternalHint': 'No external executor detected. To use one, install its CLI and reopen this profile.',
+  'bot.defaultExecutorProbeFailed': 'Could not read local executors. Reopen this profile to retry.',
+  'bot.profileSaved': 'Saved',
   // Apply-scope readout (author order 2026-12-14 phase 2: changing the model on a Bot
   // profile asks the two-way question first; the answer shows under the row as
   // "Selected: … (applied on save)" and is only written by the page-level ✓ save).
@@ -2118,10 +2142,10 @@ export default {
   'perm.detail.write.keys': '({n} keys · masked)',
   'perm.detail.write.focusLine': 'currently focused control in the target window',
   'chat.permUpgradeAutoEdits': 'Allow and switch to auto-edits',
-  'chat.permUpgradeAutoEditsDesc': 'Global mode becomes auto-edits: applies to every session and persists across restarts',
+  'chat.permUpgradeAutoEditsDesc': 'This session becomes auto-edits: applies to this session only and persists across restarts',
   'chat.permUpgradeAutoAll': 'Allow and switch to auto-all',
-  'chat.permUpgradeAutoAllDesc': 'Global mode becomes auto-all: applies to every session and persists across restarts',
-  'chat.permUpgradeApplied': 'Switched to {mode} (global mode): still in force after a restart',
+  'chat.permUpgradeAutoAllDesc': 'This session becomes auto-all: applies to this session only and persists across restarts',
+  'chat.permUpgradeApplied': 'This session switched to {mode}: still in force after a restart',
   'chat.other': 'Other...',
   'chat.frozenNoTime': 'Frozen · waiting to resume',
   'chat.frozenShort': 'Frozen · {time} resume',
@@ -2168,7 +2192,7 @@ export default {
   'composer.safety.autoAll': 'Auto all',
   'settings.safetyDefaultLabel': 'Default permission mode',
   'settings.safetyDefaultInfoTitle': 'Default permission mode',
-  'settings.safetyDefaultInfoBody': 'Global default sets the baseline for new sessions and Bots without an explicit override: Confirm edits (approve file writes & risky commands), Auto edits (auto-allow file writes, approve risky commands), Auto all (auto-allow all). Bot defaults and session overrides take precedence; Delegates spawned by a Bot inherit the source session or Bot permission level.',
+  'settings.safetyDefaultInfoBody': 'Global default sets the baseline for new sessions and Bots without an explicit override: Confirm edits (every Write/Edit/Bash call needs approval), Auto edits (auto-allow file writes, Bash still needs approval), Auto all (auto-allow all). Bot defaults and session overrides take precedence; Delegates spawned by a Bot inherit the source session or Bot permission level.',
   'settings.safetyDefaultSaved': 'Default permission mode updated',
 
   'composer.think.level.minimal': 'Minimal',
@@ -2274,7 +2298,7 @@ export default {
   'askUser.answeredElsewhere': 'Answered elsewhere (this view did not answer; closed automatically)',
   'askUser.cancelFailed': 'Cancel did not take effect ({state}); the question may already be resolved',
   'askUser.nextPending': 'Next pending ({n})',
-  'askUser.cardGone': 'That question is gone — removed from the pending list',
+  'askUser.cardGone': 'The question was cancelled and removed from the pending list',
   'askUser.pendingSyncFailed': 'Pending-question sync failed — the list may be incomplete',
   'askUser.canvasAmbiguous': 'Several questions are pending — answer on the specific card',
   'askUser.rejectShape': 'Answer shape does not match this question type — the card is still open, please answer again',

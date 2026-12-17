@@ -4497,8 +4497,9 @@ body.mobile-layer .fm-context-menu > .mfs-back { flex: none; }
    --ds-border / --color-frame-text / --ds-shadow-pop 令牌，亮主题浅色浮层、
    暗主题深色浮层——不是样张默认的「始终深色」。
    菜单本体 user-select:none + -webkit-touch-callout:none（IMG_2556 双弹病灶：
-   菜单打开期间整层抑制 iOS 原生选词/系统菜单；消息行常态可选性不变——
-   .nf-lp-firing 既有机制原样）。项触击域 ≥44px（--mtap 梯）。
+   菜单打开期间整层抑制 iOS 原生选词/系统菜单）。消息内容上的系统 callout
+   抑制见本文件「iOS 长按消息系统 callout 抑制」（task#5171；手势中途不再翻
+   转消息行的 user-select）。项触击域 ≥44px（--mtap 梯）。
    本块与 B 族无选择器交集，零 !important。 */
 body.mobile-layer .nf-anchor-menu {
   position: fixed;
@@ -4611,6 +4612,18 @@ body.mobile-layer .nf-anchor-menu.nf-anchor-keyless button {
 }
 body.mobile-layer .nf-anchor-menu button.danger {
   color: var(--status-word);
+}
+/* ── iOS 长按消息系统 callout 抑制（task#5171）───────────────────────────────
+   长按消息文本会同时触发 iOS 原生 callout（拷贝/查询/分享）与自绘锚定浮层 ⇒
+   系统弹窗与「复制/转发/引用/多选转发/解释」双弹冲突。只关 callout 不动
+   user-select：蓝色选区高亮与选区手柄照常保留（作者 2026-12-15 裁定「菜单弹出
+   时保留选区高亮」），系统操作由本应用菜单承接。挂在消息流容器（.fm-flow /
+   #chat）上 —— -webkit-touch-callout 可继承，整棵消息子树（气泡/工具卡/引用块）
+   一并生效；只给 .nf-anchor-menu 设 callout:none 覆盖不到长按消息的触发瞬间
+   （task#5171 作者真机上报）。 */
+body.mobile-layer .fm-flow,
+body.mobile-layer #chat {
+  -webkit-touch-callout: none;
 }
 body.mobile-layer .nf-anchor-menu button .nf-anchor-ic {
   display: flex;
@@ -7220,6 +7233,19 @@ body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .mobile-panel-capsule
   left: auto;
   transform: none;
 }
+/* #5167 顶部无截断：会话标题胶囊按内容折行并自然增高（不再固定 48px 单行高度
+   让折行文字溢出胶囊压住下方状态/统计胶囊）。 */
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-mobile-title {
+  height: auto;
+  min-height: var(--band-d, 48px);
+  line-height: 1.35;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
 body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   max-width: 100%;
   height: 28px;
@@ -7255,6 +7281,21 @@ body.mobile-layer .bgagent-overlay .bgagent-pill-dur {
   color: var(--color-frame-text-muted, var(--ds-text-muted));
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+/* #5167：顶部会话胶囊下方的实时统计小胶囊（diff + token 用量，实时刷新）。
+   与状态胶囊同一套胶囊语言（同底/描边/圆角/字档），只读面（pointer-events none），
+   不写字数截断（读数缺席时整枚 hidden，零空壳）。 */
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-live-capsule {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--cv-bg, var(--glass-bg));
+  border: 1px solid var(--cv-border, var(--glass-border));
+  box-shadow: var(--btn-shadow);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-frame-text-muted, var(--ds-text-muted));
+  pointer-events: none;
+  user-select: none;
 }
 
 /* ── ③ 右上 ⋯ 键：48px g2-fab 圆钮，几何 = 会话页三点键 .mh-sess-more 同一条档
@@ -7407,8 +7448,11 @@ body.mobile-layer .bgagent-overlay .bgagent-stop-fab svg {
    测量缺席前的兜底为 0：该钮本身也由 JS 挂载，两者同生命周期，不存在「JS 未到而
    钮已压住末条」的窗口（常量兜底只会把作者报的死白再带回来）。 */
 body.mobile-layer .bgagent-overlay .flow-agent-chat {
-  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
+  /* #5167：顶部给「标题胶囊 + 状态胶囊 + 实时统计小胶囊」实测让位
+     （--bgagent-head-clear 由 bgAgentPopup 按 ResizeObserver 写入；缺省回落
+     原 --mchrome-clear 档，零回归）。 */
+  padding-top: max(calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px)), var(--bgagent-head-clear, 0px));
+  scroll-padding-top: max(calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px)), var(--bgagent-head-clear, 0px));
   padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
   scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
 }

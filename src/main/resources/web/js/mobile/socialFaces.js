@@ -123,12 +123,59 @@ function restorePanelFace(pageId) {
   }
 }
 
+// ── #5156 手机端首次进入消息页空白：加载占位 + 初始化兜底 ────────────────────
+// 根因：messages.js 只在首个 configData 帧落地时 init（main.js friendsGate）；
+// 手机经 portal 进入时 WS 握手/首帧可能被中继卡住（portal_cycle_timeout），
+// `#fm-conversations` 只剩空壳 ⇒ 整页空白。修法：
+//   ① 进入消息页立即给明确加载占位（不是空白）；
+//   ② ~1.2s 仍未初始化且好友域开放 ⇒ 调 messages.ensureMessagesReady()
+//      （读本地快照 + 走 HTTP 拉首屏，不依赖 configData 到达）；
+//   ③ 真内容渲染时 messages.js 重建列表容器即自然移除占位。
+let messagesBootTimer = 0;
+
+function messagesFaceLoadingNode() {
+  const wrap = document.createElement('div');
+  wrap.className = 'mf-social-loading';
+  wrap.setAttribute('role', 'status');
+  const spin = document.createElement('div');
+  spin.className = 'fm-list-spinner';
+  spin.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('div');
+  text.className = 'mf-social-loading-text';
+  text.textContent = tt('加载中…', 'Loading…');
+  wrap.append(spin, text);
+  return wrap;
+}
+
+function ensureMessagesPlaceholder() {
+  if (!friendsEnabled()) return;
+  const face = document.querySelector('#fm-conversations');
+  if (!face) return;
+  // 已有真内容（行/空态/错误态/加载态）⇒ 不插占位。
+  if (face.children.length > 0) return;
+  if (!face.querySelector('.mf-social-loading')) face.appendChild(messagesFaceLoadingNode());
+}
+
+function armMessagesBootFallback() {
+  if (!friendsEnabled()) return;
+  ensureMessagesPlaceholder();
+  if (messagesBootTimer) return;
+  messagesBootTimer = setTimeout(() => {
+    messagesBootTimer = 0;
+    if (!friendsEnabled()) return;
+    import('../messages.js')
+      .then((m) => { if (typeof m.ensureMessagesReady === 'function') m.ensureMessagesReady(); })
+      .catch(() => { /* 模块不可用：占位保留，用户重试/刷新 */ });
+  }, 1200);
+}
+
 /** 栈在页 ⇒ 收编；不在 ⇒ 归还（renderPages 汇合点同款）。 */
 export function syncSocialFaces(stackIncludes) {
   if (stackIncludes('messages')) {
     adoptPanelFace('messages', '#panel-messages', '#fm-conversations');
     adoptBotFab('messages', '#panel-messages');
     adoptBotFab('messages', '#panel-messages', 'messages-archive');
+    armMessagesBootFallback();
   } else {
     restorePanelFace('messages');
     restoreBotFab('messages');
@@ -152,8 +199,10 @@ export function ensureSocialPage(pageId, body) {
   if (!body) return;
   if (pageId === 'messages') {
     body.querySelector('.mf-social-sealed')?.remove();
-    if (friendsEnabled()) adoptPanelFace('messages', '#panel-messages', '#fm-conversations');
-    else if (!body.querySelector('.mf-social-sealed')) buildSealedFace(body, '消息');
+    if (friendsEnabled()) {
+      adoptPanelFace('messages', '#panel-messages', '#fm-conversations');
+      armMessagesBootFallback();
+    } else if (!body.querySelector('.mf-social-sealed')) buildSealedFace(body, '消息');
     adoptBotFab('messages', '#panel-messages');
     adoptBotFab('messages', '#panel-messages', 'messages-archive');
     return;

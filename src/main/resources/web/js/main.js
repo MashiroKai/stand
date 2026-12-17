@@ -127,7 +127,7 @@ import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
 import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
-import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, activatePendingHistoryCards, isAskCertainlyClosed } from './askPending.js';
+import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, activatePendingHistoryCards, isAskCertainlyClosed, clearLocallyClosed } from './askPending.js';
 import { isBotOrTempSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread, setBotSessionUnreadCount } from './botUnread.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { initComposerCapsules } from './composerCapsules.js'; // 输入条胶囊批（作者令 2026-12-06 09:22）
@@ -137,6 +137,7 @@ import {
   deleteSession, formatSessionTime, setSessionAttention,
   persistUnread, createNewFolder, getCurrentFolderId,
   resetChatForActiveSession,
+  clearDeviceSwitchLoading,
   computeAgentStates,
   openSettingsPanel
 } from './sidebar.js';
@@ -2330,6 +2331,12 @@ onMessage('askPermissionTimedOut', (msg) => {
 // 无 hub / 请求形状错时卡不转「已取消」，静默 = 点了没反应（#250 ⑥ 同款教训）。
 onMessage('askUserCancelResult', (msg) => {
   if (msg && msg.ok) return;
+  // #5149：取消未生效 ⇒ 清掉本地收口墓碑并立刻向权威对账，让仍挂着的待答行
+  // 恢复显示（界面不得停在「已从待办条移除」的假状态）。
+  if (msg && msg.requestId) {
+    clearLocallyClosed(msg.requestId);
+    requestPendingAskSync();
+  }
   const st = (msg && msg.state) || 'unknown';
   window.__showToast?.(t('askUser.cancelFailed', { state: st }), 'error');
 });
@@ -2468,6 +2475,8 @@ onMessage('nf-cache-invalidate', (msg) => {
 let restoredSessionId = null;
 onMessage('sessionList', (msg, view) => {
   state.initialSessionListReceived = true;
+  // #5156：目标设备的会话清单落地 ⇒ 撤掉切换加载态（sidebar.js resetConsoleForDeviceSwitch）。
+  clearDeviceSwitchLoading();
   // Build sessionAgentMap from ALL sessions
   const allSessions = msg.sessions || [];
   const allFolders = msg.folders || [];
@@ -4043,6 +4052,9 @@ onMessage('toolsList', (msg) => {
   if (msg.tools) state.availableTools = msg.tools;
 });
 onMessage('configData', (msg, view) => {
+  // #5156：目标设备的 configData 落地（设备帧闸只放行可信来源帧）⇒ 切换已接入目标源，
+  // 撤掉切换加载态（随后的 sessionList 会画出新设备会话清单）。
+  clearDeviceSwitchLoading();
   // 入场加载卡（接管/入场同族批 2026-11-01 作者令③）：「同步数据」项的真实完成
   // 信号——首帧 configData 落地即数据面就位（揭幕随后同步发生，露出的是已
   // 渲染完的壳）。迟到帧（重连/配置更新）经门脚本 revealed 旗标零副作用。
@@ -4155,7 +4167,11 @@ onMessage('modelOptions', (msg, view) => {
     }
     if (msg.safetyMode !== undefined) {
       state.safetyModes ||= {};
-      state.safetyModes[msg.sessionId] = msg.safetyMode || state.defaultSafetyMode || 'confirm-edits';
+      // 未知（空/null）不落值：不得用 confirm-edits 兜底伪装（#5151）。会话显示
+      // 回落到继承链（safetySnapshot / currentMode 自行计算 bot 默认 → 全局）。
+      const sm = typeof msg.safetyMode === 'string' ? msg.safetyMode : '';
+      if (sm) state.safetyModes[msg.sessionId] = sm;
+      else delete state.safetyModes[msg.sessionId];
     }
     if (msg.safetyModeOverride !== undefined) {
       state.sessionSafetyOverrides ||= {};
@@ -4214,6 +4230,8 @@ onMessage('sessionSafetyModeSet', (msg) => {
   if (msg.safetyMode) {
     state.safetyModes[msg.sessionId] = msg.safetyMode;
   }
+  // #5151：广播帧（含其他窗口/设备触发的改动）到达后同步头牌 + 输入条胶囊。
+  state.updateSafetyToggle?.();
 });
 
 // --- Runtime model change (fallback kicked in) ---
@@ -6117,15 +6135,18 @@ onMessage('sessionRenamed', (msg) => {
   // current session only and reverted after a restart — no longer true).
   const titleFor = (mode) => t('bypass.title.' + (SAFETY_MODES.includes(mode) ? mode : 'confirm-edits'));
 
-  /** Effective mode: local per-session mirror first, then the config snapshot.
-   *  Fallback `'auto-all'` MUST equal the backend's missing-key branch
-   *  (`GlobalSafety.defaultMode` → `fold(SafetyMode.AutoAll)`,
-   *  permissions.scala:146) or the shield would show a mode the backend is not
-   *  actually enforcing. */
+  /** Effective mode (3-tier display, same order as composerCapsules.safetySnapshot):
+   *  per-session override → server effective mirror → bot default → global default.
+   *  Unknown (no server frame yet) ⇒ '' — never猜测 confirm-edits (#5151). */
   function currentMode(view) {
     const v = view || activeView;
-    const m = (v && v.sessionId && state.safetyModes[v.sessionId]) || state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode;
-    return SAFETY_MODES.includes(m) ? m : 'confirm-edits';
+    const sid = v && v.sessionId;
+    const m = (sid && state.sessionSafetyOverrides?.[sid]) ||
+      (sid && state.safetyModes?.[sid]) ||
+      (sid && state.botSafetyDefaults?.[sid]) ||
+      state.defaultSafetyMode ||
+      state.parsedConfig?.safety?.defaultMode;
+    return SAFETY_MODES.includes(m) ? m : '';
   }
 
   state.updateSafetyToggle = function(view) {

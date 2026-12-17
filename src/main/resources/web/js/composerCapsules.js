@@ -145,6 +145,7 @@ let menuProvider = '';
 let chipsEl = null;
 /** @type {HTMLButtonElement|null} */
 let modelChipEl = null;
+let modelChipTextEl = null;
 /** @type {HTMLElement|null} */
 let statusChipEl = null;
 /** @type {HTMLElement|null} */
@@ -408,22 +409,27 @@ export function thinkSnapshot(sid = state.activeSessionId || '') {
 export function safetyLabel(mode) {
   if (mode === 'auto-all') return t('composer.safety.autoAll');
   if (mode === 'auto-edits') return t('composer.safety.autoEdits');
-  return t('composer.safety.confirmEdits');
+  if (mode === 'confirm-edits') return t('composer.safety.confirmEdits');
+  // 未知档位（服务器尚未回帧）不得伪装成「逐次确认」——显示占位符。
+  return '…';
 }
 
 export function safetySnapshot(sessionId = state.activeSessionId || '') {
   const sid = sessionId || '';
   const override = (sid && state.sessionSafetyOverrides && state.sessionSafetyOverrides[sid]) || '';
   const botDefault = (sid && state.botSafetyDefaults && state.botSafetyDefaults[sid]) || '';
-  const globalDefault = state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode || 'confirm-edits';
-  const normalizedGlobal = SAFETY_MODES.includes(globalDefault) ? globalDefault : 'confirm-edits';
+  // 全局默认只在服务器回帧后才有效；未知 = ''（不假设 confirm-edits）。
+  const globalDefault = state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode || '';
+  const normalizedGlobal = SAFETY_MODES.includes(globalDefault) ? globalDefault : '';
   const inherited = SAFETY_MODES.includes(botDefault) ? botDefault : normalizedGlobal;
   const mirror = (sid && state.safetyModes && state.safetyModes[sid]) || '';
+  // 优先级：显式会话覆写 → 服务器有效档位镜像（列表/modelOptions 帧，后端已按同一
+  // 3 层解析器算出，与工具闸门逐字一致）→ 继承链（bot 默认 → 全局默认）。
   const rawMode = override || mirror || inherited;
-  const mode = SAFETY_MODES.includes(rawMode) ? rawMode : 'confirm-edits';
+  const mode = SAFETY_MODES.includes(rawMode) ? rawMode : '';
   const source = SAFETY_MODES.includes(override)
     ? 'override'
-    : (SAFETY_MODES.includes(botDefault) ? 'bot' : 'follow');
+    : (SAFETY_MODES.includes(botDefault) ? 'bot' : (SAFETY_MODES.includes(rawMode) ? 'mirror' : 'unknown'));
   return {
     mode,
     override: SAFETY_MODES.includes(override) ? override : '',
@@ -491,10 +497,17 @@ function renderModel() {
   const snap = modelSnapshot();
   if (snap.text !== renderedModel) {
     renderedModel = snap.text;
-    modelChipEl.textContent = snap.text;
-    modelChipEl.title = t('composer.modelChip.title');
+    if (!modelChipTextEl) {
+      modelChipTextEl = document.createElement('span');
+      modelChipTextEl.className = 'composer-model-chip-text';
+      modelChipEl.replaceChildren(modelChipTextEl);
+    }
+    modelChipTextEl.textContent = snap.text;
     modelChipEl.dataset.modelSource = snap.source;
   }
+  // 超长模型名截断后仍可读全文（完整 ref 进 title；无 ref 时回落提示词）。
+  const modelTitle = snap.ref || t('composer.modelChip.title');
+  if (modelChipEl.title !== modelTitle) modelChipEl.title = modelTitle;
 }
 
 function renderThink() {
@@ -880,7 +893,10 @@ function buildChips(bar) {
   modelChipEl.setAttribute('aria-haspopup', 'listbox');
   modelChipEl.setAttribute('aria-expanded', 'false');
   modelChipEl.setAttribute('aria-controls', MODEL_MENU_ID);
-  modelChipEl.textContent = modelSnapshot().text;
+  modelChipTextEl = document.createElement('span');
+  modelChipTextEl.className = 'composer-model-chip-text';
+  modelChipTextEl.textContent = modelSnapshot().text;
+  modelChipEl.appendChild(modelChipTextEl);
 
   chipsEl.appendChild(statusChipEl);
   chipsEl.appendChild(safetyChipEl);
@@ -1054,8 +1070,11 @@ export function initComposerCapsules() {
   if (pollTimer === null) pollTimer = setInterval(() => { refreshAll(); }, 1000);
   refreshAll();
 
-  // 只读测试钩子（不承载行为）。
-  /** @type {any} */ (window).__composerCapsules = () => ({
+  // 只读测试钩子（不承载行为）。#5151：把 refresh 同时挂到函数对象上——
+  // main.js / chat.js / botMode.js / modelPanel.js 都按 `__composerCapsules?.refresh?.()`
+  // 立即刷新胶囊，而本钩子此前是裸函数（`.refresh` 恒 undefined ⇒ 那些调用全是空操作，
+  // 升级/全局切换后显示要等 1s 轮询才更新）。保留调用形态 `__composerCapsules()` 兼容旧测试。
+  const snapshotHook = () => ({
     status: statusSnapshot(),
     statusText: statusTextEl ? statusTextEl.textContent || '' : '',
     statusBubbleState: statusChipEl ? statusChipEl.dataset.bubbleState || '' : '',
@@ -1072,6 +1091,7 @@ export function initComposerCapsules() {
     catalogEmptyState: catalogEmptyState(),
     refresh: refreshAll,
   });
+  /** @type {any} */ (window).__composerCapsules = Object.assign(snapshotHook, { refresh: refreshAll });
 }
 
 function fallbackCatalogOptions() {
@@ -1131,6 +1151,9 @@ export function mountAskComposerChips(bar, getSessionId) {
   modelChip.className = 'mchain-chip composer-model';
   modelChip.setAttribute('aria-haspopup', 'listbox');
   modelChip.setAttribute('aria-expanded', 'false');
+  const askModelChipText = document.createElement('span');
+  askModelChipText.className = 'composer-model-chip-text';
+  modelChip.appendChild(askModelChipText);
 
   chips.append(safetyChip, thinkChip, modelChip);
   bar.appendChild(chips);
@@ -1193,7 +1216,7 @@ export function mountAskComposerChips(bar, getSessionId) {
   const renderAskModel = () => {
     const sid = getSessionId() || '';
     const snap = modelSnapshot(sid);
-    modelChip.textContent = snap.text;
+    askModelChipText.textContent = snap.text;
     modelChip.title = snap.ref || snap.text;
     modelChip.setAttribute('aria-label', t('composer.modelChip.label', { model: snap.text }));
   };
@@ -1296,16 +1319,9 @@ export function mountAskComposerChips(bar, getSessionId) {
     closeMenus();
     if (!sid) return;
     const next = SAFETY_MODES.includes(mode) ? mode : null;
-    state.sessionSafetyOverrides ||= {};
-    state.safetyModes ||= {};
-    if (next) {
-      state.sessionSafetyOverrides[sid] = next;
-      state.safetyModes[sid] = next;
-    } else {
-      delete state.sessionSafetyOverrides[sid];
-      state.safetyModes[sid] = safetySnapshot(sid).inherited;
-    }
-    renderAskSafety();
+    // 与主输入条 commitSafety 同一纪律（#5151）：不做乐观本地改状态——显示值等
+    // 引擎 sessionSafetyModeSet / sessionList 回执帧再更新（本地抢跑会在请求被拒
+    // 或落盘失败时留下「界面显示已切、后端仍旧档」的假象）。
     sendWs({ type: 'setSessionSafetyMode', sessionId: sid, safetyMode: next });
   });
 

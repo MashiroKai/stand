@@ -2582,10 +2582,33 @@ $message"""
    * 团队 agent」，其三条团队专用输入（parentSessionMap 的挂载根、parentForRecord 的
    * Manager 链、actorMap 双写）随团队会话登记表一并删除。当前唯一调用面 = 遗留
    * queue 层（`queueToSession` → [[liveActorOrActivate]]，该层禁摘除，见其退役登记）
-   * 与其 spec；rootSessionId 锚点改取**调用方会话的 root 桶**（`ctx.rootSessionId`，
-   * 与分发器/节点注入同源），零团队语境。
+   * 与其 spec。
+   *
+   * #5175 归属语义修正：其余可达目标（temp / bot / root / standalone 主会话）由
+   * **规范唤醒面**（[[AgentRuntimePort.mainSessionEnsurer]] = gateway 的
+   * `WebSocketRoutes.ensureSessionActor` ⇒ 唯一 depth-0 spawn 点 `doSpawnRootAgent`）
+   * 接管——自根（rootSessionId = sessionId）、录制 wsSend 落本会话 `.ui.json`、并向
+   * InteractionHub `RegisterRoot`。接线缺席（测试 / 早期 boot）才回落本文件的 legacy
+   * spawn 腿，且该腿的 rootSessionId 同样取**目标会话自身**（不得再取发送方的
+   * `ctx.rootSessionId`：那是另一会话的根，会把被唤醒会话的权限 / AskUser 卡误归到
+   * 发送方根窗口与落盘桶）。
    */
   private[tools] def activateAgent(
+    sessionId: String,
+    resources: AgentRuntimePort,
+    actorSystem: ActorSystem,
+    ctx: ToolContext
+  ): IO[Option[ActorRef[AgentCommand]]] =
+    resources.mainSessionEnsurer.flatMap {
+      case Some(ensure) =>
+        // 接线在位：规范入口说了算（返回 None = 确实唤不醒，绝不回落 legacy 直 spawn）。
+        ensure(sessionId)
+      case None =>
+        activateAgentLegacy(sessionId, resources, actorSystem, ctx)
+    }
+
+  /** #5175：规范唤醒面未接线（测试 / 早期 boot）时的 Mail 冷激活腿。 */
+  private def activateAgentLegacy(
     sessionId: String,
     resources: AgentRuntimePort,
     actorSystem: ActorSystem,
@@ -2610,9 +2633,12 @@ $message"""
         // AgentSessionExecution 每轮经 BotIdentityResolver 按 sessionKind 重解析。
         val agentName = session.agentName.map(_.trim).filter(_.nonEmpty).getOrElse(RootAgentName)
         for
-          // P2: 权限桶锚点 = 调用方会话的 root 会话（团队挂载根已随团队退役消失；
-          // 该锚点与节点/分发器注入同源，保证 InteractionRequest 仍渲染在 root 窗口）。
-          rootSid <- IO.pure(ctx.rootSessionId.getOrElse(session.id))
+          // #5175：主会话（temp / bot / root / standalone）在规范 spawn 点
+          // （doSpawnRootAgent）即**自根**（rootSessionId = sessionId）。Mail 冷激活
+          // 沿用同一归属语义——旧团队挂载根语境随团队面退役已消失，且绝不取发送方
+          // 的 `ctx.rootSessionId`（另一会话的根会把本会话的权限/AskUser 卡误归到
+          // 发送方根窗口/落盘桶 + 未注册 hub ⇒ 卡片无合法可达 root）。
+          rootSid <- IO.pure(session.id)
           // permshield：有效档位 = 应用级全局持久值，走**唯一入口**
           // `SharedResources.effectiveSafetyMode`。既不读 `session.safetyMode`
           // （`_index.json` 的盘上遗留值：全局 confirm-edits 时被 Mail 激活的成员会
@@ -2629,7 +2655,16 @@ $message"""
               )
           }
           _ <- entryOpt.traverse_ { entry =>
-            val agentDef = entry.toAgentDef
+            // #5138: a Mail-revived user-facing session (temp / bot / main / standalone
+            // root) is NOT a supervised child of the sender. It keeps depth = 0 and no
+            // parentRef so its role flags (MainBotIdentity / FinishPolicy / prompt
+            // sections / reminder gates) match a normally-spawned session of that role.
+            // Only background child sessions (delegate / subagent / flow node) keep the
+            // depth = 1 + parentRef shape.
+            val isUserFacingMain =
+              nebflow.shared.SessionScope.isMainSession(session.id) &&
+                !nebflow.core.ask.AskSessions.isAskSession(session.id) &&
+                !nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(session.id))
             // Route team agent events with a "team-" prefixed nodeSessionId so
             // the frontend can distinguish Mail-activated team agents from flow
             // agents (whose nodeSessionId is "dag-..."). Without this prefix,
@@ -2676,6 +2711,7 @@ $message"""
               }
             for
               history <- historyIo
+              roleAgentDef <- resources.resolveSessionRoleAgentDef(session, entry.toAgentDef)
               // Actor name = session.id pins the event contract
               // "agentId == sessionId" (documented at the getActiveAgents
               // reply: restored bg-agent entries key by sessionId so they
@@ -2695,18 +2731,20 @@ $message"""
               ref <- resources.spawnAgentActor(
                 actorSystem,
                 nebflow.core.node.NodeRunner.SpawnParams(
-                  agentDef = agentDef,
+                  agentDef = roleAgentDef,
                   resources = resources,
                   sessionId = session.id,
                   sessionName = session.name,
-                  depth = 1,
-                  parentRef = ctx.agentActorRef,
+                  depth = if isUserFacingMain then 0 else 1,
+                  parentRef = if isUserFacingMain then None else ctx.agentActorRef,
                   wsSend = teamWsSend,
                   projectRoot = Some(ctx.projectRoot),
                   safetyMode = safetyMode,
                   rootSessionId = rootSid,
                   initialMessages = history,
-                  expectsMail = entry.name != "Manager",
+                  // Finish is the terminal channel; the legacy team Mail-report
+                  // reminder must not fire on revived user-facing sessions.
+                  expectsMail = false,
                   withTracking = false,
                   contextWindowOverride = Some(Defaults.ContextWindow),
                   ruleKind = nebflow.actor.AgentKind.Root,

@@ -553,8 +553,8 @@ You will be notified when it completes via a system message. Do NOT duplicate th
    *     （shell.scala 的 Windows 分支正因同一教训另走 PIPE），引擎发 Windows 版，
    *     此处引入 /dev/null 即 Windows 回归；
    *   - 语义等价：子进程读 stdin 立即得 EOF（codex 不再永等 input）；
-   *   - 三适配器零 stdin 依赖已确认：claude `-p` / zcode `-p` / codex `exec`
-   *     的任务文本全部走 argv，exec/print 模式均不读 stdin。
+   *   - 四适配器零 stdin 依赖已确认：claude `-p` / zcode `-p` / codex `exec` /
+   *     qoder-cn `-p` 的任务文本全部走 argv，exec/print 模式均不读 stdin。
    */
   private[executor] def sealChildStdin(p: java.lang.Process): Unit =
     try p.getOutputStream.close()

@@ -251,3 +251,30 @@ body.mobile-layer #mobile-device-switch-menu .stand-select-item-name {
   .ud-model-picker .stand-select-trigger { width: 100%; justify-content: space-between; }
   .ud-model-picker .stand-select-val { max-width: none; }
 }
+
+/* ── 可选原生图形槽（#5146 执行器 logo 等）：菜单项与触发胶囊同源同尺寸 ────── */
+.stand-select-icon,
+.stand-select-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  line-height: 0;
+}
+.stand-select-icon[hidden] { display: none; }
+.stand-select-icon .executor-icon,
+.stand-select-item-icon .executor-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.stand-select-icon img,
+.stand-select-icon svg,
+.stand-select-item-icon img,
+.stand-select-item-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}

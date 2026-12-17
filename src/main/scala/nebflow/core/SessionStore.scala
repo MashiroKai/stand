@@ -75,6 +75,21 @@ object SessionStore:
    */
   val MidTsToleranceMs: Long = 2000L
 
+  /** #5140: soft-deleted conversations are purged after 7 days by default. */
+  val DefaultDeletedTtlDays: Int = 7
+  val MillisPerDay: Long = 86_400_000L
+  val DeleteTtlSystemProperty: String = "nebflow.session.deleteTtlDays"
+
+  /** TTL in days for soft-deleted conversations (override via `nebflow.session.deleteTtlDays`). */
+  def deletedTtlDays: Int =
+    Option(System.getProperty(DeleteTtlSystemProperty))
+      .flatMap(_.trim.toIntOption)
+      .filter(_ >= 1)
+      .getOrElse(DefaultDeletedTtlDays)
+
+  /** TTL in ms for soft-deleted conversations. */
+  def deletedTtlMs: Long = deletedTtlDays.toLong * MillisPerDay
+
   /**
    * Max chars of a tool's `content` field to persist in `.ui.json` (the frontend
    * rendering history). Aligned with `Defaults.DefaultMaxResultSizeChars`. Tool
@@ -201,8 +216,18 @@ object SessionStore:
   val PreviewLoadConcurrency: Int =
     concurrencyProp("nebflow.session.previewConcurrency", 4)
 
-  /** Bounded last-preview cache entries (id → (revision key, preview)). */
-  val PreviewCacheMaxEntries: Int = 512
+  /**
+   * Bounded last-preview cache entries (id → (revision key, preview)).
+   * #5161: each entry is a tiny snippet + key (hundreds of bytes), while real
+   * session lists carry ~900 bot/temp sessions. A 512 cap thrashed on every
+   * session-list refresh (first entries evicted before the scan wrapped →
+   * constant recompute + preview count drift). 4096 fits a full list with
+   * headroom and stays under ~2MB heap.
+   */
+  val PreviewCacheMaxEntries: Int = 4096
+
+  /** UI messages fetched per backward page while locating the session preview. */
+  private val PreviewPageSize: Int = 50
 
 end SessionStore
 
@@ -985,18 +1010,27 @@ class SessionStore(
           logger.info(
             s"Recovered ${recovered.size} orphan session(s): ${recovered.map(s => s"${s.name}(${s.id.take(8)})").mkString(", ")}"
           )
-        if activeId.nonEmpty && allSessions.exists(_.id == activeId) then
+        // #5140: soft-deleted sessions are never chosen as the active session.
+        val visible = allSessions.filter(_.deletedAt.isEmpty)
+        if activeId.nonEmpty && visible.exists(_.id == activeId) then
           loadSessionMessages(activeId).flatMap { msgs =>
             indexRef.set((activeId, allSessions, recoveredFolders)) *> activeMessagesRef.set(msgs)
           }
-        else if allSessions.nonEmpty then
-          allSessions.maxByOption(_.updatedAt) match
+        else
+          visible.maxByOption(_.updatedAt) match
             case Some(first) =>
               loadSessionMessages(first.id).flatMap { msgs =>
                 indexRef.set((first.id, allSessions, recoveredFolders)) *> activeMessagesRef.set(msgs)
               }
+            case None if allSessions.nonEmpty =>
+              // Every indexed session is in the trash: keep them and add a fresh default.
+              val id = UUID.randomUUID().toString
+              val now = System.currentTimeMillis()
+              val meta =
+                SessionMeta(id, MainBotIdentity.Name, now, now, hasUnread = false, agentName = Some(MainBotIdentity.Name))
+              indexRef.set((id, meta :: allSessions, recoveredFolders)) *> activeMessagesRef.set(Nil) *>
+                AtomicJson.write(sessionFile(id), "[]") *> saveIndex
             case None => createDefaultSession
-        else createDefaultSession
       }
     }
 
@@ -1576,7 +1610,15 @@ class SessionStore(
   def flushIndex: IO[Unit] = saveIndex
 
   def listSessions: IO[List[SessionMeta]] =
-    indexRef.get.map { case (_, sessions, _) => sessions.sortBy(-_.updatedAt) }
+    indexRef.get.map { case (_, sessions, _) =>
+      sessions.filter(_.deletedAt.isEmpty).sortBy(-_.updatedAt)
+    }
+
+  /** #5140: sessions in the trash (soft-deleted), newest deletion first. */
+  def listDeletedSessions: IO[List[SessionMeta]] =
+    indexRef.get.map { case (_, sessions, _) =>
+      sessions.filter(_.deletedAt.nonEmpty).sortBy(s => -s.deletedAt.getOrElse(0L))
+    }
 
   /**
    * **会话记录是否还在**（存活判据的**数据面单点**；OWNER-GONE 误判修复批
@@ -1648,25 +1690,30 @@ class SessionStore(
    */
   def listSessionsIncludeUnindexed: IO[List[SessionMeta]] =
     listSessions.flatMap { indexed =>
-      dirScanGate
-        .flatMap(_.permit.use { _ =>
-          IO.blocking {
-            val indexedIds = indexed.map(_.id).toSet
-            val out = List.newBuilder[SessionMeta]
-            streamSessionsDir { p =>
-              val name = p.getFileName.toString
-              if name.endsWith(".ui.json") then
-                val id = name.stripSuffix(".ui.json")
-                if id.nonEmpty && !indexedIds.contains(id) && java.nio.file.Files.isRegularFile(p) then
-                  val mtime = java.nio.file.Files.getLastModifiedTime(p).toMillis
-                  val (sessionName, agent) = unindexedNameAndAgent(id)
-                  out += SessionMeta(id, sessionName, mtime, mtime, hasUnread = false, agentName = Some(agent))
-              true
+      // #5140: soft-deleted sessions still own `.ui.json` on disk — exclude them
+      // by their index id so the disk scan does not resurrect them as unindexed.
+      indexRef.get.flatMap { case (_, allIndexed, _) =>
+        val excludedIds = allIndexed.map(_.id).toSet
+        dirScanGate
+          .flatMap(_.permit.use { _ =>
+            IO.blocking {
+              val indexedIds = excludedIds
+              val out = List.newBuilder[SessionMeta]
+              streamSessionsDir { p =>
+                val name = p.getFileName.toString
+                if name.endsWith(".ui.json") then
+                  val id = name.stripSuffix(".ui.json")
+                  if id.nonEmpty && !indexedIds.contains(id) && java.nio.file.Files.isRegularFile(p) then
+                    val mtime = java.nio.file.Files.getLastModifiedTime(p).toMillis
+                    val (sessionName, agent) = unindexedNameAndAgent(id)
+                    out += SessionMeta(id, sessionName, mtime, mtime, hasUnread = false, agentName = Some(agent))
+                true
+              }
+              out.result()
             }
-            out.result()
-          }
-        })
-        .map(unindexed => (indexed ++ unindexed).sortBy(-_.updatedAt))
+          })
+          .map(unindexed => (indexed ++ unindexed).sortBy(-_.updatedAt))
+      }
     }
 
   /**
@@ -1719,8 +1766,10 @@ class SessionStore(
     indexRef.get.map { case (_, sessions, _) =>
       sessions
         .filter { s =>
-          val effective = s.agentName.getOrElse(MainBotIdentity.Name)
-          effective == agentName
+          s.deletedAt.isEmpty && {
+            val effective = s.agentName.getOrElse(MainBotIdentity.Name)
+            effective == agentName
+          }
         }
         .sortBy(-_.updatedAt)
     }
@@ -1728,10 +1777,14 @@ class SessionStore(
   def getActiveId: IO[String] = indexRef.get.map(_._1)
 
   def getActiveMeta: IO[Option[SessionMeta]] =
-    indexRef.get.map { case (activeId, sessions, _) => sessions.find(_.id == activeId) }
+    indexRef.get.map { case (activeId, sessions, _) =>
+      sessions.find(s => s.id == activeId && s.deletedAt.isEmpty)
+    }
 
   def getSessionMeta(id: String): IO[Option[SessionMeta]] =
-    indexRef.get.map { case (_, sessions, _) => sessions.find(_.id == id) }
+    indexRef.get.map { case (_, sessions, _) =>
+      sessions.find(s => s.id == id && s.deletedAt.isEmpty)
+    }
 
   /** Check if a session has non-empty messages on disk. */
   private def hasMessagesOnDisk(id: String): IO[Boolean] =
@@ -1745,7 +1798,8 @@ class SessionStore(
     flushPendingUiWrites *> flushPendingMessages *> messageWriteGate.flatMap(_.permit.use { _ =>
       indexRef.get.flatMap { case (currentId, sessions, _) =>
         if id == currentId then activeMessagesRef.get
-        else if !sessions.exists(_.id == id) then IO.raiseError(new RuntimeException(s"Session $id not found"))
+        else if !sessions.exists(s => s.id == id && s.deletedAt.isEmpty) then
+          IO.raiseError(new RuntimeException(s"Session $id not found"))
         else
           for
             currentMsgs <- activeMessagesRef.get
@@ -1756,7 +1810,7 @@ class SessionStore(
             result <- IO.uncancelable { _ =>
               indexRef
                 .modify { case (active, currentSessions, folders) =>
-                  if active != currentId || !currentSessions.exists(_.id == id) then
+                  if active != currentId || !currentSessions.exists(s => s.id == id && s.deletedAt.isEmpty) then
                     ((active, currentSessions, folders), false)
                   else
                     val updated = currentSessions.map(s => if s.id == id then s.copy(hasUnread = false) else s)
@@ -1890,7 +1944,7 @@ class SessionStore(
     // Returns (meta, action) where action is "created" | "claimed" | "exists".
     indexRef
       .modify { case (activeId, sessions, folders) =>
-        val matching = sessions.filter(_.agentName.contains(agentName))
+        val matching = sessions.filter(s => s.agentName.contains(agentName) && s.deletedAt.isEmpty)
         matching match
           case Nil =>
             // No session for this agent yet. Before creating a brand-new one, try
@@ -1900,8 +1954,8 @@ class SessionStore(
             // agentless session and then re-homing activeId (ensureActiveAgentSession)
             // used to silently strand the user on another conversation at boot.
             sessions
-              .find(s => s.id == activeId && s.agentName.isEmpty)
-              .orElse(sessions.find(_.agentName.isEmpty)) match
+              .find(s => s.id == activeId && s.agentName.isEmpty && s.deletedAt.isEmpty)
+              .orElse(sessions.find(s => s.agentName.isEmpty && s.deletedAt.isEmpty)) match
               case Some(legacy) =>
                 val claimed = legacy.copy(agentName = Some(agentName), name = agentName)
                 val claimedSessions = sessions.map(s => if s.id == legacy.id then claimed else s)
@@ -1986,7 +2040,7 @@ class SessionStore(
             updated
               .filter { s =>
                 val effectiveAgent = s.agentName
-                effectiveAgent == deletedAgent
+                s.deletedAt.isEmpty && effectiveAgent == deletedAgent
               }
               .maxByOption(_.updatedAt)
               .map(_.id)
@@ -2026,8 +2080,95 @@ class SessionStore(
       }
 
   /**
+   * #5140: soft-delete a conversation — set `deletedAt`, hide it from the normal
+   * list, and keep its files on disk until the 7-day TTL purge. If it was the
+   * active session, re-home `activeId` to the newest non-deleted session of the
+   * same agent. Returns `None` when the id is unknown or already deleted.
+   */
+  def softDeleteSession(id: String, nowMs: Long = System.currentTimeMillis()): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        sessions.find(s => s.id == id && s.deletedAt.isEmpty) match
+          case None => ((activeId, sessions, folders), None)
+          case Some(meta) =>
+            val deleted = meta.copy(
+              deletedAt = Some(nowMs),
+              archived = None,
+              archivedAt = None,
+              hasUnread = false
+            )
+            val updated = sessions.map(s => if s.id == id then deleted else s)
+            val newActiveId =
+              if id == activeId then
+                updated
+                  .filter(s => s.deletedAt.isEmpty && s.agentName == meta.agentName)
+                  .maxByOption(_.updatedAt)
+                  .map(_.id)
+                  .getOrElse("")
+              else activeId
+            ((newActiveId, updated, folders), Some((deleted, id == activeId, newActiveId)))
+      }
+      .flatMap {
+        case None => IO.pure(None)
+        case Some((deleted, wasActive, newActiveId)) =>
+          dirtyMsgSessions.update(_ - id) *> pendingMsgs.update(_ - id) *>
+            TurnStateStore.clear(id) *>
+            (if wasActive then
+               if newActiveId.nonEmpty then
+                 loadSessionMessages(newActiveId).flatMap(msgs => activeMessagesRef.set(msgs))
+               else activeMessagesRef.set(Nil)
+             else IO.unit) *>
+            saveIndex.as(Some(deleted))
+      }
+
+  /** #5140: restore a soft-deleted conversation back to the normal session list. */
+  def restoreSession(id: String): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        sessions.find(s => s.id == id && s.deletedAt.nonEmpty) match
+          case None => ((activeId, sessions, folders), None)
+          case Some(meta) =>
+            val restored = meta.copy(deletedAt = None)
+            val updated = sessions.map(s => if s.id == id then restored else s)
+            ((activeId, updated, folders), Some(restored))
+      }
+      .flatTap {
+        case Some(_) => saveIndex
+        case None => IO.unit
+      }
+
+  /**
+   * #5140: purge soft-deleted conversations whose TTL has elapsed
+   * (`nowMs - deletedAt >= ttlMs`). Standard/temp sessions are physically
+   * removed via [[deleteSessionData]]; resident bot sessions keep their
+   * `SessionMeta` (botId binding) and only lose their history. Returns the ids
+   * that were purged.
+   */
+  def purgeExpiredDeleted(
+    nowMs: Long = System.currentTimeMillis(),
+    ttlMs: Long = SessionStore.deletedTtlMs
+  ): IO[List[String]] =
+    listDeletedSessions.flatMap { deleted =>
+      val expired = deleted.filter(m => m.deletedAt.exists(ts => nowMs - ts >= ttlMs))
+      expired
+        .foldLeft(IO.pure(List.empty[String])) { (accIO, meta) =>
+          accIO.flatMap(acc => purgeDeletedOne(meta).as(meta.id :: acc))
+        }
+        .map(_.reverse)
+    }
+
+  private def purgeDeletedOne(meta: SessionMeta): IO[Unit] =
+    if meta.sessionKind.contains("bot") then
+      clearSessionHistoryData(meta.id) *>
+        indexRef.update { case (activeId, sessions, folders) =>
+          val updated = sessions.map(s => if s.id == meta.id then s.copy(deletedAt = None) else s)
+          (activeId, updated, folders)
+        } *> saveIndex
+    else deleteSessionData(meta.id)
+
+  /**
    * Clear a session's messages, UI history, turn state, and conversation context
-   *  while preserving the SessionMeta entry (used by resident Bot clear-history).
+   * while preserving the SessionMeta entry (used by resident Bot clear-history).
    */
   def clearSessionHistory(id: String): IO[Unit] =
     withLegacyWrite(id)(clearSessionHistoryData(id))
@@ -2111,7 +2252,7 @@ class SessionStore(
       .modify { case (activeId, sessions, folders) =>
         var matched: Option[SessionMeta] = None
         val updated = sessions.map { s =>
-          if s.id == id then
+          if s.id == id && s.deletedAt.isEmpty then
             val next =
               if archived then
                 s.copy(
@@ -2670,18 +2811,74 @@ class SessionStore(
         uiCacheState.get.map(st => Some((mtime, size, st.revisionOf(sessionId))))
     }
 
-  private def computeLastUiPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
-    getHistoryPage(sessionId, 10, None).map { case (msgs, _, _, _) =>
-      msgs.reverseIterator
-        .collectFirst {
-          case ai: UiMessage.Ai if ai.text.trim.nonEmpty =>
-            (ai.text, if ai.timestamp > 0L then ai.timestamp else fallbackTimestamp)
-          case u: UiMessage.User if u.text.trim.nonEmpty =>
-            (u.text, if u.timestamp > 0L then u.timestamp else fallbackTimestamp)
-          case u: UiMessage.User if u.attachments.nonEmpty =>
-            ("[附件]", if u.timestamp > 0L then u.timestamp else fallbackTimestamp)
+  /**
+   * One preview candidate from a single UI message (newest-first scan helper).
+   * System/tool/ask frames are skipped; sanitized-empty snippets are skipped too
+   * so an earlier message with real text still wins.
+   */
+  private def previewOfUiMessage(m: UiMessage, fallbackTimestamp: Long): Option[(String, Long)] =
+    val rawAndTs: Option[(String, Long)] = m match
+      case ai: UiMessage.Ai if ai.text.trim.nonEmpty =>
+        Some((ai.text, if ai.timestamp > 0L then ai.timestamp else fallbackTimestamp))
+      case u: UiMessage.User if u.text.trim.nonEmpty =>
+        Some((u.text, if u.timestamp > 0L then u.timestamp else fallbackTimestamp))
+      case u: UiMessage.User if u.attachments.nonEmpty =>
+        Some(("[附件]", if u.timestamp > 0L then u.timestamp else fallbackTimestamp))
+      case _ => None
+    rawAndTs.flatMap { case (raw, ts) =>
+      val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
+      if snippet.nonEmpty then Some((snippet, ts)) else None
+    }
+
+  private def previewFromUiMessages(msgs: List[UiMessage], fallbackTimestamp: Long): Option[(String, Long)] =
+    msgs.reverseIterator.map(previewOfUiMessage(_, fallbackTimestamp)).collectFirst { case Some(hit) => hit }
+
+  private val SystemReminderBlock = "(?is)<system-reminder\\b[^>]*>[\\s\\S]*?</system-reminder>".r
+
+  /**
+   * Last-resort preview source when the rendering history (`<id>.ui.json`) has
+   * frames but no user/assistant text frame (e.g. compaction-status-only tails):
+   * the session transcript (`<id>.json`) still holds the real conversation.
+   * Streams element-by-element via [[JsonArrayStream]] so memory stays bounded.
+   */
+  private def lastTranscriptPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
+    IO.blocking {
+      val f = sessionFile(sessionId)
+      if !os.exists(f) then None
+      else
+        var found: Option[(String, Long)] = None
+        JsonArrayStream.foreach(f) { j =>
+          j.as[Message] match
+            case Right(msg) if msg.role == MessageRole.User || msg.role == MessageRole.Assistant =>
+              val raw = SystemReminderBlock.replaceAllIn(msg.textContent, " ")
+              if raw.trim.nonEmpty then
+                val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
+                if snippet.nonEmpty then
+                  found = Some((snippet, if msg.timestamp > 0L then msg.timestamp else fallbackTimestamp))
+            case _ => ()
         }
-        .map { case (raw, ts) => (nebflow.shared.PreviewPlainText.toSnippet(raw, 80), ts) }
+        found
+    }.handleErrorWith(_ => IO.pure(None))
+
+  /**
+   * Preview computation for one session (#5161): walk the rendering history
+   * BACKWARD page by page until a user/ai text frame is found — never just the
+   * last 10 frames (compaction adds long runs of system frames at the tail, so
+   * a fixed window returned None for healthy sessions whose history is
+   * readable). Pages only until the first hit (usually the first page); when
+   * the whole UI history has no chat text, fall back to the transcript.
+   */
+  private def computeLastUiPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
+    def searchPage(before: Option[Int]): IO[Option[(String, Long)]] =
+      getHistoryPage(sessionId, SessionStore.PreviewPageSize, before).flatMap { case (msgs, _, offset, hasMore) =>
+        previewFromUiMessages(msgs, fallbackTimestamp) match
+          case hit @ Some(_) => IO.pure(hit)
+          case None if hasMore && offset > 0 => searchPage(Some(offset))
+          case None => IO.pure(None)
+      }
+    searchPage(None).flatMap {
+      case hit @ Some(_) => IO.pure(hit)
+      case None => lastTranscriptPreview(sessionId, fallbackTimestamp)
     }
 
   private def loadUiMessages(id: String): IO[List[UiMessage]] =

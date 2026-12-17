@@ -2131,13 +2131,11 @@ body.mobile-layer .fm-msg-check::after {
   border-radius: 50%; overflow-y: auto;
 }
 
-/* 长按触发瞬间抑制系统文本选择 / callout（`js/messageLongPress.js` 只在**已触发**的
-   那一次长按上加类，放手即摘）：常态文本可选性不变，见该文件头注 §抑制。 */
-.nf-lp-firing {
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
+/* task#5171：原 `.nf-lp-firing` 长按触发瞬间抑制类已退役 —— 600ms 触发时才给行
+   追加 `user-select:none` / `-webkit-touch-callout:none` 会打断 iOS 正在进行的
+   原生选区手势，导致选区高亮/手柄几何错乱。系统 callout 改为在消息内容上常态
+   静止抑制（mobileLayer.css「iOS 长按消息系统 callout 抑制」），手势中途零
+   user-select / 类名翻转。 */
 
 /* 多选工具条：与输入条同族（发丝上边线 + 同一节奏），动作**等分**（`flex:1`）。
    🔴 **D5（照案）仍在社媒窗生效**：计数落**窗头**（`.fm-modal-select-count`），底部条
@@ -3290,4 +3288,45 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #searc
 .fm-unread-jump:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
+/* ── #5156 设备切换加载态 / 消息首屏加载态（clear console residue + first-entry）── */
+.console-switch-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 180px;
+  padding: 24px;
+  color: var(--text-sub, var(--ds-color-text-sub));
+  font: var(--ds-fs-body, 14px)/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  text-align: center;
+}
+.console-switch-spinner,
+.fm-list-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: var(--color-primary, currentColor);
+  animation: nf-switch-spin 0.8s linear infinite;
+}
+@keyframes nf-switch-spin { to { transform: rotate(360deg); } }
+.console-switch-title { font-weight: 500; }
+.console-switch-slow { display: block; font-size: 12px; opacity: 0.72; }
+.console-switch-slow[hidden], .console-switch-retry[hidden] { display: none; }
+.fm-list-loading,
+.mf-social-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px 16px;
+  color: var(--text-sub, var(--ds-color-text-sub));
+}
+.fm-list-loading-text { font-size: 13px; opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) {
+  .console-switch-spinner, .fm-list-spinner { animation: none; }
 }

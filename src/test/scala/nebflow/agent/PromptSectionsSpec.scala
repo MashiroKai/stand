@@ -1010,12 +1010,18 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("AskUserHardRule (order 383) is injected for all user-facing bot sessions and excluded for background workers"):
     withIsolatedDataRoot {
-      val rootBlocks = buildConditionalBlocks(PromptContext(isMainBot = true))
+      val rootBlocks = buildConditionalBlocks(
+        PromptContext(isMainBot = true, availableTools = Set("AskUserQuestion"))
+      )
       val botBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("AskUserQuestion", "Pop")))
-      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true))
+      val tempBlocks = buildConditionalBlocks(
+        PromptContext(isTempSession = true, availableTools = Set("AskUserQuestion", "Pop"))
+      )
       val standaloneBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "AskUserQuestion")))
       val workerBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "Bash", "AskHost")))
       val subagentBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "Glob", "Bash")))
+      val mainWithoutTool = buildConditionalBlocks(PromptContext(isMainBot = true))
+      val tempWithoutTool = buildConditionalBlocks(PromptContext(isTempSession = true))
 
       assert(rootBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
       assert(botBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
@@ -1023,6 +1029,9 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(standaloneBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
       assert(!workerBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
       assert(!subagentBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
+      // Role flags alone never inject the rule: it follows the AskUserQuestion tool face.
+      assert(!mainWithoutTool.contains(nebflow.shared.Defaults.AskUserHardRule))
+      assert(!tempWithoutTool.contains(nebflow.shared.Defaults.AskUserHardRule))
     }
 
   test(
@@ -1078,6 +1087,17 @@ class PromptSectionsSpec extends munit.FunSuite:
       val rootOnlyBlocks = buildConditionalBlocks(PromptContext(isMainBot = true, isBotSession = false))
       assert(!rootOnlyBlocks.contains("转交任务回报义务"), rootOnlyBlocks)
     }
+
+  test("uicard selection section advertises chart (bar/line) schema and limits"):
+    val sec = PromptSections.uiCardSelectionSection
+    assert(sec.contains("流程/层级/对比/指标/数据图表"), sec)
+    assert(sec.contains("- `chart` (bar / line, pure SVG): `kind: \"bar\"|\"line\"`"), sec)
+    assert(sec.contains("max 8 categories"), sec)
+    assert(sec.contains("max 3 series"), sec)
+    assert(sec.contains("values: [numbers]`"), sec)
+    assert(sec.contains("single series shows value labels"), sec)
+    assert(sec.contains("multi-series shows a legend + tooltips"), sec)
+    assert(sec.contains("chart >8 labels / >3 series"), sec)
 
   test("temp session conditional block carries Default Plain Visual Output requirement"):
     withIsolatedDataRoot {

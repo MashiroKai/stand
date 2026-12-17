@@ -812,7 +812,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(runState.sessionId),
                   dynCfg = dynCfg,
                   sessionId = runState.sessionId,
-                  boundTarget = boundTargetOpt
+                  boundTarget = boundTargetOpt,
+                  botSession = botRecordOpt.isDefined
                 )
             // 思考解析链的角色面（thinking-mode-gap 阶段 2 批，2026-12-14）：
             // Bot 面 = Bot 主会话的 mainThinking；子智能体（depth>0）= owner bot 的
@@ -918,7 +919,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               tempSession = isTempSession,
               delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
               sessionId = stateForLlm.sessionId,
-              boundTarget = boundTargetOpt
+              boundTarget = boundTargetOpt,
+              botSession = botRecordOpt.isDefined
             )
             allowedTools = botRecordOpt match
               case Some(bot) =>
@@ -959,13 +961,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               )
             }
             isRealUserTurn = isUserTurn && lastMsgOpt.exists(_.source.isEmpty)
+            // Message-card reminder audience: user-facing chat sessions only (main/bot,
+            // temp, ask, standalone root). Delegates / subagents / flow nodes / other
+            // background sessions never receive the card mapping reminder (#5138).
+            isUserFacingChat = depth == 0 && !stateForLlm.isFlowNode &&
+              !nebflow.shared.SessionScope.isBackgroundAgentSession(stateForLlm.sessionId.getOrElse(""))
             isMainBot = !isTempSession && (botRecordOpt.isDefined || freshDef.name == MainBotIdentity.Name)
             // Mounted-project list (progressive disclosure 2026-09-07): Nebula / Bot
             // unified — only projects bound to this Bot (M:N `bot.projectIds`) are
             // injected into `# Mounted Projects`.
             devInfoMap <- rosterDeviceInfo
             mountedProjectsText <-
-              if isMainBot || isTempSession then
+              if isMainBot then
                 (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled
                   .flatMap { case (rts, bots) =>
                     val (taggedRts, danglingRefs) = botRecordOpt match
@@ -988,15 +995,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                           )
                       else IO.unit
                     val nameOf: String => Option[String] = id => devInfoMap.get(id).map(_._1)
-                    val defaultBotRef =
-                      if isTempSession then
-                        bots
-                          .find(_.isDefault)
-                          .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
-                      else None
                     val rendered = MountedProjectList.renderLinesWithLocation(taggedRts.map { case (rt, isReadOnly) =>
                       val responsible =
-                        if isTempSession || botRecordOpt.isEmpty || isReadOnly then
+                        if botRecordOpt.isEmpty || isReadOnly then
                           bots
                             .filter(b => BotIdentityResolver.botMatchesProject(b, rt.project))
                             .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
@@ -1011,7 +1012,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         selfDeviceId = ProjectStore.currentSelfDeviceId,
                         description = rt.project.description,
                         responsibleBots = responsible,
-                        defaultBot = defaultBotRef,
+                        defaultBot = None,
                         readOnly = isReadOnly
                       )
                     })
@@ -1036,9 +1037,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // agent 无非默认身份（未起名且无自定义头像）= 段不注入、提醒不产生 =
             // 既有会话字节零变化。
             identitySelfText <-
-              botRecordOpt match
-                case Some(bot) => BotIdentityResolver.buildBotIdentityWithPlugins(bot)
-                case None => nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
+              if isTempSession then
+                // Temp sessions never inherit the root/bot identity section, even if a
+                // revival path loaded the root def (#5138).
+                nebflow.core.entity.AgentIdentityStore.readSelfSection(BotIdentityResolver.TempSessionAgentName, None)
+              else
+                botRecordOpt match
+                  case Some(bot) => BotIdentityResolver.buildBotIdentityWithPlugins(bot)
+                  case None =>
+                    nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
             // 时间锚闸（时间感知修复批 2026-11-05）：见 `TimeAnchorInjection` 头注——
             // 起始轮一律注入，不再有 1 小时 gap；工具往返轮靠请求级 systemDynamic 锚。
             // Plugin surface live convergence (plugins-live 批 2026-09-12). The Plugin
@@ -1176,7 +1183,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // pending（基线不动），下个真用户轮照常提示。
                 suppressContextReminders = isCompactTurn || isAskTurn,
                 // F-2 M1/M3：计数键 = 设备**成员集合**（与 `devInfo` 同帧的读数）。
-                deviceMemberKey = deviceMemberKey
+                deviceMemberKey = deviceMemberKey,
+                // #5168 自动任务按 Bot 隔离：待执行提醒只纳入归属本会话 Bot 的任务。
+                sessionBotId = Some(botRecordOpt.map(_.id).getOrElse(BotTaskIsolation.DefaultBotId))
               )
             // 消息身份牌宣告（msgtokens 批 2026-11-02）：真用户轮把本条消息的牌经
             // 请求级 reminder 下发（context 族——非持久化，compact/ask 轮被下方注入闸
@@ -1184,7 +1193,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 零注入零噪声（机制关 / 旧会话无牌史）。铸牌点 = AgentIdle 直投腿 +
             // AgentProcessing 两入队腿，均先于本 pipeLlmCall。
             msgTokenReminder <-
-              if isRealUserTurn then
+              if isRealUserTurn && isUserFacingChat then
                 (stateForLlm.sessionId, lastMsgOpt.flatMap(_.content.swap.toOption)) match
                   case (Some(sid), Some(text)) => resources.msgTokens.reminderFor(sid, AgentActor.stripUserClock(text))
                   case _ => IO.pure(None)
@@ -1376,7 +1385,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
                         dynCfg = dynCfg,
                         sessionId = stateForLlm.sessionId,
-                        boundTarget = boundTargetOpt
+                        boundTarget = boundTargetOpt,
+                        botSession = botRecordOpt.isDefined
                       )
                     )
             maxTurnsReached = freshDef.maxTurns.exists(max => turnId >= max)
@@ -1961,7 +1971,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             tempSession = isTempSession,
             delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
             sessionId = state.sessionId,
-            boundTarget = boundTargetOpt
+            boundTarget = boundTargetOpt,
+            botSession = botRecordOpt.isDefined
           )
           botRecordOpt match
             case Some(bot) =>
@@ -3396,10 +3407,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // （confirm-edits + Write/Edit → 升 auto-edits；auto-edits + Bash/Curl →
     // 升 auto-all）。递进链**保留**（作者 09-13 边界一）。
     //
-    // permshield S1（2026-09-13）：卡帧档位与判定（permissionDecision）**同源**，
-    // 都取应用级全局持久值（`SharedResources.effectiveSafetyMode`，唯一入口）。
-    // 升级后的落点也变了：不再是本会话内存覆盖，而是写同一个全局键（见
-    // `WebSocketRoutes.applyPermissionUpgrade` ⇒ 重启后仍生效）。
+    // #5151：卡帧档位与判定（permissionDecision）**同源**，都取本会话的有效档位
+    // （`SharedResources.effectiveSafetyModeFor` ⇒ 3 层继承：会话覆盖 → Bot 默认 →
+    // 父链/全局）。升级落点 = 该会话的持久覆盖（`WebSocketRoutes.applyPermissionUpgrade`
+    // ⇒ SessionMeta.safetyModeOverride / Ask registry + 广播 `sessionSafetyModeSet`），
+    // 不改全局默认；重启后仍生效。
     resources.effectiveSafetyModeFor(toolCtx.sessionId).flatMap { effectiveMode =>
       permissionDeferredRef.modify {
         case existing @ Some(_) =>
@@ -4388,7 +4400,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
     imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
     /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
-    boundTarget: Option[nebflow.shared.BoundTarget] = None
+    boundTarget: Option[nebflow.shared.BoundTarget] = None,
+    /** #5138: resident Bot session (sessionKind = bot) is a user-facing main role, never an executor. */
+    botSession: Boolean = false
   ): Set[String] =
     // Ask uses the ordinary authorization chain; scoped extras are added at the end.
     // 阶段 2c（§C.1/裁定 11）：收敛三定义（Nebula/project-dispatcher/general）
@@ -4601,7 +4615,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       sessionId,
       isFlowNode || flowNodeSession,
       tempSession = tempSession,
-      askSession = askSession
+      askSession = askSession,
+      botSession = botSession
     )
     val narrowedTools = agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
     if executorFace then narrowedTools + FinishTool.name else narrowedTools
@@ -4686,7 +4701,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
     imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
     /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
-    boundTarget: Option[nebflow.shared.BoundTarget] = None
+    boundTarget: Option[nebflow.shared.BoundTarget] = None,
+    /** #5138: resident Bot session (sessionKind = bot) is a user-facing main role, never an executor. */
+    botSession: Boolean = false
   ): Option[List[ToolDefinition]] =
     Some(
       buildToolPlan(
@@ -4708,7 +4725,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         dynCfg,
         sessionId,
         imagegenEnabled,
-        boundTarget
+        boundTarget,
+        botSession = botSession
       ).wireTools
     )
 
@@ -4751,7 +4769,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
     imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
     /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
-    boundTarget: Option[nebflow.shared.BoundTarget] = None
+    boundTarget: Option[nebflow.shared.BoundTarget] = None,
+    /** #5138: resident Bot session (sessionKind = bot) is a user-facing main role, never an executor. */
+    botSession: Boolean = false
   ): nebflow.llm.DynamicToolLoad.Plan =
     val allowedSet = buildAllowedToolSet(
       agentDef,
@@ -4770,7 +4790,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       delegateMode,
       sessionId = sessionId,
       imagegenEnabled = imagegenEnabled,
-      boundTarget = boundTarget
+      boundTarget = boundTarget,
+      botSession = botSession
     )
     // 2026-09-06 工具面裁撤批：FlowReport 的 per-node contract describe 注入
     // 随工具退役一并移除（contract 数据本体仍在 AgentDef.flowContract，引擎
@@ -4862,7 +4883,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     agentDef: AgentDef,
     ctx: PromptContext
   ): String =
-    val rawPrompt = if agentDef.systemPrompt.nonEmpty then agentDef.systemPrompt else Repl.loadSystemPrompt()
+    // Role base prompt is authoritative by role, not by whatever def the actor was
+    // spawned/reloaded with: a temp session ALWAYS gets the temp role prompt (single
+    // source BotIdentityResolver.buildTempSessionSystemPrompt), even if a revival path
+    // loaded the Nebula def at spawn (#5138). All other roles keep their own def prompt.
+    val rawPrompt =
+      if ctx.isTempSession then BotIdentityResolver.buildTempSessionSystemPrompt
+      else if agentDef.systemPrompt.nonEmpty then agentDef.systemPrompt
+      else Repl.loadSystemPrompt()
     val cleanedPrompt = PromptSections.stripAllMigrated(rawPrompt)
     val conditionalBlocks = PromptSections.buildConditionalBlocks(ctx)
     // 数据根占位符渲染（home 硬编码 → 运行时动态化批 2026-09-11）：插在

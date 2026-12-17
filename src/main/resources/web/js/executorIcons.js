@@ -10,6 +10,8 @@
 //   claude-code  → vendor/logos/claude-code.svg (simple-icons slug `claudecode`)
 //   codex        → vendor/logos/codex.svg (simple-icons v13 slug `openai`,
 //                  fill→currentColor for theme parity)
+//   qoder-cn     → vendor/logos/qoder-cn.png (official Qoder CN app icon from
+//                  qoder.cn favIcon/apple-touch-icon, native bytes unmodified)
 //   zcode        → NO public official logo (simple-icons 404) — legacy in-house
 //                  Z monogram kept until an official asset exists (declared)
 //   hermes       → NO applicable official logo (simple-icons `hermes` is an
@@ -28,11 +30,12 @@ const STAND_SYMBOL_INNER =
 const BRAND_ASSET = {
   'claude-code': { src: 'vendor/logos/claude-code.svg' },
   codex: { src: 'vendor/logos/codex.svg' },
+  'qoder-cn': { src: 'vendor/logos/qoder-cn.png' },
 };
 
 /**
  * SVG/img mark for an executor id. Returns an HTML string.
- * @param {string} id executor id (nebflow | stand | builtin | zcode | claude-code | codex | hermes)
+ * @param {string} id executor id (nebflow | stand | builtin | zcode | claude-code | codex | qoder-cn | hermes)
  * @param {number} [size=18] rendered square size in px
  */
 export function executorIcon(id, size = 18) {

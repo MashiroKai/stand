@@ -141,7 +141,7 @@ function nodeStatusLabel(eventType) {
 
 /** Delegate 结果头部口径（作者令 2026-10-28 17:3x 信息提纯批，2026-10-31 完工
  *  通知卡重设计批承继）：已知执行器（sender = `nebflow` / zcode / claude-code /
- *  codex / hermes，引擎 `ExecutorRegistry` 全集）⇒ 执行器段一律 `INTERNAL` /
+ *  codex / qoder-cn / hermes，引擎 `ExecutorRegistry` 全集）⇒ 执行器段一律 `INTERNAL` /
  *  各自 id 全大写（报障原文：「DELEGATE · NEBULA · NEBFLOW · COMPLETED」中
  *  NEBFLOW 段无信息量）；PROJECT 段不进头部；自定义 agent 委托（sender =
  *  agentDef.name，如 `Explorer`）与 sender 缺席（旧历史行）⇒ 逐字保留。
@@ -151,7 +151,7 @@ function nodeStatusLabel(eventType) {
  *  （判词从串尾段移入单色徽标，摘要独立成行）。 */
 /** 已知执行器 id 集合：sender 命中其一 ⇒ 执行器段重排为 INTERNAL / 各自 id；
  *  自定义 agent 委托与 sender 缺席行 ⇒ 逐字保留。 */
-const DELEGATE_EXECUTOR_IDS = new Set(['stand', 'nebflow', 'zcode', 'claude-code', 'codex', 'hermes']);
+const DELEGATE_EXECUTOR_IDS = new Set(['stand', 'nebflow', 'zcode', 'claude-code', 'codex', 'qoder-cn', 'hermes']);
 
 /** 合并轮工作结果附页的 merge status 行标（[[DelegateWorkReport]] 面文案——
  *  合并轮 completed 终态的 payload 恒携该行（model/用户可见文案，§16 待过目）；

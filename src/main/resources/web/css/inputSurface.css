@@ -371,6 +371,33 @@ html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-vis
   padding: var(--nf-field-pad-y) var(--nf-field-pad-x);
 }
 
+/* ── 触摸内滚安全：按下不得让滚动件的 border-radius 跳变（2026-12-17 作者实拍报障：
+   「手机端的输入框不可上下滑动」「通过多选来进行上下滑动是可以的，但是通过手势触摸
+   就不太行」）。根因（iOS 18.1 Simulator 实测，harness 真实 CSS + 真实 composer DOM）：
+   裸件静息 border-radius = 0（--nf-field-bare-radius），touchstart 命中上一条 :active
+   规则后圆角在起手瞬间 0 → 12px；iOS WebKit 在滚动手势发起时重算滚动区域圆角裁剪 ⇒
+   原生内滚被取消（触摸事件仍到达 #input、defaultPrevented=0、scrollTop 始终 0、scroll
+   事件 0 次；非聚焦/聚焦同病）。多选选区手柄可滚是因为触摸不在 textarea 本体，:active
+   不命中、圆角不变。回归 commit = 49e437c3b（12-12 把按下灰底从外壳收窄到可输入区域
+   自身并加上 border-radius 变化）；此前 #input 静息圆角 0 且按下不变圆角，无此缺陷。
+   修法：仅触摸设备（coarse pointer）把这些裸件的静息圆角预对齐到按压圆角 —— 静息底
+   透明（--nf-field-bare-bg: transparent）⇒ 外观零变化；内距 6/12 ≥ 圆角 12 ⇒ 圆弧
+   侵入 <1.6px，不裁字（同上一条安全内距判据）。按下时圆角不再跳变 ⇒ 12px 柔圆角灰底
+   与 -webkit-tap-highlight-color 反馈逐值保留，iOS 原生内滚恢复；桌面鼠标形态零变化。
+   回归闸：tests/ios-composer-unfocused-scroll.spec.mjs F（触屏上下文静息圆角 = 按压
+   圆角）；桌面静息 0 圆角仍由 tests/input-radius-focus-clip.spec.mjs S1/S5 钉住。 */
+@media (hover: none) and (pointer: coarse) {
+  #input,
+  .ask-input textarea,
+  .note-body textarea,
+  .nf-findbar-input,
+  .ta-reply-input textarea,
+  .ta-qd-answer-input textarea,
+  .tfl-hit-reply {
+    border-radius: var(--nf-field-press-radius);
+  }
+}
+
 /* ── 状态档（同一种形态的状态，不是第二套形态）────────────────────────────
    disabled：只掉不透明度，不改底/边/影；
    invalid：边换错误色（令牌 --nf-field-border-invalid，非品牌蓝）。 */
