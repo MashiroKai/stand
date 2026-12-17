@@ -38,7 +38,7 @@ class DelegateJudgeChainSpec extends CatsEffectSuite:
     PathUtil.setDataRoot(tmp)
     f(tmp).guarantee(IO(PathUtil.setDataRoot(original)) *> IO(os.remove.all(tmp)))
 
-  private val JudgeLogName = "nebflow.llm.delegate-judge"
+  private val JudgeLogName = "stand.llm.delegate-judge"
 
   private def withWarnAppender[A](f: => IO[A]): IO[(A, List[String])] =
     val lbLogger =

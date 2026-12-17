@@ -10,7 +10,7 @@ import java.nio.file.{Files, Paths}
 
 object FullCompact:
 
-  private val logger = NebflowLogger.forName("nebflow.compact")
+  private val logger = NebflowLogger.forName("stand.compact")
 
   // Continuation prompt — appended after the summary to prevent the model from
   // apologizing, recapping, or asking the user what to do.

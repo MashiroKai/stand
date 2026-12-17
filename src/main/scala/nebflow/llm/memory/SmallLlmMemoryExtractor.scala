@@ -27,7 +27,7 @@ import scala.concurrent.duration.*
  */
 object SmallLlmMemoryExtractor:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.memory.extractor")
+  private val logger = NebflowLogger.forName("stand.llm.memory.extractor")
   val MaxLookupRounds: Int = 3
   val MaxCommitRetries: Int = 1
   val DefaultTimeout: FiniteDuration = 30.seconds

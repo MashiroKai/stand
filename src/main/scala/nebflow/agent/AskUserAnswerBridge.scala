@@ -48,7 +48,7 @@ import scala.concurrent.duration.*
  */
 object AskUserAnswerBridge:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.askuser")
+  private val logger = NebflowLogger.forName("stand.agent.askuser")
 
   /**
    * 取消通告的注入来源定名（askucancel 批，2026-10-08）。`fromUser=false` +

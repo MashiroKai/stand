@@ -60,10 +60,7 @@ class DisabledProviderSelectionSpec extends CatsEffectSuite:
       reg <- mkRegistry(cfg)
       cs <- reg.getCandidatesForAgent(
         Some(
-          AgentModelConfig(
-            preferred = Some("kimi/kimi-for-coding"),
-            fallbacks = Nil
-          )
+          AgentModelConfig(preferred = Some("kimi/kimi-for-coding"))
         )
       )
     yield
@@ -86,19 +83,13 @@ class DisabledProviderSelectionSpec extends CatsEffectSuite:
       one <- reg.getCandidateForRef("cmdcode/deepseek-v4.1-flash")
       cs <- reg.getCandidatesForAgent(
         Some(
-          AgentModelConfig(
-            preferred = Some("cmdcode/deepseek-v4.1-flash"),
-            fallbacks = List("kimi/kimi-for-coding")
-          )
+          AgentModelConfig(preferred = Some("cmdcode/deepseek-v4.1-flash"))
         )
       )
       // 对照腿：同一 fallbacks 数组里可解析的 kimi 只有在 preferred 位置才进链。
       ok <- reg.getCandidatesForAgent(
         Some(
-          AgentModelConfig(
-            preferred = Some("kimi/kimi-for-coding"),
-            fallbacks = Nil
-          )
+          AgentModelConfig(preferred = Some("kimi/kimi-for-coding"))
         )
       )
     yield
@@ -136,7 +127,7 @@ class DisabledProviderSelectionSpec extends CatsEffectSuite:
     for
       reg <- mkRegistry(cfg)
       chain <- reg.getCandidatesForAgentUnfiltered(
-        Some(AgentModelConfig(preferred = Some("kimi/k1"), fallbacks = Nil))
+        Some(AgentModelConfig(preferred = Some("kimi/k1")))
       )
     yield
       val r = refs(chain)

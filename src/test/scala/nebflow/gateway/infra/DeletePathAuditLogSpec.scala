@@ -30,7 +30,7 @@ import scala.jdk.CollectionConverters.*
 class DeletePathAuditLogSpec extends munit.FunSuite:
 
   private def capturedLogs[A](body: => A): (A, List[String]) =
-    val lg = LoggerFactory.getLogger("nebflow.ws").asInstanceOf[LogbackLogger]
+    val lg = LoggerFactory.getLogger("stand.ws").asInstanceOf[LogbackLogger]
     val app = new ListAppender[ILoggingEvent]()
     app.start()
     lg.addAppender(app)

@@ -280,7 +280,7 @@ object SwitchCommand extends CliCommand:
       isRunning().flatMap {
         case true =>
           GatewayClient.readToken.flatMap {
-            case None => IO.pure(Left("missing gateway auth token (~/.nebflow/auth.json)"))
+            case None => IO.pure(Left("missing gateway auth token (~/.stand/auth.json)"))
             case Some(token) =>
               val client = new GatewayClient(s"http://127.0.0.1:$port", token)
               client

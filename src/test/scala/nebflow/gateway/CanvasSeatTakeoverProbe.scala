@@ -89,7 +89,7 @@ object CanvasSeatTakeoverProbe:
   private def mkTakeover(sent: Ref[IO, Vector[(String, Json)]]) =
     new ConsoleTakeover(
       (id, frame) => sent.update(_ :+ (id -> frame)),
-      NebflowLogger.forName("nebflow.canvas-seat-takeover-probe")
+      NebflowLogger.forName("stand.canvas-seat-takeover-probe")
     )
 
   private def meta(client: String, ua: String = Ua) =

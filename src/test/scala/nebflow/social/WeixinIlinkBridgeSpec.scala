@@ -222,11 +222,11 @@ class WeixinIlinkBridgeSpec extends CatsEffectSuite:
 
   /**
    * The seam's logger, as logback sees it (the plugin uses
-   * `NebflowLogger.forName("nebflow.social.weixin-ilink-bridge")`).
+   * `NebflowLogger.forName("stand.social.weixin-ilink-bridge")`).
    */
   private def seamLogger(): ch.qos.logback.classic.Logger =
     org.slf4j.LoggerFactory
-      .getLogger("nebflow.social.weixin-ilink-bridge")
+      .getLogger("stand.social.weixin-ilink-bridge")
       .asInstanceOf[ch.qos.logback.classic.Logger]
 
   private def withAppender[A](

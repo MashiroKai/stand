@@ -283,7 +283,7 @@ class NeblinkClient(
   sessionTokenOverride: Option[String] = None
 ) extends NeblinkClientPort
     with CloudSyncTransport:
-  private val logger = NebflowLogger.forName("nebflow.neblink.client")
+  private val logger = NebflowLogger.forName("stand.neblink.client")
 
   // HTTP client: force HTTP/1.1 and bypass system proxy (direct LAN/WAN access).
   //

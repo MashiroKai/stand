@@ -37,7 +37,7 @@ class ChainLedgerJournalSpec extends CatsEffectSuite:
 
   override def munitIOTimeout: FiniteDuration = 120.seconds
 
-  private val LogName = "nebflow.chain-ledger"
+  private val LogName = "stand.chain-ledger"
   private val t0 = 1750000000000L
 
   // ── 夹具 ───────────────────────────────────────────────────────────────

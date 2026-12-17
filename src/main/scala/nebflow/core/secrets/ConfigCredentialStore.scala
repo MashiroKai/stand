@@ -48,7 +48,7 @@ object ConfigCredentialStore:
   def isManagedReference(value: String): Boolean =
     value.startsWith(Prefix) && Name.matches(value.stripPrefix("secret:"))
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.config.credentials")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.config.credentials")
 
   def resolveManaged(root: os.Path, value: String, reader: String): String =
     resolve(root, value, reader, (who, ref) => logger.infoSync(s"credential read: reader=$who reference=$ref"))

@@ -32,7 +32,7 @@ import nebflow.shared.NebflowLogger
  * via Interrupt; the restarted hub serves FUTURE requests.
  */
 object InteractionHub:
-  private val logger = NebflowLogger.forName("nebflow.agent.interaction")
+  private val logger = NebflowLogger.forName("stand.agent.interaction")
 
   /**
    * permission-card-timeout 批（2026-12-02）**单点**：请求方自己的有界等待到期 ⇒
@@ -61,7 +61,7 @@ object InteractionHub:
    * 注意作用域：hub 是全局单点，故审计行覆盖一切 ask 源（内核 + 项目节点）——
    * 按前缀过滤即内核面。
    */
-  private val audit = NebflowLogger.forName("nebflow.audit")
+  private val audit = NebflowLogger.forName("stand.audit")
 
   /**
    * 槽位条目。可见性 `private[agent]`（而非 `private`）：P0-1 验收 A1-5/A1-7 要求对

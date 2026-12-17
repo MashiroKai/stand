@@ -44,7 +44,7 @@ import java.util.Base64
  */
 object AgentIdentitySync:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.identity")
+  private val logger = NebflowLogger.forName("stand.neblink.identity")
 
   /** 数据通道名（presence sendData / relay Notify 的 channel 维度）。 */
   val ChannelName: String = "agent-identity"

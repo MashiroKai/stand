@@ -206,7 +206,7 @@ class NodeEngine(
     with NodeLoopRunner
     with NodeCompletion
     with NodeStarter:
-  private[project] val logger = NebflowLogger.forName("nebflow.node.engine")
+  private[project] val logger = NebflowLogger.forName("stand.node.engine")
 
   def effectiveProjectScope: Option[String] =
     projectScope.orElse(if delegateScope then None else Some(projectName))

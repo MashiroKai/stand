@@ -41,7 +41,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object BotDefaultSlotMigration:
 
-  private val logger = NebflowLogger.forName("nebflow.core.BotDefaultSlotMigration")
+  private val logger = NebflowLogger.forName("stand.core.BotDefaultSlotMigration")
 
   /** 模型类的历史家（根 agent 目录——本迁移只从它**搬走**模型字段）。 */
   val SourceRole: String = "Nebula"
@@ -315,24 +315,22 @@ object BotDefaultSlotMigration:
     direct
       .flatMap { node =>
         val preferred = node.hcursor.downField("preferred").as[Option[String]].toOption.flatten
-        val fallbacks = node.hcursor.downField("fallbacks").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-        Option.when(preferred.exists(_.trim.nonEmpty) || fallbacks.nonEmpty)(AgentModelJson(preferred, fallbacks))
+        Option.when(preferred.exists(_.trim.nonEmpty))(AgentModelJson(preferred))
       }
       .orElse {
         val preferred = cursor.downField("preferredModel").as[Option[String]].toOption.flatten
-        val fallbacks = cursor.downField("fallbackModels").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-        Option.when(preferred.exists(_.trim.nonEmpty) || fallbacks.nonEmpty)(AgentModelJson(preferred, fallbacks))
+        Option.when(preferred.exists(_.trim.nonEmpty))(AgentModelJson(preferred))
       }
 
-  private def hasChain(c: AgentModelJson): Boolean = c.preferred.exists(_.trim.nonEmpty) || c.fallbacks.nonEmpty
+  private def hasChain(c: AgentModelJson): Boolean = c.preferred.exists(_.trim.nonEmpty)
 
-  /** 链的最小 JSON 形（与 `AgentModelConfig` 的同名字段逐字对齐）。 */
-  private final case class AgentModelJson(preferred: Option[String], fallbacks: List[String])
+  /** 模型配置的最小 JSON 形（与 `AgentModelConfig` 同形；fallbacks 已退役）。 */
+  private final case class AgentModelJson(preferred: Option[String])
 
   private object AgentModelJson:
 
     given io.circe.Encoder[AgentModelJson] = io.circe.Encoder.instance { c =>
-      Json.obj("preferred" -> c.preferred.asJson, "fallbacks" -> c.fallbacks.asJson)
+      Json.obj("preferred" -> c.preferred.asJson)
     }
 
   /** 剥离模型字段，保留对象里其余全部字段（非对象/解码异常 ⇒ 原样返回）。 */

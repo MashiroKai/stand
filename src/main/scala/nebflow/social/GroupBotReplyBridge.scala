@@ -35,7 +35,7 @@ final class GroupBotReplyBridge(
   sendReply: (String, String, Option[SenderBotIdentity]) => IO[Either[String, Unit]]
 ) extends BridgePlugin:
 
-  private val logger = NebflowLogger.forName("nebflow.group-bot")
+  private val logger = NebflowLogger.forName("stand.group-bot")
 
   override def name: String = GroupBotReplyBridge.Name
 

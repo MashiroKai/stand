@@ -543,7 +543,7 @@ end RoutePlan
 /** 选路判据点（**纯逻辑** + 一个注入的探测器；IO 只出现在 [[DirectRoute.plan]] 的阻塞包装里）。 */
 object DirectRoute:
 
-  private val logger = NebflowLogger.forName("nebflow.route")
+  private val logger = NebflowLogger.forName("stand.route")
 
   /** 进程级探测器（默认 = 未接入 ⇒ fail-open；生产在 GatewayMain 装真机探测器）。 */
   private val installedProbe = new AtomicReference[TailnetProbe](TailnetProbe.Unprobed)

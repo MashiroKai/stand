@@ -58,7 +58,7 @@ import nebflow.shared.{NebflowLogger, UiMessage}
 
 private[gateway] object AskAnswerPlacement:
 
-  private val logger = NebflowLogger.forName("nebflow.gateway.askuser")
+  private val logger = NebflowLogger.forName("stand.gateway.askuser")
 
   /** 痕迹行里提问方标注的兜底文案（归属读数缺标注时用，不含任何作答内容）。 */
   val UnknownAskerLabel = "后台智能体"

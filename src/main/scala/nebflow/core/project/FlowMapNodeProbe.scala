@@ -50,11 +50,11 @@ object FlowMapNodeProbe:
    * （DelegateFlowHosts.sweepRoots 的 general 腿同源）。
    */
   def candidateRoots(): IO[List[os.Path]] =
-    val general = PathUtil.dataRoot / "general" / ".nebflow"
+    val general = PathUtil.dataRoot / "general" / ".stand"
     ProjectStore
       .listAll()
       .map { pds =>
-        (general :: pds.map(pd => os.Path(pd.workspace, PathUtil.dataRoot) / ".nebflow")).distinct
+        (general :: pds.map(pd => os.Path(pd.workspace, PathUtil.dataRoot) / ".stand")).distinct
       }
       .handleErrorWith(_ => IO.pure(List(general)))
 

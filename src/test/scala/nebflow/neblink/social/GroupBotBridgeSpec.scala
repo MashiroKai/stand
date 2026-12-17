@@ -256,11 +256,11 @@ class GroupBotBridgeSpec extends munit.FunSuite:
 
   /**
    * 日志捕获 = logback `ListAppender` 挂到生产同名 logger `nebflow.group-bot`
-   * （`GroupBotReconciler.logger` 由 `NebflowLogger.forName("nebflow.group-bot")`
+   * （`GroupBotReconciler.logger` 由 `NebflowLogger.forName("stand.group-bot")`
    * 取同名 logger ⇒ 捕获的是生产写点本体，不是替身）。
    */
   private def capturedGroupBotLogs[A](body: => A): (A, List[String]) =
-    val lg = LoggerFactory.getLogger("nebflow.group-bot").asInstanceOf[LogbackLogger]
+    val lg = LoggerFactory.getLogger("stand.group-bot").asInstanceOf[LogbackLogger]
     val app = new ListAppender[ILoggingEvent]()
     app.start()
     lg.addAppender(app)
@@ -736,7 +736,7 @@ class GroupBotBridgeSpec extends munit.FunSuite:
     withTempRoot { root =>
       val store = new SocialHistoryStore(() => root)
       val bots = new BotStore(root / "bots" / "bots.json")
-      val lb = LoggerFactory.getLogger("nebflow.group-bot").asInstanceOf[LogbackLogger]
+      val lb = LoggerFactory.getLogger("stand.group-bot").asInstanceOf[LogbackLogger]
       val appender = new ListAppender[ILoggingEvent]
       appender.start()
       lb.addAppender(appender)

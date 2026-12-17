@@ -42,7 +42,7 @@ object DelegateLedgerReconcile:
 
   val RestartLossFingerprint = "process restart during in-flight task"
 
-  private val logger = NebflowLogger.forName("nebflow.delegate.ledger-reconcile")
+  private val logger = NebflowLogger.forName("stand.delegate.ledger-reconcile")
 
   /** 任务行终态集（ready-to-merge 不算——合并轮在飞，不算收口）。 */
   private val TerminalTaskStatuses = Set("completed", "failed", "cancelled")

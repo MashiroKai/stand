@@ -124,7 +124,7 @@ class ScheduleChainSwitchSpec extends CatsEffectSuite:
       ("cmdcode", PortOpen, List("deepseek-flash"), Nil)
     )
     // 链深恒 1：cmdcode 不再被链引用（原「答案由未受限方交付」面随 fallback 退役）
-    val chain = AgentModelConfig(preferred = Some("zhipu/glm"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("zhipu/glm"))
     val program =
       for
         a <- startMock(PortRestricted, "RESTRICTED-SHOULD-NOT-RUN", hitsRestricted)
@@ -178,7 +178,7 @@ class ScheduleChainSwitchSpec extends CatsEffectSuite:
       ("zhipu", PortAllRestrictedA, List("glm"), List(win)),
       ("kimi", PortAllRestrictedB, List("kimi-for-coding"), List(win))
     )
-    val chain = AgentModelConfig(preferred = Some("zhipu/glm"), fallbacks = List("kimi/kimi-for-coding"))
+    val chain = AgentModelConfig(preferred = Some("zhipu/glm"))
     val program =
       for
         a <- startMock(PortAllRestrictedA, "A", hitsA)
@@ -237,7 +237,7 @@ class ScheduleChainSwitchSpec extends CatsEffectSuite:
       ("zhipu", PortOutsideWindow, List("glm"), List(win)),
       ("cmdcode", PortOpen, List("deepseek-flash"), Nil)
     )
-    val chain = AgentModelConfig(preferred = Some("zhipu/glm"), fallbacks = List("cmdcode/deepseek-flash"))
+    val chain = AgentModelConfig(preferred = Some("zhipu/glm"))
     val program =
       for
         a <- startMock(PortOutsideWindow, "FIRST", hitsFirst)

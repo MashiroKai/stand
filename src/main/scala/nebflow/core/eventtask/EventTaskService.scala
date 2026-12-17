@@ -26,7 +26,7 @@ class EventTaskService(
   taskLedgerDueReminder: Option[TaskLedgerDueReminder] = None,
   conditionEvaluator: String => TaskConditionEvaluator = TaskConditionEvaluator.dispatch
 ):
-  private val logger = NebflowLogger.forName("nebflow.event-task.service")
+  private val logger = NebflowLogger.forName("stand.event-task.service")
   private val wakeSignal = Ref.unsafe[IO, Boolean](false)
   private val timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 

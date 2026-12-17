@@ -53,7 +53,7 @@ import scala.sys.process.*
  */
 object WeixinAskLiveProbe:
 
-  private val log = NebflowLogger.forName("nebflow.social.weixin-ask-liveprobe")
+  private val log = NebflowLogger.forName("stand.social.weixin-ask-liveprobe")
 
   def main(args: Array[String]): Unit =
     banner("weixin ask-legs LIVE loopback probe — hub → bridge → shim → (fixture) → ingress → hub")

@@ -80,7 +80,7 @@ class UpdateReadyStore(
   stateFileName: String = "update-state.json"
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   def stateFile: os.Path = installDir / stateFileName
 

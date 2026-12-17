@@ -10,7 +10,7 @@ import nebflow.shared.NebflowLogger
 import scala.concurrent.duration.*
 
 class McpClient(serverId: String, transport: McpTransport, callTimeout: Option[FiniteDuration] = None):
-  private val logger = NebflowLogger.forName(s"nebflow.mcp.client.$serverId")
+  private val logger = NebflowLogger.forName(s"stand.mcp.client.$serverId")
   private val counter = new java.util.concurrent.atomic.AtomicInteger(0)
 
   private def nextId: Json = Json.fromInt(counter.incrementAndGet())
@@ -24,7 +24,7 @@ class McpClient(serverId: String, transport: McpTransport, callTimeout: Option[F
           List(
             "protocolVersion" -> McpProtocol.Version.asJson,
             "capabilities" -> Json.obj(),
-            "clientInfo" -> Json.obj("name" -> "nebflow".asJson, "version" -> "1.0.0".asJson)
+            "clientInfo" -> Json.obj("name" -> nebflow.shared.Branding.lowerName.asJson, "version" -> "1.0.0".asJson)
           )
         )
       )

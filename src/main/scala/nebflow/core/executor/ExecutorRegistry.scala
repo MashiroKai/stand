@@ -27,7 +27,7 @@ import java.io.File
  * `~/.nebflow/bin` 腿——它们不是 Stand 安装的。
  *
  * ==配置（配置文件顶层 `executor` 节）==
- *   "executor": { "default": "nebflow", "disabled": ["hermes"] }
+ *   "executor": { "default": "stand", "disabled": ["hermes"] }
  *
  * 热读（每次快照现读，仿 [[nebflow.core.jev.JevConfigReader]]）：只读本节
  * 标量，块级宽容解码——坏形一律降级为缺省值，绝不抛出（检测面不楔死派发）。
@@ -75,11 +75,25 @@ object ExecutorRegistry:
       .filter(_.nonEmpty)
 
   /** 内置执行器永远在册且可用（不可 disabled——它是唯一的零依赖兜底面）。 */
-  val DefaultId: String = "nebflow"
+  val DefaultId: String = nebflow.shared.Branding.lowerName
 
-  val defs: List[ExecutorDef] = List(
+  /**
+   * 历史内置执行器 id（品牌统一前为 `nebflow`）：存量 task 行 / 旧配置 /
+   * 旧前端调用仍可能带这个 id，读侧一律归一到 [[DefaultId]]（`stand`）。
+   */
+  val LegacyId: String = "nebflow"
+
+  /** 把历史内置 id 归一为现行 id（其余 id 原样 trim 返回）。 */
+  def canonicalId(id: String): String =
+    val t = id.trim
+    if t == LegacyId then DefaultId else t
+
+  /** 该 executor id 是否指向内置执行器（含 legacy `nebflow` 别名）。 */
+  def isBuiltinId(id: String): Boolean = canonicalId(id) == DefaultId
+
+  def defs: List[ExecutorDef] = List(
     ExecutorDef(
-      id = "nebflow",
+      id = DefaultId,
       displayName = nebflow.shared.Branding.productName,
       binNames = Nil,
       description = "Built-in executor agent (kernel base tools + subagent + workflow)",
@@ -120,7 +134,12 @@ object ExecutorRegistry:
     )
   )
 
-  private def find(id: String): Option[ExecutorDef] = defs.find(_.id == id)
+  private def find(id: String): Option[ExecutorDef] = defs.find(_.id == canonicalId(id))
+
+  /** disabled 名单是否命中该 executor（legacy 名同样归一后比较）。 */
+  private def isDisabled(settings: Settings, id: String): Boolean =
+    val cid = canonicalId(id)
+    settings.disabled.exists(x => canonicalId(x) == cid)
 
   def isWindows: Boolean =
     sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
@@ -188,7 +207,8 @@ object ExecutorRegistry:
    */
   def effectiveDefault(settings: Settings): String =
     settings.default
-      .filter(id => find(id).exists(d => d.adapterReady && !settings.disabled.contains(d.id)))
+      .map(canonicalId)
+      .filter(id => find(id).exists(d => d.adapterReady && !isDisabled(settings, d.id)))
       .getOrElse(DefaultId)
 
   def effectiveDefault: String = effectiveDefault(readSettings)
@@ -225,7 +245,9 @@ object ExecutorRegistry:
     probeDirs: List[String] = curatedProbeDirs,
     settings: Settings = readSettings
   ): Either[String, ResolvedSelection] =
-    val requested = executorParam.map(_.trim).filter(_.nonEmpty).getOrElse(effectiveDefault(settings))
+    val requested = canonicalId(
+      executorParam.map(_.trim).filter(_.nonEmpty).getOrElse(effectiveDefault(settings))
+    )
     if requested == DefaultId then Right(ResolvedSelection.Internal)
     else
       find(requested) match
@@ -264,7 +286,7 @@ object ExecutorRegistry:
     val dflt = effectiveDefault(settings)
     defs.map { d =>
       val path = detect(d, pathEnv, probeDirs)
-      val disabled = settings.disabled.contains(d.id)
+      val disabled = isDisabled(settings, d.id)
       // 内置执行器恒可用：detected=true、enabled 不吃 disabled。
       val enabled = if d.external then !disabled else true
       ExecutorState(
@@ -287,7 +309,7 @@ object ExecutorRegistry:
   /** 可选执行器 id 集（delegate 校验用）：在册 + adapterReady + 未 disabled。 */
   def selectableIds: List[String] =
     val s = readSettings
-    defs.filter(d => d.adapterReady && !s.disabled.contains(d.id)).map(_.id)
+    defs.filter(d => d.adapterReady && !isDisabled(s, d.id)).map(_.id)
 
   /** JSON 面（/api/executors 响应体）。 */
   def snapshotJson: Json = Json.obj("executors" -> snapshot.asJson)

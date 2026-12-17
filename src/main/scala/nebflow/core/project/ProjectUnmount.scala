@@ -67,7 +67,7 @@ import scala.concurrent.duration.*
  */
 object ProjectUnmount:
 
-  private val logger = NebflowLogger.forName("nebflow.project.unmount")
+  private val logger = NebflowLogger.forName("stand.project.unmount")
 
   /** 节点面排空上界（ms）：cancel 信号 → 节点终态化是异步 fiber，界内取不到 ⇒ 中止。 */
   val NodeDrainDeadlineMs: Long = 15000L

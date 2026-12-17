@@ -683,7 +683,7 @@ private[agent] object AgentFinishTurn:
           .map(reg => pickSettleTargets(existing, reg.get(sid).flatMap(_.supervisorRef)))
           .handleErrorWith(e =>
             NebflowLogger
-              .forName("nebflow.agent")
+              .forName("stand.agent")
               .warn(s"settle-target lookup failed for $sid (failing soft to the existing targets): ${e.getMessage}")
               .as(existing)
           )
@@ -784,7 +784,7 @@ private[agent] object AgentFinishTurn:
               }
               .handleErrorWith(e =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .warn(
                     s"completion debt persistence failed for ${state.sessionId.getOrElse("-")} — the completion signal still delivers (${e.getMessage})"
                   )
@@ -795,7 +795,7 @@ private[agent] object AgentFinishTurn:
               (target ! AgentEvent.Completed(state.sessionId.getOrElse(""), msgs, turnFinal, finish))
                 .handleErrorWith(e =>
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .warn(
                       s"completion signal to the supervisor failed (${state.sessionId.getOrElse("-")}): ${e.getMessage}"
                     )
@@ -862,13 +862,13 @@ private[agent] object AgentFinishTurn:
           emitStreamIO(state.wsSend, doneEvent, isSubagent = true, state.sessionId)
             .handleErrorWith(e =>
               // 2026-09-10 死日志修复：去掉外层 IO(...)（内层日志永不执行）。
-              NebflowLogger.forName("nebflow.agent").warn(s"finishTurn: emitDone (sync) failed: ${e.getMessage}").void
+              NebflowLogger.forName("stand.agent").warn(s"finishTurn: emitDone (sync) failed: ${e.getMessage}").void
             )
         else
           state.sessionId.fold(IO.unit) { sid =>
             val doneJson = doneEvent.toJson(ctx.self.path.name, false, state.sessionId)
             NebflowLogger
-              .forName("nebflow.agent")
+              .forName("stand.agent")
               .info(s"finishTurn: sending Done sessionId=$sid jsonLen=${doneJson.noSpaces.length}")
             ctx.forkTurn(
               (state
@@ -876,14 +876,14 @@ private[agent] object AgentFinishTurn:
                 .handleErrorWith(e =>
                   // 2026-09-10 死日志修复：去掉外层 IO(...)。
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .warn(s"finishTurn: Done event delivery failed: ${e.getMessage}")
                 ) *>
                 emitSessionBusy(state.wsSend, sid, busy = false))
                 .handleErrorWith(e =>
                   // 2026-09-10 死日志修复：去掉外层 IO(...)。
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .warn(s"finishTurn: Done+sessionBusy chain failed: ${e.getMessage}")
                 )
             )
@@ -899,7 +899,7 @@ private[agent] object AgentFinishTurn:
                 (resources.sessionStore.saveMessagesForSession(sid, newMessages) *>
                   resources.sessionStore.flushIndex)
                   .handleErrorWith(e =>
-                    NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
+                    NebflowLogger.forName("stand.agent").warn(s"Save/flush session failed: ${e.getMessage}")
                   )
               )
             )
@@ -1082,7 +1082,7 @@ private[agent] object AgentFinishTurn:
               state
                 .wsSend(Json.obj("type" -> "roundComplete".asJson, "sessionId" -> sid.asJson))
                 .handleErrorWith(e =>
-                  NebflowLogger.forName("nebflow.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
                 )
             )
           )
@@ -1153,7 +1153,7 @@ private[agent] object AgentFinishTurn:
             (resources.sessionStore.saveMessagesForSession(sid, messagesWithPending) *>
               resources.sessionStore.flushIndex)
               .handleErrorWith(e =>
-                NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
+                NebflowLogger.forName("stand.agent").warn(s"Save/flush session failed: ${e.getMessage}")
               )
           )
         )
@@ -1197,7 +1197,7 @@ private[agent] object AgentFinishTurn:
               state
                 .wsSend(Json.obj("type" -> "roundComplete".asJson, "sessionId" -> sid.asJson))
                 .handleErrorWith(e =>
-                  NebflowLogger.forName("nebflow.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
                 )
             )
           )
@@ -1258,7 +1258,7 @@ private[agent] object AgentFinishTurn:
             (resources.sessionStore.saveMessagesForSession(sid, messagesWithImmediate) *>
               resources.sessionStore.flushIndex)
               .handleErrorWith(e =>
-                NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
+                NebflowLogger.forName("stand.agent").warn(s"Save/flush session failed: ${e.getMessage}")
               )
           )
         )
@@ -1345,7 +1345,7 @@ private[agent] object AgentFinishTurn:
                       (resources.sessionStore.saveMessagesForSession(sid, messagesWithQueue) *>
                         resources.sessionStore.flushIndex)
                         .handleErrorWith(e =>
-                          NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
+                          NebflowLogger.forName("stand.agent").warn(s"Save/flush session failed: ${e.getMessage}")
                         )
                     )
                     r <- pipeLlmCall(agentDef, resources, depth, parentRef, updatedState, None)
@@ -1453,7 +1453,7 @@ private[agent] object AgentFinishTurn:
                 // 独立 helper 不在 actor 行为内（无 ActorContext given）——审计走
                 // 纯 logger（与 BackoffSupervisor 的 bg-wait cap 腿同风格）。
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .info(
                     s"[bg-turn-end-barrier] sid=$sid waiting=${outcome.waitingCount} " +
                       s"changed=${outcome.changed} warning=${outcome.warning.isDefined}"
@@ -1464,7 +1464,7 @@ private[agent] object AgentFinishTurn:
               }
               .handleErrorWith { e =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .warn(s"bg-turn-end accounting failed for $sid: ${e.getMessage}")
                   .as(None)
               }

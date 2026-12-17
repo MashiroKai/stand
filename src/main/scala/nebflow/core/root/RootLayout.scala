@@ -77,7 +77,7 @@ final case class MigrationPlan(
 
 object RootLayout:
 
-  private val logger = NebflowLogger.forName("nebflow.root.layout")
+  private val logger = NebflowLogger.forName("stand.root.layout")
 
   /**
    * 迁移方式（账号数据隔离批 P3，2026-12-06 作者裁定「移动省磁盘」）：

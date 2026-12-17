@@ -29,7 +29,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object DelegateRoundLedger:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.rounds")
+  private val logger = NebflowLogger.forName("stand.core.delegate.rounds")
 
   /** 轮次成因值域。 */
   val CauseSpawn = "spawn"

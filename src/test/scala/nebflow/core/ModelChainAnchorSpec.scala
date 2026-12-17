@@ -31,20 +31,11 @@ class ModelChainAnchorSpec extends FunSuite:
 
   private val executorName: String = BuiltinAgents.ExecutorName
 
-  private val modelChain = AgentModelConfig(
-    preferred = Some("zhipu/glm-primary"),
-    fallbacks = List("kimi/k3-fallback")
-  )
+  private val modelChain = AgentModelConfig(preferred = Some("zhipu/glm-primary"))
 
-  private val updatedModelChain = AgentModelConfig(
-    preferred = Some("kimi/k3-primary"),
-    fallbacks = List("zhipu/glm-fallback")
-  )
+  private val updatedModelChain = AgentModelConfig(preferred = Some("kimi/k3-primary"))
 
-  private val dispatcherChain = AgentModelConfig(
-    preferred = Some("dispatcher/private"),
-    fallbacks = Nil
-  )
+  private val dispatcherChain = AgentModelConfig(preferred = Some("dispatcher/private"))
 
   private def withRoot(name: String)(body: os.Path => Unit): Unit =
     val tmp = os.pwd / "target" / s"model-chain-anchor-$name-${System.nanoTime().toHexString}"

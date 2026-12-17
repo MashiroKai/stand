@@ -600,7 +600,7 @@ private[gateway] object ConfigRoutes:
             .flatMap {
               case Some(value) =>
                 nebflow.shared.NebflowLogger
-                  .forName("nebflow.gateway.config")
+                  .forName("stand.gateway.config")
                   .info("Provider credential revealed")
                   .flatMap { _ =>
                     Ok(Json.obj("value" -> value.asJson)).map(

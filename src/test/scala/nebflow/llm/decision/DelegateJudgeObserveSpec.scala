@@ -117,7 +117,7 @@ class DelegateJudgeObserveSpec extends CatsEffectSuite:
             NebflowServiceConfig(
               llm = ServiceLlmConfig(
                 providers = providers,
-                fallback = Some(nebflow.shared.AgentModelConfig(Some("fakeprov/m1"), Nil))
+                fallback = Some(nebflow.shared.AgentModelConfig(Some("fakeprov/m1")))
               )
             )
           ),

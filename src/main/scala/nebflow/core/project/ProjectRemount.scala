@@ -50,7 +50,7 @@ import nebflow.shared.NebflowLogger
  */
 object ProjectRemount:
 
-  private val logger = NebflowLogger.forName("nebflow.project.remount")
+  private val logger = NebflowLogger.forName("stand.project.remount")
 
   /** remount 结果读数（工具结果句与 spec 断言共用）。 */
   final case class RemountReport(

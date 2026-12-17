@@ -144,7 +144,7 @@ object DelegateWakeLeg:
                       .onWoken(resources, delegateId, via, wsSend)
                       .handleErrorWith(e =>
                         nebflow.shared.NebflowLogger
-                          .forName("nebflow.agent.delegate-wake")
+                          .forName("stand.agent.delegate-wake")
                           .warn(s"[delegate-wake] onWoken failed for $delegateId: ${e.getMessage}")
                       )
                       .as(Right("live"): Result)

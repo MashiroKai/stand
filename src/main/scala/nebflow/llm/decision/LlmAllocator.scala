@@ -44,7 +44,7 @@ final class LlmAllocator(
   candidate: IO[Option[ModelCandidate]]
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.llm.plugin-alloc")
+  private val logger = NebflowLogger.forName("stand.llm.plugin-alloc")
 
   /** 判定会话的身份戳（SendMessageParams 元数据；router 日志归因——判定机同款）。 */
   private val AllocSessionId = "plugin-alloc"

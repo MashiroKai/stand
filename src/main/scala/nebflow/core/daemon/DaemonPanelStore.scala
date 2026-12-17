@@ -34,7 +34,7 @@ import scala.jdk.CollectionConverters.*
  */
 class DaemonPanelStore(dataRoot: os.Path = PathUtil.dataRoot):
 
-  private val logger = NebflowLogger.forName("nebflow.daemon.panelstore")
+  private val logger = NebflowLogger.forName("stand.daemon.panelstore")
 
   /** Mask literal for secret fields (same discipline as ConfigService). */
   val Mask = "***"

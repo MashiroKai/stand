@@ -25,7 +25,7 @@ final class KillJudgeLeg private[decision] (
   kernelCall: LlmKernel.KernelCall => IO[Option[LlmKernel.KernelReply]]
 ) extends KillGateJudge.Face:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.kill-judge")
+  private val logger = NebflowLogger.forName("stand.llm.kill-judge")
 
   /** 判令模板（常量段整体入 system；证据包留 user）。 */
   private val SystemTemplate: String =

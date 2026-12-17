@@ -24,7 +24,7 @@ import nebflow.shared.NebflowLogger
  */
 object LatePermissionReply:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.latePermission")
+  private val logger = NebflowLogger.forName("stand.agent.latePermission")
 
   def buildPayload(p: InteractionHub.PendingRequest, ans: InteractionAnswered): String =
     val approved = ans.payload.hcursor.downField("approved").as[Boolean].getOrElse(false)
@@ -95,7 +95,7 @@ object LatePermissionReply:
             }
           case None =>
             IO.blocking(DelegateRegistry.find(targetSession)).flatMap {
-              case Some(record) if record.executor == ExecutorRegistry.DefaultId =>
+              case Some(record) if ExecutorRegistry.isBuiltinId(record.executor) =>
                 resources.subAgentTaskStore.findByTaskId(targetSession).flatMap { task =>
                   if SessionResumption.requiresManual(Some(record), task, None) then
                     enqueue.void *>

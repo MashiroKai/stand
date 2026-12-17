@@ -34,7 +34,7 @@ import nebflow.shared.NebflowLogger
  */
 object DelegateTtlSweep:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.delegate-ttl-sweep")
+  private val logger = NebflowLogger.forName("stand.agent.delegate-ttl-sweep")
 
   final case class Report(
     /** 到期条目（进了清理面的 id，按处理序）。 */

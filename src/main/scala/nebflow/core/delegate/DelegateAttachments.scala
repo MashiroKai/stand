@@ -55,7 +55,7 @@ object DelegateAttachments:
   val StagingDirName = "delegate-attachments"
 
   /** 座位树副本的相对段（`<worktree>/.nebflow/attachments/<id>/`）。 */
-  val SeatDirSegments: List[String] = List(".nebflow", "attachments")
+  val SeatDirSegments: List[String] = List(".stand", "attachments")
 
   /** 图片后缀集合/MIME 的单点权威沿用 [[nebflow.core.tools.ImageInject]]（Read 同源）。 */
 

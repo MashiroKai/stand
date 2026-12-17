@@ -390,7 +390,7 @@ object TermDb:
   val DefaultLimit: Int = 50
   val MaxLimit: Int = 500
 
-  private val logger = NebflowLogger.forName("nebflow.wiki.terms")
+  private val logger = NebflowLogger.forName("stand.wiki.terms")
 
   /** 进程级 WARN 去重（TermDb 按调用新建，去重表必须挂在伴生对象）。 */
   private val warnOnce = new ConcurrentHashMap[String, java.lang.Boolean]()

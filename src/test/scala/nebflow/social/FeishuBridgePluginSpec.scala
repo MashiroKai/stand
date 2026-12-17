@@ -202,7 +202,7 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
   test("sensitive transport errors and identifiers do not reach bridge logs or failure responses") {
     val secret = "SENTINEL_PRIVATE_TRANSPORT_7531"
     val logger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.social.feishu-bridge")
+      .getLogger("stand.social.feishu-bridge")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     val (ctx, injected) = newCtx(Nil)

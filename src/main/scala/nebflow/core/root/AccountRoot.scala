@@ -40,7 +40,7 @@ final case class LayoutMarker(layout: String)
 
 object AccountRoot:
 
-  private val logger = NebflowLogger.forName("nebflow.root.account")
+  private val logger = NebflowLogger.forName("stand.root.account")
 
   /** 当前唯一合法的布局标记值。 */
   val LayoutAccountsV1: String = "accounts-v1"

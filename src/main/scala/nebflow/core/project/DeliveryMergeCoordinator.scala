@@ -75,7 +75,7 @@ object DeliveryMergeCoordinator:
   )
 
   private final case class Receipt(taskId: String, worktreeId: String, sourceSha: String)
-  private val logger = NebflowLogger.forName("nebflow.delivery.merge")
+  private val logger = NebflowLogger.forName("stand.delivery.merge")
 
   def matchesProtected(branch: String, patterns: List[String]): Boolean =
     patterns.exists(p => branch == p || (p.endsWith("*") && branch.startsWith(p.dropRight(1))))
@@ -105,7 +105,12 @@ object DeliveryMergeCoordinator:
     }.toList
 
   def resolvePolicy(root: Path, fallbackBase: Option[String]): Either[String, BranchPolicy] =
-    val policyFile = root.resolve(".nebflow/branch-policy.json")
+    val canonicalPolicy = root.resolve(".stand/branch-policy.json")
+    val legacyPolicy = root.resolve(".nebflow/branch-policy.json")
+    val policyFile =
+      if Files.isRegularFile(canonicalPolicy) then canonicalPolicy
+      else if Files.isRegularFile(legacyPolicy) then legacyPolicy
+      else canonicalPolicy
     if !Files.isRegularFile(policyFile) then
       val integration = fallbackBase.map(_.trim).filter(_.nonEmpty).getOrElse("main")
       Right(

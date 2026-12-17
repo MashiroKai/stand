@@ -13,7 +13,7 @@ import nebflow.shared.*
 
 private[agent] object PingpongStateFile:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.lifecycle")
+  private val logger = NebflowLogger.forName("stand.agent.lifecycle")
 
   /** 影子相位（spec §F2）：compacting = 影子在途；s-ready = S 已产出未换入。 */
   sealed trait Phase

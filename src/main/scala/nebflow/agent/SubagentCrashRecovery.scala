@@ -32,7 +32,7 @@ import nebflow.shared.{ContentBlock, Message, MessageRole, NebflowLogger}
  */
 object SubagentCrashRecovery:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.subagent-crash-recovery")
+  private val logger = NebflowLogger.forName("stand.agent.subagent-crash-recovery")
 
   /** 结构化失败 token（spec 判红锚 + 恢复会话 LLM 可见的事实标签）。 */
   val RecoveredAfterCrashToken: String = "recovered-after-crash"

@@ -57,7 +57,7 @@ class FlowMapStore private (
    */
   private val ledger: ChainLedgerStore
 ):
-  private val logger = NebflowLogger.forName("nebflow.flowmap")
+  private val logger = NebflowLogger.forName("stand.flowmap")
 
   /**
    * 拉回重挂窗口记账（链级抽象 P2）：链 id → 最近一次拉回时刻。见
@@ -1130,7 +1130,7 @@ object FlowMapStore:
    * ([[deleteDescriptionLongSpill]]).
    */
   def descriptionLongSpillPath(workspace: String, nodeId: String): os.Path =
-    os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / ResultsDirName / s"$DescriptionLongPrefix$nodeId.md"
+    os.Path(workspace, PathUtil.dataRoot) / ".stand" / ResultsDirName / s"$DescriptionLongPrefix$nodeId.md"
 
   /**
    * Write the full descriptionLong text to disk (called by the caller ONLY when truncation
@@ -1907,7 +1907,7 @@ object FlowMapStore:
 
   /** open/openScope 共同体：scope = None ⇒ per-project 旧路径族（逐字节同旧实现）。 */
   private def openAt(project: String, workspace: String, scope: Option[String]): IO[FlowMapStore] =
-    val base = os.Path(workspace, PathUtil.dataRoot) / ".nebflow"
+    val base = os.Path(workspace, PathUtil.dataRoot) / ".stand"
     val root = scope.fold(base)(s => base / FlowMapsDirName / s)
     val statePath = root / "flow-map.json"
     val archivePath = root / "flow-map-archive.json"

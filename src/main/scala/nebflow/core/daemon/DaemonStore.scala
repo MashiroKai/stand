@@ -8,7 +8,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
 /** File-based persistence for daemon configurations (~/.nebflow/daemons.json). */
 class DaemonStore(configPath: os.Path = PathUtil.dataRoot / "daemons.json"):
 
-  private val logger = NebflowLogger.forName("nebflow.daemon.store")
+  private val logger = NebflowLogger.forName("stand.daemon.store")
 
   private def ensureParent: IO[Unit] = IO.blocking {
     os.makeDir.all(configPath / os.up)

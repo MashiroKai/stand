@@ -131,7 +131,7 @@ object DeviceProfilesFile:
 /** 设备画像：探测解析、store、手填冲突语义、# Devices 摘要渲染。 */
 object DeviceProfile:
 
-  private val logger = NebflowLogger.forName("nebflow.xdev.profile")
+  private val logger = NebflowLogger.forName("stand.xdev.profile")
 
   /** store schema 版本（= 单列申报节的主版本）。 */
   val SchemaVersion = 1
@@ -397,7 +397,7 @@ end DeviceProfileProbe
  */
 object XdevRewrite:
 
-  private val logger = NebflowLogger.forName("nebflow.xdev.rewrite")
+  private val logger = NebflowLogger.forName("stand.xdev.rewrite")
 
   val EnvFlag = "NEBFLOW_XDEV_REWRITE"
 
@@ -469,7 +469,7 @@ end XdevRewrite
  */
 object CapturePull:
 
-  private val logger = NebflowLogger.forName("nebflow.xdev.capture")
+  private val logger = NebflowLogger.forName("stand.xdev.capture")
 
   /** 工具结果里的回拉标记（模型在对端命令里 `echo NEBFLOW_PULL:<abs-path>`）。 */
   val PullMarker = "NEBFLOW_PULL:"

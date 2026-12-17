@@ -55,7 +55,7 @@ import scala.concurrent.duration.FiniteDuration
  */
 class ProcessRecorder(sessionStore: SessionStore):
 
-  private val logger = NebflowLogger.forName("nebflow.process-recorder")
+  private val logger = NebflowLogger.forName("stand.process-recorder")
 
   // ── per-会话缓冲（键 = 规整后 nodeSessionId；语义同 wrapper 既有三缓冲）──────
   /** Per-session accumulator for text deltas (emitted one-by-one, saved on tool round / done). */

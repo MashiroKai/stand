@@ -49,7 +49,7 @@ final case class PinnedChain(
 
   /** 快照物化面：下发到 `LlmRequest.agentModel` 的形状（preferred=链首，fallbacks=尾链）。 */
   def toAgentModelConfig: nebflow.shared.AgentModelConfig =
-    nebflow.shared.AgentModelConfig(preferred = Some(headRef), fallbacks = orderedRefs)
+    nebflow.shared.AgentModelConfig(preferred = Some(headRef))
 end PinnedChain
 
 final class ProviderConcurrency private (
@@ -445,7 +445,7 @@ object ProviderConcurrency:
   def unsafe: ProviderConcurrency =
     create().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 
-  private val logger = NebflowLogger.forName("nebflow.llm.provider-concurrency")
+  private val logger = NebflowLogger.forName("stand.llm.provider-concurrency")
 
   /**
    * 钉链**失效回落**判读结果（model-404-freeze 批 2026-11-07，纯函数可测）。

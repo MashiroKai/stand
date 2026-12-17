@@ -13,7 +13,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  *  `agents/<name>/agent.json`. All writes are atomic (temp file + rename).
  */
 object EntityLoader:
-  private val logger = NebflowLogger.forName("nebflow.entity.loader")
+  private val logger = NebflowLogger.forName("stand.entity.loader")
 
   private def teamsDir: os.Path = PathUtil.dataRoot / "teams"
   private def flowsDir: os.Path = PathUtil.dataRoot / "flows"

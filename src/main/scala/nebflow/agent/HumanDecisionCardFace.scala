@@ -35,7 +35,7 @@ final class HumanDecisionCardFace(
   cardTtlMs: Long = HumanDecisionCardFace.DefaultCardTtlMs
 ) extends HumanDecision.Face:
 
-  private val logger = NebflowLogger.forName("nebflow.killgate.decision.card")
+  private val logger = NebflowLogger.forName("stand.killgate.decision.card")
 
   def raise(req: HumanDecision.Request): IO[String] =
     hub() match

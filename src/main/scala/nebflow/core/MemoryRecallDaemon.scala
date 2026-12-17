@@ -51,7 +51,7 @@ import scala.jdk.CollectionConverters.*
  */
 object MemoryRecallDaemon:
 
-  private val logger = NebflowLogger.forName("nebflow.memory-recall")
+  private val logger = NebflowLogger.forName("stand.memory-recall")
 
   /** 子进程输出里的计数行（stand recall --update 的固定首行形态）。 */
   private val IndexedLine = """indexed: \+(\d+) msgs \((\d+) total\)""".r

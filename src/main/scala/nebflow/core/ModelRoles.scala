@@ -12,7 +12,9 @@ import nebflow.shared.AgentModelConfig
  *   | `bot-default` | `agents/bot-default/` | Bot 默认模型（Bot 自身会话 / ask- / 无 Bot 归属的主腿）|
  *   | `subagent` | `agents/subagent/`（虚拟槽）| 所有子智能体（delegate-* / subagent- / dispatcher- / dag- / node- / kernel-）|
  *   | `small-llm` | `agents/small-llm/`（虚拟槽）| 通用小 LLM（标题/摘要/记忆提取等辅助调用）|
- *   | `temp` | `agents/temp/`（虚拟槽）| Temp 临时会话（模型+思考成对；作者 2026-12-14 10:15 令可配）|
+ *
+ * Temp 临时会话（2026-12-17 数据根清理批裁定 6）：统一到智能体槽 `bot-default`
+ * （与其他智能体共用同一槽 / 回落 bot-default）；独立 `temp` 槽退役删除。
  *
  * 🔴 模型类**不再是根 agent 的家**：`agents/bot-default/` 只存模型链，根 agent 的身份
  * 面（`agents/Nebula/agent.json` 的 `name`/`displayName`/`identityUpdatedAt`，以及
@@ -30,15 +32,6 @@ object ModelRoles:
   val BotDefaultWire = "bot-default"
   val SubagentWire = "subagent"
   val SmallLlmWire = "small-llm"
-
-  /**
-   * Temp 临时会话槽（thinking-mode-gap 阶段 2 批，2026-12-14；口径 B 已被
-   * 作者 2026-12-14 10:15 令推翻：「让 temp 的模型跟 bot 一样可配 不要灰色
-   * 不需要跟随 bot」——temp 是**模型+思考成对**的正式槽，不再是「思考独立面 +
-   * 模型格跟随 Bot 默认不可选」）。sidecar 落 `agents/temp/agent.json`
-   * （`model` 与 `thinking` 同文件、同一 sidecar 纪律）。
-   */
-  val TempThinkingSlot = "temp"
 
   /** 槽目录名（与 wire 名同形：三类槽都按目录名寻址，无别名分裂）。 */
   val BotDefaultSlot: String = BotDefaultWire
@@ -63,8 +56,7 @@ object ModelRoles:
   lazy val Slots: List[(String, String, String)] = List(
     (BotDefaultWire, "Bot 默认模型", BotDefaultWire),
     (SubagentWire, "子智能体", SubagentWire),
-    (SmallLlmWire, "小 LLM", SmallLlmWire),
-    (TempThinkingSlot, "Temp 临时会话", TempThinkingSlot)
+    (SmallLlmWire, "小 LLM", SmallLlmWire)
   )
 
   /** 该名字是否为可配置的模型槽（REST GET/PUT /agents/:name/model 的合法面）。 */
@@ -75,7 +67,7 @@ object ModelRoles:
     LegacySlotAliases.getOrElse(name, Slots.find(_._1 == name).map(_._3).getOrElse(name))
 
   /** 虚拟槽集合（只有 model sidecar、没有完整 agent 实体——跳过 EntityLoader 存在性闸）。 */
-  val VirtualSlots: Set[String] = Set(BotDefaultWire, SubagentWire, SmallLlmWire, TempThinkingSlot)
+  val VirtualSlots: Set[String] = Set(BotDefaultWire, SubagentWire, SmallLlmWire)
 
   /** 兼容别名（`main` / `Nebula`）同样算虚拟槽：归一后同一落点。 */
   def isVirtualSlot(name: String): Boolean = VirtualSlots.contains(canonicalSlotName(name))
@@ -85,10 +77,8 @@ object ModelRoles:
    *
    * 2026-12-11 归槽裁定：所有 `delegate-` 前缀（无论 `delegateMode` 为 kernel / dispatcher /
    * node / subagent 或缺席/不识别）及 `subagent-` / `dispatcher-` / `dag-` / `node-` / `kernel-`
-   * 统一归入 `subagent` 槽；`ask-` 归入 `bot-default` 槽。作者令 2026-12-14 10:15
-   * 「temp 的模型可配」：`temp-` 改归 `temp` 槽（模型+思考同槽；此前模型侧硬归
-   * bot-default 的口径 B 特殊语义随灰色禁用格一并退役）。temp 槽未配置时的回落
-   * 与其它 follower 槽同款（resolveFromInputs：own > Bot 默认链 > seed）。
+   * 统一归入 `subagent` 槽；`ask-` 与 `temp-`（历史前缀）归入 `bot-default` 智能体槽
+   * （2026-12-17 清理批裁定 6：temp 统一成智能体槽，独立 temp 槽退役）。
    */
   def slotOfSessionId(
     sessionId: Option[String],
@@ -106,7 +96,7 @@ object ModelRoles:
         else if lower.startsWith("dag-") then SubagentWire
         else if lower.startsWith("node-") then SubagentWire
         else if lower.startsWith("kernel-") then SubagentWire
-        else if lower.startsWith("temp-") then TempThinkingSlot
+        else if lower.startsWith("temp-") then BotDefaultWire
         else if lower.startsWith(nebflow.core.ask.AskSessions.Prefix) then BotDefaultWire
         else ""
       }
@@ -120,10 +110,7 @@ object ModelRoles:
    * `slotOfSessionId` 的结果完全一致——保留为思考面的语义单点（调用方按面取）。
    */
   def thinkingSlotOfSessionId(sessionId: Option[String]): Option[String] =
-    sessionId.map(_.trim).filter(_.nonEmpty).flatMap { id =>
-      if id.toLowerCase.startsWith("temp-") then Some(TempThinkingSlot)
-      else slotOfSessionId(Some(id))
-    }
+    slotOfSessionId(sessionId)
 
   def pinOwnerSlot(sessionId: String, delegateMode: Option[String] = None): Option[String] =
     val id = sessionId.trim

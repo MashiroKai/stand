@@ -87,7 +87,7 @@ private[neblink] final class PortalTunnelBridge(
 
   import PortalTunnelBridge.*
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   // P1-5（2026-12-16 大数据断链批）：健康面协议位与 v2-off 降级旗标随连接建立刷新。
   LagScorecard.current.setPortalProtocol(if portalV2 then "v2" else "v1")
@@ -1615,7 +1615,7 @@ private[neblink] final class RelayFrameSender(
 
   // ── 阶段 2（2026-12-05）：控制面欠帧与节拍窗口读数 ──────────────────────
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   /** 最近一次**隧道控制帧**成功出线的时刻（0 = 本连接从未出线）。 */
   private val lastControlWriteAtMs = new java.util.concurrent.atomic.AtomicLong(0L)
@@ -2075,7 +2075,7 @@ private[neblink] object RelayPongWriter:
   private val pongSlot = new java.util.concurrent.atomic.AtomicReference[Job](null)
   private val signal = new java.util.concurrent.Semaphore(0)
   private val dropped = new java.util.concurrent.atomic.AtomicLong(0)
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.neblink.relay")
 
   @volatile private var started = false
   private val startLock = new Object
@@ -2849,7 +2849,7 @@ end PortalTunnelBridge
  */
 private[neblink] final class PortalConnection(dispatcher: Dispatcher[IO]):
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   private val bridgeRef = new java.util.concurrent.atomic.AtomicReference[Option[PortalTunnelBridge]](None)
 

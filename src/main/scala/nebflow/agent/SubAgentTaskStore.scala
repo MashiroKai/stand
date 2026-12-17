@@ -24,7 +24,7 @@ import nebflow.shared.{ChainLossMember, ChainLossSummary, NebflowLogger, PathUti
  */
 class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
 
-  private val logger = NebflowLogger.forName("nebflow.subagent-task.store")
+  private val logger = NebflowLogger.forName("stand.subagent-task.store")
 
   def installExecutionAuthority(authority: nebflow.core.ExecutionCommitPort): Unit =
     SubAgentTaskStore.installAuthority(baseDir, authority)

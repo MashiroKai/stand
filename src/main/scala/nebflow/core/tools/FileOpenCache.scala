@@ -59,7 +59,7 @@ private[tools] final case class FileOpenCacheMeta(
  */
 object FileOpenCache:
 
-  private val logger = NebflowLogger.forName("nebflow.core.tools.file-open-cache")
+  private val logger = NebflowLogger.forName("stand.core.tools.file-open-cache")
 
   /** 内容指纹（作者口径：路径进键、mtime+size 进指纹；sha16 是跨设备副键读数）。 */
   final case class Fingerprint(size: Long, mtimeMs: Long)

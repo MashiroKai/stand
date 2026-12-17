@@ -34,7 +34,7 @@ import scala.concurrent.duration.*
  */
 object EmbeddingService:
 
-  private val logger = NebflowLogger.forName("nebflow.index.embedding")
+  private val logger = NebflowLogger.forName("stand.index.embedding")
 
   /** Resolved, ready-to-call settings (`None` = the whole face is off). */
   final case class EmbeddingSettings(

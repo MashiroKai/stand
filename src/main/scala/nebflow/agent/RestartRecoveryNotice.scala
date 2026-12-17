@@ -15,7 +15,7 @@ import nebflow.shared.{Message, MessageRole, NebflowLogger, SubAgentTask}
  */
 object RestartRecoveryNotice:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.restart-notice")
+  private val logger = NebflowLogger.forName("stand.agent.restart-notice")
 
   val MaxDisplayTitleChars: Int = 40
 

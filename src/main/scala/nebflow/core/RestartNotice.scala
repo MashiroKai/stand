@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  */
 object RestartNotice:
 
-  private val logger = NebflowLogger.forName("nebflow.core.RestartNotice")
+  private val logger = NebflowLogger.forName("stand.core.RestartNotice")
 
   val ActivityFileName: String = "instance-activity.json"
   val ShutdownArchiveFileName: String = "shutdown-marker.last.json"

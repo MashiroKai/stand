@@ -54,7 +54,7 @@ import scala.concurrent.duration.*
  */
 object DeviceMailInbox:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.devicemail")
+  private val logger = NebflowLogger.forName("stand.neblink.devicemail")
 
   /** 注入重试次数（含首次尝试）。 */
   val InjectAttempts: Int = 3

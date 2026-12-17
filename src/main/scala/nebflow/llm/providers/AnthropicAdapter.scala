@@ -56,7 +56,7 @@ class AnthropicAdapter(
   thinkingCaps: Option[Map[String, EndpointThinkingCap]] = None
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
-  private val logger = NebflowLogger.forName("nebflow.llm.anthropic")
+  private val logger = NebflowLogger.forName("stand.llm.anthropic")
 
   /** Full endpoint URL: use base as-is if it already points to /v1/messages, otherwise append. */
   private val endpoint =
@@ -432,7 +432,7 @@ class AnthropicAdapter(
         // 事故复盘时正是因为这行静默，才无法确认剥离腿有没有走过。改 warnSync
         // 同步落盘，并带上形状指纹（哪条历史消息缺思考块）。
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.anthropic")
+          .forName("stand.llm.anthropic")
           .warnSync(
             s"thinking mode dropped for this request: ${WireShape.routeLine(providerId, params.model)} " +
               "requires thinking passback but session history contains assistant messages without " +
@@ -563,7 +563,7 @@ class AnthropicAdapter(
       case (send, knob) if knob.nonEmpty && kind != ThinkingKind.Budget =>
         if send.mapped then
           nebflow.shared.NebflowLogger
-            .forName("nebflow.llm.anthropic")
+            .forName("stand.llm.anthropic")
             .warnSync(
               s"thinking effort mapped: model=${params.model} requested=${effort.map(_.wireName).getOrElse("-")} " +
                 s"sent=${send.wire.wireName} endpoint=$endpoint (endpoint 400s the requested tier)"
@@ -878,7 +878,7 @@ class AnthropicAdapter(
       case e: sttp.client4.HttpError[?]
           if WireShape.isThinkingPassbackRejection(e.statusCode.code, Option(e.body).map(_.toString).getOrElse("")) =>
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.anthropic")
+          .forName("stand.llm.anthropic")
           .warn(
             s"thinking-passback rejection — degraded retry with thinking disabled: " +
               WireShape.routeLine(providerId, params.model)
@@ -950,7 +950,7 @@ class AnthropicAdapter(
       val kinds = content.map(b => b.hcursor.downField("type").as[String].toOption.getOrElse("?")).mkString(">")
       if kinds.nonEmpty then
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.anthropic")
+          .forName("stand.llm.anthropic")
           .warnSync(
             s"response produced no text/tool content: ${WireShape.routeLine(providerId, params.model)} " +
               s"contentTypes=$kinds request=${WireShape.requestShape(params.messages)}"
@@ -1021,7 +1021,7 @@ class AnthropicAdapter(
         Stream
           .eval(
             nebflow.shared.NebflowLogger
-              .forName("nebflow.llm.anthropic")
+              .forName("stand.llm.anthropic")
               .warn(
                 s"thinking-passback rejection — degraded retry with thinking disabled: " +
                   WireShape.routeLine(providerId, params.model)
@@ -1074,7 +1074,7 @@ class AnthropicAdapter(
           // Observability (issue #18 follow-up): dropped SSE data used to be
           // invisible; log so malformed provider frames are diagnosable.
           nebflow.shared.NebflowLogger
-            .forName("nebflow.llm.anthropic")
+            .forName("stand.llm.anthropic")
             .warn(s"dropped unparseable SSE data (${err.message}): ${data.take(120)}")
             .as(Nil)
         case Right(json) =>
@@ -1086,7 +1086,7 @@ class AnthropicAdapter(
               val cacheRead = usageObj.downField("cache_read_input_tokens").as[Option[Int]].toOption.flatten
               val cacheWrite = usageObj.downField("cache_creation_input_tokens").as[Option[Int]].toOption.flatten
               nebflow.shared.NebflowLogger
-                .forName("nebflow.llm.anthropic")
+                .forName("stand.llm.anthropic")
                 .infoSync(
                   s"message_start: model=${params.model} usage_json=${usageObj.as[Json].getOrElse(Json.Null).noSpaces} inputTokens=$inputTokens cacheRead=$cacheRead cacheWrite=$cacheWrite"
                 )
@@ -1127,7 +1127,7 @@ class AnthropicAdapter(
                     case WireShape.Block.Thinking(t, _) => List(StreamChunk.ThinkingDelta(t))
                     case WireShape.Block.Opaque(_) =>
                       nebflow.shared.NebflowLogger
-                        .forName("nebflow.llm.anthropic")
+                        .forName("stand.llm.anthropic")
                         .warnSync(
                           s"skipped unmodelled delta type '${other.getOrElse("(absent)")}' with no text/reasoning " +
                             s"payload: ${WireShape.routeLine(providerId, params.model)}"
@@ -1165,7 +1165,7 @@ class AnthropicAdapter(
                       IO.pure(StreamChunk.ThinkingDelta(t) :: s.toList.map(StreamChunk.ThinkingSignature.apply))
                     case WireShape.Block.Opaque(k) =>
                       nebflow.shared.NebflowLogger
-                        .forName("nebflow.llm.anthropic")
+                        .forName("stand.llm.anthropic")
                         .warnSync(
                           s"skipped unmodelled content block type '$k' (no text/reasoning payload): " +
                             WireShape.routeLine(providerId, params.model)
@@ -1204,7 +1204,7 @@ class AnthropicAdapter(
                 val cacheWrite = deltaCacheWrite.orElse(t.cacheWrite)
                 val totalInput = inputTokens + cacheRead.getOrElse(0) + cacheWrite.getOrElse(0)
                 nebflow.shared.NebflowLogger
-                  .forName("nebflow.llm.anthropic")
+                  .forName("stand.llm.anthropic")
                   .infoSync(
                     s"message_delta: model=${params.model} deltaInput=$deltaInput stored_input=${t.input} final_input=$inputTokens cacheRead=$cacheRead cacheWrite=$cacheWrite totalInput=$totalInput outputTokens=$outputTokens stopReason=$stopReason"
                   )
@@ -1236,7 +1236,7 @@ class AnthropicAdapter(
               val frameType =
                 json.hcursor.downField("type").as[String].toOption.map(_.take(40)).getOrElse("(absent)")
               nebflow.shared.NebflowLogger
-                .forName("nebflow.llm.anthropic")
+                .forName("stand.llm.anthropic")
                 .warn(
                   "dropped SSE frame with empty event type (data line without a preceding 'event:' line): " +
                     s"frame_type=$frameType payloadChars=${data.length} model=${params.model} " +

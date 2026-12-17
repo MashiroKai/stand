@@ -84,7 +84,7 @@ import scala.util.matching.Regex
  */
 object PluginRegistry:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin")
+  private val logger = NebflowLogger.forName("stand.plugin")
 
   /** 插件根目录（rebrand/测试 setDataRoot 均生效）。 */
   private def pluginsDir: os.Path = PathUtil.dataRoot / "plugins"

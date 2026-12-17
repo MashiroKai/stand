@@ -28,7 +28,7 @@ import scala.concurrent.duration.*
  */
 object PerceptionClient:
 
-  private val logger = NebflowLogger.forName("nebflow.perception.client")
+  private val logger = NebflowLogger.forName("stand.perception.client")
 
   final case class Endpoint(port: Int, token: String):
     def base: String = s"http://127.0.0.1:$port"

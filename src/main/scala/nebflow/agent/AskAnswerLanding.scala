@@ -52,7 +52,7 @@ import nebflow.shared.{AskItem, NebflowLogger}
  */
 private[agent] object AskAnswerLanding:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.askuser")
+  private val logger = NebflowLogger.forName("stand.agent.askuser")
 
   /** 重入审计事件类型（FlowMapEventLog 基座；先例 `reentry-triggered`）。 */
   val AuditEventType: String = "answer-retry"

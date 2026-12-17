@@ -176,7 +176,7 @@ class ChainLedgerSpec extends CatsEffectSuite:
   test("selfCheck emits no false warning for concurrent committed rounds and warns for missing committed file") {
     val dir = os.temp.dir(prefix = "ledger-warning-", deleteOnExit = false)
     val arch = dir / ChainLedger.ArchiveDirName
-    val logger = org.slf4j.LoggerFactory.getLogger("nebflow.chain-ledger").asInstanceOf[ch.qos.logback.classic.Logger]
+    val logger = org.slf4j.LoggerFactory.getLogger("stand.chain-ledger").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]()
     import scala.jdk.CollectionConverters.*
     (for

@@ -14,7 +14,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  * Storage: ~/.nebflow/sessions/<sessionId>/flow-mailbox/<flowName>.json
  */
 object FlowMailStore:
-  private val logger = NebflowLogger.forName("nebflow.flow.mailbox")
+  private val logger = NebflowLogger.forName("stand.flow.mailbox")
 
   case class MailRecord(
     from: String,

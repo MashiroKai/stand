@@ -43,35 +43,20 @@ class ModelRolesSpec extends FunSuite:
     end try
   }
 
-  test("temp slot is a settable virtual model+thinking slot (author 2026-12-14 10:15)") {
-    assert(ModelRoles.isSlot("temp"))
-    assert(ModelRoles.isVirtualSlot("temp"))
-    assert(SchemePolicy.isSettable("temp"))
-    assert(SchemePolicy.SettableAgents.contains("temp"))
-    assert(SchemePolicy.isThinkingSlot("temp"))
-    // 槽 sidecar 单文件双键：model 与 thinking 落同一 agents/temp/agent.json。
-    val original = nebflow.shared.PathUtil.dataRoot
-    val tmp = os.temp.dir(prefix = "nb-temp-slot-")
-    try
-      nebflow.shared.PathUtil.setDataRoot(tmp)
-      os.write.over(
-        tmp / "agents" / "temp" / "agent.json",
-        """{"model":{"preferred":"p/temp"},"thinking":{"enabled":true,"effort":"low"}}""",
-        createFolders = true
-      )
-      assertEquals(SchemePolicy.ownChainOf("temp").flatMap(_.preferred), Some("p/temp"))
-      assertEquals(SchemePolicy.ownThinkingOf("temp").flatMap(_.effort), Some(nebflow.shared.ThinkingEffort.Low))
-    finally
-      nebflow.shared.PathUtil.setDataRoot(original)
-      os.remove.all(tmp)
-    end try
+  test("temp slot retired: temp sessions share the bot-default agent slot (2026-12-17 ruling 6)") {
+    assert(!ModelRoles.isSlot("temp"))
+    assert(!ModelRoles.isVirtualSlot("temp"))
+    assert(!SchemePolicy.isSettable("temp"))
+    assert(!SchemePolicy.SettableAgents.contains("temp"))
+    assert(!SchemePolicy.isThinkingSlot("temp"))
+    assertEquals(ModelRoles.slotOfSessionId(Some("temp-a0d6ad6e")), Some("bot-default"))
   }
 
   test("small LLM fallback logs WARN while configured selection does not") {
     val original = nebflow.shared.PathUtil.dataRoot
     val tmp = os.temp.dir(prefix = "nb-small-llm-warn-")
     val logger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.model.small-llm")
+      .getLogger("stand.model.small-llm")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()
@@ -108,27 +93,26 @@ class ModelRolesSpec extends FunSuite:
     end try
   }
 
-  test("converged slots = bot-default/subagent/small-llm/temp; legacy kernel/dispatcher/node retired") {
+  test("converged slots = bot-default/subagent/small-llm; legacy kernel/dispatcher/node/temp retired") {
     assertEquals(
       ModelRoles.Slots.map(_._1),
-      List("bot-default", "subagent", "small-llm", "temp")
+      List("bot-default", "subagent", "small-llm")
     )
     val byWire = ModelRoles.Slots.map { case (w, _, slot) => w -> slot }.toMap
     assertEquals(byWire("bot-default"), ModelRoles.BotDefaultSlot)
     assertEquals(byWire("subagent"), "subagent")
     assertEquals(byWire("small-llm"), "small-llm")
-    assertEquals(byWire("temp"), ModelRoles.TempThinkingSlot)
     // 旧类别标识 `main` 不再在册（只剩别名语义）。
     assert(!ModelRoles.Slots.exists(_._1 == "main"))
     assert(!ModelRoles.Slots.exists(_._1 == "Nebula"))
   }
 
-  test("virtual slots = bot-default/subagent/small-llm/temp; isSlot rejects retired hidden slots") {
-    assertEquals(ModelRoles.VirtualSlots, Set("bot-default", "subagent", "small-llm", "temp"))
-    List("bot-default", "subagent", "small-llm", "temp").foreach(n => assert(ModelRoles.isVirtualSlot(n)))
-    List("kernel", "node", "project-dispatcher", "nebflow").foreach(n => assert(!ModelRoles.isVirtualSlot(n)))
-    List("bot-default", "subagent", "small-llm", "temp").foreach(n => assert(ModelRoles.isSlot(n)))
-    List("kernel", "node", "dispatcher", "project-dispatcher", "nebflow", "kernel-agent", "").foreach { n =>
+  test("virtual slots = bot-default/subagent/small-llm; isSlot rejects retired hidden slots") {
+    assertEquals(ModelRoles.VirtualSlots, Set("bot-default", "subagent", "small-llm"))
+    List("bot-default", "subagent", "small-llm").foreach(n => assert(ModelRoles.isVirtualSlot(n)))
+    List("kernel", "node", "project-dispatcher", "nebflow", "temp").foreach(n => assert(!ModelRoles.isVirtualSlot(n)))
+    List("bot-default", "subagent", "small-llm").foreach(n => assert(ModelRoles.isSlot(n)))
+    List("kernel", "node", "dispatcher", "project-dispatcher", "nebflow", "kernel-agent", "temp", "").foreach { n =>
       assert(!ModelRoles.isSlot(n), s"retired/unknown '$n' must not be a slot")
     }
     // 历史别名归一到同一规范槽目录（REST 兼容面靠这条）。
@@ -161,9 +145,8 @@ class ModelRolesSpec extends FunSuite:
     assertEquals(ModelRoles.slotOfSessionId(Some("kernel-xyz")), Some("subagent"))
     // Bot default family
     assertEquals(ModelRoles.slotOfSessionId(Some("ask-a0d6ad6e")), Some("bot-default"))
-    // 作者令 2026-12-14 10:15「temp 的模型可配」：temp- 归 temp 槽（模型+思考成对），
-    // 不再硬归 bot-default（口径 B 特殊语义随灰色禁用格退役）。
-    assertEquals(ModelRoles.slotOfSessionId(Some("temp-a0d6ad6e")), Some("temp"))
+    // 2026-12-17 清理批裁定 6：temp 统一到智能体槽 bot-default。
+    assertEquals(ModelRoles.slotOfSessionId(Some("temp-a0d6ad6e")), Some("bot-default"))
     // unclassified
     assertEquals(ModelRoles.slotOfSessionId(Some("sess-0001")), None)
     assertEquals(ModelRoles.slotOfSessionId(Some("")), None)
@@ -174,7 +157,7 @@ class ModelRolesSpec extends FunSuite:
   test("slotChainOf ignores legacy hidden slot sidecars (kernel/node/project-dispatcher) and uses subagent") {
     val original = nebflow.shared.PathUtil.dataRoot
     val tmp = os.temp.dir(prefix = "nb-roles-order-")
-    val pin = Some(AgentModelConfig(Some("pin/model"), List("pin/fallback")))
+    val pin = Some(AgentModelConfig(Some("pin/model")))
     val mainId = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
     try
       nebflow.shared.PathUtil.setDataRoot(tmp)
@@ -280,7 +263,7 @@ class ModelRolesSpec extends FunSuite:
   }
 
   test("effectiveModel passes base through when no slot matches") {
-    val base = Some(AgentModelConfig(Some("a/m1"), Nil))
+    val base = Some(AgentModelConfig(Some("a/m1")))
     assertEquals(ModelRoles.effectiveModel(base, Some("sess-0001")), base)
     assertEquals(ModelRoles.effectiveModel(None, Some("sess-0001")), None)
   }

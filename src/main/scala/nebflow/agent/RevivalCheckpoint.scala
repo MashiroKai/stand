@@ -41,7 +41,7 @@ import nebflow.shared.{ContentBlock, Message, MessageRole, NebflowLogger, PathUt
  */
 object RevivalCheckpoint:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.revival-checkpoint")
+  private val logger = NebflowLogger.forName("stand.agent.revival-checkpoint")
 
   /** 目录名（`<dataRoot>/sessions/<sid>/`；与 SessionStore 的 `<sid>.json` 平级不冲突）。 */
   val FileName: String = "revival-checkpoint.json"

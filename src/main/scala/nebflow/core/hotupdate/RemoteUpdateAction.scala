@@ -43,7 +43,7 @@ import scala.concurrent.duration.*
  */
 object RemoteUpdateAction:
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   /** 交接环境变量名（install.sh download_jar 消费，两侧同字面，禁漂移）。 */
   val StagedJarEnv = "NEBFLOW_STAGED_JAR"

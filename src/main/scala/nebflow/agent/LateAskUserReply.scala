@@ -27,7 +27,7 @@ import nebflow.shared.{AskItem, AskUserAnswerAttachments, ContentBlock, NebflowL
  */
 object LateAskUserReply:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.lateAskUser")
+  private val logger = NebflowLogger.forName("stand.agent.lateAskUser")
 
   def deliver(
     resources: SharedResources
@@ -103,7 +103,7 @@ object LateAskUserReply:
 
     def tryDelegateFallback: IO[Unit] =
       IO.blocking(DelegateRegistry.find(targetSession)).flatMap {
-        case Some(record) if record.executor == ExecutorRegistry.DefaultId =>
+        case Some(record) if ExecutorRegistry.isBuiltinId(record.executor) =>
           resources.subAgentTaskStore.findByTaskId(targetSession).flatMap { task =>
             if SessionResumption.requiresManual(Some(record), task, None) then
               enqueueMailbox(targetSession, requestId, injectText) *>

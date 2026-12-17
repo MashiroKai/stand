@@ -30,7 +30,7 @@ import scala.util.control.NonFatal
  */
 object TempNamespaceSweep:
 
-  private val logger = NebflowLogger.forName("nebflow.shared.temp-namespace")
+  private val logger = NebflowLogger.forName("stand.shared.temp-namespace")
 
   /** A1 命名空间：Bash 溢写镜像文件（`OutputSpill.newFileName` 是唯一生成源）。 */
   val BashSpillPrefix: String = "stand-bash-"

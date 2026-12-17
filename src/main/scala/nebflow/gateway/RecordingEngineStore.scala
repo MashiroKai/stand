@@ -24,7 +24,7 @@ import java.util.UUID
  */
 object RecordingEngineStore:
 
-  private val logger = NebflowLogger.forName("nebflow.recording")
+  private val logger = NebflowLogger.forName("stand.recording")
 
   def configPath: os.Path = PathUtil.dataRoot / "recordings-config.json"
 

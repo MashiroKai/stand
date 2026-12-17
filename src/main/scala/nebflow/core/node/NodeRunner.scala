@@ -188,7 +188,7 @@ object NodeRunner:
       p.sessionDevice.nonEmpty || p.sessionDeviceWorkspace.nonEmpty || p.projectSession || p.initialMessages.nonEmpty
     if p.sessionId != admission.sessionId || p.protectedExecution.nonEmpty then
       IO.pure(Left("invalid-protected-binding"))
-    else if unsupported || p.agentDef.name != nebflow.core.entity.BuiltinAgents.ExecutorName then
+    else if unsupported || !nebflow.core.entity.BuiltinAgents.isExecutorName(p.agentDef.name) then
       IO.pure(Left("unsupported-boundary"))
     else
       p.resources.executionProtection(admission.ownerBinding).flatMap {

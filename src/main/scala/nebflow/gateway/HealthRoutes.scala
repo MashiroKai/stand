@@ -447,7 +447,7 @@ private[gateway] object HealthRoutes:
       (ownId, expect) match
         case (Some(own), Some(want)) if own == want && LoopbackLeg.isLoopback(req) =>
           NebflowLogger
-            .forName("nebflow.rest-api")
+            .forName("stand.rest-api")
             .info("nearpath: loopback-pixel served (identity match; same-machine proof for the passive leg)") *> IO
             .pure(
               Response[IO](

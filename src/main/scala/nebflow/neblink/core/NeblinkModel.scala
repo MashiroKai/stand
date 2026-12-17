@@ -41,7 +41,7 @@ import scala.util.matching.Regex
  */
 private[neblink] object CredentialWriteAcl:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.credential")
+  private val logger = NebflowLogger.forName("stand.neblink.credential")
 
   /**
    * Narrow `path` and the directory holding it to owner-only, after the write.
@@ -84,7 +84,7 @@ case class DeviceIdentity(
 ) extends DeviceIdentityView // 严格DAG第⑥步第二批裁定(2026-09-27,R2):原地混入 core 窄视图(字段即成员,签名零变更)
 
 object DeviceIdentity:
-  private val logger = NebflowLogger.forName("nebflow.neblink.device")
+  private val logger = NebflowLogger.forName("stand.neblink.device")
 
   given Encoder[DeviceIdentity] = deriveEncoder
 

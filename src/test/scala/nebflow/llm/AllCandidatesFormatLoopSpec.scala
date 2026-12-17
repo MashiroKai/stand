@@ -125,7 +125,7 @@ class AllCandidatesFormatLoopSpec extends CatsEffectSuite:
         messages = List(Message(MessageRole.User, Left("hi"))),
         sessionId = "format-loop",
         agentId = "format-loop-agent",
-        agentModel = Some(AgentModelConfig(preferred = Some("a/m1"), fallbacks = Nil)) // 链深恒 1（fallback 废除）
+        agentModel = Some(AgentModelConfig(preferred = Some("a/m1"))) // 链深恒 1（fallback 废除）
       )
       // 关键：**不给被测代码加任何外部中断兜底**——被测流要么自己终止（绿），要么
       // 撞上本 spec 自设的终止上界（红），绝无第三种「挂着不动」的结局。

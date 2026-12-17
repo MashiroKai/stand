@@ -313,7 +313,7 @@ private[agent] object AgentPingpong:
         // 收轮正是本批病根）。摘要里的相对时间由 systemStable 时间纪律段兜底。
         systemDynamic = None,
         agentModel = shadowModel
-          .map(m => AgentModelConfig(preferred = Some(m), fallbacks = Nil))
+          .map(m => AgentModelConfig(preferred = Some(m)))
           .orElse(agentDef.model), // §B3：缺省与主腿同模型链；点名则钉死摘要模型
         // 与现行压缩轮同款 opt-out：server 端搜索永不进摘要请求（WebSearch P0 语义）
         searchAllowed = false

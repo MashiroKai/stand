@@ -25,7 +25,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object FleetConfig:
 
-  private val logger = NebflowLogger.forName("nebflow.core.device.fleet")
+  private val logger = NebflowLogger.forName("stand.core.device.fleet")
 
   final case class Settings(enforceExplicitDevice: Boolean)
 

@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object SpeechConfigReload:
 
-  private val logger = NebflowLogger.forName("nebflow.speech-reload")
+  private val logger = NebflowLogger.forName("stand.speech-reload")
   private val sttCallbacks = new ConcurrentHashMap[String, () => Unit]()
   private val ttsCallbacks = new ConcurrentHashMap[String, () => Unit]()
 

@@ -182,7 +182,7 @@ final class DispatchNotify(
    */
   deliveryTarget: Option[DispatchNotify.DeliveryTarget] = None
 ):
-  private val logger = NebflowLogger.forName("nebflow.project.dispatch-notify")
+  private val logger = NebflowLogger.forName("stand.project.dispatch-notify")
 
   /** completion 进程内通知预算计数（当前回合已触发次数；回合边界重置）。 */
   private val budgetUsed: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
@@ -1489,7 +1489,7 @@ object DispatchNotify:
         rt.engine.enqueueRootNotify(text, projectName, NoticeEventType)
       case None =>
         NebflowLogger
-          .forName("nebflow.project.dispatch-notify")
+          .forName("stand.project.dispatch-notify")
           .warn(s"Project '$projectName' not mounted — root-notify skipped")
     }
 

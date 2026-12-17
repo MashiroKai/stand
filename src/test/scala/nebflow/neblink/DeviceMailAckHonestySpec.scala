@@ -60,7 +60,7 @@ class DeviceMailAckHonestySpec extends CatsEffectSuite:
 
   override def munitIOTimeout: FiniteDuration = 3.minutes
 
-  private val LogName = "nebflow.neblink.devicemail"
+  private val LogName = "stand.neblink.devicemail"
   private val Net = "qa-net"
   private val Device = "qa-device"
 

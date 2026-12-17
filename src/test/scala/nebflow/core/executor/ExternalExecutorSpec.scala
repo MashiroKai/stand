@@ -606,7 +606,7 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
         got match
           case Left(msg) =>
             assert(msg.contains(whyContains), s"error should mention '$whyContains': $msg")
-            assert(msg.contains("nebflow") && msg.toLowerCase.contains("no silent fallback"), msg)
+            assert(msg.contains(ExecutorRegistry.DefaultId) && msg.toLowerCase.contains("no silent fallback"), msg)
           case Right(ExecutorRegistry.ResolvedSelection.Internal) =>
             fail("fail-closed violated: silent fallback to nebflow")
           case Right(_) => fail("expected explicit failure")
@@ -625,7 +625,7 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
       )
       // 错误面带可用集（自纠错输入）——内置兜底恒在可用集里。
       ExecutorRegistry.resolveRequested(Some("claude-code"), pathEnv = "", probeDirs = Nil) match
-        case Left(msg) => assert(msg.contains("nebflow"), s"available-set line should list nebflow: $msg")
+        case Left(msg) => assert(msg.contains(ExecutorRegistry.DefaultId), s"available-set line should list builtin: $msg")
         case other => fail(s"expected Left, got $other")
     }
   }
@@ -645,7 +645,7 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
   test("availableLine: built-in always listed; detected externals with path; undetected omitted") {
     withTempDataRoot { tmp =>
       val bare = ExecutorRegistry.availableLine(pathEnv = "", probeDirs = Nil)
-      assert(bare.contains("- nebflow —"), bare)
+      assert(bare.contains(s"- ${ExecutorRegistry.DefaultId} —"), bare)
       assert(!bare.contains("claude-code"), bare)
       withFakeBin("codex") { dir =>
         val line = ExecutorRegistry.availableLine(pathEnv = dir.toString, probeDirs = Nil)

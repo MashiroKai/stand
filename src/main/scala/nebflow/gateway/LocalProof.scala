@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 private[gateway] object LocalProof:
 
-  private val logger = NebflowLogger.forName("nebflow.gateway.local-proof")
+  private val logger = NebflowLogger.forName("stand.gateway.local-proof")
 
   /**
    * 生产取数面的**稳定单例**（缓存键的一部分）：`PatAuth.httpJwksFetch` 是 `def`，

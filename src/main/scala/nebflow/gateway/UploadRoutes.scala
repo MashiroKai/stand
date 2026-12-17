@@ -32,7 +32,7 @@ import java.util.UUID
  */
 private[gateway] object UploadRoutes:
 
-  private val logger = NebflowLogger.forName("nebflow.uploads")
+  private val logger = NebflowLogger.forName("stand.uploads")
 
   val ChunkSizeBytes: Int = 2 * 1024 * 1024
   val MinChunkSizeBytes: Int = 256 * 1024

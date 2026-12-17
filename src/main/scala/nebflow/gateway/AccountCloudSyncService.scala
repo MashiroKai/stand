@@ -61,7 +61,7 @@ final class AccountCloudSyncService(
 
   import AccountCloudSyncService.*
 
-  private val logger = NebflowLogger.forName("nebflow.account-sync")
+  private val logger = NebflowLogger.forName("stand.account-sync")
   private val lock = new ReentrantLock()
 
   private val scheduler = Executors.newSingleThreadScheduledExecutor { r =>
@@ -1277,7 +1277,7 @@ end AccountCloudSyncService
 
 object AccountCloudSyncService:
 
-  private val logger = NebflowLogger.forName("nebflow.account-sync")
+  private val logger = NebflowLogger.forName("stand.account-sync")
 
   val StateFileName: String = "account-cloud-sync.json"
   val FamilyLlmConfig: String = "llm_config"

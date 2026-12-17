@@ -34,7 +34,7 @@ import scala.concurrent.duration.*
  */
 object DelegateStandbyCare:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.standby-care")
+  private val logger = NebflowLogger.forName("stand.core.delegate.standby-care")
 
   /** 提醒腿型（矩阵两行：idle = 提醒；standby = 静默）。 */
   sealed trait PromptKind

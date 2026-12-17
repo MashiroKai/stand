@@ -872,7 +872,7 @@ class NodePluginChainSpec extends CatsEffectSuite:
       val req = reqOpt.getOrElse(fail("no LLM request captured for the /model-anchored node"))
       assertEquals(
         req.agentModel,
-        Some(nebflow.shared.AgentModelConfig(Some("fast-model"), List("fb-fallback"))),
+        Some(nebflow.shared.AgentModelConfig(Some("fast-model"))),
         s"node session must run the /model primary chain, got: ${req.agentModel}"
       )
     }

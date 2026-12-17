@@ -135,6 +135,7 @@ object FileChangeTracker:
     "node_modules",
     ".claude",
     "dist",
+    ".stand",
     ".nebflow"
   )
   val ExcludedFiles = Set(".DS_Store")
@@ -251,7 +252,7 @@ object FileChangeTracker:
     yield new FileChangeTracker(projectRoot, snapshotRef, agentRef, lastCheckRef)
 
   def create(projectRoot: String): IO[FileChangeTracker] =
-    val logger = NebflowLogger.forName("nebflow.core.FileChangeTracker")
+    val logger = NebflowLogger.forName("stand.core.FileChangeTracker")
     IO.defer {
       val root = Paths.get(projectRoot).toAbsolutePath.normalize
       if isUnscannableRoot(root) then

@@ -52,7 +52,7 @@ object NodeMessageLedger:
 
   val FileName = "node-messages.jsonl"
 
-  private val logger = NebflowLogger.forName("nebflow.node.message-ledger")
+  private val logger = NebflowLogger.forName("stand.node.message-ledger")
 
   // ── 状态档（fold 用；数值 = 单调优先级）────────────────────────────────
   val Queued = "queued"
@@ -126,7 +126,7 @@ object NodeMessageLedger:
   // ── 落盘 ────────────────────────────────────────────────────────────────
 
   def path(workspace: String): os.Path =
-    os.Path(workspace) / ".nebflow" / FileName
+    os.Path(workspace) / ".stand" / FileName
 
   private def encode(r: Row): Json =
     Json.obj(

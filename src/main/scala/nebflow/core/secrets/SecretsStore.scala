@@ -515,7 +515,7 @@ class SecretsStore(
 
   // ── Internals ──────────────────────────────────────────────────────────
 
-  private def logger = nebflow.shared.NebflowLogger.forName("nebflow.core.secrets")
+  private def logger = nebflow.shared.NebflowLogger.forName("stand.core.secrets")
 
   /**
    * The validated filesystem target — the ONLY path construction in this

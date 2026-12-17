@@ -6,8 +6,8 @@ import sys
 import time
 
 # Semantics belong to feat/stand-rule-platform; align during integration.
-DIRECTORIES = ('.nebflow', '.stand/worktrees', '.stand/tmp')
-RULES = ('/.nebflow/', '.stand/worktrees/', '.stand/tmp/')
+DIRECTORIES = ('.stand', '.stand/worktrees', '.stand/tmp')
+RULES = ('/.stand/', '.stand/worktrees/', '.stand/tmp/')
 LOCK_TIMEOUT_SECONDS = 900
 RETRY_BACKOFF_SECONDS = 0.2
 
@@ -30,7 +30,7 @@ def ensureDirectories(workspace, report):
 
 def ensureGitignoreRules(workspace, report, before_check=lambda: None, details=None):
     target = os.path.join(workspace, '.gitignore')
-    lock = os.path.join(workspace, '.nebflow', 'locks', 'gitignore.lock')
+    lock = os.path.join(workspace, '.stand', 'locks', 'gitignore.lock')
     os.makedirs(os.path.dirname(lock), exist_ok=True)
     timeout = float(os.environ.get('STAND_SCAFFOLD_LOCK_TIMEOUT_SECONDS', LOCK_TIMEOUT_SECONDS))
     if not 1 <= timeout <= 86400:
@@ -87,7 +87,13 @@ def ensureGitignoreRules(workspace, report, before_check=lambda: None, details=N
                 original, exists = b'', False
             lines = original.splitlines()
             present = {line.strip() for line in lines}
-            missing = [rule for rule in RULES if rule.encode() not in present and not (rule == '/.nebflow/' and (b'.nebflow/' in present or b'.nebflow' in present))]
+            def _satisfied(rule):
+                if rule.encode() in present:
+                    return True
+                return (rule == '/.stand/' or rule.startswith('.stand/')) and (
+                    b'.stand/' in present or b'.stand' in present
+                )
+            missing = [rule for rule in RULES if not _satisfied(rule)]
             if not missing:
                 for rule in RULES:
                     report[rule] = 'already present'

@@ -345,7 +345,7 @@ private[gateway] object AuthRoutes:
     clearPointer: Boolean = true,
     revokeTickets: IO[Int] = IO.pure(0)
   ): IO[Option[ActiveAccount]] =
-    val log = NebflowLogger.forName("nebflow.gateway.logout")
+    val log = NebflowLogger.forName("stand.gateway.logout")
     IO.blocking(AccountRoot.readPointer(machineRoot)).flatMap {
       case Some(acct) =>
         // Keep the pointer until the revocation is durably persisted so a

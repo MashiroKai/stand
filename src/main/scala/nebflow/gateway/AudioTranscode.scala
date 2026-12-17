@@ -16,7 +16,7 @@ import scala.util.control.NonFatal
  */
 object AudioTranscode:
 
-  private val logger = NebflowLogger.forName("nebflow.recording")
+  private val logger = NebflowLogger.forName("stand.recording")
 
   /** OpenAI 兼容（含 自托管引擎 实测）可直接收的格式。 */
   val PassthroughExts: Set[String] = Set("wav", "flac", "ogg", "mp3")

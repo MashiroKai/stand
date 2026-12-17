@@ -22,7 +22,7 @@ import scala.concurrent.duration.*
  */
 object DelegateJudgeMachine:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.delegate-judge")
+  private val logger = NebflowLogger.forName("stand.llm.delegate-judge")
 
   /** 判定调用时限缺省（JudgeConfig.timeoutMs 缺省口径；30s——判定有界）。 */
   val DefaultTimeoutMs: Long = 30_000L

@@ -40,7 +40,7 @@ import scala.collection.mutable
  */
 object SessionPluginMounts:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.mount")
+  private val logger = NebflowLogger.forName("stand.plugin.mount")
 
   /** 挂载记录里的技能入口（阶段 2 尾部上下文消费）。 */
   final case class SkillEntry(id: String, name: String, description: String, path: String)

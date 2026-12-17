@@ -165,7 +165,7 @@ class AnthropicThinkingReplaySpec extends CatsEffectSuite:
         sessionId = "thinking-replay-e2e",
         agentId = "thinking-replay-spec",
         thinking = thinkingOn,
-        agentModel = Some(AgentModelConfig(preferred = Some("deepseek/deepseek-v4-flash"), fallbacks = Nil))
+        agentModel = Some(AgentModelConfig(preferred = Some("deepseek/deepseek-v4-flash")))
       )
       chunks <- handle.sendStream(req).compile.toList.attempt
       _ <- release

@@ -50,7 +50,7 @@ import scala.concurrent.duration.*
  */
 object SendConfirm:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.sendconfirm")
+  private val logger = NebflowLogger.forName("stand.agent.sendconfirm")
 
   /** 批准标签（**唯一**放行信号）。 */
   val ApproveLabel = "允许发送"

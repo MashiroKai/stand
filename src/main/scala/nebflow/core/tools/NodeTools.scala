@@ -24,7 +24,7 @@ import scala.util.Try
  * 创建/追加 barrier 入边（等价给上游 out 追加指向本节点的 pass 边）。
  */
 object NodeTools:
-  private val logger = NebflowLogger.forName("nebflow.node.tools")
+  private val logger = NebflowLogger.forName("stand.node.tools")
 
   /**
    * ⑥ 合并节点 in 上限（引擎硬闸）。
@@ -1716,7 +1716,7 @@ object NodeTools:
           "cancelledAt" -> ChainLedger.cancelledAtOf(ledgerState, c.id).map(_.asJson).getOrElse(Json.Null)
         )
       }
-      val wtDir = os.Path(rt.project.workspace) / ".nebflow"
+      val wtDir = os.Path(rt.project.workspace) / ".stand"
       val authDir = wtDir / "worktrees"
       // worktrees[] 双位置合并去重（worktree 参数修复——参照系统一）：
       // worktrees/ 权威位置目录名 ∪ .nebflow/ 顶层目录/软链名（os.isDir 沿软链），

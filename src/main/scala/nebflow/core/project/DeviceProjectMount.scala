@@ -146,7 +146,7 @@ private[project] object DeviceProjectMount:
                             val brainWs = ProjectStore.brainWorkspace(pd)
                             // ⑤ AGENTS.md 镜像 + 本机大脑根建目录（唯一的本机写盘点）。
                             mirrorAgentsMd(executor, p, devicePath, brainWs).flatMap { _ =>
-                              IO.blocking(os.makeDir.all(os.Path(brainWs) / ".nebflow"))
+                              IO.blocking(os.makeDir.all(os.Path(brainWs) / ".stand"))
                                 .as(
                                   Prepared(p, brainWs, s"$note; remote scaffold items: $remoteReport")
                                 )
@@ -238,7 +238,7 @@ private[project] object DeviceProjectMount:
           } *>
             IO(
               nebflow.shared.NebflowLogger
-                .forName("nebflow.project.devicemount")
+                .forName("stand.project.devicemount")
                 .infoSync(
                   s"[device-mount] ${peer.deviceName}:$devicePath AGENTS.md mirrored to $brainAgents (${bytes.length} bytes)"
                 )
@@ -250,7 +250,7 @@ private[project] object DeviceProjectMount:
           } *>
             IO(
               nebflow.shared.NebflowLogger
-                .forName("nebflow.project.devicemount")
+                .forName("stand.project.devicemount")
                 .warnSync(
                   s"[device-mount] AGENTS.md mirror pull failed for ${peer.deviceName}:$devicePath ($err) — empty local mirror kept; mount proceeds"
                 )

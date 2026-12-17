@@ -150,7 +150,7 @@ object SearchProviderResolver:
    */
   val KimiWebSearchToolName = "$web_search"
 
-  private val logger = NebflowLogger.forName("nebflow.llm.search")
+  private val logger = NebflowLogger.forName("stand.llm.search")
 
   /**
    * Capability lookup by provider id and/or baseUrl host.
@@ -508,13 +508,13 @@ object SearchProviderResolver:
    * routing (and the Tier 2/3 decision built on it) ignore the /model setting.
    */
   private def modelChainRefs(agentModel: Option[AgentModelConfig]): List[String] =
-    agentModel.toList.flatMap(m => m.preferred.toList ++ m.fallbacks) match
+    agentModel.toList.flatMap(m => m.preferred.toList) match
       case nonEmpty @ _ :: _ => nonEmpty
       case Nil =>
         try
           val policy = nebflow.core.SchemePolicy
           val (am, _) = policy.resolveModel(policy.BotDefaultName, policy.botDefaultChain())
-          am.preferred.toList ++ am.fallbacks
+          am.preferred.toList
         catch case _: Exception => Nil
 
   private def providerIdOf(ref: String): Option[String] =
@@ -551,7 +551,7 @@ object SearchProviderResolver:
     else
       val (capable, rest) = refs.partition(ref => providerIdOf(ref).exists(pid => capabilityFor(pid, "").isDefined))
       val ordered = capable ++ rest
-      Some(AgentModelConfig(Some(ordered.head), ordered.tail))
+      Some(AgentModelConfig(Some(ordered.head)))
 
   /**
    * kimi echo content: the model's arguments, byte-identical. Falls back to

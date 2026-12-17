@@ -33,7 +33,7 @@ import nebflow.shared.NebflowLogger
  */
 object AskAnswerReceipt:
 
-  private val logger = NebflowLogger.forName("nebflow.bridge.ask-receipt")
+  private val logger = NebflowLogger.forName("stand.bridge.ask-receipt")
 
   /**
    * 一条回执通道：哪个渠道（诊断可读）、路由键（诊断可读）、以及把一行文本

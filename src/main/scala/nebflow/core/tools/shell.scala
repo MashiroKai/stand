@@ -934,7 +934,7 @@ final class ShellSession private (
   private def ForegroundSampleInterval: FiniteDuration = Defaults.ForegroundSampleIntervalMs.millis
   private def ForegroundNoProgressTimeout: FiniteDuration = Defaults.ForegroundNoProgressTimeoutMs.millis
 
-  private val shellLogger = NebflowLogger.forName("nebflow.shell")
+  private val shellLogger = NebflowLogger.forName("stand.shell")
 
   /**
    * Minimum CPU delta (nanos) during sampling to consider a process "active".
@@ -1299,7 +1299,7 @@ final class ShellSession private (
                 .flatten
                 .handleErrorWith(e =>
                   // 死日志修复：回调失败路径原为 IO.delay(warn(...)) —— 静默无日志。
-                  NebflowLogger.forName("nebflow.shell").warn(s"Background job callback failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.shell").warn(s"Background job callback failed: ${e.getMessage}")
                 )
             }
         case _ =>
@@ -1309,7 +1309,7 @@ final class ShellSession private (
                 .flatten
                 .handleErrorWith(e =>
                   // 死日志修复：同上（结果回调失败路径）。
-                  NebflowLogger.forName("nebflow.shell").warn(s"Background job callback failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.shell").warn(s"Background job callback failed: ${e.getMessage}")
                 )
             }
       }
@@ -1409,7 +1409,7 @@ final class ShellSession private (
                     IO.delay(cb(existing))
                       .flatten
                       .handleErrorWith(e =>
-                        NebflowLogger.forName("nebflow.shell").warn(s"Background job callback failed: ${e.getMessage}")
+                        NebflowLogger.forName("stand.shell").warn(s"Background job callback failed: ${e.getMessage}")
                       )
                   }
               case _ =>
@@ -1418,7 +1418,7 @@ final class ShellSession private (
                     IO.delay(cb(result))
                       .flatten
                       .handleErrorWith(e =>
-                        NebflowLogger.forName("nebflow.shell").warn(s"Background job callback failed: ${e.getMessage}")
+                        NebflowLogger.forName("stand.shell").warn(s"Background job callback failed: ${e.getMessage}")
                       )
                   }
             }
@@ -1514,7 +1514,7 @@ final class ShellSession private (
       lines <= lastLines && (cpu - lastCpu) < CpuActiveThresholdNanos
 
     def killWith(message: String, loggerMsg: String): IO[Unit] =
-      val logger = NebflowLogger.forName("nebflow.shell")
+      val logger = NebflowLogger.forName("stand.shell")
       logger.warn(loggerMsg) *>
         ProcessTree.killProcessTree(health.processRef.get()) *>
         deferred
@@ -1863,7 +1863,7 @@ object ShellSession:
    * 任务图观测腿 logger（[bg-job-graph] 结构化行统一出口）——death-watch 误报
    * 修复批 ④：companion 级（类体与清理 fiber 两腿共用）。
    */
-  private val jobGraphLog = NebflowLogger.forName("nebflow.shell")
+  private val jobGraphLog = NebflowLogger.forName("stand.shell")
 
   /**
    * cwd 判定触发点符号（T2）：错误文本逐字引用，验红 / 日志排障按此串 grep。
@@ -1979,7 +1979,7 @@ object ShellSession:
   ): IO[ShellSession] =
     def replace(old: ShellSession): IO[ShellSession] =
       NebflowLogger
-        .forName("nebflow.shell")
+        .forName("stand.shell")
         .info(s"[bg-ownership] replacing session '$sessionId' (stale or dead) — killing its process trees") *>
         old.cancelCleanupFiber() *> old.kill() *> sessions.update(_ - sessionId) *>
         ShellSession.create(sessionId, initialDir, sandbox, secretEnv).flatMap { newS =>
@@ -2002,7 +2002,7 @@ object ShellSession:
               s.hasLiveBackgroundWork.flatMap {
                 case true =>
                   NebflowLogger
-                    .forName("nebflow.shell")
+                    .forName("stand.shell")
                     .info(
                       s"[bg-ownership] session '$sessionId' hit the 30min idle TTL but owns live " +
                         "background work — renewed in place (idle != dead, #1193)"

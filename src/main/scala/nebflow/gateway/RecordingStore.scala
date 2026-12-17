@@ -239,7 +239,7 @@ object RecordingRecord:
 /** 录音记录的盘上存取（一任务一 JSON；AtomicJson 原子写）。 */
 object RecordingStore:
 
-  private val logger = NebflowLogger.forName("nebflow.recording.store")
+  private val logger = NebflowLogger.forName("stand.recording.store")
 
   def dir: os.Path = PathUtil.dataRoot / "recordings"
 

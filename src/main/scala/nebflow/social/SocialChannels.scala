@@ -42,7 +42,7 @@ import java.nio.file.{Files, Path, StandardOpenOption}
  */
 object SocialChannels:
 
-  private val logger = NebflowLogger.forName("nebflow.social.channels")
+  private val logger = NebflowLogger.forName("stand.social.channels")
 
   /** One config field. `kind` mirrors the frontend definition layer. */
   final case class FieldSpec(

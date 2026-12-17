@@ -289,7 +289,7 @@ class DevicesDeltaBaselineSpec extends CatsEffectSuite:
 
   private def captureRemindersLog[A](body: java.util.concurrent.ConcurrentLinkedQueue[String] => IO[A]): IO[A] =
     IO {
-      org.slf4j.LoggerFactory.getLogger("nebflow.reminders") match
+      org.slf4j.LoggerFactory.getLogger("stand.reminders") match
         case lb: ch.qos.logback.classic.Logger =>
           val appender = new RemindersAppender
           appender.setContext(lb.getLoggerContext)

@@ -64,7 +64,7 @@ object NfFileRoutes:
    * 401（缺票参数）**刻意不记**：它是铸票面降级（F2/F5）的设计信号，量大的
    * 会话级噪音，无诊断价值。
    */
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.nf-file")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.nf-file")
 
   /** 单行可 grep 的判据拒日志（spec NfFileDenyLogSpec 按本形状钉死）。 */
   private[gateway] def denyLogLine(status: Int, reason: String, path: String, remote: String): String =

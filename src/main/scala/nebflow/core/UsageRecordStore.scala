@@ -184,7 +184,7 @@ object SessionUsageSummary:
  */
 class UsageRecordStore(baseDir: os.Path):
 
-  private val logger = NebflowLogger.forName("nebflow.usage-record")
+  private val logger = NebflowLogger.forName("stand.usage-record")
   private val lock = new ReentrantLock()
 
   /**

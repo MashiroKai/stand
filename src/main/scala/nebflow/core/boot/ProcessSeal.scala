@@ -28,7 +28,7 @@ import nebflow.shared.{Defaults, NebflowLogger}
  */
 object ProcessSeal:
 
-  private val logger = NebflowLogger.forName("nebflow.seal")
+  private val logger = NebflowLogger.forName("stand.seal")
 
   /** 封存族。两族的开关 props 见 [[nebflow.shared.Defaults]]。 */
   enum Realm:

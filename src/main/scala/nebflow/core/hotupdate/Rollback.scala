@@ -37,7 +37,7 @@ final class Rollback(
   port: Int = nebflow.shared.Defaults.brandDefaultPort
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   private def intentFile: os.Path = SuccessorGate.intentPath(dataRoot)
   private def recordFile: os.Path = SuccessorGate.restartDir(dataRoot) / "rollback.json"

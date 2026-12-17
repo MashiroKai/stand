@@ -93,7 +93,7 @@ object DocEditReviews:
 
   val MaxFileChars: Int = 512 * 1024
 
-  private val logger = NebflowLogger.forName("nebflow.docedit")
+  private val logger = NebflowLogger.forName("stand.docedit")
   private val seq = new AtomicLong(0L)
   private val store = new ConcurrentHashMap[String, DocEditReview]().asScala
   private val locks = new ConcurrentHashMap[String, AnyRef]().asScala

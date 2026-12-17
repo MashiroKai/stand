@@ -45,7 +45,7 @@ import scala.concurrent.duration.*
  */
 object ModelUnavailableCard:
 
-  private val logger = NebflowLogger.forName("nebflow.core.model.unavailable-card")
+  private val logger = NebflowLogger.forName("stand.core.model.unavailable-card")
 
   /** 卡片等用户的最长时长（默认值 + 理由见文件头注）。 */
   val DefaultTimeoutSec: Int = 300
@@ -449,7 +449,7 @@ object ModelUnavailableCard:
               val stripped = parsedJson.asObject
                 .map(obj => Json.fromFields(obj.toMap.removed("model")))
                 .getOrElse(parsedJson)
-              val chain = AgentModelConfig(Some(ref), Nil)
+              val chain = AgentModelConfig(Some(ref))
               AtomicJson.writeSync(jsonPath, stripped.deepMerge(Json.obj("model" -> chain.asJson)).noSpaces)
               Right(())
         end if

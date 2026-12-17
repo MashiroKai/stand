@@ -952,7 +952,7 @@ object FlowMapEventLog:
       val line = Json.obj(fields*).noSpaces
       // createFolders：`.nebflow/` 缺席（未挂载工作区/测试新目录）时自建——审计写永不
       // 因目录缺失整条丢失（既有写点均在已挂载项目内，本参数对其零行为变化）。
-      os.write.append(os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / FileName, line + "\n", createFolders = true)
+      os.write.append(os.Path(workspace, PathUtil.dataRoot) / ".stand" / FileName, line + "\n", createFolders = true)
       // ── db 接线第一阶 C5/P5：事件流 db 影子写（D-12 对拍形）─────────────────
       // 存储层外层 envelope {seq, checksum, dedupKey} 由 db 库自加（appendEvent），
       // 内层 event = pilogic KernelEvent **原样**（type/occurredAt/sessionId/
@@ -970,7 +970,7 @@ object FlowMapEventLog:
    * 主档已落**，审计语义零损失。seqInSession 进程内计数（对拍样例从 1 起；重启
    * 归零属内核 envelope 会话序的宽松语义——全局序在存储层 seq，重放锚在 dedupKey）。
    */
-  private val shadowLog = NebflowLogger.forName("nebflow.project.event-log")
+  private val shadowLog = NebflowLogger.forName("stand.project.event-log")
   private val sessionSeqs = new ConcurrentHashMap[String, AtomicLong]()
 
   private def shadowAppendEvent(

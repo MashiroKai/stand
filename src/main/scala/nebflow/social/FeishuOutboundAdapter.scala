@@ -49,7 +49,7 @@ final class FeishuOutboundAdapter(
   val region: String = "feishu"
 ) extends ChannelAdapter:
 
-  private val logger = NebflowLogger.forName("nebflow.social.feishu-outbound")
+  private val logger = NebflowLogger.forName("stand.social.feishu-outbound")
 
   def channelId: String = "feishu"
 

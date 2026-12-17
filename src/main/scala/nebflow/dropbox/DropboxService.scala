@@ -104,7 +104,7 @@ final class DropboxService private (
     this(neblinkService, wsHub, offerTimeout, acceptedTimeout, transferTimeout)
     this.landingClock = clock
 
-  private val logger = NebflowLogger.forName("nebflow.dropbox")
+  private val logger = NebflowLogger.forName("stand.dropbox")
 
   /** 伴生对象里的公开契约类型（Scala 3 不把伴生成员自动纳入类作用域）。 */
   private type FileSpec = DropboxService.FileSpec

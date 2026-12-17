@@ -164,7 +164,7 @@ class FormatErrorNoEvictSpec extends CatsEffectSuite:
         messages = List(Message(MessageRole.User, Left("hi"))),
         sessionId = "format-e2e",
         agentId = "format-spec-agent",
-        agentModel = Some(AgentModelConfig(preferred = Some("a/m1"), fallbacks = Nil)) // 链深恒 1（fallback 废除）
+        agentModel = Some(AgentModelConfig(preferred = Some("a/m1"))) // 链深恒 1（fallback 废除）
       )
       chunks <- handle.sendStream(req).compile.toList.attempt
       states <- monitor.getStates
@@ -278,7 +278,7 @@ class FormatErrorNoEvictSpec extends CatsEffectSuite:
           messages = List(Message(MessageRole.User, Left("hi"))),
           sessionId = "format-e2e-401",
           agentId = "format-spec-agent",
-          agentModel = Some(AgentModelConfig(preferred = Some("a/m1"), fallbacks = Nil)) // 链深恒 1（fallback 废除）
+          agentModel = Some(AgentModelConfig(preferred = Some("a/m1"))) // 链深恒 1（fallback 废除）
         )
         // fallback 废除批申报：单候选链 401 驱逐后链空 ⇒ 进入「全灭闸等待恢复」
         // （作者令「静默等待」语义面）——本测试给 8s 有界上界取终局，不无限等探测。

@@ -27,7 +27,7 @@ object CompactableTools:
 
 object CompactUtils:
 
-  private val logger = NebflowLogger.forName("nebflow.compact")
+  private val logger = NebflowLogger.forName("stand.compact")
 
   /** L1 slim result: rewritten messages (request-side copy), replaced count, freed chars. */
   final case class SlimResult(messages: List[Message], replaced: Int, freedChars: Int)

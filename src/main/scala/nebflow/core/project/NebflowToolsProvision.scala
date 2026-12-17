@@ -112,7 +112,7 @@ object NebflowToolsProvision:
     catch case e: Throwable =>
       ToolsProvisionReport(
         List(ProjectStore.ScaffoldItem(
-          ".nebflow/tools/",
+          ".stand/tools/",
           created = false,
           detail = s"provision failed: ${describe(e)} (scripts left as-is)"
         )),
@@ -129,7 +129,7 @@ object NebflowToolsProvision:
     if !os.exists(ws) then
       ToolsProvisionReport(
         List(ProjectStore.ScaffoldItem(
-          ".nebflow/tools/",
+          ".stand/tools/",
           created = false,
           detail = "workspace missing; skipped (provisioning never resurrects a deleted workspace)"
         )),
@@ -137,7 +137,7 @@ object NebflowToolsProvision:
         Nil
       )
     else
-      val tools = ws / ".nebflow" / "tools"
+      val tools = ws / ".stand" / "tools"
       os.makeDir.all(tools)
       val manifestPath = tools / ManifestName
       val baseManifest = readManifest(manifestPath)

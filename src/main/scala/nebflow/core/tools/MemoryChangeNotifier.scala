@@ -32,7 +32,7 @@ object MemoryChangeNotifier:
     bases.exists(b => normalized == s"$b/Soul.md") ||
     normalized.endsWith("memory.md") && (
       bases.exists(b => normalized.startsWith(s"$b/agents/")) ||
-        normalized.contains(s"/.nebflow/teams/") && normalized.contains("/agents/")
+        normalized.contains(s"/.stand/teams/") && normalized.contains("/agents/")
     )
 
   /**

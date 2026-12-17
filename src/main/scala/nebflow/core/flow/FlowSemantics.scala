@@ -85,7 +85,7 @@ object VerdictFamily:
     "revise"
   )
 
-  private val logger = NebflowLogger.forName("nebflow.entity.executor")
+  private val logger = NebflowLogger.forName("stand.entity.executor")
 
   /** trim + lowercase. */
   def normalize(raw: String): String = raw.trim.toLowerCase

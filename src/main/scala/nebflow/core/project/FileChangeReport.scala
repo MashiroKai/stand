@@ -12,7 +12,7 @@ import java.nio.file.{Files, Paths}
 
 import scala.concurrent.duration.*
 
-private val fileDiffLogger = NebflowLogger.forName("nebflow.filediff")
+private val fileDiffLogger = NebflowLogger.forName("stand.filediff")
 
 /**
  * Per-node file-change report: the durable artifact behind the frontend diff
@@ -113,7 +113,7 @@ object FileChangeReport:
   end buildAndPersist
 
   def reportFilePath(workspace: String, nodeId: String): String =
-    (os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / FileChangesDirName / s"$nodeId.json").toString
+    (os.Path(workspace, PathUtil.dataRoot) / ".stand" / FileChangesDirName / s"$nodeId.json").toString
 
   // ── Delegate-completion chat face (file-diff → delegate result row) ───────
 
@@ -439,7 +439,7 @@ object FileChangeReport:
   /** Persist atomically to `<workspace>/.nebflow/file-changes/<nodeId>.json`. */
   def persist(workspace: String, report: Report): IO[Unit] =
     IO.blocking {
-      val dir = os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / FileChangesDirName
+      val dir = os.Path(workspace, PathUtil.dataRoot) / ".stand" / FileChangesDirName
       os.makeDir.all(dir)
       AtomicJson.writeSync(dir / s"${report.nodeId}.json", reportJson(report).noSpaces)
     }

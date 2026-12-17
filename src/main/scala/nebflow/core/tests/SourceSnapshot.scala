@@ -107,7 +107,7 @@ object SourceSnapshot:
     ".bsp",
     ".idea",
     ".vscode",
-    ".nebflow",
+    ".stand",
     ".zcode",
     ".claude",
     ".stand"

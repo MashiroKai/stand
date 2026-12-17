@@ -50,7 +50,7 @@ import scala.concurrent.duration.*
  */
 object CompletionGate:
 
-  private val logger = NebflowLogger.forName("nebflow.completion.gate")
+  private val logger = NebflowLogger.forName("stand.completion.gate")
 
   /**
    * commit-ready 申报识别契约（大小写不敏感；`commit-ready` / `commit ready` /

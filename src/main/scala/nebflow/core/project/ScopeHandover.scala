@@ -31,11 +31,11 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object ScopeHandover:
 
-  private val logger = NebflowLogger.forName("nebflow.core.scope-handover")
+  private val logger = NebflowLogger.forName("stand.core.scope-handover")
 
   /** 作用域目录读数（与 [[DelegateFlowHosts]] 的 scopeDir 同构）。 */
   def scopeDir(baseWorkspace: String, delegateId: String): os.Path =
-    os.Path(baseWorkspace, PathUtil.dataRoot) / ".nebflow" / FlowMapStore.FlowMapsDirName / delegateId
+    os.Path(baseWorkspace, PathUtil.dataRoot) / ".stand" / FlowMapStore.FlowMapsDirName / delegateId
 
   private val FlowMapFile = "flow-map.json"
   private val LedgerFile = "chain-ledger.json"

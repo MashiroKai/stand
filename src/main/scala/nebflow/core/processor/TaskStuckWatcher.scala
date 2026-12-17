@@ -70,7 +70,7 @@ import scala.concurrent.duration.{FiniteDuration, *}
  */
 object TaskStuckWatcher:
 
-  private val logger = NebflowLogger.forName("nebflow.core.processor.stuck")
+  private val logger = NebflowLogger.forName("stand.core.processor.stuck")
 
   /**
    * gate-wedge P1-1: after this many ignored Stops, escalate to hard-cancelling

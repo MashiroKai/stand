@@ -8,7 +8,7 @@ import nebflow.shared.NebflowLogger
 
 class KnowledgeStore(baseDir: os.Path):
 
-  private val logger = NebflowLogger.forName("nebflow.workspace.store")
+  private val logger = NebflowLogger.forName("stand.workspace.store")
 
   private def sessionFile(sessionId: String): os.Path =
     baseDir / s"$sessionId.json"

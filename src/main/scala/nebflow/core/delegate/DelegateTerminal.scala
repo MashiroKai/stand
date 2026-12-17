@@ -26,7 +26,7 @@ import scala.util.Try
  */
 object DelegateTerminal:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.terminal")
+  private val logger = NebflowLogger.forName("stand.core.delegate.terminal")
 
   sealed trait Outcome
 

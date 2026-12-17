@@ -42,7 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object FreezeNotice:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.freeze-notice")
+  private val logger = NebflowLogger.forName("stand.core.delegate.freeze-notice")
 
   // ── ① 分类：单一判据来自 FreezeDisplay（不另造表）────────────────────────
 

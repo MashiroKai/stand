@@ -85,7 +85,7 @@ import scala.concurrent.duration.*
  *    `>>` 递归，FreezeScheduler/TaskStuckWatcher 同款纪律）。
  */
 object SubAgentStartupRecovery:
-  private val logger = NebflowLogger.forName("nebflow.agent.startup-recovery")
+  private val logger = NebflowLogger.forName("stand.agent.startup-recovery")
 
   /** 重启打断指纹（[[recoverOne]] 终态化写下的 lastError 前缀；回溯标记腿的判据）。 */
   val RestartLossFingerprint = nebflow.core.delegate.DelegateLedgerReconcile.RestartLossFingerprint
@@ -690,7 +690,7 @@ object SubAgentStartupRecovery:
       .findAllTasks()
       .flatMap(
         _.filter(t =>
-          isReconciliationRow(t) && t.executor.contains("nebflow") && t.runId.nonEmpty &&
+          isReconciliationRow(t) && t.executor.exists(nebflow.core.executor.ExecutorRegistry.isBuiltinId) && t.runId.nonEmpty &&
             !t.executionStatus.contains("interrupted")
         ).traverse_ { task =>
           val run = task.runId.get
@@ -836,7 +836,7 @@ object SubAgentStartupRecovery:
       .findAllTasks()
       .flatMap(
         _.filter(t =>
-          t.executor.contains("nebflow") && t.runId.nonEmpty && t.notificationId.nonEmpty &&
+          t.executor.exists(nebflow.core.executor.ExecutorRegistry.isBuiltinId) && t.runId.nonEmpty && t.notificationId.nonEmpty &&
             // 周期腿只消费**真挂账**行（notificationPending=true）；boot 腿保持全量形态。
             (!onlyPending || t.notificationPending.contains(true))
         ).traverse_ { task =>
@@ -978,7 +978,7 @@ object SubAgentStartupRecovery:
           // `!isReconciliationRow` exclusion introduced in 5b9245509 suppressed exactly that
           // leg and left such rows unresolved forever).
           t.runId.nonEmpty &&
-            t.executor.exists(_ != "nebflow") &&
+            t.executor.exists(id => !nebflow.core.executor.ExecutorRegistry.isBuiltinId(id)) &&
             t.executionStatus.exists(Set("starting", "running", "waiting-input").contains)
         ).traverseFilter { task =>
           store

@@ -41,7 +41,7 @@ import javax.swing.JFileChooser
  */
 object WorkspaceDirPicker:
 
-  private val logger = NebflowLogger.forName("nebflow.ws.picker")
+  private val logger = NebflowLogger.forName("stand.ws.picker")
 
   /**
    * 对话框开启函数：阻塞至用户选择/取消（运行在 blocking 线程上），Some=选中路径

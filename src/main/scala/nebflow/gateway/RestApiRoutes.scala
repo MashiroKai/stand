@@ -48,10 +48,10 @@ class RestApiRoutes(
    */
   connGuard: ConnGuard = ConnGuard.disabled,
   canvasTakeover: ConsoleTakeover =
-    new ConsoleTakeover((_, _) => IO.unit, nebflow.shared.NebflowLogger.forName("nebflow.canvas-writer")),
+    new ConsoleTakeover((_, _) => IO.unit, nebflow.shared.NebflowLogger.forName("stand.canvas-writer")),
   readinessPhase: Option[IO[String]] = None
 ):
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.rest-api")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.rest-api")
 
   /** TTS 服务的活引用：装配后由账号云同步落盘热更替换（缺省 = 启动装配时的值）。 */
   private val ttsServiceRef: cats.effect.Ref[IO, Option[TtsService]] = cats.effect.Ref.unsafe(ttsService)

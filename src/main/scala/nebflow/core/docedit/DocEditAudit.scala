@@ -15,7 +15,7 @@ import scala.util.control.NonFatal
  */
 object DocEditAudit:
 
-  private val logger = NebflowLogger.forName("nebflow.docedit.audit")
+  private val logger = NebflowLogger.forName("stand.docedit.audit")
 
   val RelativeFile: String = "docedit/audit.jsonl"
 

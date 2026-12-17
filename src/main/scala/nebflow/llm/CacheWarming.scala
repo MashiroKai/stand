@@ -48,7 +48,7 @@ import scala.collection.mutable
  */
 object CacheWarming:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.cache-warming")
+  private val logger = NebflowLogger.forName("stand.agent.cache-warming")
 
   /** 保温探针输入（tokens）：最小无害追加，置于断点之后（设计 §2.3.1 取 15）。 */
   val PingProbeTokens: Long = 15L

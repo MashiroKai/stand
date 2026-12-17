@@ -35,7 +35,7 @@ import scala.util.matching.Regex
  */
 object PreFirstByteRetryBackend:
 
-  private val logger = NebflowLogger.forName("nebflow.llm")
+  private val logger = NebflowLogger.forName("stand.llm")
 
   /** 对端断连族消息（JDK HttpClient 在响应头到达前收到 FIN/RST 抛 IOException 族，Windows 中英文面都覆盖）。 */
   private val DisconnectFamily: Regex =

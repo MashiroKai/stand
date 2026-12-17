@@ -27,7 +27,7 @@ import scala.concurrent.duration.FiniteDuration
  */
 object FreezeScheduler:
 
-  private val logger = NebflowLogger.forName("nebflow.core.processor.freeze")
+  private val logger = NebflowLogger.forName("stand.core.processor.freeze")
 
   /**
    * 周期扫描循环：scan → sleep(interval) → 递归。由 GatewayMain 以 fiber 启动。

@@ -76,7 +76,7 @@ final class StructuredMemoryError(message: String) extends RuntimeException(mess
 
 object StructuredMemoryStore:
 
-  private val logger = NebflowLogger.forName("nebflow.core.memory.structured")
+  private val logger = NebflowLogger.forName("stand.core.memory.structured")
 
   /** 库 schema 版本（`meta.schema_version`；对齐 search-index / delegate-index 纪律）。 */
   val SchemaVersion: Int = 2

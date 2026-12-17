@@ -115,7 +115,7 @@ object OpenAiChatShim:
       // model actually decides the candidate chain instead of being dropped
       // after validation. With no `model` on the wire this field stays `None`
       // and the global default preset serves the request, exactly as before.
-      agentModel = Some(AgentModelConfig(preferred = Some(modelRef), fallbacks = Nil))
+      agentModel = Some(AgentModelConfig(preferred = Some(modelRef)))
     )
 
     end for

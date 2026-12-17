@@ -244,7 +244,7 @@ class OutboundTransportPolicySpec extends FunSuite:
     new Probe(NeblinkServerConfig(url = url, networkId = "spec-net", secret = "s"))
 
   private def captureLogs(body: => Unit): List[String] =
-    val logger = LoggerFactory.getLogger("nebflow.neblink.client").asInstanceOf[LogbackLogger]
+    val logger = LoggerFactory.getLogger("stand.neblink.client").asInstanceOf[LogbackLogger]
     val appender = new ListAppender[ILoggingEvent]()
     appender.start()
     logger.addAppender(appender)

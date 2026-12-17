@@ -145,7 +145,7 @@ object PerceptionDaemonMain extends IOApp:
   // ── serving ───────────────────────────────────────────────────────────
 
   private def serve(a: Args): IO[ExitCode] =
-    val logger = NebflowLogger.forName("nebflow.perception.daemon")
+    val logger = NebflowLogger.forName("stand.perception.daemon")
     val bootAt = System.currentTimeMillis()
     def healthJson: IO[Json] = IO(System.currentTimeMillis()).map { now =>
       Json.obj(
