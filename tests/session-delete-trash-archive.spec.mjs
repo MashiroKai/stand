@@ -202,6 +202,10 @@ function createTestServer() {
 function buildWsInitScript() {
   return () => {
     window.__E2E_AUTH_USER = 'e2e-trash-user';
+    // Pin the device scope before module load: seeding inside serverConfig would
+    // bump deviceScope.epoch while /api/neblink/status is in flight (its reply
+    // would be discarded -> loggedIn stays false -> login empty state).
+    window.__NF_DEVICE_ID__ = 'self-1';
     const now = Date.now();
     const SESSIONS = [
       { id: 'main-1', name: 'Nebula', agentName: 'Nebula', updatedAt: now - 500000 },
