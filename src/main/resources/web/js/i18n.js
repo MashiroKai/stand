@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // i18n.js — Internationalization: t() translation function, language switching
 
 import zhCN from './locales/zh-CN.js';
@@ -47,7 +48,7 @@ export function setLocale(code) {
   if (!LOCALES[code] || code === current) return;
   current = code;
   localStorage.setItem(STORAGE_KEY, code);
-  window.dispatchEvent(new CustomEvent('locale-changed', { detail: { locale: code } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.LOCALE_CHANGED, { detail: { locale: code } }));
 }
 
 /** Get available locale codes. */

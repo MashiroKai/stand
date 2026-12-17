@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // chatSearch.js — Chat history search modal (v3.1: WeChat retrieval-window paradigm).
 //
 // v3.2 (#491 主题二, author 2026-10-05 「把Pop的内容按图片/视频/链接/文件等，
@@ -829,9 +830,8 @@ function syncDateTabLabel() {
   }
   const short = new Date(anchorDate.y, anchorDate.m0, anchorDate.d)
     .toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' });
-  dateTab.innerHTML =
-    `<span class="search-tab-label">${escapeHtml(short)}</span>` +
-    `<span class="search-date-clear ds-close-btn" role="button" tabindex="-1" aria-label="${escapeHtml(t('search.dateClear'))}">${nfIconHtml('delete', 12)}</span>`;
+  setHtmlTree(dateTab, `<span class="search-tab-label">${escapeHtml(short)}</span>` +
+    `<span class="search-date-clear ds-close-btn" role="button" tabindex="-1" aria-label="${escapeHtml(t('search.dateClear'))}">${nfIconHtml('delete', 12)}</span>`);
 }
 
 function clearAnchor() {
@@ -998,8 +998,7 @@ function renderCalendar(pop) {
   const yearLabel = locale.startsWith('zh') ? `${calView.y}年` : `${calView.y}`;
   const monthPill = locale.startsWith('zh') ? `${calView.m0 + 1}月` : monthLabel;
 
-  pop.innerHTML =
-    `<div class="cal-head">` +
+  setHtmlTree(pop, `<div class="cal-head">` +
       `<span class="cal-title">${escapeHtml(t('search.datePickTitle'))}</span>` +
       `<span class="cal-pills">` +
         `<button type="button" class="cal-pill stand-select-trigger" data-pill="year" aria-haspopup="listbox">${escapeHtml(yearLabel)}</button>` +
@@ -1013,7 +1012,7 @@ function renderCalendar(pop) {
       `<span class="cal-spacer"></span>` +
       `<button type="button" class="cal-cancel">${escapeHtml(t('search.dateCancel'))}</button>` +
       `<button type="button" class="cal-confirm glass-control cfg-btn cfg-btn-sm">${escapeHtml(t('search.dateConfirm'))}</button>` +
-    `</div>`;
+    `</div>`);
   pop.setAttribute('aria-label', t('search.datePickTitle'));
 
   pop.querySelectorAll('.cal-day').forEach(btn => {
@@ -1746,7 +1745,7 @@ async function runStream() {
         if (mySeq !== searchSeq) return;
         resultsEl.removeAttribute('data-loading');
         clearResults(resultsEl);
-        resultsEl.innerHTML = `<div class="search-hint">${escapeHtml(t('search.emptyCategory'))}</div>`;
+        setHtmlTree(resultsEl, `<div class="search-hint">${escapeHtml(t('search.emptyCategory'))}</div>`);
         statusEl.textContent = t('search.noSession');
         streamSessions = [];
         lastResults = [];
@@ -1960,7 +1959,7 @@ async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsE
         if (mySeq !== searchSeq) return true;
         resultsEl.removeAttribute('data-loading');
         clearResults(resultsEl);
-        resultsEl.innerHTML = `<div class="search-hint">${escapeHtml(t('search.noResults'))}<br>${escapeHtml(t('search.noResultsSuggestion'))}</div>`;
+        setHtmlTree(resultsEl, `<div class="search-hint">${escapeHtml(t('search.noResults'))}<br>${escapeHtml(t('search.noResultsSuggestion'))}</div>`);
         statusEl.textContent = t('search.noSession');
         streamSessions = [];
         lastResults = [];
@@ -2424,7 +2423,7 @@ async function runSearch() {
         if (mySeq !== searchSeq) return;
         resultsEl.removeAttribute('data-loading');
         clearResults(resultsEl);
-        resultsEl.innerHTML = `<div class="search-hint">${escapeHtml(t('search.noResults'))}<br>${escapeHtml(t('search.noResultsSuggestion'))}</div>`;
+        setHtmlTree(resultsEl, `<div class="search-hint">${escapeHtml(t('search.noResults'))}<br>${escapeHtml(t('search.noResultsSuggestion'))}</div>`);
         statusEl.textContent = t('search.noSession');
         streamSessions = [];
         lastResults = [];
@@ -2632,7 +2631,7 @@ function buildModel() {
  *  @param {HTMLElement} resultsEl */
 function clearResults(resultsEl) {
   cleanupCardIframes(resultsEl);
-  resultsEl.innerHTML = '';
+  setHtmlTree(resultsEl, '');
 }
 
 /** Fresh full render of the current window (initial load / mode switch). */
@@ -2661,7 +2660,7 @@ function renderStreamFresh(resultsEl, statusEl) {
     // Empty state: never disguise a degraded/partial index response as confirmed 0 hits.
     const kw = (inputById('search-keyword')?.value || '').trim();
     if (indexDegraded) {
-      resultsEl.innerHTML = '';
+      setHtmlTree(resultsEl, '');
       const hint = document.createElement('div');
       hint.className = 'search-hint search-hint-degraded';
       hint.textContent = historyCoverage || '索引部分未覆盖，未能确认结果（可重试）';
@@ -2674,9 +2673,9 @@ function renderStreamFresh(resultsEl, statusEl) {
       hint.appendChild(retryBtn);
       resultsEl.appendChild(hint);
     } else {
-      resultsEl.innerHTML = kw
+      setHtmlTree(resultsEl, kw
         ? `<div class="search-hint">${escapeHtml(t('search.noResults'))}<br>${escapeHtml(t('search.noResultsSuggestion'))}</div>`
-        : `<div class="search-hint">${escapeHtml(t('search.emptyCategory'))}</div>`;
+        : `<div class="search-hint">${escapeHtml(t('search.emptyCategory'))}</div>`);
     }
     statusEl.textContent = statusSummary();
     return;
@@ -2711,8 +2710,7 @@ function renderStreamFresh(resultsEl, statusEl) {
 
 function updateGroupHeader(s) {
   if (!s.headerEl) return;
-  s.headerEl.innerHTML =
-    `<span class="search-result-session">${escapeHtml(s.name)}</span> (${s.end - s.start})`;
+  setHtmlTree(s.headerEl, `<span class="search-result-session">${escapeHtml(s.name)}</span> (${s.end - s.start})`);
 }
 
 /** Render the next lazy batch (≤ RENDER_BATCH rows). No network. */
@@ -2896,11 +2894,11 @@ function expectsCardBody(r) {
  *  #28，S9 同族）：行首 circle-alert 红图标 + 中性正文。 */
 function mountRowNotice(rowEl, msg) {
   const existing = rowEl.querySelector('.search-result-card-warn');
-  if (existing) { existing.innerHTML = statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(msg) + '</span>'; return existing; }
+  if (existing) { setHtmlTree(existing, statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(msg) + '</span>'); return existing; }
   const el = document.createElement('div');
   el.className = 'search-result-card-warn';
   el.setAttribute('role', 'status');
-  el.innerHTML = statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(msg) + '</span>';
+  setHtmlTree(el, statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(msg) + '</span>');
   rowEl.appendChild(el);
   return el;
 }
@@ -2971,14 +2969,14 @@ function resultElement(r) {
     : '';
   const attTypes = (r.attachments || []).map(a => a.type).filter(Boolean).join(' ');
   const tpl = document.createElement('template');
-  tpl.innerHTML = `<div class="search-result" id="sr-${escapeHtml(r.key)}" data-key="${escapeHtml(r.key)}" data-ts="${r.ts}" data-kind="${escapeHtml(r.kind)}" data-attachments="${escapeHtml(attTypes)}" data-artifact="${artifact}" data-archived="${archived ? '1' : ''}" role="option" aria-selected="false" tabindex="-1">
+  setHtmlTree(tpl, `<div class="search-result" id="sr-${escapeHtml(r.key)}" data-key="${escapeHtml(r.key)}" data-ts="${r.ts}" data-kind="${escapeHtml(r.kind)}" data-attachments="${escapeHtml(attTypes)}" data-artifact="${artifact}" data-archived="${archived ? '1' : ''}" role="option" aria-selected="false" tabindex="-1">
     <div class="search-result-head">
       <span class="search-result-session">${escapeHtml(r.sessionName)}</span>
       <span class="search-result-type type-${escapeHtml(r.kind)}">${typeBadge}</span>${archivedBadge}
       <span class="search-result-time">${escapeHtml(time)}</span>
     </div>
     <div class="search-result-preview">${highlightPreview(r.text, kw)}</div>
-  </div>`;
+  </div>`);
   const el = /** @type {HTMLElement} */ (tpl.content.firstElementChild);
   // 展开态从模型恢复（批1）：重绘/续取/整片刷新都不得丢掉用户已经摊开的原文。
   const expanded = archivedExpanded.has(String(r.key));
@@ -3068,10 +3066,10 @@ function mediaTimeLabel(ts) {
 function buildTabBar() {
   const wrap = document.querySelector('#search-modal .search-tabs');
   if (!wrap) return;
-  wrap.innerHTML = CONTENT_TABS.map(tab => tab === 'date'
+  setHtmlTree(wrap, CONTENT_TABS.map(tab => tab === 'date'
     ? `<button type="button" class="search-tab" id="search-tab-date" role="tab" aria-selected="false" aria-haspopup="dialog" aria-expanded="false" data-tab="date"></button>`
     : `<button type="button" class="search-tab" id="search-tab-${tab}" role="tab" aria-selected="false" data-tab="${tab}"></button>`
-  ).join('');
+  ).join(''));
 }
 
 // Lifecycle/method contract for the chat-search UI:
@@ -3314,7 +3312,7 @@ function mediaEntryCard(e) {
   } else if (e.type === 'link') {
     const icon = document.createElement('div');
     icon.className = 'search-media-ext link';
-    icon.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+    setHtmlTree(icon, '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>');
     const body = document.createElement('div');
     body.className = 'search-media-linkbody';
     const label = document.createElement('div');
@@ -3443,9 +3441,9 @@ function renderMediaGrid(resultsEl, statusEl) {
   renderedCount = entries.length;
   if (!entries.length) {
     const kw = (inputById('search-keyword')?.value || '').trim();
-    resultsEl.innerHTML = kw
+    setHtmlTree(resultsEl, kw
       ? `<div class="search-hint">${escapeHtml(t('search.noResults'))}<br>${escapeHtml(t('search.noResultsSuggestion'))}</div>`
-      : `<div class="search-hint">${escapeHtml(t('search.emptyCategory'))}</div>`;
+      : `<div class="search-hint">${escapeHtml(t('search.emptyCategory'))}</div>`);
     statusEl.textContent = statusSummary();
     return;
   }

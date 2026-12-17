@@ -5,6 +5,7 @@ import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.shared.PathUtil
+import nebflow.testsupport.TestPort
 
 import scala.concurrent.duration.*
 
@@ -108,7 +109,7 @@ class HotRestartSuccessorPackageSpec extends CatsEffectSuite:
       generation = 1L,
       oldPid = 111L,
       host = "0.0.0.0",
-      port = 6138,
+      port = TestPort.free(),
       home = tempRoot.toString,
       form = "jar",
       spawnCmd = "java -jar /opt/stand/stand-assembly-2026.11.30.4.jar start",

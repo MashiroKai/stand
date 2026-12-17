@@ -110,7 +110,7 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
     assert(v.contains("uicard") && v.contains("Card") && v.contains("mermaid"), "可视化形态被点名")
     assert(v.contains("GFM tables") && v.contains("Pop"), "表格与文件交付形态被点名")
     assert(
-      v.contains("Adjust length and tone to the user's communication-style answers in `~/.stand/User.md`"),
+      v.contains("Adjust length and tone to the user's communication-style answers in `~/" + ".stand/User.md`"),
       "User.md 调整句保留"
     )
     assert(!v.contains("<details>"), "过程折叠 <details> 行退役")

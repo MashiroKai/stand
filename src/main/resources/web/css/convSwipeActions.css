@@ -64,7 +64,7 @@ body.mobile-layer .fm-conv-row.conv-swipe-item > .conv-swipe-content {
   visibility: hidden;
   pointer-events: none;
   border-radius: 0 var(--ds-radius-button) var(--ds-radius-button) 0;
-  overflow: hidden;
+  overflow: hidden; overflow-y: auto;
 }
 
 :is(.fm-conv-row, .fm-row).conv-swipe-item.is-swiping .conv-swipe-actions,

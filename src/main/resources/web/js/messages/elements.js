@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // messages.js 拆分(FE组件化试点 2026-09-27):元素与头像助手 可复用模块(行为保持)。
 import { platformDisplay } from '../neblink.js';
 import { createAvatarElement } from '../avatarRender.js';
@@ -29,7 +30,7 @@ function avatarEl(person, size) {
  *  `platformDisplay` 兜底档，现读 `:565` generic）⇒ 无名/未知平台的「空白态」设备同样有设备语义图标，不回落字母。 */
 function deviceAvatarEl(device, size) {
   const a = el('span', `fm-avatar fm-avatar-${size} fm-avatar-device`);
-  a.innerHTML = platformDisplay(device && device.platform).icon;
+  setHtmlTree(a, platformDisplay(device && device.platform).icon);
   a.setAttribute('aria-hidden', 'true');
   return a;
 }

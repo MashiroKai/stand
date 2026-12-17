@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // boundDocAsk.js — Canvas 文档 Ask → 绑定临时会话（bound-temp-session standard §1–§4; canvas-ask-temp-session phase 1/2a）
 //
 // 入口改道：点文档 Ask 钮不再打开旧问答面板，而是打开/进入该文档的绑定临时会话
@@ -48,9 +49,9 @@ export function captureSelectionAnchor() {
     if (!sel || sel.isCollapsed) return null;
     const text = String(sel).trim();
     if (!text) return null;
-    const panel = document.getElementById('canvas-panel');
     const anchorNode = sel.anchorNode;
-    if (panel && anchorNode && panel.contains(anchorNode)) {
+    const anchorEl = anchorNode instanceof Element ? anchorNode : anchorNode && anchorNode.parentElement;
+    if (anchorEl instanceof Element && anchorEl.closest('.canvas-tab-pane, .mf-canvas-page, .mf-cv-host')) {
       return { kind: 'selection', text: text.slice(0, 4000) };
     }
   } catch { /* ignore */ }
@@ -107,7 +108,7 @@ export async function openBoundDocAsk(docInfo) {
     if (anchor) {
       existing.boundTarget = { ...(existing.boundTarget || {}), anchor };
       sendWs({ type: 'boundAnchorUpdate', sessionId: existing.id, anchor });
-      window.dispatchEvent(new CustomEvent('bound-session-anchor-updated', {
+      window.dispatchEvent(new CustomEvent(EVENTS.BOUND_SESSION_ANCHOR_UPDATED, {
         detail: { sessionId: existing.id, anchor },
       }));
     }
@@ -148,7 +149,7 @@ async function collapseNarrowOverlay() {
 export async function goToBoundDocument(boundTarget) {
   if (!boundTarget || boundTarget.type !== 'doc') return;
   const anchor = boundTarget.anchor && typeof boundTarget.anchor === 'object' ? boundTarget.anchor : undefined;
-  window.dispatchEvent(new CustomEvent('workspace-open-item', {
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
     detail: {
       id: `file:${boundTarget.ref}`,
       title: boundTarget.name || boundTarget.ref,
@@ -163,6 +164,6 @@ export async function goToBoundDocument(boundTarget) {
   }));
   if (document.body.classList.contains('mobile-layer')) {
     // one step back to the original Canvas page (navController adopts the open intent)
-    document.dispatchEvent(new CustomEvent('nf:canvas-open-intent'));
+    document.dispatchEvent(new CustomEvent(EVENTS.NF_CANVAS_OPEN_INTENT));
   }
 }

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // bgAgentWorkStrip.js — delegate 详情弹窗的「会话在做什么」条（#752 面板进展可见化）。
 //
 // 作者实证：「这种 delegate 显示空闲状态不理人是怎么回事，也看不到进展」——
@@ -66,7 +67,7 @@ const STRIP_CSS = `<style id="${STRIP_CSS_ID}">
 function ensureCss() {
   if (!document.getElementById(STRIP_CSS_ID)) {
     const holder = document.createElement('div');
-    holder.innerHTML = STRIP_CSS;
+    setHtmlTree(holder, STRIP_CSS);
     document.head.appendChild(holder.firstElementChild);
   }
 }
@@ -150,7 +151,7 @@ function renderStrip(stripEl, nodeSessionId) {
     // 「待命」（tooltip = 申报的「在等什么」）；其余（候合并/道忙停靠）照旧
     // 「等待合并轮」。
     const waitingMode = (info && info.waiting && info.waiting.mode) || '';
-    actValue.innerHTML = statusIcon('pause', 11);
+    setHtmlTree(actValue, statusIcon('pause', 11));
     actValue.appendChild(document.createTextNode(
       waitingMode === 'standby' ? t('subagents.status.standby') : t('subagents.status.waitingMerge')
     ));
@@ -176,7 +177,7 @@ function renderStrip(stripEl, nodeSessionId) {
       const idleMs = Number(info?.lastActivityMs) > 0 ? Date.now() - Number(info.lastActivityMs) : 0;
       if (idleMs > 10 * 60 * 1000) {
         actValue.className = 'bgws-value bgws-idle';
-        actValue.innerHTML = statusIcon('timer-off', 11, 'st-warn');
+        setHtmlTree(actValue, statusIcon('timer-off', 11, 'st-warn'));
         actValue.appendChild(document.createTextNode(t('subagents.longIdle', { mins: Math.floor(idleMs / 60000) })));
       } else {
         actValue.textContent = t('subagents.status.idle') + (activityAgo ? ' · ' + activityAgo : '');

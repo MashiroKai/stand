@@ -2208,7 +2208,10 @@ private[neblink] object PortalTunnelBridge:
    * 该值是实现常量非契约值。
    */
   val WsShardBytes: Int =
-    val raw = sys.env.get("NEBLINK_WS_SHARD_BYTES").map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
+    resolveShardBytes(sys.env.get("NEBLINK_WS_SHARD_BYTES"))
+
+  private[neblink] def resolveShardBytes(rawEnv: Option[String]): Int =
+    val raw = rawEnv.map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
     val picked = raw.getOrElse(44 * 1024)
     math.max(1024, math.min(picked, MaxWsMessageBytes))
 

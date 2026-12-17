@@ -2096,10 +2096,10 @@ class ExecutionCommitStoreSpec extends CatsEffectSuite:
   }
 
   test("formatAuthorityOwned includes lock path, holder pid, command, and recovery hint") {
-    val lockPath = java.nio.file.Path.of("/Users/test/.stand/sessions/execution-authority.lock")
+    val lockPath = java.nio.file.Path.of("/tmp/test/.stand/sessions/execution-authority.lock")
     val withHolder = ExecutionCommitStore.formatAuthorityOwned(
       lockPath,
-      List((4242L, Some("java -jar /Users/test/.stand/bin/stand-assembly.jar --daemon-child")))
+      List((4242L, Some("java -jar /tmp/test/.stand/bin/stand-assembly.jar --daemon-child")))
     )
     assert(withHolder.contains("authority already owned"))
     assert(withHolder.contains("execution-authority.lock"))

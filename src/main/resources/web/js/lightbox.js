@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // lightbox.js — Click-to-zoom preview for chat bubbles and Canvas viewers.
 //
 // Trigger surfaces:
@@ -453,7 +454,7 @@ function ensureDom() {
   closeBtn.className = 'nf-lightbox-close';
   closeBtn.title = t('lightbox.close');
   closeBtn.setAttribute('aria-label', t('lightbox.close'));
-  closeBtn.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
+  setHtmlTree(closeBtn, '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>');
   closeBtn.addEventListener('click', closeLightbox);
 
   favBtnEl = document.createElement('button');

@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // sidebar.js 拆分(FE组件化批次二 2026-09-27):Provider 界面族 可复用模块(行为保持)。
 // 覆盖 model-list auto-fetch(B1)+ Provider modal + Generic modal 三段,及随簇迁移的
 // 闭包成员:Provider protocol face 常量与助手(sidebar.js 原 :29-57)、eyeSvg/eyeOffSvg
@@ -260,7 +261,7 @@ function upgradeModelRowsToSelects(container) {
     if (input) {
       const current = input.value.trim();
       const tmp = document.createElement('template');
-      tmp.innerHTML = renderModelIdSelect(current).trim();
+      setHtmlTree(tmp, renderModelIdSelect(current).trim());
       input.replaceWith(tmp.content.firstChild);
     }
     fillContextIfEmpty(row);
@@ -272,7 +273,7 @@ function upgradeModelRowsToSelects(container) {
  *  baseUrl/apiKey change. Degrades gracefully when the proxy endpoint is
  *  missing or the provider errors — manual input stays usable. */
 function wireProviderModelFetch() {
-  const overlay = document.getElementById('cfg-modal');
+  const overlay = document.querySelector('.cfg-provider-modal');
   if (!overlay) return;
   providerModelChoices = null;
   const baseInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-field="baseUrl"]'));
@@ -284,7 +285,7 @@ function wireProviderModelFetch() {
 
   const statusRow = document.createElement('div');
   statusRow.className = 'cfg-fetch-status-row';
-  statusRow.innerHTML = `<button type="button" class="cfg-fetch-models-btn">${t('provider.fetchModels')}</button><span class="cfg-fetch-status"></span>`;
+  setHtmlTree(statusRow, `<button type="button" class="cfg-fetch-models-btn">${t('provider.fetchModels')}</button><span class="cfg-fetch-status"></span>`);
   group.insertBefore(statusRow, container);
   const fetchBtn = /** @type {HTMLButtonElement} */ (statusRow.querySelector('.cfg-fetch-models-btn'));
   const status = statusRow.querySelector('.cfg-fetch-status');
@@ -526,7 +527,7 @@ function collectWindows(host) {
  */
 export function showProviderForm({title, fields, onCancel, onConfirm, extraActionsHTML = '', bindExtra = null}) {
   // Remove existing modal
-  document.getElementById('cfg-modal')?.remove();
+  document.querySelector('.cfg-provider-modal')?.remove();
 
   // Option shape (protoface-ui batch 2026-09-22): a plain string means
   // value === label and keeps the legacy interpolation VERBATIM (byte-identical
@@ -574,8 +575,8 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
 
   const overlay = document.createElement('div');
   overlay.id = 'cfg-modal';
-  overlay.className = 'cfg-modal-overlay';
-  overlay.innerHTML = `
+  overlay.className = 'cfg-modal-overlay cfg-provider-modal';
+  setHtmlTree(overlay, `
     <div class="cfg-modal">
       <div class="cfg-modal-title">${isMobileLayer() ? '' : `<button type="button" class="ui-close-btn nf-glass cfg-modal-close" id="cfg-modal-close" aria-label="${t('modal.cancel')}" title="${t('modal.cancel')}">${nfIconHtml('delete', 12)}</button>`}<span>${escapeHtml(title)}</span></div>
       <div class="cfg-modal-body">
@@ -586,7 +587,7 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
         ${extraActionsHTML}
         <button class="cfg-btn cfg-btn-save" id="cfg-modal-save">${t('settings.save')}</button>
       </div>
-    </div>`;
+    </div>`);
 
   document.body.appendChild(overlay);
   // 返回 = 取消（overlay 摘除，不触发 onConfirm——与 #cfg-modal-cancel 同语义）。
@@ -621,7 +622,7 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
       const container = btn.parentElement;
       const row = document.createElement('div');
       row.className = 'cfg-model-row';
-      row.innerHTML = renderModelRowContent();
+      setHtmlTree(row, renderModelRowContent());
       container.insertBefore(row, btn);
       row.querySelector('.cfg-model-remove').addEventListener('click', () => row.remove());
       (/** @type {HTMLElement} */ (row.querySelector('.cfg-model-id'))).focus();
@@ -657,7 +658,7 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
       }
       const reveal = input.type === 'password';
       input.type = reveal ? 'text' : 'password';
-      btn.innerHTML = reveal ? eyeOffSvg : eyeSvg;
+      setHtmlTree(btn, reveal ? eyeOffSvg : eyeSvg);
     });
   });
 
@@ -719,12 +720,12 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
     overlay.remove();
     if (typeof onCancel === 'function') onCancel();
   };
-  document.getElementById('cfg-modal-cancel').addEventListener('click', close);
-  document.getElementById('cfg-modal-close')?.addEventListener('click', close);
+  overlay.querySelector('.cfg-btn-cancel')?.addEventListener('click', close);
+  overlay.querySelector('.cfg-modal-close')?.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  const saveButton = /** @type {HTMLButtonElement} */ (document.getElementById('cfg-modal-save'));
+  const saveButton = /** @type {HTMLButtonElement} */ (overlay.querySelector('.cfg-btn-save'));
   if (isMobileLayer()) {
-    const extraBtn = overlay.querySelector('.cfg-modal-actions > button:not(#cfg-modal-cancel):not(#cfg-modal-save)');
+    const extraBtn = overlay.querySelector('.cfg-modal-actions > button:not(.cfg-btn-cancel):not(.cfg-btn-save)');
     /** @type {Parameters<typeof mountCornerFabs>[1]} */
     const corners = {
       tr: [{

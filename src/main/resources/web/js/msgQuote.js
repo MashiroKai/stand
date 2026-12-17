@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // msgQuote.js — 主聊天区「消息右键引用」（微信式）一期的唯一新前端模块
 // （设计规格 20261009_quote-message-design-spec §7.1：收口渲染器，避免 chat.js 再膨胀）。
 //
@@ -248,7 +249,7 @@ export function createMsgQuoteButton(itemDesc = null) {
   btn.className = itemDesc ? 'msg-copy msg-quote-item-btn' : 'msg-copy msg-quote-btn';
   btn.title = t('messages.quote');
   btn.setAttribute('aria-label', t('messages.quote'));
-  btn.innerHTML = QUOTE_SVG;
+  setHtmlTree(btn, QUOTE_SVG);
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     // __nfQuoteDesc 是本模块挂在行元素上的自定义载荷（expando）——lib.dom 无此

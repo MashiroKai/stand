@@ -1,3 +1,5 @@
+import { setHtmlTree } from './dom.js';
+import { EVENTS } from './events.js';
 // friendGroups.js — 群组一期（friendgroups 客户端腿）群域唯一属主：
 // 群可用性（fail-closed）/ 群取数归一 / 建群对话框 / 群设置抽屉（成员/邀请/
 // 改名/踢人/退群/解散）。会话列表合并与聊天窗渲染归 messages.js（本模块不碰
@@ -107,7 +109,7 @@ function markAvailability(next) {
     unavailableToasted = true;
     toastGlobal(t('messages.groupsUnavailable'));
   }
-  window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+  window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
 }
 
 // ── 群 Bot 名册（批3 · 群聊 Bot）────────────────────────────
@@ -364,7 +366,7 @@ function buildFriendPicker(opts) {
   wrap.setAttribute('role', 'listbox');
   wrap.setAttribute('aria-multiselectable', 'true');
   api.getFriends().then((data) => {
-    wrap.innerHTML = '';
+    setHtmlTree(wrap, '');
     const list = (data && data.friends || []).filter(f => f && f.userId && !f.blocked
       && !(exclude && exclude.has(String(f.userId))));
     if (list.length === 0) {
@@ -382,7 +384,7 @@ function buildFriendPicker(opts) {
       meta.appendChild(el('div', 'fm-row-sub', f.neblinkId || ''));
       row.appendChild(meta);
       const tick = el('span', 'fm-pick-tick');
-      tick.innerHTML = '<i data-lucide="check"></i>';
+      setHtmlTree(tick, '<i data-lucide="check"></i>');
       row.appendChild(tick);
       row.addEventListener('click', () => {
         const id = String(f.userId);
@@ -394,7 +396,7 @@ function buildFriendPicker(opts) {
     }
     createIconsIn(wrap);
   }).catch(() => {
-    wrap.innerHTML = '';
+    setHtmlTree(wrap, '');
     wrap.appendChild(el('div', 'fm-empty', t('contacts.listError')));
   });
   return wrap;
@@ -534,7 +536,7 @@ export function openCreateGroupDialog() {
         try { await api.inviteToGroup(conv && conv.conversationId, uid); } catch { failed++; }
       }
       close();
-      window.dispatchEvent(new CustomEvent('fm-groups-changed', {
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED, {
         detail: { openConversationId: conv && conv.conversationId },
       }));
       if (failed > 0) toastGlobal(t('messages.groupInviteFailed', { n: failed }), 'error');
@@ -646,7 +648,7 @@ export function buildGroupSettings(conv, hooks) {
       await api.renameGroup(conv.conversationId, next);
       conv.title = next;
       toast(t('messages.groupRenamed'));
-      window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
       changed();
     } catch (err) { groupErrToast(err); }
   }
@@ -747,13 +749,13 @@ export function buildGroupSettings(conv, hooks) {
     // ui-status-redesign（S10 / 盘点 #47）：字转常规色，危险语义由行首图标承载
     // （解散=trash-2 / 退群=unplug，红 token），hover 整键转红（铁律三）。
     const dissolveBtn = el('button', 'glass-control fm-gs-action fm-gs-danger', t('messages.groupDissolve'));
-    dissolveBtn.innerHTML = statusIcon('trash-2', 12, 'st-err') + escapeHtml(t('messages.groupDissolve'));
+    setHtmlTree(dissolveBtn, statusIcon('trash-2', 12, 'st-err') + escapeHtml(t('messages.groupDissolve')));
     dissolveBtn.addEventListener('click', () => {
       confirmRun(t('messages.groupDissolve'), t('messages.confirmDissolve'), async () => {
         try {
           await api.dissolveGroup(conv.conversationId);
           hooks.close();
-          window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+          window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
           toastGlobal(t('messages.groupDisbanded'));
         } catch (err) { groupErrToast(err); }
       });
@@ -761,13 +763,13 @@ export function buildGroupSettings(conv, hooks) {
     actSec.appendChild(dissolveBtn);
   } else {
     const leaveBtn = el('button', 'glass-control fm-gs-action fm-gs-danger', t('messages.groupLeave'));
-    leaveBtn.innerHTML = statusIcon('unplug', 12, 'st-err') + escapeHtml(t('messages.groupLeave'));
+    setHtmlTree(leaveBtn, statusIcon('unplug', 12, 'st-err') + escapeHtml(t('messages.groupLeave')));
     leaveBtn.addEventListener('click', () => {
       confirmRun(t('messages.groupLeave'), t('messages.confirmLeave'), async () => {
         try {
           await api.leaveGroup(conv.conversationId);
           hooks.close();
-          window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+          window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
           toastGlobal(t('messages.groupLeft'));
         } catch (err) { groupErrToast(err); }
       });
@@ -785,7 +787,7 @@ export function buildGroupSettings(conv, hooks) {
     try {
       await api.setGroupMemberRole(conv.conversationId, mem.userId, nextRole);
       toast(nextRole === 'admin' ? t('messages.groupAdminSet') : t('messages.groupAdminUnset'));
-      window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
       changed();
     } catch (err) {
       btn.disabled = false;
@@ -799,7 +801,7 @@ export function buildGroupSettings(conv, hooks) {
   // 「同一次拉取的产物」同一条纪律）。
   const membersPromise = api.getGroupMembers(conv.conversationId);
   membersPromise.then((members) => {
-    memberList.innerHTML = '';
+    setHtmlTree(memberList, '');
     if (!members || members.length === 0) {
       // 退化态（群至少含 owner 一人；空集 = 取数异常的诚实呈现，禁伪装成正常态）
       memberList.appendChild(el('div', 'fm-empty', t('contacts.listError')));
@@ -841,7 +843,7 @@ export function buildGroupSettings(conv, hooks) {
             try {
               await api.kickGroupMember(conv.conversationId, mem.userId);
               toast(t('messages.groupKickedDone'));
-              window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+              window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
               changed();
             } catch (err) { groupErrToast(err); }
           });
@@ -851,7 +853,7 @@ export function buildGroupSettings(conv, hooks) {
       memberList.appendChild(row);
     }
   }).catch((err) => {
-    memberList.innerHTML = '';
+    setHtmlTree(memberList, '');
     const code = err && err.data && (err.data.error || err.data.code);
     const text = errKind(err) === 'neblinkOff' && code === 'group_disbanded' ? t('messages.groupDisbanded')
       : errKind(err) === 'auth' ? t('messages.networkError')
@@ -870,7 +872,7 @@ export function buildGroupSettings(conv, hooks) {
     const bots = Array.isArray(roster.bots) ? roster.bots : [];
     const pending = Array.isArray(roster.pendingBots) ? roster.pendingBots : [];
     if (!bots.length && !pending.length) return; // 空名册：不占位（禁空壳段）
-    botList.innerHTML = '';
+    setHtmlTree(botList, '');
     botCount.textContent = String(bots.length + pending.length);
     botSec.hidden = false;
     for (const b of bots) botList.appendChild(botRowOf(b, members, false));
@@ -924,7 +926,7 @@ export function buildGroupSettings(conv, hooks) {
           await api.approveGroupBot(conv.conversationId, b.ownerUserId, b.botId);
           toast(t('messages.groupBotApproveDone'));
           invalidateGroupBotRoster(conv.conversationId);
-          window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+          window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
           changed();
         } catch (err) {
           approveBtn.disabled = false;
@@ -941,7 +943,7 @@ export function buildGroupSettings(conv, hooks) {
             await api.removeGroupBot(conv.conversationId, b.ownerUserId, b.botId);
             toast(t('messages.groupBotRemovedDone'));
             invalidateGroupBotRoster(conv.conversationId);
-            window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+            window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
             changed();
           } catch (err) { groupErrToast(err); }
         });

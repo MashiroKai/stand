@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // mobile/navController.js — dock 批（作者令 2026-10-29 13:31/13:36/13:38）：
 // 小红书式五栏底 dock ＋「每个节目都是独立界面」的全屏页导航。
 //
@@ -504,7 +505,7 @@ function buildHubRow(r) {
     row.setAttribute('aria-haspopup', 'listbox');
     row.setAttribute('aria-expanded', 'false');
   }
-  row.innerHTML = `<i data-lucide="${r.icon}"></i><span class="mf-hub-row-label"></span><i data-lucide="chevron-right" class="mf-hub-chev"></i>`;
+  setHtmlTree(row, `<i data-lucide="${r.icon}"></i><span class="mf-hub-row-label"></span><i data-lucide="chevron-right" class="mf-hub-chev"></i>`);
   /** @type {HTMLElement|null} */ (row.querySelector('.mf-hub-row-label')).textContent = tt(r.zh, r.en);
   row.addEventListener('click', (e) => {
     // 打开的面板（桌面 outside-close 监听 document 冒泡）会被本记点击的
@@ -569,7 +570,7 @@ function buildWorkbenchMeEntry() {
   entry.className = 'mf-me-entry';
   entry.setAttribute('data-me-entry', '1'); // QA 断言面：工作台头像入口机械定位
   entry.setAttribute('data-hero', 'account'); // hero 化断言面（本批新增）
-  entry.innerHTML = `
+  setHtmlTree(entry, `
     <span class="mf-me-avatar-frame huge">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">
@@ -580,7 +581,7 @@ function buildWorkbenchMeEntry() {
     <span class="mf-me-meta">
       <span class="mf-me-name"></span>
       <span class="mf-me-sub"></span>
-    </span>`;
+    </span>`);
   entry.addEventListener('click', (e) => {
     e.stopPropagation();
     touchLayer();
@@ -1358,7 +1359,7 @@ function syncCanvasPage() {
   if (canvasUI.strip.dataset.sig !== sig) {
     canvasUI.strip.dataset.sig = sig;
     canvasUI.star.remove();
-    canvasUI.strip.innerHTML = '';
+    setHtmlTree(canvasUI.strip, '');
     for (const d of docs.filter((doc) => doc.id === activeId)) {
       const chip = document.createElement('div');
       chip.className = 'mf-strip-chip on is-expanded';
@@ -1541,7 +1542,7 @@ function syncDots() {
   dotsEl.setAttribute('aria-hidden', count === 0 ? 'true' : 'false');
   if (Number(dotsEl.dataset.count) !== count) {
     dotsEl.dataset.count = String(count);
-    dotsEl.innerHTML = '';
+    setHtmlTree(dotsEl, '');
     for (let i = 0; i < count; i++) {
       const dot = document.createElement('span');
       dot.className = 'mf-dot';
@@ -1793,7 +1794,7 @@ function buildDeckView(wrap) {
   x.className = 'mf-stack-x g2-fab';
   x.title = tt('返回标签视图', 'Back to tabs');
   x.setAttribute('aria-label', x.title);
-  x.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(x, '<i data-lucide="x"></i>');
   x.addEventListener('click', () => toggleDeck(false));
   head.append(count, x);
   const stage = document.createElement('div');
@@ -1901,7 +1902,7 @@ function buildDeckCard(doc) {
   top.className = 'mf-deck-top';
   const icon = document.createElement('span');
   icon.className = 'mf-deck-icon';
-  icon.innerHTML = face.icon;
+  setHtmlTree(icon, face.icon);
   const title = document.createElement('span');
   title.className = 'mf-deck-title';
   title.textContent = doc.label;
@@ -1911,7 +1912,7 @@ function buildDeckCard(doc) {
   x.className = 'mf-deck-x';
   x.title = tt('关闭卡片', 'Close card');
   x.setAttribute('aria-label', `${tt('关闭', 'Close')} ${doc.label}`);
-  x.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(x, '<i data-lucide="x"></i>');
   x.addEventListener('pointerdown', (e) => e.stopPropagation());
   x.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1922,7 +1923,7 @@ function buildDeckCard(doc) {
   top.append(icon, title, x);
   const thumb = document.createElement('div');
   thumb.className = 'mf-deck-thumb';
-  thumb.innerHTML = face.thumb;
+  setHtmlTree(thumb, face.thumb);
   card.append(top, thumb);
   /* 点击语义（iOS app switcher 同构）：
      · 邻卡（露出的那一段）= 换入中央（不换视图）；
@@ -2002,7 +2003,7 @@ function syncDeck() {
   const sig = docs.map((d) => d.id).join('|');
   if (deckUI.stage.dataset.sig !== sig) {
     deckUI.stage.dataset.sig = sig;
-    deckUI.stage.innerHTML = '';
+    setHtmlTree(deckUI.stage, '');
     deckUI.cards.clear();
     for (const d of docs) {
       const card = buildDeckCard(d);
@@ -2098,7 +2099,7 @@ function buildCanvasPage(body) {
   close.className = 'mf-cv-close g2-fab canvas-button';
   close.title = tt('关闭文档', 'Close document');
   close.setAttribute('aria-label', tt('关闭文档', 'Close document'));
-  close.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(close, '<i data-lucide="x"></i>');
   close.addEventListener('click', () => closeCard());
   const count = document.createElement('span');
   count.className = 'mf-cv-count';
@@ -2115,7 +2116,7 @@ function buildCanvasPage(body) {
   filterBtn.setAttribute('aria-haspopup', 'listbox');
   filterBtn.setAttribute('aria-expanded', 'false');
   filterBtn.setAttribute('aria-pressed', 'false');
-  filterBtn.innerHTML = '<i data-lucide="list-filter"></i><span class="canvas-filter-badge" hidden></span>';
+  setHtmlTree(filterBtn, '<i data-lucide="list-filter"></i><span class="canvas-filter-badge" hidden></span>');
   filterBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     toggleProjectFilterMenu(filterBtn);
@@ -2126,7 +2127,7 @@ function buildCanvasPage(body) {
   stack.className = 'stand-fab-pill-btn mf-cv-stack g2-fab canvas-button';
   stack.title = tt('堆叠卡视图', 'Stacked cards');
   stack.setAttribute('aria-label', tt('堆叠卡视图', 'Stacked cards'));
-  stack.innerHTML = '<i data-lucide="layers"></i>';
+  setHtmlTree(stack, '<i data-lucide="layers"></i>');
   stack.addEventListener('click', () => { logEvent('canvas-stack-toggle'); toggleDeck(); });
   trPill.append(stack, filterBtn);
   // 文档星标（r2 · 作者令「电脑和手机端星标都要」）：手机端桌面胶囊被隐藏（mobileLayer.css），
@@ -2135,7 +2136,7 @@ function buildCanvasPage(body) {
   star.type = 'button';
   // Author-approved r2 mobile favorite star: same g2-fab + canvas-button family as mf-cv-stack.
   star.className = 'mf-cv-star canvas-button';
-  star.innerHTML = '<i data-lucide="star" class="canvas-fav-ic"></i>';
+  setHtmlTree(star, '<i data-lucide="star" class="canvas-fav-ic"></i>');
   const paintStar = () => {
     const tgt = activeFavoriteTarget();
     star.hidden = !tgt;
@@ -3195,7 +3196,7 @@ function buildDock() {
     label.textContent = tt(def.zh, def.en);
     const icon = document.createElement('span');
     icon.className = 'dock-ic';
-    icon.innerHTML = `<i data-lucide="${def.icon}"></i>`;
+    setHtmlTree(icon, `<i data-lucide="${def.icon}"></i>`);
     btn.append(icon, label, badge);
     btn.addEventListener('click', (e) => {
       // 同 hub 行：桌面面 outside-close 监听 document 冒泡，入口键停冒泡防误关。

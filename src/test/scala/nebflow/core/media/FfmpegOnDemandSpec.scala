@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
+import nebflow.testsupport.TestWait
 import java.util.zip.{GZIPOutputStream, ZipEntry, ZipOutputStream}
 import scala.jdk.CollectionConverters.*
 
@@ -274,9 +275,10 @@ class FfmpegOnDemandSpec extends FunSuite:
       assertEquals(fetchCalls.get, 1, "并发 ensure 只能触发一次 fetch")
       releaseFetch.countDown()
 
-      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-      while FfmpegOnDemand.installedBinary(cacheDir, "Linux").isEmpty && System.nanoTime() < deadline do
-        Thread.sleep(20)
+      val readyInTime = TestWait.until(10_000L, 20L) {
+        FfmpegOnDemand.installedBinary(cacheDir, "Linux").isDefined
+      }
+      assert(readyInTime, "下载完成后缓存目录里应出现 ffmpeg 二进制")
       val ready = d.ensure()
       assertEquals(ready, Ready(cacheDir.toNIO.resolve("ffmpeg")))
       assertEquals(fetchCalls.get, 1)
@@ -527,10 +529,12 @@ class FfmpegOnDemandSpec extends FunSuite:
       ex =>
         ex.sendResponseHeaders(404, -1L); ex.close()
     )
+    val slowGate = new CountDownLatch(1)
     server.createContext(
       "/slow",
       ex =>
-        Thread.sleep(2000)
+        // 有界等待一个真实信号（测试 finally 释放），让客户端 300ms 读超时先到。
+        slowGate.await(2, TimeUnit.SECONDS)
         ex.sendResponseHeaders(200, -1L)
         ex.close()
     )
@@ -555,7 +559,9 @@ class FfmpegOnDemandSpec extends FunSuite:
         slowRes == Left("download-timeout") || slowRes == Left("download-failed"),
         s"slow endpoint must fail honestly: $slowRes"
       )
-    finally server.stop(0)
+    finally
+      slowGate.countDown()
+      server.stop(0)
   }
 
 end FfmpegOnDemandSpec

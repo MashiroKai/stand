@@ -91,8 +91,10 @@ class PortalWsShardAdaptiveSpec extends CatsEffectSuite:
     assert(backlogFull < WsShardAdaptive.ShrinkPressure, "单纯堆积拉满不应独自触发收缩（需叠加证据）")
 
   test("初值：NEBLINK_WS_SHARD_BYTES 缺省时 = 既有 44 KiB，并钳进自适应带"):
-    if sys.env.get("NEBLINK_WS_SHARD_BYTES").forall(_.trim.isEmpty) then
-      assertEquals(PortalTunnelBridge.WsShardBytes, 44 * 1024)
+    // 注入显式输入（None = 缺省）而不是读宿主环境。
+    assertEquals(PortalTunnelBridge.resolveShardBytes(None), 44 * 1024)
+    assertEquals(PortalTunnelBridge.resolveShardBytes(Some("   ")), 44 * 1024)
+    assertEquals(PortalTunnelBridge.resolveShardBytes(Some("32768")), 32 * 1024)
     assert(WsShardAdaptive.initialBytes >= WsShardAdaptive.LowerBoundBytes)
     assert(WsShardAdaptive.initialBytes <= WsShardAdaptive.UpperBoundBytes)
     assertEquals(WsShardAdaptive.clampBytes(1), WsShardAdaptive.LowerBoundBytes)
@@ -346,6 +348,26 @@ class PortalWsShardAdaptiveSpec extends CatsEffectSuite:
   private final class SlowLinkWebSocket(charsPerMs: Double) extends WebSocket:
     val writtenAtMs = new ConcurrentLinkedQueue[(String, Long)]()
     private val inFlight = new AtomicBoolean(false)
+    private val slotLock = new Object
+    private var slotBusy: Boolean = false
+
+    private def markBusy(): Unit = slotLock.synchronized {
+      slotBusy = true
+      slotLock.notifyAll()
+    }
+
+    private def markIdle(): Unit = slotLock.synchronized {
+      slotBusy = false
+      slotLock.notifyAll()
+    }
+
+    /** 有界等待发送位被占（真实信号：sendText 受理即置忙；超时返回 false）。 */
+    def awaitBusy(timeoutMs: Long): Boolean = slotLock.synchronized {
+      val deadline = System.currentTimeMillis() + timeoutMs
+      while !slotBusy && System.currentTimeMillis() < deadline do
+        slotLock.wait(math.max(1L, deadline - System.currentTimeMillis()))
+      slotBusy
+    }
 
     private val timer = Executors.newSingleThreadScheduledExecutor { r =>
       val t = new Thread(r, "slow-link-fake-ws")
@@ -361,16 +383,19 @@ class PortalWsShardAdaptiveSpec extends CatsEffectSuite:
         CompletableFuture.failedFuture(new IllegalStateException("Send pending"))
       else
         writtenAtMs.add((text, System.currentTimeMillis()))
+        markBusy()
         val fut = new CompletableFuture[WebSocket]()
         val delayMs = math.max(0L, math.round(text.length / charsPerMs))
         if delayMs <= 0L then
           inFlight.set(false)
+          markIdle()
           fut.complete(this)
         else
           timer.schedule(
             new Runnable:
               override def run(): Unit =
                 inFlight.set(false)
+                markIdle()
                 fut.complete(SlowLinkWebSocket.this)
             ,
             delayMs,
@@ -436,7 +461,7 @@ class PortalWsShardAdaptiveSpec extends CatsEffectSuite:
           bulkFib.start()
           var s = 0
           while s < samplesPerRound do
-            Thread.sleep(12) // 让 bulk 帧先占住发送位（pong 到达时必须排队）
+            ws.awaitBusy(300L) // 真信号：等 bulk 帧占住发送位（pong 到达时必须排队）；bulk 已完则立即发
             val before = System.currentTimeMillis()
             sender.sendControlBlocking("""{"type":"pong"}""")
             latencies += (System.currentTimeMillis() - before)

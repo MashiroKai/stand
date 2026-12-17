@@ -2,8 +2,9 @@ package nebflow.core
 
 import munit.FunSuite
 
-import java.util.concurrent.{Callable, Executors, TimeUnit}
+import java.util.concurrent.{Callable, CountDownLatch, Executors, ThreadFactory, TimeUnit}
 import java.util.concurrent.atomic.AtomicInteger
+import nebflow.testsupport.TestWait
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -99,13 +100,30 @@ class RecallEngineLockContentionSpec extends FunSuite:
       val tinyAloneMs = elapsedMs(RecallEngine.upsertSession(root, tinyId(1)))
       appendMessage(root, tinyId(1), "慢读期间的第二条新消息", T0 + 6000L)
 
-      val pool = Executors.newFixedThreadPool(2)
+      val workers = new java.util.concurrent.CopyOnWriteArrayList[Thread]()
+      val factory = new ThreadFactory:
+        def newThread(r: Runnable): Thread =
+          val t = new Thread(r, "recall-lock-worker")
+          workers.add(t)
+          t
+      val pool = Executors.newFixedThreadPool(2, factory)
       try
         val bigTask = pool.submit(
           new Callable[Unit]:
             def call(): Unit = RecallEngine.upsertSession(root, BigId)
         )
-        Thread.sleep(150L) // 让大会话先进入慢读
+        // 真信号：等大会话线程实际进入慢抽取（栈帧 extractPayload），而非固定睡 150ms。
+        val enteredSlowRead = TestWait.until(15_000L, 5L) {
+          var found = false
+          val it = workers.iterator()
+          while it.hasNext && !found do
+            val t = it.next()
+            found =
+              try t.getStackTrace.exists(_.getMethodName == "extractPayload")
+              catch case _: Throwable => false
+          found
+        }
+        assert(enteredSlowRead, "大会话没有进入慢抽取段（planUpserts/extractPayload）")
         val tinyMs = pool
           .submit(
             new Callable[Long]:
@@ -150,16 +168,18 @@ class RecallEngineLockContentionSpec extends FunSuite:
     val calls = new AtomicInteger(0)
     val seen = java.util.concurrent.ConcurrentLinkedQueue[String]()
     val debounce = scala.concurrent.duration.FiniteDuration(120, TimeUnit.MILLISECONDS)
+    val drained = new CountDownLatch(1)
     val sids = (0 until TinyCount).map(tinyId)
     sids.foreach { sid =>
       MemoryRecallDaemon
         .notifySessionChangedWith(sid, debounce) { batch =>
           calls.incrementAndGet()
           batch.foreach(seen.add)
+          drained.countDown()
         }
         .unsafeRunSync()
     }
-    Thread.sleep(600L)
+    assert(drained.await(10, TimeUnit.SECONDS), "防抖工作纤维没有交出整批待办")
     val delivered = seen.iterator().asScala.toSet
     println(s"[recall-lock] notify burst: upsertCalls=${calls.get()} sidsDelivered=${delivered.size}/${sids.size}")
     assertEquals(calls.get(), 1, "一阵落盘只该换一次锁：入库函数被调用超过一次")

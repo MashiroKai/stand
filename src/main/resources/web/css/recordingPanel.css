@@ -185,7 +185,7 @@
   width: min(560px, calc(100vw - var(--ds-space-6)));
   max-height: min(72vh, 720px);
   overflow: hidden;
-  margin: auto;
+  margin: auto; overflow-y: auto;
 }
 
 .recording-vp-body {
@@ -207,10 +207,9 @@
 .recording-vp-title {
   min-width: 0;
   color: var(--color-frame-text-bright);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 body:not(.mobile-layer) .recording-vp-head {
   position: absolute;
   top: 0;
@@ -221,7 +220,7 @@ body:not(.mobile-layer) .recording-vp-head {
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
   border-bottom: none;
   background: transparent;
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
 }
 body:not(.mobile-layer) .recording-vp-head > * { pointer-events: auto; }
 body:not(.mobile-layer) .recording-vp-title {
@@ -241,11 +240,10 @@ body:not(.mobile-layer) .recording-vp-title {
   font-weight: var(--ds-panel-title-fw);
   line-height: 1;
   color: var(--color-frame-text-bright);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   pointer-events: none;
-}
+;overflow-wrap: anywhere;}
 body:not(.mobile-layer) .recording-vp-body {
   padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);

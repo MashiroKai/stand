@@ -19,6 +19,7 @@ import org.http4s.server.Router
 
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import nebflow.testsupport.TestWait
 import scala.concurrent.duration.*
 
 /**
@@ -152,7 +153,7 @@ class CuWatchRealWindowsA6Spec extends CatsEffectSuite:
       _ <- runner.use { server =>
         IO.blocking {
           winA = spawnTestWindow("STAND-CU-A6-TEST-A", "#0055AA", "WINDOW A LIVE", topMost = false)
-          Thread.sleep(1800L)
+          TestWait.pause(1800L)
 
           val port = server.address.getPort.toString
           val script =
@@ -254,14 +255,14 @@ class CuWatchRealWindowsA6Spec extends CatsEffectSuite:
               while reader.ready() do
                 val l = reader.readLine()
                 if l != null then outBuf.append(l).append('\n')
-              Thread.sleep(100L)
+              TestWait.pause(100L)
             assert(outBuf.toString.contains(marker), s"Timed out waiting for $marker. Output:\n$outBuf")
 
           waitForMarker("STEP1_LIVE_A_OK")
 
           // Step 2: Launch Window B completely occluding Window A
           winB = spawnTestWindow("STAND-CU-A6-TEST-B", "#DD4400", "WINDOW B OCCLUDING", topMost = true)
-          Thread.sleep(1800L)
+          TestWait.pause(1800L)
           captureOsScreenRegion(evidenceDir / "a6-real-2-os-screen-b-occluding-a.png")
           os.write.over(evidenceDir / "_step2_occlude.flag", "1")
           waitForMarker("STEP2_OCCLUDED_OK")
@@ -269,7 +270,7 @@ class CuWatchRealWindowsA6Spec extends CatsEffectSuite:
           // Step 3: Kill Window A and open same-titled Window A2
           winA.destroyForcibly()
           winA2 = spawnTestWindow("STAND-CU-A6-TEST-A", "#008844", "WINDOW A2 NEW", topMost = false)
-          Thread.sleep(800L)
+          TestWait.pause(800L)
           os.write.over(evidenceDir / "_step3_close_a.flag", "1")
           waitForMarker("STEP3_CLOSED_OK")
 

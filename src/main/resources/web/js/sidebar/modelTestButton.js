@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // modelTestButton.js — provider 连接性测试钮（settings-panel-jev-imagegen 批 B 件
 // 2026-10-28「在 provider 每一个模型旁边，加一个小按钮，用于连接性测试」；
 // fourfix 批 ②件 2026-10-29 作者令「连接性测试按钮应放到 LLM provider 配置页面
@@ -119,7 +120,7 @@ export function paintTestingLine(block, model) {
   const line = lineFor(block, model);
   line.className = 'cfg-test-result-line testing';
   line.title = '';
-  line.innerHTML = `<span class="cfg-model-test-spinner" aria-hidden="true"></span><span class="cfg-test-line-head">${escapeText(model)}</span><span class="cfg-test-line-text">${escapeText(t('provider.testRunning'))}</span>`;
+  setHtmlTree(line, `<span class="cfg-model-test-spinner" aria-hidden="true"></span><span class="cfg-test-line-head">${escapeText(model)}</span><span class="cfg-test-line-text">${escapeText(t('provider.testRunning'))}</span>`);
 }
 
 /**
@@ -136,16 +137,16 @@ export function paintTestResultLine(block, model, verdict) {
   if (verdict.ok) {
     line.className = 'cfg-test-result-line ok';
     line.title = t('provider.testModelOk', { ms: String(verdict.latencyMs ?? 0) });
-    line.innerHTML = statusIcon('circle-check', 11, 'st-ok')
+    setHtmlTree(line, statusIcon('circle-check', 11, 'st-ok')
       + `<span class="cfg-test-line-head">${escapeText(model)}</span>`
-      + `<span class="cfg-test-line-text">${typeof verdict.latencyMs === 'number' ? escapeText(`${verdict.latencyMs}ms`) : ''}</span>`;
+      + `<span class="cfg-test-line-text">${typeof verdict.latencyMs === 'number' ? escapeText(`${verdict.latencyMs}ms`) : ''}</span>`);
   } else {
     const error = verdict.error || '';
     line.className = 'cfg-test-result-line err';
     line.title = error;
-    line.innerHTML = statusIcon('circle-x', 11, 'st-err')
+    setHtmlTree(line, statusIcon('circle-x', 11, 'st-err')
       + `<span class="cfg-test-line-head">${escapeText(model)}</span>`
-      + `<span class="cfg-test-line-text">${escapeText(error)}</span>`;
+      + `<span class="cfg-test-line-text">${escapeText(error)}</span>`);
   }
 }
 
@@ -180,14 +181,14 @@ export function bindModelTestButtons(root, opts) {
     if (!provider || !model) return;
     el.disabled = true; // 本钮测试中禁用（结果块 spinner 是主状态面）
     el.classList.add('testing');
-    el.innerHTML = `<span class="cfg-model-test-spinner" aria-hidden="true"></span>`;
+    setHtmlTree(el, `<span class="cfg-model-test-spinner" aria-hidden="true"></span>`);
     paintTestingLine(block, model);
     const overrides = opts && opts.getOverrides ? opts.getOverrides() : null;
     void runModelTest(provider, model, overrides).then((verdict) => {
       paintTestResultLine(block, model, verdict);
       el.disabled = false;
       el.classList.remove('testing');
-      el.innerHTML = statusIcon('plug-zap', 12);
+      setHtmlTree(el, statusIcon('plug-zap', 12));
     });
   });
 }

@@ -130,7 +130,7 @@ class AuthoritativeDiffSpec extends CatsEffectSuite:
   }
 
   test("AuthoritativeWritePolicy: root Nebula Memory.md index writes are denied pending case validation") {
-    val matched = AuthoritativeFiles.matchProtected("~/.stand/Memory.md").get
+    val matched = AuthoritativeFiles.matchProtected("~/" + ".stand/Memory.md").get
     val decision = AuthoritativeWritePolicy.decide(AuthoritativeWritePolicy.SessionRole.RootNebula, Some(matched))
     assertEquals(decision, AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched))
   }

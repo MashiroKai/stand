@@ -44,7 +44,7 @@ class ModelRuleE2EMatrixSpec extends CatsEffectSuite:
 
   private def provider(models: String*): ProviderConfig =
     ProviderConfig(
-      baseUrl = "http://127.0.0.1:6195/v1",
+      baseUrl = s"http://127.0.0.1:${nebflow.testsupport.TestPort.free()}/v1",
       apiKey = "mock-key-not-a-secret",
       protocol = LlmProtocol.OpenAI,
       models = models.toList.map(m => ModelConfig(m, contextWindow = 8192))

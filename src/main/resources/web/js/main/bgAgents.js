@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // main.js 抽取(FE组件化批次七 2026-09-28):后台代理下拉族 模块(行为保持)。
 // 内网仓合并移植（2026-10-10）：面板体更新为本地 delegate-ui 两级化批（C2/R6 ·
 // 定稿蓝本 §1.2/§2）与「修订批（用户九点②/⑤ · 2026-10-09）」语义——远端拆分时
@@ -168,7 +169,7 @@ export function updateBgAgentIndicator(targetSid, opts) {
   const prev = lastBgAgentsDispatch.get(sid);
   if (!prev || prev.count !== count || prev.total !== model.total) {
     lastBgAgentsDispatch.set(sid, { count, total: model.total });
-    window.dispatchEvent(new CustomEvent('nf:bg-agents-updated', { detail: { sessionId: sid, activeCount: count, total: model.total } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.BG_AGENTS_UPDATED, { detail: { sessionId: sid, activeCount: count, total: model.total } }));
   }
 }
 
@@ -3394,7 +3395,7 @@ function reconcileBgList(listEl, html) {
     return;
   }
   const tpl = document.createElement('template');
-  tpl.innerHTML = html;
+  setHtmlTree(tpl, html);
   const nextChildren = [...tpl.content.children];
   const curChildren = [...listEl.children];
   const curByKey = new Map();
@@ -4191,7 +4192,7 @@ setBrowserWatchOpener((meta) => {
 initLiveSessions();
 
 // 全局面板头「活动现场」入口（#live-sessions-entry-btn）按需显隐：无活跃现场隐藏。
-window.addEventListener('nf:live-view-state', () => {
+window.addEventListener(EVENTS.NF_LIVE_VIEW_STATE, () => {
   const liveBtn = document.getElementById('live-sessions-entry-btn');
   if (liveBtn) liveBtn.hidden = !currentLiveView().visible;
 });

@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/readerChrome.js — 统一阅读 chrome 内核（阅读器 P1 批，锚设计稿
 // 20261030_181655_reader-experience-design §2.2/§2.3/§3.1/§4.1）。
 //
@@ -115,7 +116,7 @@ export function mountReader(pane, adapter) {
   const prefs = loadReaderPrefs();
   const N = Math.max(1, adapter.chapterCount);
 
-  pane.innerHTML = `
+  setHtmlTree(pane, `
     <div class="epub-reader" data-epub-theme="${effectiveReaderTheme(prefs)}">
       <div class="epub-reader-header">
         <span class="epub-chapter-title"></span>
@@ -144,7 +145,7 @@ export function mountReader(pane, adapter) {
         <button type="button" class="canvas-button epub-nav-btn epub-more-btn" aria-label="${escapeHtml(t('reader.aria.more'))}">⋯</button>
         <div class="epub-bar-menu" hidden></div>
       </div>
-    </div>`;
+    </div>`);
 
   const reader = /** @type {HTMLElement} */ (pane.querySelector('.epub-reader'));
   const viewport = /** @type {HTMLElement} */ (pane.querySelector('.epub-reader-viewport'));
@@ -335,10 +336,10 @@ export function mountReader(pane, adapter) {
   function renderToc() {
     if (!adapter.toc || !adapter.toc.length) return;
     const items = adapter.toc;
-    tocList.innerHTML = items.map((e, i) =>
+    setHtmlTree(tocList, items.map((e, i) =>
       `<button type="button" role="option" class="canvas-button epub-toc-item" data-epub-toc-item="${i}"
         data-depth="${e.depth}" aria-selected="false">${escapeHtml(e.label)}</button>`
-    ).join('');
+    ).join(''));
     tocList.querySelectorAll('[data-epub-toc-item]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const e = items[Number((/** @type {HTMLElement} */ (btn)).dataset.epubTocItem)];
@@ -438,7 +439,7 @@ export function mountReader(pane, adapter) {
       <div class="epub-menu-row">
         <button type="button" class="canvas-button epub-menu-btn epub-menu-wide" data-reader-refresh>⟳ ${escapeHtml(t('reader.refresh'))}</button>
       </div>` : '';
-    menu.innerHTML = `
+    setHtmlTree(menu, `
       <div class="epub-menu-title">${escapeHtml(adapter.chapterTitle(chapterIdx))}</div>
       ${tocRow}
       ${annoRow}
@@ -454,7 +455,7 @@ export function mountReader(pane, adapter) {
         <button type="button" class="canvas-button epub-menu-btn${prefs.mode === 'flip' ? ' on' : ''}" data-reader-mode="flip">${escapeHtml(t('reader.mode.flip'))}</button>
       </div>
       ${refreshRow}
-      <button type="button" class="canvas-button epub-menu-btn epub-menu-close" data-epub-close>${escapeHtml(t('epub.menu.close'))}</button>`;
+      <button type="button" class="canvas-button epub-menu-btn epub-menu-close" data-epub-close>${escapeHtml(t('epub.menu.close'))}</button>`);
 
     menu.querySelectorAll('[data-epub-theme-pick]').forEach((btn) => {
       btn.addEventListener('click', () => setPrefs({ theme: (/** @type {HTMLElement} */ (btn)).dataset.epubThemePick }));
@@ -514,12 +515,12 @@ export function mountReader(pane, adapter) {
   function renderBarMenu() {
     const refreshRow = isMobileBar() ? `
       <button type="button" class="canvas-button epub-menu-btn epub-menu-wide" data-reader-refresh>⟳ ${escapeHtml(t('reader.refresh'))}</button>` : '';
-    barMenu.innerHTML = `
+    setHtmlTree(barMenu, `
       ${refreshRow}
       <div class="epub-menu-row" role="group" aria-label="${escapeHtml(t('reader.mode'))}">
         <button type="button" class="canvas-button epub-menu-btn${prefs.mode === 'scroll' ? ' on' : ''}" data-reader-mode="scroll">${escapeHtml(t('reader.mode.scroll'))}</button>
         <button type="button" class="canvas-button epub-menu-btn${prefs.mode === 'flip' ? ' on' : ''}" data-reader-mode="flip">${escapeHtml(t('reader.mode.flip'))}</button>
-      </div>`;
+      </div>`);
     const refreshBtn = barMenu.querySelector('[data-reader-refresh]');
     if (refreshBtn) refreshBtn.addEventListener('click', requestRefresh);
     barMenu.querySelectorAll('[data-reader-mode]').forEach((btn) => {
@@ -560,10 +561,10 @@ export function mountReader(pane, adapter) {
       pts.push(e.chapterIdx / N);
     }
     const step = pts.length > MAX_TICKS ? Math.ceil(pts.length / MAX_TICKS) : 1;
-    ticksEl.innerHTML = pts
+    setHtmlTree(ticksEl, pts
       .filter((_, i) => i % step === 0)
       .map((p) => `<i class="epub-progress-tick" style="left:${(p * 100).toFixed(3)}%"></i>`)
-      .join('');
+      .join(''));
   }
 
   function previewRange() {

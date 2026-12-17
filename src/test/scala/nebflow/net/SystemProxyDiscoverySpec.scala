@@ -26,7 +26,7 @@ class SystemProxyDiscoverySpec extends FunSuite:
     """
       |HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings
       |    ProxyEnable    REG_DWORD    0x1
-      |    ProxyServer    REG_SZ    127.0.0.1:7897
+      |    ProxyServer    REG_SZ    proxy.corp.test:7897
       |    ProxyOverride    REG_SZ    localhost;127.*;192.168.*;10.*;<local>
       |""".stripMargin
 
@@ -37,7 +37,7 @@ class SystemProxyDiscoverySpec extends FunSuite:
       Some("0x1"),
       "ProxyEnable 是 REG_DWORD——只认 REG_SZ 的旧读法就是现场 `no-proxy-resolved` 的根因"
     )
-    assertEquals(snapshot.get("ProxyServer"), Some("127.0.0.1:7897"))
+    assertEquals(snapshot.get("ProxyServer"), Some("proxy.corp.test:7897"))
     assertEquals(snapshot.get("ProxyOverride"), Some("localhost;127.*;192.168.*;10.*;<local>"))
   }
 

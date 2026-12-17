@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // canvasNotes.js — Canvas 阅读面统一做笔记（PDF / Markdown / HTML 荧光高亮与批注）
 // 侧车 JSON 独立持久化（/api/canvas/notes -> <dataRoot>/notes/<docKey>.json），零侵入原文档。
 
@@ -230,7 +231,7 @@ function ensureToolbar() {
     `<button type="button" class="cn-color-dot" data-color="${c.id}" title="${c.label}" aria-label="${c.label}"></button>`
   )).join('');
 
-  bar.innerHTML = `
+  setHtmlTree(bar, `
     <div class="cn-sel-colors" role="group" aria-label="高亮颜色">${colorsHtml}</div>
     <span class="cn-sel-sep"></span>
     <button type="button" class="cn-sel-btn" data-act="note" title="批注">
@@ -251,7 +252,7 @@ function ensureToolbar() {
     <button type="button" class="cn-sel-btn is-danger" data-act="remove" title="移除" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
     </button>
-  `;
+  `);
 
   removeBtnEl = bar.querySelector('[data-act="remove"]');
 
@@ -299,7 +300,7 @@ function ensureComposer() {
   const card = document.createElement('div');
   card.className = 'cn-note-composer nf-glass';
   card.hidden = true;
-  card.innerHTML = `
+  setHtmlTree(card, `
     <div class="cn-note-composer-quote"></div>
     <textarea class="cn-note-composer-input" placeholder="添加批注…"></textarea>
     <div class="cn-note-composer-foot">
@@ -308,7 +309,7 @@ function ensureComposer() {
         <button type="button" class="cn-mini-btn cn-mini-btn-primary" data-act="save">保存</button>
       </div>
     </div>
-  `;
+  `);
   composerQuoteEl = card.querySelector('.cn-note-composer-quote');
   composerInputEl = card.querySelector('.cn-note-composer-input');
 
@@ -501,7 +502,7 @@ function ensurePopover() {
     `<button type="button" class="cn-filter-dot" data-filter="${c.id}" data-color="${c.id}" title="${c.label}" aria-label="筛选${c.label}"></button>`
   )).join('');
 
-  pop.innerHTML = `
+  setHtmlTree(pop, `
     <div class="cn-notes-pop-head">
       <div class="cn-notes-pop-title">
         <span>文档笔记</span>
@@ -517,7 +518,7 @@ function ensurePopover() {
       ${dotsHtml}
     </div>
     <div class="cn-notes-list"></div>
-  `;
+  `);
 
   popCountEl = pop.querySelector('.cn-notes-pop-count');
   notesListEl = pop.querySelector('.cn-notes-list');
@@ -549,17 +550,17 @@ function renderPopoverList() {
 
   const list = activeFilter === 'all' ? all : all.filter((x) => x.color === activeFilter);
   if (!list.length) {
-    notesListEl.innerHTML = '<div class="cn-notes-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span>暂无笔记</span></div>';
+    setHtmlTree(notesListEl, '<div class="cn-notes-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span>暂无笔记</span></div>');
     return;
   }
 
-  notesListEl.innerHTML = '';
+  setHtmlTree(notesListEl, '');
   for (const item of list) {
     const card = document.createElement('div');
     card.className = 'cn-note-item';
     card.dataset.color = item.color || 'yellow';
     const loc = item.quote?.page ? `P. ${item.quote.page}` : (item.quote?.heading || '摘录');
-    card.innerHTML = `
+    setHtmlTree(card, `
       <div class="cn-note-item-quote">“${escHtml(item.quote?.exact || '')}”</div>
       ${item.note ? `<div class="cn-note-item-body">${escHtml(item.note)}</div>` : ''}
       <div class="cn-note-item-meta">
@@ -569,7 +570,7 @@ function renderPopoverList() {
           <button type="button" class="cn-note-item-act" data-act="del">删除</button>
         </span>
       </div>
-    `;
+    `);
 
     card.addEventListener('click', async (e) => {
       const actBtn = e.target.closest('[data-act]');

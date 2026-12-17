@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // viewers/monaco.js — Monaco editor viewer (code / json / csv).
 // Migrated verbatim from fileViewers.js (viewMonaco). Full editing, not read-only.
 // Used for all text-based file types without a dedicated viewer.
@@ -10,7 +12,7 @@ import { resolveCodeTier, measureCodeByteSize, formatCodeByteSize } from '../cod
  *  Used for all text-based file types (code, markdown, json, csv, etc.) */
 async function viewMonaco(pane, ctx) {
   // Show loading indicator while Monaco loads (first time only).
-  pane.innerHTML = '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>';
+  setHtmlTree(pane, '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>');
 
   const { createEditor } = await import('../monacoEditor.js');
   const isRemote = !!(ctx.remoteSaveDisabled || (ctx.device && ctx.remotePath));
@@ -22,7 +24,7 @@ async function viewMonaco(pane, ctx) {
   container.className = 'canvas-monaco-container canvas-viewer-safe-top';
   container.style.width = '100%';
   container.style.height = '100%';
-  pane.innerHTML = '';
+  setHtmlTree(pane, '');
   pane.appendChild(container);
   pane.dataset.codeTier = liteMode ? 'lite' : 'full';
   if (isRemote) {
@@ -75,7 +77,7 @@ async function viewMonaco(pane, ctx) {
   // Forward dirty state to the pane (for tab indicator)
   handle.onDirty((dirty) => {
     pane._dirty = dirty;
-    pane.dispatchEvent(new CustomEvent('editor-dirty-change', { detail: { dirty } }));
+    pane.dispatchEvent(new CustomEvent(EVENTS.EDITOR_DIRTY_CHANGE, { detail: { dirty } }));
   });
 
   // Notify canvas of the active editor

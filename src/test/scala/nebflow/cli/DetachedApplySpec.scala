@@ -6,6 +6,7 @@ import munit.CatsEffectSuite
 import nebflow.core.GuardPlan
 import nebflow.core.hotrestart.InstallPointer
 import nebflow.shared.PathUtil
+import nebflow.testsupport.TestPort
 
 import java.nio.file.{Files, StandardCopyOption}
 
@@ -1014,7 +1015,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     val failedJson = DetachedApply.renderStateJson(
       kind = "restart",
       phase = "failed",
-      port = 6138,
+      port = TestPort.free(),
       targetVersion = None,
       cause = Some("stop leg rc=1: instance ownership is unknown"),
       ts = "2026-12-10 10:49:00"
@@ -1480,7 +1481,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     os.makeDir.all(hook / os.up)
     os.write.over(hook, "#!/bin/sh\necho hook-refused\nexit 7\n")
     val plan = planIn(root).copy(
-      port = 49152,
+      port = TestPort.free(),
       oldPid = None,
       preStopHook = Some(hook.toString),
       postStartLogMarker = None
@@ -1502,7 +1503,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     os.makeDir.all(dataRoot1 / "logs")
     os.write.over(dataRoot1 / "logs" / "stand.log", "2026-12-16 INFO lag-scorecard: STALE from previous run\n")
     val stalePlan = planIn(root1).copy(
-      port = 49152,
+      port = TestPort.free(),
       oldPid = None,
       postStartLogMarker = Some("lag-scorecard:"),
       postStartLogDeadlineSec = 1,
@@ -1521,7 +1522,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     os.makeDir.all(dataRoot2 / "logs")
     os.write.over(dataRoot2 / "logs" / "stand.log", "old lag-scorecard: STALE\n")
     val freshPlan = planIn(root2).copy(
-      port = 49153,
+      port = TestPort.free(),
       oldPid = None,
       postStartLogMarker = Some("lag-scorecard:"),
       postStartLogDeadlineSec = 5,

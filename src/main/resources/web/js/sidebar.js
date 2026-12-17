@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // sidebar.js — Left panel management: nav tabs, agent list, settings, session sidebar
 
 import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
@@ -258,7 +259,7 @@ export function switchToSession(sessionId) {
   setActiveView(chatViews.primary);
   saveInputDraft(prevId);
   resetChatForActiveSession();
-  window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId } }));
   restoreInputDraft(sessionId);
   clearMemoryCache();
   // Card iframes die with the previous session's chat DOM — their pending
@@ -319,7 +320,7 @@ function agentDisplayLabel(agentName) {
 export function renderAgentList() {
   const list = document.getElementById('nav-agent-list');
   if (!list) return;
-  list.innerHTML = '';
+  setHtmlTree(list, '');
   // ⑧ root agent (orchestrator) pinned first with a separator before the rest
   // (entity-icons-visual-spec §3.3). It always renders the orbit icon —
   // its identity marker must stay stable, so custom avatars are ignored.
@@ -341,7 +342,7 @@ export function renderAgentList() {
       : avatar
         ? `<span class="nav-agent-icon">${avatar}</span>`
         : `<span class="nav-agent-icon agent-letter-icon">${escapeHtml(displayName.charAt(0).toUpperCase())}</span>`;
-    el.innerHTML = `${iconHtml}<span class="nav-agent-label">${escapeHtml(displayName.slice(0, 6))}</span>`;
+    setHtmlTree(el, `${iconHtml}<span class="nav-agent-label">${escapeHtml(displayName.slice(0, 6))}</span>`);
     el.addEventListener('click', () => selectAgent(a.name));
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -662,7 +663,7 @@ function renderTtlSection() {
 function refreshTtlSectionDom() {
   const wrap = document.getElementById('ttl-section-wrap');
   if (!wrap) return; // settings panel not open
-  wrap.innerHTML = renderTtlSection();
+  setHtmlTree(wrap, renderTtlSection());
   bindTtlEvents();
 }
 
@@ -836,7 +837,7 @@ function collectSegments() {
 function renderScheduleEditorRows(segs) {
   const list = document.getElementById('segment-list');
   if (!list) return;
-  list.innerHTML = segs.map((s, i) => buildSegmentRowHtml(s, i)).join('');
+  setHtmlTree(list, segs.map((s, i) => buildSegmentRowHtml(s, i)).join(''));
 }
 
 /**
@@ -959,7 +960,7 @@ export function renderSettings() {
   // 项在卡内各自成组（setGroup），组间靠 settingsRows.css 的组间分隔线区分。
   // 卡内不再发射第二个卡标题（栏目名去重：分区头 = 唯一栏目名，机检见
   // scripts/check-settings-section-dedupe.mjs）。
-  content.innerHTML = `
+  setHtmlTree(content, `
     <section class="sp-panel-group" data-panel-group="general">
     ${setCard({ body: `
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
@@ -1100,7 +1101,7 @@ export function renderSettings() {
         </div>
       </div>
       ${renderAboutUpdateRows()}
-    ` })}</section>`;
+    ` })}</section>`);
 
   for (const name of ['general', 'models', 'advanced', 'migration', 'about']) {
     const group = content.querySelector(`[data-panel-group="${name}"]`);
@@ -1143,7 +1144,7 @@ export function renderSettings() {
     if (providerList) {
       providerList.querySelectorAll('.cfg-model-vision').forEach(el => {
         const ref = (/** @type {HTMLElement|null} */ (el.closest('.cfg-model-row')))?.dataset.modelRef;
-        if (ref) el.innerHTML = renderVisionBadge(ref);
+        if (ref) setHtmlTree(el, renderVisionBadge(ref));
       });
     }
   });
@@ -1666,8 +1667,7 @@ function renderOneSessionItem(s, container, opts = {}) {
     ? '<div class="session-draft ds-side-meta ds-side-meta--dim">' + escapeHtml(draftClean.slice(0, 60)) + '</div>'
     : '';
   const deleteBtnHtml = '<button class="session-delete ds-side-danger" title="' + t('session.delete') + '"><i data-lucide="x"></i></button>';
-  item.innerHTML =
-    '<div class="session-info">' +
+  setHtmlTree(item, '<div class="session-info">' +
     '<div class="session-name ds-side-title">' + escapeHtml(s.name) + '</div>' +
     (draftHtml || '<div class="session-time ds-side-meta">' + formatSessionTime(s.updatedAt || s.createdAt) + '</div>') +
     '</div>' +
@@ -1675,7 +1675,7 @@ function renderOneSessionItem(s, container, opts = {}) {
     '<div class="status-spinner"><i data-lucide="loader-2"></i></div>' +
     '<div class="status-dot"></div>' +
     '</div>' +
-    deleteBtnHtml;
+    deleteBtnHtml);
   // Double-click to rename (only in normal mode)
   const nameEl = /** @type {HTMLElement} */ (item.querySelector('.session-name'));
   if (state.selectedSessionIds.size === 0) {
@@ -1807,7 +1807,7 @@ function renderSessionSidebarInner(sessionData, activeId) {
   const prevActiveId = state.activeSessionId;
   if (activeId) {
     state.activeSessionId = activeId;
-    window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: activeId } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId: activeId } }));
   }
   const focusedSid = activeId || state.activeSessionId;
   if (focusedSid && isBotOrTempSessionId(focusedSid) && isBotSessionFocused(focusedSid)) {
@@ -1869,7 +1869,7 @@ function renderSessionSidebarInner(sessionData, activeId) {
     updateHeaderSessionName();
     return;
   }
-  sessionList.innerHTML = '';
+  setHtmlTree(sessionList, '');
 
   // Setup unified drop handler on sessionList (once)
   // VS Code-style: folder-wrapper is a "scope" — drop inside = move into folder, drop outside = move to root
@@ -2110,7 +2110,7 @@ export function restoreInputDraft(sessionId, view) {
   } else {
     setComposerText(input, '');
     view.pendingAttachments = [];
-    if (view.dom.attPreview) view.dom.attPreview.innerHTML = '';
+    if (view.dom.attPreview) setHtmlTree(view.dom.attPreview, '');
   }
   import('./input.js').then(({ applyInputModes }) => {
     setActiveView(view);
@@ -2158,7 +2158,7 @@ export function resetChatForActiveSession() {
   cancelThinkingRAF();
   // Clear queue bar for the new session and re-render with this session's queue
   if (pv.dom.queueBar) {
-    pv.dom.queueBar.innerHTML = '';
+    setHtmlTree(pv.dom.queueBar, '');
     pv.dom.queueBar.classList.remove('visible');
   }
   window.dispatchEvent(new CustomEvent('queuebar-refresh', { detail: { sessionId: state.activeSessionId } }));
@@ -2185,7 +2185,7 @@ export function resetChatForActiveSession() {
     });
   } else {
     cleanupCardIframes(pv.dom.chat);
-    pv.dom.chat.innerHTML = '';
+    setHtmlTree(pv.dom.chat, '');
     pv.dom.chat.scrollTop = 0;
     pv.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
     syncScrollPill(pv, true);
@@ -2294,7 +2294,7 @@ export function resetChatForActiveSession() {
         }
         // 残片清理批：重放补发的 thinking 段按历史渲染，不带流式游标（与
         // historyReplay 同批语义；真仍在飞的轮次由 live 增量帧的 rAF 自带游标）。
-        content.innerHTML = renderMarkdownWithMath(pv.stream.thinkingText, true, { cache: done });
+        setHtmlTree(content, renderMarkdownWithMath(pv.stream.thinkingText, true, { cache: done }));
         bubble.appendChild(label);
         bubble.appendChild(content);
         row.appendChild(bubble);
@@ -2309,7 +2309,7 @@ export function resetChatForActiveSession() {
         pv.stream.currentAiBubble = document.createElement('div');
         pv.stream.currentAiBubble.className = 'bubble ai';
         // retire-report-block PR B（design §5）：侧栏弹窗重放原文直通（无 report 面）。
-        pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(reportFaceText(pv.stream.aiText, isStreaming), true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
+        setHtmlTree(pv.stream.currentAiBubble, renderMarkdownWithMath(reportFaceText(pv.stream.aiText, isStreaming), true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : ''));
         row.appendChild(pv.stream.currentAiBubble);
         chat.appendChild(row);
         if (!isStreaming) {
@@ -2518,12 +2518,11 @@ function showSessionCtxMenu(x, y, sessionId) {
 
   const menu = document.createElement('div');
   menu.className = 'session-ctx-menu';
-  menu.innerHTML =
-    '<div class="ctx-item" data-action="mark-unread">' + t('ctx.markUnread') + '</div>' +
+  setHtmlTree(menu, '<div class="ctx-item" data-action="mark-unread">' + t('ctx.markUnread') + '</div>' +
     '<div class="ctx-item" data-action="toggle-pin">' + (isPinned ? t('ctx.unpin') : t('ctx.pin')) + '</div>' +
     '<div class="ctx-separator"></div>' +
     '<div class="ctx-item ctx-has-sub" data-action="move-to-folder">' + t('ctx.moveToFolder') + ' <span style="float:right;color:var(--color-frame-text-muted)">▸</span></div>' +
-    '<div class="ctx-submenu" id="ctx-folder-submenu">' + folderSubHtml + '</div>';
+    '<div class="ctx-submenu" id="ctx-folder-submenu">' + folderSubHtml + '</div>');
   document.body.appendChild(menu);
   menu.style.left = x + 'px';
   menu.style.top = y + 'px';
@@ -2583,11 +2582,10 @@ function showBatchCtxMenu(x, y) {
   const allCount = state.sessions.length;
   const menu = document.createElement('div');
   menu.className = 'session-ctx-menu';
-  menu.innerHTML =
-    '<div class="ctx-item" data-action="batch-select-all">' + (count === allCount ? t('ctx.deselectAll') : t('ctx.selectAll', { count: allCount })) + '</div>' +
+  setHtmlTree(menu, '<div class="ctx-item" data-action="batch-select-all">' + (count === allCount ? t('ctx.deselectAll') : t('ctx.selectAll', { count: allCount })) + '</div>' +
     '<div class="ctx-separator"></div>' +
     '<div class="ctx-item" data-action="batch-delete">' + t('ctx.batchDelete', { count }) + '</div>' +
-    '<div class="ctx-item" data-action="batch-cancel">' + t('ctx.batchCancel') + '</div>';
+    '<div class="ctx-item" data-action="batch-cancel">' + t('ctx.batchCancel') + '</div>');
   document.body.appendChild(menu);
   menu.style.left = x + 'px';
   menu.style.top = y + 'px';
@@ -2692,9 +2690,8 @@ function showDeleteZone() {
   const zone = document.createElement('div');
   zone.className = 'delete-drop-zone';
   const count = state.selectedSessionIds.size;
-  zone.innerHTML =
-    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
-    '<span>' + (count > 1 ? t('session.dropDeleteCount', { count }) : t('session.dropDelete')) + '</span>';
+  setHtmlTree(zone, '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+    '<span>' + (count > 1 ? t('session.dropDeleteCount', { count }) : t('session.dropDelete')) + '</span>');
   zone.addEventListener('dragover', (e) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -2974,13 +2971,12 @@ export function createNewFolder(parentFolderId) {
 
   const row = document.createElement('div');
   row.className = 'folder-new-row';
-  row.innerHTML =
-    '<div class="creation-path">' + escapeHtml(targetPath) + ' &gt;</div>' +
+  setHtmlTree(row, '<div class="creation-path">' + escapeHtml(targetPath) + ' &gt;</div>' +
     '<div class="folder-new-row-inner">' +
     '<div class="folder-new-arrow"><i data-lucide="chevron-right"></i></div>' +
     '<div class="folder-new-icon"><i data-lucide="folder"></i></div>' +
     '<input class="folder-new-input" placeholder="' + t('folder.newPlaceholder') + '">' +
-    '</div>';
+    '</div>');
   container.insertBefore(row, container.firstChild);
 
   const input = /** @type {HTMLInputElement} */ (row.querySelector('.folder-new-input'));
@@ -3077,8 +3073,7 @@ function renderFolderItem(folder, sessions, container) {
   // sessions are included in the status calculation.
   const statusCls = getFolderStatusClass(folder.id);
 
-  folderEl.innerHTML =
-    '<div class="folder-arrow">' +
+  setHtmlTree(folderEl, '<div class="folder-arrow">' +
       (isExpanded
         ? '<i data-lucide="chevron-down"></i>'
         : '<i data-lucide="chevron-right"></i>') +
@@ -3090,7 +3085,7 @@ function renderFolderItem(folder, sessions, container) {
       '<div class="status-spinner"><i data-lucide="loader-2"></i></div>' +
       '<div class="folder-status-dot"></div>' +
     '</div>' +
-    '<button class="folder-delete ds-side-danger" title="' + t('sidebar.folderDelete') + '"><i data-lucide="x"></i></button>';
+    '<button class="folder-delete ds-side-danger" title="' + t('sidebar.folderDelete') + '"><i data-lucide="x"></i></button>');
 
   // Drag: folder itself can be dragged (into another folder) or to delete zone
   folderEl.addEventListener('dragstart', (e) => {
@@ -3180,9 +3175,8 @@ function renderFolderItem(folder, sessions, container) {
     if (state.foldersWithRules && state.foldersWithRules.has(folder.id)) {
       const rulesItem = document.createElement('div');
       rulesItem.className = 'session-item in-folder rules-item ds-side-row ds-side-row--tree';
-      rulesItem.innerHTML =
-        '<div class="session-icon"><i data-lucide="file-text" style="width:14px;height:14px;color:var(--color-text-muted)"></i></div>' +
-        '<div class="session-name ds-side-title">rules.md</div>';
+      setHtmlTree(rulesItem, '<div class="session-icon"><i data-lucide="file-text" style="width:14px;height:14px;color:var(--color-text-muted)"></i></div>' +
+        '<div class="session-name ds-side-title">rules.md</div>');
       rulesItem.addEventListener('click', (e) => {
         e.stopPropagation();
         openRulesEditor(folder.id, folder.name);
@@ -3254,7 +3248,7 @@ function showFolderCtxMenu(x, y, folderId) {
     // ui-status-redesign（S10 / 盘点 #47）：常显危险文字项字转常规色，危险语义由
     // 行首 trash-2 红图标承载；hover 时刻字转红（ctx.css :hover 交互红保留）。
     '<div class="ctx-item" data-action="delete">' + statusIcon('trash-2', 12, 'st-err') + '<span>' + t('ctx.deleteFolder') + '</span></div>';
-  menu.innerHTML = html;
+  setHtmlTree(menu, html);
   createIconsIn(menu);
 
   menu.querySelector('[data-action="toggle-pin"]').addEventListener('click', () => {

@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // messages/fmComposer.js — 好友 / 群聊 / 设备三面输入条**唯一**装配点
 // （三面-composer 统一批 2026-11-02 · 作者令「好友/群/设备的 composer 收口为同一
 // 组件（同布局同能力同行为）」+「现状设备面板缺语音输入 ⇒ 以能力最全的面为基准
@@ -111,7 +112,7 @@ export function buildFmComposer(opts) {
   const pendingFiles = [];
   const pendingUrls = new Map(); // File -> objectURL（缩略字节源；移除/清空时回收）
   const renderPending = () => {
-    attStrip.innerHTML = '';
+    setHtmlTree(attStrip, '');
     for (const item of pendingFiles) {
       const rm = attachmentRemoveButton(() => {
         const i = pendingFiles.indexOf(item);

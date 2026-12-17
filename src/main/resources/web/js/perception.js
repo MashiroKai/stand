@@ -1,3 +1,5 @@
+import { setHtmlTree } from './dom.js';
+import { EVENTS } from './events.js';
 /*
  * perception.js — 感知域前端（mail-perception-impl 批）
  *
@@ -147,7 +149,7 @@ function answerAsk(targetSid, requestId, labels) {
       }));
     }
     if (requestId) removePendingAsk(requestId);
-    window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
   } catch (e) { /* 卡已关闭/WS 断开：静默（与卡面兜底同口径） */ }
 }
 
@@ -237,7 +239,7 @@ export function openPerceptionPanel() {
   if (!panelEl) {
     panelEl = document.createElement('div');
     panelEl.id = 'perception-panel';
-    panelEl.innerHTML = `
+    setHtmlTree(panelEl, `
       <div class="pp-header">
         <button class="pp-icon-btn ds-close-btn ui-close-btn nf-glass" id="pp-close-btn" type="button" title="${esc(t('perception.close'))}" aria-label="${esc(t('perception.close'))}">
           ${nfIconHtml('delete', 12)}
@@ -246,7 +248,7 @@ export function openPerceptionPanel() {
         <span class="pp-title">${esc(t('perception.title'))}</span>
       </div>
       <div class="pp-body" id="pp-body"></div>
-      <div class="pp-footer">${esc(t('perception.footerPrivacy'))}</div>`;
+      <div class="pp-footer">${esc(t('perception.footerPrivacy'))}</div>`);
     document.body.appendChild(panelEl);
     panelEl.querySelector('#pp-close-btn').addEventListener('click', (e) => { e.stopPropagation(); closePanel(); });
   }
@@ -329,7 +331,7 @@ function renderPanel() {
   for (const en of entriesCache) parts.push(entryHtml(en));
   // 占位条目退役（作者令 2026-10-26「去掉文件/日历即将推出占位」）：面板只承载
   // 真实能力（邮件），结构随内容收敛——r3 假设 6（预留两枚虚位）随之作废。
-  body.innerHTML = parts.join('');
+  setHtmlTree(body, parts.join(''));
 
   body.querySelectorAll('.pp-entry .pp-entry-head').forEach(head => {
     head.addEventListener('click', () => {
@@ -378,13 +380,13 @@ function renderEntryDetail(entryEl) {
   const en = entriesCache.find(x => x.id === id);
   if (!en) {
     // 未配置占位条目：两步直达 hero
-    detail.innerHTML = `
+    setHtmlTree(detail, `
       <div class="pp-setup-hero">
         <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/></svg>
         <div class="pp-setup-h">${esc(t('perception.setupTitle'))}</div>
         <div class="pp-setup-p">${esc(t('perception.setupDesc'))}</div>
         <button class="pp-btn primary">${esc(t('perception.connect'))}</button>
-      </div>`;
+      </div>`);
     detail.querySelector('.pp-btn').addEventListener('click', () => openConfigCard(null));
     return;
   }
@@ -439,7 +441,7 @@ function renderEntryDetail(entryEl) {
     <div class="pp-actions">
       <button class="pp-btn" data-act="config">${esc(t('perception.configBtn'))}</button>
     </div>`;
-  detail.innerHTML = html;
+  setHtmlTree(detail, html);
   // 共享开关组件（js/toggle.js）：乐观翻面 + 后端写；失败回滚（不留假态）。
   // toggle-unify 批 2026-11-05 前这里是 `.pp-toggle` 自画开关（38×22 轨道 +
   // 带投影的 16px 圆钮，无 role/aria-checked —— 对读屏是一枚无状态按钮）。
@@ -485,7 +487,7 @@ function openConfigCard(existing) {
   const overlay = document.createElement('div');
   overlay.className = 'pp-overlay open';
   overlay.id = 'pp-cfg-overlay';
-  overlay.innerHTML = `
+  setHtmlTree(overlay, `
     <div class="pp-cfg" role="dialog" aria-label="${esc(t('perception.cfgTitle'))}">
       <div class="pp-cfg-head">
         ${isMobileLayer() ? '' : `<button type="button" class="ui-close-btn nf-glass pp-cfg-close" id="pp-cfg-close" aria-label="${esc(t('perception.cancel'))}" title="${esc(t('perception.cancel'))}">${nfIconHtml('delete', 12)}</button>`}
@@ -531,7 +533,7 @@ function openConfigCard(existing) {
         <button class="pp-btn" id="pp-cfg-cancel">${esc(t('perception.cancel'))}</button>
         <button class="pp-btn primary" id="pp-cfg-connect">${esc(t('perception.connect'))}</button>
       </div>
-    </div>`;
+    </div>`);
   document.body.appendChild(overlay);
   const trustedMount = overlay.querySelector('#pp-cfg-trusted-mount');
   if (trustedMount) {
@@ -758,32 +760,32 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
 
   const head = document.createElement('div');
   head.className = 'pdraft-head';
-  head.innerHTML = `
+  setHtmlTree(head, `
     <div class="pdraft-subject" data-f="subject"></div>
     <div class="pdraft-to-row"><span class="pdraft-mlabel">${esc(t('perception.to'))}</span><span class="pdraft-mval" data-f="to"></span></div>
-    <div class="pdraft-preview" data-f="preview" hidden></div>`;
+    <div class="pdraft-preview" data-f="preview" hidden></div>`);
   face.appendChild(head);
 
   const disclosureBtn = document.createElement('button');
   disclosureBtn.type = 'button';
   disclosureBtn.className = 'pdraft-disclosure-btn';
   disclosureBtn.setAttribute('aria-expanded', 'false');
-  disclosureBtn.innerHTML = `
+  setHtmlTree(disclosureBtn, `
     <span class="pdraft-disclosure-label">${esc(t('perception.showDetails'))}</span>
     <span class="pdraft-disclosure-right">
       <span class="pdraft-disclosure-meta" hidden></span>
       <svg class="pdraft-disclosure-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
-    </span>`;
+    </span>`);
   face.appendChild(disclosureBtn);
 
   const detailsEl = document.createElement('div');
   detailsEl.className = 'pdraft-details';
   detailsEl.hidden = true;
-  detailsEl.innerHTML = `
+  setHtmlTree(detailsEl, `
     <div class="pdraft-mrow" data-cc-row hidden><span class="pdraft-mlabel">${esc(t('perception.cc'))}</span><span class="pdraft-mval" data-f="cc"></span></div>
     <div class="pdraft-mrow" data-bcc-row hidden><span class="pdraft-mlabel">${esc(t('perception.bcc'))}</span><span class="pdraft-mval" data-f="bcc"></span></div>
     <div class="pdraft-body"></div>
-    <div class="pdraft-atts" hidden></div>`;
+    <div class="pdraft-atts" hidden></div>`);
   face.appendChild(detailsEl);
 
   const previewEl = /** @type {HTMLElement|null} */ (head.querySelector('[data-f="preview"]'));
@@ -799,7 +801,7 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
 
   const staleEl = document.createElement('div');
   staleEl.className = 'pdraft-stale';
-  staleEl.innerHTML = `<i></i><span>${esc(t('perception.staleNote'))}</span>`;
+  setHtmlTree(staleEl, `<i></i><span>${esc(t('perception.staleNote'))}</span>`);
   face.appendChild(staleEl);
 
   // 地址格式闸的可见面（发送前拦下时指名——不是「发送失败」，请求根本没发出去）。
@@ -809,12 +811,12 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
 
   const btnrow = document.createElement('div');
   btnrow.className = 'pdraft-actions';
-  btnrow.innerHTML = `
+  setHtmlTree(btnrow, `
     <button type="button" class="pdraft-btn-ghost" data-act="abandon">${esc(t('perception.abandon'))}</button>
     <div class="pdraft-actions-right">
       <button type="button" class="pdraft-btn-secondary" data-act="canvas">${esc(t('perception.openCanvas'))}</button>
       <button type="button" class="pdraft-btn-primary" data-act="send">${esc(t('perception.sendAsIs'))}</button>
-    </div>`;
+    </div>`);
   face.appendChild(btnrow);
 
   const answer = (label) => answerAsk(targetSid, requestId, [label]);
@@ -892,7 +894,7 @@ async function loadDraft(draftId) {
 
 function mailHtmlToSnippet(html) {
   const tpl = document.createElement('template');
-  tpl.innerHTML = sanitizeMailHtml(html || '');
+  setHtmlTree(tpl, sanitizeMailHtml(html || ''));
   return (tpl.content.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
@@ -923,26 +925,26 @@ function fillSnapshot(face, d) {
   }
   const bodyEl = face.querySelector('.pdraft-body');
   if (bodyEl) {
-    bodyEl.innerHTML = sanitizeMailHtml(doc.bodyHtml || '');
+    setHtmlTree(bodyEl, sanitizeMailHtml(doc.bodyHtml || ''));
     const quote = doc.quoteHtml;
     if (quote) {
       const q = document.createElement('div');
       q.className = 'mail-quote';
-      q.innerHTML = sanitizeMailHtml(quote);
+      setHtmlTree(q, sanitizeMailHtml(quote));
       bodyEl.appendChild(q);
     }
   }
   const atts = doc.attachments || [];
   const attsWrap = face.querySelector('.pdraft-atts');
   if (attsWrap) {
-    attsWrap.innerHTML = '';
+    setHtmlTree(attsWrap, '');
     if (atts.length) {
       attsWrap.hidden = false;
       atts.forEach(a => {
         const chip = document.createElement('div');
         chip.className = 'pdraft-att';
         const name = baseNameOf(a);
-        chip.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 4.5l-5.6 5.6a1.8 1.8 0 0 1-2.5-2.5l6.3-6.3a3 3 0 0 1 4.2 4.2L7.6 11.8a4.2 4.2 0 0 1-5.9-5.9L7.3.3"/></svg><span class="nm">${esc(name)}</span>`;
+        setHtmlTree(chip, `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 4.5l-5.6 5.6a1.8 1.8 0 0 1-2.5-2.5l6.3-6.3a3 3 0 0 1 4.2 4.2L7.6 11.8a4.2 4.2 0 0 1-5.9-5.9L7.3.3"/></svg><span class="nm">${esc(name)}</span>`);
         attsWrap.appendChild(chip);
       });
     } else {
@@ -993,7 +995,7 @@ function showReceipt(face, ok, data, errMsg, doc) {
 /** 快照/引用 HTML 白化：剥 script/style/事件属性（卡面只读展示）。 */
 function sanitizeMailHtml(html) {
   const tpl = document.createElement('template');
-  tpl.innerHTML = String(html || '');
+  setHtmlTree(tpl, String(html || ''));
   tpl.content.querySelectorAll('script,style,link,iframe,object,embed').forEach(el => el.remove());
   tpl.content.querySelectorAll('*').forEach(el => {
     [...el.attributes].forEach(attr => {
@@ -1014,7 +1016,7 @@ export async function openMailEditor(draftId, opts = {}) {
   const entry = openTab(tabId, t('perception.newMail'), { type: 'perception-draft' });
   if (!entry) return;
   const pane = entry.paneEl;
-  pane.innerHTML = '';
+  setHtmlTree(pane, '');
   pane.classList.add('perception-draft-pane');
   // 滚动体 = .mailcompose（CSS 里 flex:1 + overflow-y:auto）——pane 自己不滚，
   // 视角悬浮按钮才不会随内容滚走（panel-spec §6 头带让位 = .mailcompose 的 padding-top）。
@@ -1082,7 +1084,7 @@ export async function openMailEditor(draftId, opts = {}) {
   // ── 主题 ──
   const subRow = document.createElement('div');
   subRow.className = 'crow';
-  subRow.innerHTML = `<span class="clabel"></span>`;
+  setHtmlTree(subRow, `<span class="clabel"></span>`);
   const subInput = document.createElement('input');
   subInput.className = 'subject-input';
   subInput.value = doc.subject || '';
@@ -1097,21 +1099,21 @@ export async function openMailEditor(draftId, opts = {}) {
   // ── 工具栏 ──
   const toolbar = document.createElement('div');
   toolbar.className = 'mail-toolbar';
-  toolbar.innerHTML = `
+  setHtmlTree(toolbar, `
     <button class="mt-btn" data-cmd="bold" title="${esc(t('perception.tbBold'))}"><span class="bi">B</span></button>
     <button class="mt-btn" data-cmd="italic" title="${esc(t('perception.tbItalic'))}"><span style="font-style:italic">I</span></button>
     <span class="mt-sep"></span>
     <button class="mt-btn" data-cmd="insertUnorderedList" title="${esc(t('perception.tbUl'))}"><svg viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></button>
     <button class="mt-btn" data-cmd="insertOrderedList" title="${esc(t('perception.tbOl'))}"><svg viewBox="0 0 24 24"><path d="M10 6h11M10 12h11M10 18h11"/><path d="M4 6h1v4M4 14h2v4H4v-2"/></svg></button>
     <button class="mt-btn" data-cmd="formatBlock" data-val="blockquote" title="${esc(t('perception.tbQuote'))}"><svg viewBox="0 0 24 24"><path d="M3 21c3-1 4-3 4-6V6h6v9H7c0 3-1 5-4 6zM14 21c3-1 4-3 4-6V6h6v9h-6c0 3-1 5-4 6z" transform="scale(.8) translate(3 1)"/></svg></button>
-    <button class="mt-btn" data-cmd="link" title="${esc(t('perception.tbLink'))}"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></button>`;
+    <button class="mt-btn" data-cmd="link" title="${esc(t('perception.tbLink'))}"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></button>`);
   wrap.appendChild(toolbar);
 
   // ── 引用上下文（只读）──
   if (doc.quoteHtml) {
     const quote = document.createElement('div');
     quote.className = 'mail-quote';
-    quote.innerHTML = sanitizeMailHtml(doc.quoteHtml);
+    setHtmlTree(quote, sanitizeMailHtml(doc.quoteHtml));
     wrap.appendChild(quote);
   }
 
@@ -1120,7 +1122,7 @@ export async function openMailEditor(draftId, opts = {}) {
   bodyEl.className = 'mail-body-edit';
   bodyEl.contentEditable = 'true';
   bodyEl.setAttribute('data-placeholder', t('perception.bodyPh'));
-  bodyEl.innerHTML = sanitizeMailHtml(doc.bodyHtml || '');
+  setHtmlTree(bodyEl, sanitizeMailHtml(doc.bodyHtml || ''));
   wrap.appendChild(bodyEl);
 
   // ── 附件（r3 裁决 4：chip 带 ×移除；在位性+大小来自 attachmentStats 面）──
@@ -1155,7 +1157,7 @@ export async function openMailEditor(draftId, opts = {}) {
   const attAdd = document.createElement('button');
   attAdd.type = 'button';
   attAdd.className = 'att-add';
-  attAdd.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="nm"></span>`;
+  setHtmlTree(attAdd, `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="nm"></span>`);
   attAdd.querySelector('.nm').textContent = t('perception.addAtt');
   const filePick = document.createElement('input');
   filePick.type = 'file';
@@ -1175,12 +1177,12 @@ export async function openMailEditor(draftId, opts = {}) {
   });
 
   const renderAtts = () => {
-    attRow.innerHTML = '';
+    setHtmlTree(attRow, '');
     attachments.forEach((a) => {
       const chip = document.createElement('span');
       chip.className = 'att-chip' + (attStats[a] && attStats[a].exists === false ? ' missing' : '');
       chip.title = attStats[a] && attStats[a].exists === false ? t('perception.attMissingNote') : String(a);
-      chip.innerHTML = `<svg viewBox="0 0 24 24"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="nm"></span><span class="sz"></span><button class="x" title="${esc(t('perception.removeAtt'))}">${nfIconHtml('delete', 12)}</button>`;
+      setHtmlTree(chip, `<svg viewBox="0 0 24 24"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="nm"></span><span class="sz"></span><button class="x" title="${esc(t('perception.removeAtt'))}">${nfIconHtml('delete', 12)}</button>`);
       chip.querySelector('.nm').textContent = baseName(a);
       const sz = attStats[a] ? humanBytes(attStats[a].sizeBytes) : '';
       if (sz) chip.querySelector('.sz').textContent = sz;
@@ -1402,7 +1404,7 @@ export async function openMailEditor(draftId, opts = {}) {
     const x = document.createElement('button');
     x.className = 'x';
     x.setAttribute('aria-label', t('perception.removeAddr'));
-    x.innerHTML = nfIconHtml('delete', 12);
+    setHtmlTree(x, nfIconHtml('delete', 12));
     x.addEventListener('click', () => { chip.remove(); scheduleSave(); });
     chip.appendChild(txt); chip.appendChild(x);
     return chip;

@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // viewers/shared.js — utilities shared by multiple built-in file viewers.
 // Migrated verbatim from fileViewers.js (behavior unchanged).
 
@@ -662,7 +664,7 @@ function scrollFrameAnchorIntoHost(frame, anchor) {
  *  @param {string} [refSourceTab] */
 export function openLocalFileTab(path, anchor, refSourceTab) {
   if (!path) return;
-  window.dispatchEvent(new CustomEvent('workspace-open-item', {
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
     detail: { id: 'file:' + path, itemType: '', content: '', absPath: path, anchor: anchor || undefined, refSourceTab: refSourceTab || undefined },
   }));
   revealCanvas();
@@ -678,7 +680,7 @@ export function openExternalUrlTab(url) {
   if (!/^https?:\/\//i.test(url)) return;
   let title = url;
   try { title = new URL(url).hostname || url; } catch (_) { /* keep the raw url */ }
-  window.dispatchEvent(new CustomEvent('workspace-open-item', {
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
     detail: { id: 'url:' + url, itemType: 'url', title, url },
   }));
   revealCanvas();
@@ -785,7 +787,7 @@ export function addSourceToggle(pane, renderFn, ctx) {
 
   const btn = document.createElement('button');
   btn.className = 'canvas-button canvas-source-toggle';
-  btn.innerHTML = CODE_ICON_SVG;
+  setHtmlTree(btn, CODE_ICON_SVG);
   btn.title = t('canvas.viewSource');   // canvas 中文化批（2026-10-31 作者令①）：硬编码英文入 i18n
 
   let busy = false;  // guard against clicks during async Monaco load
@@ -797,10 +799,10 @@ export function addSourceToggle(pane, renderFn, ctx) {
       if (!inSource) {
         // → Source mode
         pane.dataset.sourceMode = '1';
-        btn.innerHTML = EYE_ICON_SVG;
+        setHtmlTree(btn, EYE_ICON_SVG);
         btn.title = t('canvas.viewRendered');
         if (pane._editorHandle) { pane._editorHandle.dispose(); pane._editorHandle = null; }
-        pane.innerHTML = '';
+        setHtmlTree(pane, '');
         pane.classList.remove('scrollable');
 
         const container = document.createElement('div');
@@ -808,7 +810,7 @@ export function addSourceToggle(pane, renderFn, ctx) {
         container.style.width = '100%';
         container.style.height = '100%';
         if (!window.monaco) {
-          container.innerHTML = '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>';
+          setHtmlTree(container, '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>');
         }
         pane.appendChild(container);
         // HTML 面/源码面单钮脱离修复批（2026-12-12 作者实拍报障）：上一版这里
@@ -846,7 +848,7 @@ export function addSourceToggle(pane, renderFn, ctx) {
         // Same wiring as viewMonaco: dirty indicator + global Ctrl+S routing
         handle.onDirty((dirty) => {
           pane._dirty = dirty;
-          pane.dispatchEvent(new CustomEvent('editor-dirty-change', { detail: { dirty } }));
+          pane.dispatchEvent(new CustomEvent(EVENTS.EDITOR_DIRTY_CHANGE, { detail: { dirty } }));
         });
         // 脏点往返修复（阅读/编辑体验优化批 2026-11-01）：上一次「源码→渲染」
         // 若带着未落盘编辑离开，渲染面把最新内容当文本内容带走了，再回源码态时
@@ -920,7 +922,7 @@ export function addElementRefToggle(pane, opts) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'canvas-button canvas-ref-select';
-  btn.innerHTML = CROSSHAIR_ICON_SVG;
+  setHtmlTree(btn, CROSSHAIR_ICON_SVG);
 
   btn.title = t('ref.selectElement');
   btn.setAttribute('aria-pressed', 'false');
@@ -977,7 +979,7 @@ export function addFindToggle(pane, left = 128) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'canvas-button canvas-find-toggle';
-  btn.innerHTML = FIND_ICON_SVG;
+  setHtmlTree(btn, FIND_ICON_SVG);
   btn.title = t('find.openInFile');
   // CSS owns mobile seats; desktop keeps the caller's requested offset.
   btn.style.setProperty('--canvas-find-left', left + 'px');

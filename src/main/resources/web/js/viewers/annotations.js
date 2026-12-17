@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/annotations.js — 引擎通用标注面（阅读器 P3 生态批，锚设计稿
 // 20261030_181655_reader-experience-design §4.2）。电子书库项目为未来消费方
 // （以「卡片 ↔ annotation 查询」消费存储件，本批不消费、只落通用件；PDF 标注
@@ -301,9 +302,9 @@ export function mountAnnotationFace(deps) {
     const noteBtn = `<button type="button" class="canvas-button epub-menu-btn" data-anno-note>✎ ${escapeHtml(t('reader.anno.note'))}</button>`;
     const delBtn = barForAnno
       ? `<button type="button" class="canvas-button epub-menu-btn" data-anno-del>${escapeHtml(t('reader.anno.del'))}</button>` : '';
-    bar.innerHTML = barForAnno
+    setHtmlTree(bar, barForAnno
       ? `${noteBtn}${delBtn}<button type="button" class="canvas-button epub-menu-btn ds-close-btn" data-anno-bar-close>${nfIconHtml('delete', 12)}</button>`
-      : `${colors}${noteBtn}`;
+      : `${colors}${noteBtn}`);
     bar.querySelectorAll('[data-anno-color]').forEach((rawBtn) => {
       const btn = /** @type {HTMLElement} */ (rawBtn);
       btn.style.background = `var(--anno-${btn.dataset.annoColor})`;
@@ -396,14 +397,14 @@ export function mountAnnotationFace(deps) {
 
   function openNoteEditor(anno) {
     editorAnno = anno;
-    editor.innerHTML = `
+    setHtmlTree(editor, `
       <div class="epub-menu-title">${escapeHtml(anno.locator.quote.slice(0, 24))}</div>
       <textarea class="epub-anno-textarea" rows="4" placeholder="${escapeHtml(t('reader.anno.placeholder'))}"></textarea>
       <div class="epub-menu-row">
         <button type="button" class="canvas-button epub-menu-btn" data-anno-save>${escapeHtml(t('reader.anno.save'))}</button>
         <button type="button" class="canvas-button epub-menu-btn" data-anno-edel>${escapeHtml(t('reader.anno.del'))}</button>
         <button type="button" class="canvas-button epub-menu-btn" data-anno-eclose>${escapeHtml(t('reader.anno.close'))}</button>
-      </div>`;
+      </div>`);
     const ta = /** @type {HTMLTextAreaElement} */ (editor.querySelector('.epub-anno-textarea'));
     ta.value = anno.note || '';
     editor.querySelector('[data-anno-save]').addEventListener('click', () => {
@@ -457,7 +458,7 @@ export function mountAnnotationFace(deps) {
         }).join('');
       return `<div class="epub-anno-group-label">${escapeHtml(chapterTitle(ci) || String(ci + 1))}</div>${items}`;
     }).join('');
-    drawer.querySelector('.epub-anno-list-body').innerHTML = body || '';
+    setHtmlTree(drawer.querySelector('.epub-anno-list-body'), body || '');
     drawer.querySelectorAll('[data-anno-jump]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const anno = bookAnnos.find((a) => a.id === (/** @type {HTMLElement} */ (btn)).dataset.annoJump);
@@ -470,12 +471,12 @@ export function mountAnnotationFace(deps) {
   }
 
   function openDrawer() {
-    drawer.innerHTML = `
+    setHtmlTree(drawer, `
       <div class="epub-toc-head">
         <span class="epub-toc-title">${escapeHtml(t('reader.anno.list'))}（${bookAnnos.length}）</span>
         <button type="button" class="canvas-button epub-nav-btn epub-toc-close ds-close-btn" aria-label="${escapeHtml(t('epub.menu.close'))}">${nfIconHtml('delete', 12)}</button>
       </div>
-      <div class="epub-anno-list-body epub-toc-list" role="listbox"></div>`;
+      <div class="epub-anno-list-body epub-toc-list" role="listbox"></div>`);
     drawer.querySelector('.epub-toc-close').addEventListener('click', closeDrawer);
     renderDrawer();
     drawer.hidden = false;

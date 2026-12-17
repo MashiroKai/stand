@@ -62,7 +62,9 @@ class SubagentPauseExemptionSpec extends FunSuite:
       KillGatePauses.pause(List("child-paused"), "card-p")
       val fiber = result.start.unsafeRunSync()
       // 活性窗（120ms）已过：暂停中的子代理必须还在等，不得判死。
-      Thread.sleep(400)
+      // 真信号：与 400ms 截止竞速——若被误判死，fiber 会先完成；超时则证明仍在等待。
+      val beforeResume = IO.race(fiber.joinWithNever, IO.sleep(400.millis)).unsafeRunSync()
+      assert(beforeResume.isRight, s"paused child must stay waiting past the liveness window, got $beforeResume")
       assertEquals(stops.get(), 0, "a paused child must not be stopped (pause is not a kill)")
       assertEquals(panelDone.get(), 0, "and no false 'never started' terminal frame")
 

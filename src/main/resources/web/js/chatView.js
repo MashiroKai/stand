@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 import { renderProviderFailureStatus } from './providerFailureStatus.js';
 // chatView.js — Session-scoped chat view instance.
 //
@@ -310,12 +311,12 @@ export class ChatView {
           if (node !== head) this.dom.chat.removeChild(node);
         }
       } else {
-        this.dom.chat.innerHTML = '';
+        setHtmlTree(this.dom.chat, '');
       }
     }
     // Clear queue bar — will be re-rendered by the event listener in input.js
     if (this.dom.queueBar) {
-      this.dom.queueBar.innerHTML = '';
+      setHtmlTree(this.dom.queueBar, '');
       this.dom.queueBar.classList.remove('visible');
     }
     // Restore draft for the new session
@@ -363,7 +364,7 @@ export class ChatView {
     }
     // Render attachment preview for restored image/file attachments
     if (this.dom.attPreview) {
-      this.dom.attPreview.innerHTML = '';
+      setHtmlTree(this.dom.attPreview, '');
       renderQuoteStrip({ attPreviewEl: this.dom.attPreview, attachments: this.pendingAttachments });
     }
   }

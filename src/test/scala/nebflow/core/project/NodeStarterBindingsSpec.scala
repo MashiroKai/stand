@@ -26,19 +26,19 @@ class NodeStarterBindingsSpec extends munit.FunSuite:
       .derive(
         "ios-app",
         sessionDevice = Some("mac-1"),
-        sessionDeviceWorkspace = Some("/Users/kai/ios-app"),
+        sessionDeviceWorkspace = Some("/tmp/ios-app"),
         workspace = hostRoot,
         projectRoot = hostRoot
       )
       .getOrElse(fail("device node must derive a binding"))
     assert(!binding.isLocal, binding.toString)
     assertEquals(binding.deviceId, "mac-1")
-    assertEquals(binding.projectRoot, "/Users/kai/ios-app")
+    assertEquals(binding.projectRoot, "/tmp/ios-app")
 
   test("derived device binding renders an unmeasured # Environment instead of host facts"):
     val hostRoot = os.temp.dir(prefix = "hostws").toString
     val binding = NodeStarterBindings
-      .derive("ios-app", Some("mac-1"), Some("/Users/kai/ios-app"), hostRoot, hostRoot)
+      .derive("ios-app", Some("mac-1"), Some("/tmp/ios-app"), hostRoot, hostRoot)
       .getOrElse(fail("device node must derive a binding"))
     val env = PromptSections.renderTargetEnvironment(PromptContext(projectBinding = Some(binding)))
     assert(env.contains("- Device: mac-1"), env)
@@ -52,7 +52,7 @@ class NodeStarterBindingsSpec extends munit.FunSuite:
     assertEquals(binding, None)
 
   test("binding root check accepts target-OS absolute syntax on any host"):
-    assertEquals(nebflow.shared.project.ProjectBinding.pathProblem("/Users/kai/ios-app"), None)
+    assertEquals(nebflow.shared.project.ProjectBinding.pathProblem("/tmp/ios-app"), None)
     assertEquals(nebflow.shared.project.ProjectBinding.pathProblem("D:\\stand\\stand"), None)
     assertEquals(nebflow.shared.project.ProjectBinding.pathProblem("D:/stand/stand"), None)
     assert(nebflow.shared.project.ProjectBinding.pathProblem("stand/stand").isDefined)
