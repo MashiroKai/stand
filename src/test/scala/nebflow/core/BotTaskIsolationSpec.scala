@@ -98,6 +98,36 @@ class BotTaskIsolationSpec extends FunSuite:
     assert(!BotTaskIsolation.isOwnedBy(legacyRoot, "bot-a", bots))
   }
 
+  test("taskLedgerOwnerBotId: explicit owner > unique project match > bot-default") {
+    val pscube = botA.copy(projectIds = List("PsCube"))
+    val tokenworks = botB.copy(id = "bot-token", sessionId = "bot-sess-bot-token", projectIds = List("Tokenworks"))
+    val roster = List(defaultBot, pscube, tokenworks)
+    assertEquals(
+      BotTaskIsolation.taskLedgerOwnerBotId(Some("bot-a"), Some("Tokenworks"), roster),
+      "bot-a"
+    )
+    assertEquals(
+      BotTaskIsolation.taskLedgerOwnerBotId(None, Some("PsCube"), roster),
+      "bot-a"
+    )
+    assertEquals(
+      BotTaskIsolation.taskLedgerOwnerBotId(None, Some("UnknownProject"), roster),
+      "bot-default"
+    )
+    assertEquals(
+      BotTaskIsolation.taskLedgerOwnerBotId(
+        None,
+        Some("Shared"),
+        List(pscube.copy(projectIds = List("Shared")), tokenworks.copy(projectIds = List("Shared")))
+      ),
+      "bot-default"
+    )
+    assertEquals(BotTaskIsolation.taskLedgerOwnerBotId(None, None, roster), "bot-default")
+    assertEquals(BotTaskIsolation.botSessionId("bot-a", roster), Some("bot-sess-bot-a"))
+    assertEquals(BotTaskIsolation.botSessionId("bot-b", roster), None)
+    assertEquals(BotTaskIsolation.botSessionId("ghost", roster), None)
+  }
+
   test("EventTask codecs remain backward-compatible without botId") {
     val et = EventTask.create(
       title = "Check CI",

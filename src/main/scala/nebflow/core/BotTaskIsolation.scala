@@ -72,6 +72,29 @@ object BotTaskIsolation:
   def taskOwnerBotId(task: nebflow.core.eventtask.EventTask, bots: List[BotRecord]): String =
     taskOwnerBotId(task.botId, task.targetSessionId, bots)
 
+  /**
+   * Owner bot of a unified-ledger TaskEntry (due-reminder routing):
+   * explicit task.ownerBotId > unique bot whose projectIds contains task.project >
+   * platform default bot `bot-default`.
+   */
+  def taskLedgerOwnerBotId(
+    ownerBotId: Option[String],
+    project: Option[String],
+    bots: List[BotRecord]
+  ): String =
+    normalizeBotId(ownerBotId)
+      .orElse {
+        project.map(_.trim).filter(_.nonEmpty).flatMap { tag =>
+          val matches = bots.filter(_.projectIds.exists(_.trim == tag))
+          if matches.size == 1 then Some(matches.head.id) else None
+        }
+      }
+      .getOrElse(DefaultBotId)
+
+  /** Effective session id of a bot in the roster (None when unknown / blank). */
+  def botSessionId(botId: String, bots: List[BotRecord]): Option[String] =
+    bots.find(_.id == botId).map(effectiveSessionId).map(_.trim).filter(_.nonEmpty)
+
   /** Scope gate shared by tools and WS handlers: task belongs to requester's bot scope. */
   def isOwnedBy(
     task: nebflow.core.eventtask.EventTask,
