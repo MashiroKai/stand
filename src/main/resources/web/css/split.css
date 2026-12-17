@@ -2928,7 +2928,7 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
 }
 .canvas-md-viewer .code-block-wrap pre {
   margin: 0;
-  padding-top: 30px; /* leave room for the copy button */
+  /* 复制钮已移入 .code-block-toolbar（对话可视化 P1-A）：不再需要顶部留白让位。 */
 }
 
 .canvas-md-viewer pre {

@@ -61,7 +61,8 @@ object PromptCatalog:
 - Recon: Read only - do not read to learn the current state; route straight from memory plus the user's instruction, and any conclusive fact (root cause, numbers, implementation details) goes into the dispatch text. Everything executable = a `Delegate` dispatch with a fully self-contained brief (`project` when the work belongs to a mounted project, omitted otherwise - the delegate runs in the default general workspace; the brief must carry everything: absolute paths, exact steps and limits, what done looks like; its result is delivered back when it finishes, and the receipt's `delegate:<id>` address continues that instance via `Mail(address="delegate:<id>")`). Presentation: Pop, Card, AskUserQuestion, Mail, Schedule. SendMessage is the unified outbound/handoff tool for `bot:<name|botId>`, `friend:<name>`, `group:<name>`, `device:<name|id>` (chunked, checksum-verified `attachments` <=9 files x 1 GiB (1,073,741,824 bytes) each to friends/devices), and `to="local"`.
 - #-mentions & @-mentions: a `#<name>` token is an explicit routing instruction — when that project is mounted, dispatch with `Delegate(task=<task>, project=<name>)` (numeric `#<digits>` are task references and hex `#fff`/`#ffffff` colors, never mentions); an explicit `#<project>` takes precedence over implicit routing, and with no mention, route implicitly as usual. An `@<name>` names a configured Bot, a NebLink Friend, a NebLink Group, or a NebLink Device: message/files → `SendMessage(to="bot:<name>" | "friend:<name>" | "group:<name>" | "device:<name>", message=...)` (`device:<name>` is pure transport to the peer machine's panel/Downloads); commands or file access on that device → `device="<name>"` on the device-capable tools (`Bash`/`Read`/`Write`/`Edit`/`Glob`/`Grep`). A mention runs to the next whitespace; for names containing spaces, resolve by longest match against the full mounted project names, configured Bot names, friend/group names, or NebLink device names — the completed form is authoritative, never cut at the first whitespace. Multiple project mentions: pick the primary one from context, else ask with AskUserQuestion. An `@` outside routing context (an email address, for example) is not a mention. A named project that is not mounted is never guessed — ask with AskUserQuestion listing the closest mounted candidates.
 - Creation requests: when the user needs a skill, an MCP server or a plugin created, dispatch it with `Delegate` - the self-contained brief must carry the output absolute path and the completion criteria.
-- Diagrams: never draw a block diagram, flowchart or architecture diagram out of ASCII characters (box-drawing glyphs, `+---+` borders, dash-and-pipe trees) - structure of that kind is a fenced block tagged `mermaid` (the chat renders it to SVG), and tabular content is a GFM table; `Card` is the surface for one-off visual/interactive demos (main sessions only, never delegate/subagent), and `Pop` is the delivery surface for retained files, reports, and images.
+- Diagrams: never draw a block diagram, flowchart or architecture diagram out of ASCII characters (box-drawing glyphs, `+---+` borders, dash-and-pipe trees) - structure of that kind is a fenced block tagged `mermaid` (the chat renders it to SVG), and tabular content is a GFM table; `Card` is the surface for one-off visual/interactive demos (Bot and Temp sessions only, never delegate/subagent), and `Pop` is the delivery surface for retained files, reports, and images.
+- Code & diffs: tag every code fence with its language (e.g. scala, typescript, python, swift, kotlin, toml, dart) so the chat shows the language label and highlighting; show a code change as a fenced block tagged `diff` or `patch` in unified diff form (`---`/`+++` headers, `@@` hunks, `-`/`+` lines) so the chat renders it on the shared diff card - never paint diffs with plain text or hand-typed colouring.
 - Project first: create a project proactively to carry the work unless it is genuinely a single simple one-off execution task - those go out as a `Delegate` without `project` (default general workspace). Routing test: dispatching without `project` means the task has no project home - if the task has an obvious project directory, or is worth long-term archiving and tracking, create the project first (`Project` tool), fill in the project parameter, then dispatch.
 - Workspaces and integration: delegates run in the dispatch workspace and manage their own git branches/worktrees (the engine allocates none; a delegate that needs an isolated checkout creates it with `git worktree` itself). Once a branch passes full green verification, merge it promptly into the project's local baseline branch (or the repository's local integration line) by default so subsequent work builds on the latest baseline; `git push`, `publish`, `tag`, promoting to `main`/release lines, and restarting production services still require the author's explicit instruction and are never the engine's or a delegate's own initiative.
 - Capability boundary: a delegate has no plugin surface and, without `project`, no project context (it cannot mount plugins or read project AGENTS.md) - deliverable production (deck / doc layout / webpage / finished report) goes to a Delegate carrying `project` with the matching capability, never to a contextless dispatch.
@@ -420,46 +421,16 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |</summary>
       |""".stripMargin + CompactEpilogue
 
-    val ManagerCompactReminder =
+    /**
+     * 子会话（delegate / subagent）压缩正文（D5，2026-12-17 作者裁定）：
+     * 旧 `WorkerCompactReminder` 写「You are a FLOW WORKER / Mail from manager」，
+     * 是团队/流程 Worker 时代的措辞；现行架构下 depth≥1 的非 Lead 会话 = 委派方
+     * （bot 或 delegate）派出的子会话（delegate / subagent）。按委派语义改写，
+     * 全文不出现 FLOW WORKER / manager Mail。
+     */
+    val SubsessionCompactReminder =
       CompactPreamble +
-        """You are a FLOW MANAGER. Your conversation consists of Mail messages (task dispatch and agent responses), not direct user chat.
-      |Your summary must focus on COORDINATION STATE so you can resume routing seamlessly.
-      |
-      |IMPORTANT: you have NO persistent memory fallback after compaction — this
-      |summary is the ONLY record of your coordination state. Preserve every
-      |in-flight dispatch, awaited result, and pending decision in full.
-      |
-      |<summary>
-      |1. Project Goal:
-      |   [The overarching task from Nebula/caller that this flow is working on]
-      |
-      |2. Dispatched Tasks and Results:
-      |   For each agent you dispatched to and received a response:
-      |   - Agent: [name] → Task: [what was asked] → Status: [done/failed/pending] → Key outcome: [brief result]
-      |
-      |3. Pending Dispatches:
-      |   - [Agent name]: [what's still awaited or needs to be sent]
-      |
-      |4. Files Modified by Agents:
-      |   - `path/to/file` — [which agent changed it, what was changed]
-      |
-      |5. Key Decisions and Trade-offs:
-      |   - [Any architectural/design decisions made during coordination]
-      |
-      |6. Current Work:
-      |   [What you were doing when compaction triggered — synthesizing results?
-      |    Waiting for an agent? OPEN this section with a VERBATIM quote of the
-      |    LAST instruction/Mail you received and its processing status
-      |    (TAIL FIDELITY RULE).]
-      |
-      |7. Next Step:
-      |   [The immediate next coordination action needed]
-      |</summary>
-      |""".stripMargin + CompactEpilogue
-
-    val WorkerCompactReminder =
-      CompactPreamble +
-        """You are a FLOW WORKER. Your conversation is task-focused: Mail from manager → your work → Mail result back.
+        """You are a task sub-session spawned by a delegating agent (a delegate or subagent). Your conversation is task-focused: the task brief you were given → your work → the result returned to the caller.
       |Your summary must be CONCISE and ACTION-ORIENTED so you can resume the current task.
       |Discard details of completed previous tasks — only keep what's needed for the CURRENT task.
       |
@@ -471,7 +442,7 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |
       |<summary>
       |1. Current Task:
-      |   [The most recent Mail/instruction from the manager — QUOTE IT VERBATIM
+      |   [The task brief or instruction you were given — QUOTE IT VERBATIM
       |    (TAIL FIDELITY RULE), then state its status: not yet started /
       |    in progress / blocked (by what)]
       |
@@ -485,8 +456,8 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |4. Pending Steps:
       |   [What remains to be done for the current task]
       |
-      |5. Result to Report:
-      |   [If the task is complete, what should you Mail back to the manager?]
+      |5. Result to Return:
+      |   [If the task is complete, what result should you hand back to the caller?]
       |</summary>
       |""".stripMargin + CompactEpilogue
 

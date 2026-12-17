@@ -182,6 +182,10 @@ export function voiceOrbMountable() {
  * 产物均保持「默认开放 + 可配置关闭」。
  */
 export function botEnabled() {
+  // 配置未到（boot 早期 module-eval / configData 前）= 尚未知 ⇒ 不开放：否则
+  // preheatBots / 首帧 sessionList 会在显式 `bot:false` 的机器上抢跑拉 /api/bots
+  // （封存态零请求契约）。configData 落地后由 main.js 再触发一次 bot 预热与壳同步。
+  if (state.parsedConfig == null) return false;
   return state.parsedConfig?.features?.bot !== false; // 缺席 = 默认开放（仅显式 false 封存）
 }
 

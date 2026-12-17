@@ -60,14 +60,6 @@ export default {
   'project.branchMergeAction': '合入',
   'project.branchMergeConfirm': '确认将 {branch} 合入 {target}？',
   'project.branchMergeApprovalSent': '已向作者发送确认卡（目标 {target}）',
-  'project.branchMergeStatus.active': '在做',
-  'project.branchMergeStatus.awaiting_acceptance': '待接受',
-  'project.branchMergeStatus.ready_to_merge': '待合 · 门禁中',
-  'project.branchMergeStatus.merged': '已合入',
-  'project.branchMergeStatus.conflict_pending': '冲突待处理',
-  'project.branchMergeStatus.new_red_blocked': '新红阻断',
-  'project.branchMergeStatus.needs_approval': '需作者批准',
-  'project.branchMergeStatus.withdrawn': '已撤回',
   'project.branchMergeNeedsApproval': '受保护目标：已请求作者批准',
   'project.branchMergeEmpty': '暂无登记分支',
   'project.workspacesLoading': '读取工作区…',
@@ -195,160 +187,11 @@ export default {
   'project.descCancel': '取消',
   'project.descSaved': '「{name}」描述已更新',
   'project.descSaveFail': '描述保存失败（{detail}）',
-  'flowmap.cardRunning': '运行中…',
-  // 节点卡 Agent 退役（node-flowmap-slim）：preset 未配置的克制空态文案
-  'flowmap.presetDefault': '默认预设',
-  // 卡内说明行溢出入口（edge-render-fix 批 2026-11-05 作者令「说明不许静默省略」）：
-  // 说明两行封顶后，只要能装下的更少，卡内就出现本入口 —— 点卡打开详情窗读全文。
-  'flowmap.descFull': '全文',
-  'flowmap.loading': '加载 Flow Map…',
-  'flowmap.loadFail': 'Flow Map 加载失败',
-  'flowmap.empty': '暂无节点，项目空闲',
-  'flowmap.notMounted': '项目未挂载（后台未运行），无实时 Flow Map',
-  'flowmap.run': '运行中',
-  'flowmap.wait': '等待',
   'flowmap.fail': '失败',
   'flowmap.done': '已完成',
-  'flowmap.idle': '空闲',
-  // blocked（20260902 反馈路径设计 §4.2/§4.3）：状态计数 + 详情窗结构化反馈
-  'flowmap.blocked': '已阻断',
-  'flowmap.blockedRounds': '已被阻断 {n} 轮',
-  'flowmap.blockedDetail': '说明',
-  'flowmap.blockedSuggestion': '建议',
-  'flowmap.blockedRawTitle': '节点输出原文',
-  // deps 依赖连接（deps 设计 §1.4）：等待脚注 + 六档图例（输出边三态 × 依赖边三态）
-  'flowmap.waitingFor': '等待',
-  // 等待脚注归档降级标记（裁定①：原 ✦ 字符换纯文字；含整链归档/到期出库/断链）
-  'flowmap.archivedTag': '（已归档）',
-  'flowmap.legend.outDelivered': '输出已投递',
-  'flowmap.legend.outWaiting': '输出等待中',
-  'flowmap.legend.outIdle': '输出未投递',
-  'flowmap.legend.depsMet': '依赖已满足',
-  'flowmap.legend.depsWaiting': '依赖等待中',
-  'flowmap.legend.depsUnmet': '依赖未满足',
-  // 整链归档 v3（20260903_flowmap-archive-panel-spec.md；flowmap.allArchived TTL 文案下线；
-  // 2026-09-07 状态保真批：归档资格收紧为全 completed，terminalTag 退役——卡 title 改显真实状态词）
-  'flowmap.retained': '终态保留 {n}',
-  'flowmap.legend.terminalRetained': '终态保留（链未齐/异常）',
-  'flowmap.st.wiring': '接线中',
-  'flowmap.st.pending': '待运行',
   'flowmap.st.cancelled': '已取消',
-  // 视图过滤（P3 占位治理，2026-09-08）：二态「全部/进行中」，纯前端派生过滤
-  'flowmap.viewFilter.activeOnly': '仅进行中',
-  'flowmap.viewFilter.hint': '隐藏终态节点（已完成/失败/已取消/已阻断），只看活跃节点',
-  'flowmap.viewFilter.noneActive': '无进行中节点——终态节点已被视图过滤隐藏',
-  'flowmap.archive.button': '已归档任务链（{n}）',
-  'flowmap.archive.title': '已归档任务链',
-  'flowmap.archive.ttlTitle': '归档条目自完成起保留 24 小时，到期自动清理',
-  'flowmap.archive.count': '{n} 条链 · {m} 节点',
-  'flowmap.archive.nodes': '{n} 节点',
-  'flowmap.archive.empty': '暂无已归档任务链',
-  'flowmap.archive.readGuide': '链已归档 · 点成员查看结果全文（按需取）',
-  'flowmap.archive.expiringSoon': '即将过期',
-  'flowmap.archive.allArchived': '全部节点已完成，结果收入右上角归档',
-  'flowmap.archive.close': '关闭归档面板',
-  'flowmap.archive.detailClose': '关闭节点详情',
-  'flowmap.archive.detailLabel': '节点详情',
-  'flowmap.archive.openMemberHint': '点击查看右侧详情',
-  'flowmap.archive.chain': '所属链',
-  'flowmap.archive.chainArchived': '已归档',
-  'flowmap.archive.chainRetained': '链未齐·终态保留主图',
-  'flowmap.archive.chainAbnormal': '含失败/取消·保留主图待清理',
   'flowmap.archive.taskLabel': '任务',
   'flowmap.archive.resultLabel': '结果',
-  'flowmap.archive.noResult': '暂无结果',
-  // 结果区明确错误态（2026-09-11 fmresult 批）：占位「…」必须有终态——取全文失败
-  // 不再静默折成空态「暂无结果」（错误态与空态混淆），改为可读原因 + 可操作提示。
-  'flowmap.archive.resultLoadFail': '结果加载失败：{reason}',
-  'flowmap.archive.resultLoadFailHint': '关闭详情窗后重开可重试',
-  'flowmap.archive.resultFailTimeout': '请求超时（网关无响应）',
-  'flowmap.archive.resultFailNetwork': '请求未送达或响应异常（网络错误）',
-  'flowmap.archive.resultFailHttp': '服务返回 {status}',
-  'flowmap.archive.resultFailGone': '结果已不可达（节点不在活动区/归档区）',
-  'flowmap.archive.created': '创建',
-  'flowmap.archive.completed': '完成',
-  'flowmap.archive.ttlPurged': '24h 到期清理：{n} 条链已从归档移除',
-  // 节点详情完整配置（2026-09-07 批）：详情卡配置/拓扑/执行形态三分区标签与 KV 文案
-  'flowmap.detail.secConfig': '配置',
-  'flowmap.detail.secTopo': '拓扑',
-  'flowmap.detail.secExec': '执行形态',
-  'flowmap.detail.preset': '预设',
-  'flowmap.detail.plugins': '插件',
-  'flowmap.detail.allocation': '分配方式',
-  'flowmap.detail.none': '无',
-  'flowmap.detail.in': '输入',
-  'flowmap.detail.out': '输出',
-  'flowmap.detail.deps': '依赖',
-  'flowmap.detail.ttlLeft': '{t} 后清理',
-  'flowmap.detail.ttlExpired': '已到期 · 待清理',
-  'flowmap.detail.loop': '循环',
-  'flowmap.detail.loopRounds': '最多 {n} 轮',
-  'flowmap.detail.loopVerify': '验证 {agent}',
-  'flowmap.detail.loopDisabled': '已停用',
-  'flowmap.detail.loopState': '循环状态',
-  'flowmap.detail.loopRoundN': '第 {n} 轮',
-  'flowmap.detail.loopVerdict': '最近判定',
-  'flowmap.detail.notify': '回流通知',
-  // 排队位次行（queuepos 批 2026-09-15）：详情面板此前完全无排队字段（作者现场报）。
-  // 值形态与卡面同源（`mergeQueuePos`，逐节点唯一、真源 = SEM-2 rank 升序）。
-  'flowmap.detail.yes': '是',
-  'flowmap.chain.archivedToast': '链「{chain}」整链归档（{n} 节点一起进归档）',
-  // 链级取消（R2，chaincancel 批 2026-09-17）：控制面 `.fm-chain-cancel` + 不可逆
-  // 确认卡四要素（①链名+chainId ②将取消数与逐状态计数 ③不可逆声明 ④零触碰声明）
-  // + 「放弃可恢复中断数」提示（作者三答 2）；另含结果 toast 两条。
-  'flowmap.chain.cancel.label': '取消整条链',
-  'flowmap.chain.cancel.title': '取消整条链',
-  'flowmap.chain.cancel.chain': '链「{chain}」({id})',
-  'flowmap.chain.cancel.counts': '将取消 {n} 个节点（{breakdown}）',
-  'flowmap.chain.cancel.irreversible': '不可逆：取消后的节点不可重激活，只能新建替代节点',
-  'flowmap.chain.cancel.untouched': '零触碰：已完成 / 失败 / 已取消的 {n} 个节点不受影响，结果保留',
-  'flowmap.chain.cancel.interrupted': '其中 {n} 个可恢复中断（interrupted）将被一并放弃',
-  'flowmap.chain.cancel.st.running': '运行中',
-  'flowmap.chain.cancel.st.pending': '待运行',
-  'flowmap.chain.cancel.st.wiring': '接线中',
-  'flowmap.chain.cancel.st.blocked': '已阻塞',
-  'flowmap.chain.cancel.st.interrupted': '中断',
-  'flowmap.chain.cancel.done': '链级取消已提交（{n} 个节点）',
-  'flowmap.chain.cancel.error': '链级取消失败：{error}',
-  // 链折叠（P1 · spec §3.3）：主图折叠链摘要卡文案（链名/成员数由后端 chains 旁挂
-  // 下发，此处只放可翻译的壳文案）；展开动作 = 点击卡本体或卡内 chevron。
-  'flowmap.chain.nodes': '{n} 节点',
-  'flowmap.chain.expand': '展开链',
-  // 展开态折叠控件（链入口卡 chevron）：带链名与成员数，压掉「这箭头收的是谁」的歧义。
-  'flowmap.chain.collapse': '折叠链（{chain} · {n} 节点）',
-  'flowmap.chain.cardHint': '折叠的链「{chain}」（{n} 节点）— 点击展开',
-  // 任务面板链徽标（P1 · spec §7-B ⭐）：行级链胶囊（链短名 + 同链同色圆点，色板由
-  // 前端按链 id 稳定映射）；点击跳主图定位该节点。
-  // 特殊节点标识徽标（badge 批 2026-09-05）：head 行胶囊文案；追加锚在 flowmap 块
-  // 尾部，最小化与同批其他 locales 支的合并冲突面
-  'flowmap.flag.merge': '合并',
-  'flowmap.flag.loop': '循环',
-  'flowmap.flag.pending': '待确认',
-  // 节点角色徽标（vchip 批 2026-09-15）：`role=verifier` 身份在主图上的可见面。
-  // 与 merge/loop/pending 同款 head 行胶囊；双字与其他徽标同宽（卡 124px 内容
-  // ~102px 约束），语义取「复核」= 该节点的职责（判定 pass/fail + 持 (fail):loop 回边）。
-  'flowmap.flag.verifier': '复核',
-  // 合并窗排队位次（排队位次可见性批 2026-09-14；作者 16:39 双裁：显示 = 数字 +
-  // 持有者双显）。徽标在节点卡 head 行、脚注在同一等待脚注行。降级红线：
-  // 键缺失/不可计算/同键多项目 ⇒ 数字不渲染（至多裸「排队中」），禁编造数字。
-  //
-  // **queuepos 批 2026-09-15 修正**（作者现场报「前面还有几个都一样 / 详情面板也没有」）：
-  // 数字面 = `mergeQueuePos.position`（位次，逐节点唯一）——`mergeQueue.ahead` 是**阻塞
-  // 集合的势**（同刻只有一个 running 时全体 ≡1 ⇒ 看起来一模一样），故键 `queue.ahead`
-  // /`badgeTitle`/`untrustedTitle` 随之退役、不再有「前面还有 N 个」这一形态。
-  // 队列名（引擎给 token，前端只翻译不派生；未知 token 原样回显）
-  // LoopNode 运行态相位文案（2026-09-06）：loop 节点 running 时 desc 行显 worker/verify
-  'flowmap.loopPhase.worker': '生产中',
-  'flowmap.loopPhase.verify': '验证中',
-  // U1 多链归属批（2026-09-11）：合并节点详情卡「收的 worktree/分支」行——数据源 =
-  // 上游 in 闭包内节点载荷 worktree 字段；取不到时按上游可见性落三态文案（复核轮2
-  // 修复：单一成因会造出假陈述——上游在载荷内但未配 worktree 并非「不在缓存」）。
-  // 中英键集对称：None = 态①可达上游全在缓存且均未配 worktree；Absent = 态②可达
-  // 上游全不在缓存；Mixed = 态③部分不在缓存 + 可见上游未配 worktree。
-  'flowmap.detail.mergeUpstreams': '收的 worktree/分支',
-  'flowmap.detail.mergeUpstreamsNone': '不可得（上游节点未配置 worktree）',
-  'flowmap.detail.mergeUpstreamsAbsent': '不可得（上游节点不在当前载荷缓存）',
-  'flowmap.detail.mergeUpstreamsMixed': '不可得（部分上游不在当前载荷缓存，可见上游未配置 worktree）',
   'agentFile.hint': '此文件是项目工作区根的 agent 指令（AGENTS.md），可编辑并保存。',
 
   // === Friends & messages (A2A) ===
@@ -788,7 +631,6 @@ export default {
   'input.ph.attachments': '已附加文件——输入一句话一起发送',
   'input.ph.listening': '聆听中…',
   'input.ph.drag': '按住语音球右滑，进入全双工语音',
-  'input.askPlaceholder': '输入你的问题...',
   'input.skillPlaceholder': '输入指令补充...',
   'input.compactPlaceholder': '输入压缩指令（可选），直接回车开始压缩...',
   'input.voiceListening': '正在聆听...',
@@ -1572,9 +1414,6 @@ export default {
   // 作者报告 2026-12-14（清残留批）：说明一行的 settings.modelChainSectionHint 随该行退役、
   // settings.modelRulesTitle / settings.modelRulesHint 随规则编辑器搬去 /model 面板后**零消费**
   // ——三键连根拔除（防复活钉 = tests/model-chain-slim.spec.mjs 的 RETIRED_KEYS）。
-  'modelRules.mode.follow': '全部跟随',
-  'modelRules.mode.slots': '分开配置（槽）',
-  'modelRules.mode.rules': '规则（接管）',
   'modelRules.source': '源码',
   'modelRules.diagramEmpty': '暂无规则。',
   'modelRules.draftLabel': '规则草稿',
@@ -1648,7 +1487,7 @@ export default {
   // 说明行（作者令 2026-12-14 第二阶段逐字）：「Bot 会话默认走此模型。」——12:43 批退役
   // 的是其它卡上重复的灰字状态句，本行是作者点名要留的那一句，随本批回册。
   'model.defaultBotStatus': 'Bot 会话默认走此模型',
-  'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
+  'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含文档临时会话未单独指定时），统一使用此默认模型。',
   // 控件小字标签（作者令 2026-12-14 20:55：说清哪个下拉调模型、哪个调思考强度）。
   'model.fieldModel': '模型',
   'model.fieldThinking': '思考强度',
@@ -2249,9 +2088,7 @@ export default {
   // 选择题/secret/已终结卡一律静默无入口，作者修正①②；多文件 ≤9/单件 ≤100MB）。
   'askUser.replyAttachTitle': '回复附件（可选）',
   'askUser.attachEmpty': '拖入文件或图片，或 Ctrl/⌘+V 粘贴 —— 也可点击选择',
-  'askUser.attachUploading': '上传中 {n}%',
   'askUser.attachUploadingLabel': '上传中…',
-  'askUser.attachAttached': '已附',
   'askUser.attachRetry': '重试',
   'askUser.attachUploadFailed': '上传失败',
   'askUser.attachCardClosed': '提问已结束',
@@ -2270,7 +2107,6 @@ export default {
   'askUser.attachCountBadge': '已回答 · 附 {n} 个文件',
   'askUser.removeAttachment': '移除附件 {name}',
   'chat.waitingQuestion': '等待问题...',
-  'chat.askFailed': '询问失败',
   'chat.askLabel': '询问',
   'chat.skillLabel': 'skill: {skill}',
   'chat.allowTool': '允许 {tool}？',
@@ -2290,6 +2126,10 @@ export default {
   'perm.detail.noRule': '该闸的固定确认项（无命中规则）',
   'chat.copied': '已复制！',
   'chat.copy': '复制',
+  'chat.codeWrap': '换行',
+  'chat.codeLineNumbers': '行号',
+  'chat.codePlaintext': '纯文本',
+  'chat.codeOverlong': '未着色（超长）',
   'human.details': '细节',
   // 认知二期产品批①选档器（§6.2 五档参数表产品化；档名/档价值观/覆盖参数）
   // rich-render 批（2026-11-05）：图围栏 / SVG 围栏 / 公式共用的失败态与读数。
@@ -2351,7 +2191,6 @@ export default {
   // compact 态发送路径与持久化队列回放仍会翻译它们，摘除前的引擎 UI 历史亦然）
   'slash.clearDone': '上下文已清除，LLM 记忆已重置。',
   'slash.compactDone': '压缩已触发...',
-  'slash.ask': '对最新回复提问（不影响上下文）',
   'slash.skillDefault': '运行技能',
   'slash.skillActivated': '使用技能: {skill}',
   'slash.skillBadge': '技能',
@@ -2540,35 +2379,6 @@ export default {
   'delegate.externalModelDefault': '留空使用 CLI 默认',
   'delegate.externalModelSaved': '已保存',
   'delegate.externalModelError': '模型设置读取或保存失败',
-  // ② S10 per-task 链视图顶栏返回钮
-  'delegate.backToTasks': '返回任务列表',
-  // ③ S11 结构总视图头
-  'delegate.structure': '委托结构',
-  // ④ S11 FIFO 泳道头
-  // ⑤ S11 worktree 座标
-  'delegate.worktree': '工作树',
-  // ⑤b 跨设备 worktree 归属修复批（2026-10-30）：设备项目无 worktree 腿（设备仓无
-  // git / 不可达回落）——Worktree 行显示 workspace 路径并标注「直接使用工作区」。
-  'delegate.workspaceSeat': '直接使用工作区',
-  // ⑥ S16 外部行出口动作（openNative 钮 title/aria）
-  'delegate.openNative': '在原软件打开',
-  // ⑦ S10 fail-soft 态（链拉取失败；行保留，点击重试）
-  'delegate.chainUnavailable': '链视图暂时打不开，点击重试',
-  // delegate-ui 批（2026-10-08 · 视图④ delegate 详情条：星型区头/归档入口）
-  'delegate.children': '子代理',
-  // delegate-ui 修订批（用户九点③⑨ · 2026-10-09）
-  'delegate.chainSteps': '链 {n} 步',
-  // === delegate/flowmap 两层架构批（2026-10-09 · 规格 §C/§D/§E/H.4）===
-  // 两层标题键（E 两层视觉签名）＋ 抽屉/自动归档键（D 唯一归档面）＋ L1 空态。
-  // kidsBadge/flowBadge 不另设键：子代理词复用 delegate.children，flow 保持数据词。
-  'delegate.flowmap.title': '委托流程图',
-  'delegate.projectflow.title': '项目流程图',
-  'delegate.archive.toast': '{n} 已收口',
-  'delegate.disposition.move': '移入历史',
-  'delegate.disposition.undo': '撤销',
-  'delegate.disposition.error': '表态更新失败',
-  'delegate.archive.openFlow': '流程图 →',
-  'delegate.archive.drawerTitle': '已归档委托',
   // === 链视图（链视图紧凑 v2 批 2026-10-01 · 前端面 §16 草案键表）===
   // 徽标五态（§二.1.3）+ 悬停三条 + 取消确认框一条 + 未分组一条。
   // 🔴 定稿由复核位抽取呈作者（本位只按 mockup 措辞起草）。
@@ -2708,6 +2518,7 @@ export default {
   'canvas.revealInExplorer': '在资源管理器中显示',
   'canvas.revealInFileManager': '在文件管理器中打开',
   'canvas.revealMissing': '文件已不存在',
+  'canvas.revealNotAbsolute': '路径不是绝对路径，无法在资源管理器中定位',
   'canvas.revealRefused': '这个位置不允许在文件管理器中打开',
   'canvas.revealFailed': '打开文件管理器失败',
   // pop-file-card-ctx 批（2026-12-01，作者令「支持右键复制路径…支持在所在设备的
@@ -3487,7 +3298,6 @@ export default {
   'flowViewers.loading': '加载中…',
   'flowViewers.saved': '✓ 已保存',
   'flowViewers.saveFailed': '保存失败: {msg}',
-  'flowList.createHint': '创建 ~/{dir}/flows/&lt;name&gt;/flow.json 以定义 DAG 工作流',
   // 中文化补漏批（2026-08-30）：实体类型/工作流术语/面板硬编码收口
   'agentManager.systemPrompt': '系统提示词',
   'agentManager.viewSource': '查看源码',
@@ -3611,20 +3421,8 @@ export default {
   // js/contentI18n.js. zh values are the server values VERBATIM (no semantic
   // rewrite); en values are translations. Keep en/zh key sets symmetric —
   // scripts/verify-i18n-sweep.cjs asserts Object.keys(zh).length === Object.keys(en).length.
-  // P1-2 批登记项（2026-10-03）：下面两对键对应已退役的 general/kernel 名。
-  // 本文件是**显示面字典**（contentI18n.js 自陈 DISPLAY-ONLY：服务端信号值原样
-  // 保留，仅在客户端渲染点按 locale 取串），零进 LLM 上下文；且 builtin-merge 批
-  // 后服务端不再产出这两个 agent id ⇒ 键零消费点。按「显示面/注释面登记并延后」
-  // 口径保留，删除归注释/文本清理批（`content.agent.kernel.desc` 另引已删除的
-  // `AgentCore.KernelFixedTools` 常量，同属该批）。
-  'content.agent.general.name': 'general',
-  'content.agent.general.desc': '通用执行 agent——能力由分配的 plugins 决定',
-  'content.agent.kernel.name': 'kernel',
-  'content.agent.kernel.desc': '极简内核（Delegate 内核）：Bot 经 Delegate 派发的一次性任务执行者——六件基础工具（Read/Write/Edit/Glob/Grep/Bash，均支持 device= 远端）+ AskUserQuestion，共七件；无项目上下文、无记忆、不派发子代理。用于「不属任何项目 ∧ 需实际执行动作 ∧ 单次」的任务。工具面为机制固定（AgentCore.KernelFixedTools = BaseTools + AskUserQuestion；本文件 tools/skills 声明因 ConvergedAgentNames 含 kernel 而整体失效）。',
   'content.plugin.visual-report.name': 'visual-report',
   'content.plugin.visual-report.desc': '可视化汇报与人读化报告包——节点获得用专业工具（matplotlib/graphviz/plotly）出图、把人读化报告写成给人读的一屏结论、落盘交付并给绝对路径的能力（展示与打开归Bot，不调用 Pop）。适用于画图表、画架构图、画流程图、数据可视化、出图配图、做可视化汇报、写给人看的汇报、交付文档、验收报告、调研报告、复盘报告、写给项目负责人的总结、报告太长要压缩、过程件与交付件分开等任务。内含 skill：visual-report（图表/架构图/流程图生成规范：配色、排版、标注、布局审美、单文档 ≤3 图预算；人读交付体例：四段骨架、体量预算；md 规则：图片嵌入、可跳转目录、LaTeX 公式）。不适用于插件封装（另配 nebflow-plugin-creator）；HTML 卡片样式另配 design-cards。组件面：无 mcp.json、无工具扩展。',
-  'content.plugin.nebflow-plugin-creator.name': 'nebflow-plugin-creator',
-  'content.plugin.nebflow-plugin-creator.desc': '插件封装器包——节点获得把能力需求封装为合规插件包的全流程执行能力（三输入分析→包生成→机械自检→落盘即生效的交付自检）。适用于把已有 skill 或能力封装成插件、做一个能 Y 的新插件、写 plugin.json 与 SKILL.md、插件描述质量体检、跑包校验脚本等任务。内含 skills：plugin-packaging（三输入→生成→自检→交付的封装主流程，含同名冲突与 digest 漂移等六分叉处置、交付前自检与来源/digest 报告口径）、description-quality（manifest 五段式描述规范：模板、好坏范例、M1-M15 判定口径与核心词表圈定法）。验证与质量审查任务另配 qa 插件。无 mcp.json、无工具扩展。',
   'content.project.general.name': 'general',
   'content.project.general.desc': 'General-purpose project for executing general tasks: any domain, one-off or recurring; Bot 派发，节点执行。',
 
@@ -3820,7 +3618,6 @@ export default {
   // 空态事实行（牌堆为空 / 过滤后为空 —— 只在事实不同的时候分开说）。
   // 顶部悬浮「⋯」两级菜单（todo-mobile-topmenu 批 2026-11-06）
   // 互动框（impl-row-reply 批 2026-11-06）
-  'todoface.replyPh': '回复这个待办…',
   // ── 感知域（mail-perception-impl 批）──
   'perception.title': '感知',
   'perception.close': '关闭',
@@ -4113,7 +3910,6 @@ export default {
   'liveSessions.inactive': '已失活',
   'liveSessions.lastFrameArchive': '已失活 · 末帧存档（非直播）',
   'liveSessions.readonlyTag': '只读',
-  'liveSessions.more': '更多',
   'cuWatch.tabTitle': 'CU 窗口只读观察',
 };
 

@@ -15,7 +15,7 @@
 import { t } from '../i18n.js';
 import { escapeHtml } from '../utils.js';
 import { itemTypeForFileName } from '../fileViewers.js';
-import { fileIconStyle, extOf, hydrateMedia, clearMediaFailure } from '../popArtifacts.js';
+import { fileIconStyle, extOf, hydrateMedia, clearMediaFailure, openMediaItemClick } from '../popArtifacts.js';
 import { CLOSE_X_SVG } from '../reference.js';
 import { setHtmlTree } from '../dom.js';
 
@@ -70,16 +70,101 @@ export function attachmentRemoveButton(onRemove, label) {
  *           iconOnly?:boolean}} [opts]
  *  @returns {HTMLElement}
  */
+export const ATT_RING_CIRCUMFERENCE = 2 * Math.PI * 13;
+
+/** 视频扩展名兜底（itemTypeForFileName 注册表未就绪/未认领时的判据；不新增扩展名真源：
+ *  注册表声明优先，本表只接常见视频档）。 */
+const ATT_VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|ogv|mkv|avi)$/i;
+/** 拖拽/横滑判定阈值（与 lightbox 框图打开的防误触闸同档口径）：起手到落点位移
+ *  超过该值即视为拖动/滑动，不触发打开。 */
+const ATT_DRAG_SLOP_PX = 10;
+const ATT_FACE_CONTROL_SEL = '.att-remove, .att-thumb-retry, .att-retry-btn, .att-progress-ring';
+
+/**
+ * 带进度的上传环（单源：主会话附件条与 AskUser 卡片附件共用同一 DOM/类名）。
+ * @param {number} pct
+ * @param {{finalizing?: boolean, finalizingLabel?: string}} [opts]
+ * @returns {HTMLElement}
+ */
+export function attachmentProgressRing(pct, opts) {
+  const o = opts || {};
+  const finalizing = !!o.finalizing;
+  const shown = finalizing ? 99 : Math.min(99, Math.max(0, Math.round(pct || 0)));
+  const ring = document.createElement('span');
+  ring.className = 'att-progress-ring';
+  ring.setAttribute('role', 'progressbar');
+  ring.setAttribute('aria-valuemin', '0');
+  ring.setAttribute('aria-valuemax', '100');
+  ring.setAttribute('aria-valuenow', String(shown));
+  ring.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
+  if (finalizing) ring.classList.add('att-finalizing');
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('class', 'att-progress-svg');
+  svg.setAttribute('viewBox', '0 0 32 32');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const track = document.createElementNS(svgNs, 'circle');
+  track.setAttribute('class', 'att-progress-track');
+  track.setAttribute('cx', '16');
+  track.setAttribute('cy', '16');
+  track.setAttribute('r', '13');
+
+  const arc = document.createElementNS(svgNs, 'circle');
+  arc.setAttribute('class', 'att-progress-arc');
+  arc.setAttribute('cx', '16');
+  arc.setAttribute('cy', '16');
+  arc.setAttribute('r', '13');
+  arc.style.strokeDasharray = `${ATT_RING_CIRCUMFERENCE.toFixed(2)}`;
+  arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - shown / 100)).toFixed(2)}`;
+
+  svg.append(track, arc);
+
+  const pctEl = document.createElement('span');
+  pctEl.className = 'att-progress-pct';
+  pctEl.textContent = finalizing ? (o.finalizingLabel || '') : `${shown}%`;
+
+  ring.append(svg, pctEl);
+  return ring;
+}
+
+/**
+ * 原地更新上传环（不重建 DOM，保留焦点与节点身份）。
+ * @param {Element|null} ring
+ * @param {number} pct
+ * @param {{finalizing?: boolean, finalizingLabel?: string}} [opts]
+ */
+export function updateAttachmentProgressRing(ring, pct, opts) {
+  const el = ring instanceof HTMLElement ? ring : null;
+  if (!el) return;
+  const o = opts || {};
+  const finalizing = !!o.finalizing;
+  const shown = finalizing ? 99 : Math.min(99, Math.max(0, Math.round(pct || 0)));
+  el.setAttribute('aria-valuenow', String(shown));
+  el.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
+  el.classList.toggle('att-finalizing', finalizing);
+  const arc = /** @type {SVGElement|null} */ (el.querySelector('.att-progress-arc'));
+  if (arc) arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - shown / 100)).toFixed(2)}`;
+  const pctEl = el.querySelector('.att-progress-pct');
+  if (pctEl) pctEl.textContent = finalizing ? (o.finalizingLabel || '') : `${shown}%`;
+}
+
 export function renderAttachmentFace(att, opts) {
   const o = opts || {};
   const nameText = String(att.name || '');
   const src = String(att.src || '');
   const pathText = String(att.path || '');
+  const mimeText = String(att.mime || '');
   const dryFill = typeof att.fill === 'function' ? att.fill : null;
-  const isMedia = /^image\//.test(String(att.mime || '')) || itemTypeForFileName(nameText) === 'image';
+  const isImage = /^image\//.test(mimeText) || itemTypeForFileName(nameText) === 'image';
+  const isVideo = !isImage && (
+    /^video\//.test(mimeText) || itemTypeForFileName(nameText) === 'video' || ATT_VIDEO_EXT_RE.test(nameText)
+  );
+  const mediaKind = isImage ? 'image' : (isVideo ? 'video' : '');
   const withClass = (cls) => cls + (o.className ? ' ' + o.className : '');
   let root;
-  if (isMedia && (src || pathText || dryFill)) {
+  if (isImage && (src || pathText || dryFill)) {
     root = document.createElement('div');
     root.className = withClass('att-thumb-wrap');
     // 纯缩略图档（输入框族）：面上没有文件名，名字退到 title（hover）——
@@ -149,36 +234,100 @@ export function renderAttachmentFace(att, opts) {
   } else {
     root = document.createElement('div');
     const iconSpec = fileIconStyle(extOf(nameText));
+    const iconHtml = '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">'
+      + escapeHtml(iconSpec.label) + '</span>';
     // 纯类型图标档（输入框族：主会话附件条 / 消息窗 composer 附件条 / 引用携带附件组）：
     // 面上只有色族扩展名块（fileIconStyle 单源），**无文件名** —— 名称只进 title 与
     // aria-label（hover/读屏仍可读全名，禁静默丢信息）。
     if (o.iconOnly) {
       root.className = withClass('att-file is-icon');
       root.title = nameText;
-      setHtmlTree(root, '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">'
-        + escapeHtml(iconSpec.label) + '</span>');
+      setHtmlTree(root, iconHtml);
       root.setAttribute('aria-label', nameText);
-      return finishFace(root);
+      return finishFace(root, mediaKind);
     }
     root.className = withClass('att-file');
     root.title = nameText;
     setHtmlTree(root, '<svg class="att-file-glyph" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>'
-      + '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">' + escapeHtml(iconSpec.label) + '</span>'
+      + iconHtml
       + '<span class="att-file-name">' + escapeHtml(nameText) + '</span>');
   }
-  return finishFace(root);
+  return finishFace(root, mediaKind);
+
+  /** 单源默认打开：一个图片/视频附件面被点击（或键盘 Enter/Space）时，走与正常图片、
+   *  视频消息消息卡**同一条**打开链路（popArtifacts.openMediaItemClick →
+   *  mediaOpenRoute.routeMediaClick → lightbox.openImageGallery 统一画廊；图片
+   *  可视/视频播放共用一个查看器，不新造第二套）。调用方显式 `opts.onClick` 优先；
+   *  `opts.activate === false` 关闭默认激活（外层已有交互控件的宿主，如答复附件
+   *  的预览钮）。 */
+  function defaultActivate(el, kind) {
+    if (!kind || el.classList.contains('is-failed')) return;
+    // 面被嵌在既有交互控件（button / role=button / 链接）里 ⇒ 动作归外层控件，
+    // 避免嵌套交互语义与双开（如 AskUser 答复芯片的预览钮）。
+    const hostControl = el.parentElement && el.parentElement.closest('button, [role="button"], a[href]');
+    if (hostControl) return;
+    const liveImg = el.querySelector('img.att-thumb');
+    const liveSrc = liveImg && !el.classList.contains('is-failed') ? (liveImg.currentSrc || liveImg.src || '') : '';
+    const blob = att.blob && typeof att.blob.size === 'number' && att.blob.size > 0 ? att.blob : null;
+    const itemSrc = src || liveSrc || '';
+    if (!itemSrc && !pathText && !blob) return;
+    const item = {
+      kind,
+      name: nameText,
+      src: itemSrc,
+      path: pathText,
+      ...(mimeText ? { mime: mimeText } : {}),
+      ...(blob ? { blob } : {}),
+    };
+    openMediaItemClick(item, undefined, el);
+  }
 
   /** 可点面（role/tabIndex/Enter·Space）与 ✕ 角标：两档同法挂根元素。 */
-  function finishFace(el) {
-    if (o.onClick) {
+  function finishFace(el, kind) {
+    const explicitClick = o.onClick;
+    const wantDefault = !explicitClick && o.activate !== false && !!kind && !!(
+      src || pathText || att.blob || (kind === 'image' && dryFill)
+    );
+    if (explicitClick || wantDefault) {
       el.classList.add('is-clickable');
       el.setAttribute('role', 'button');
       el.tabIndex = 0;
       if (o.ariaLabel) el.setAttribute('aria-label', o.ariaLabel);
-      el.addEventListener('click', /** @type {EventListener} */ (/** @type {any} */ (o.onClick)));
-      el.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.onClick(e); }
-      });
+      else if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', nameText);
+      if (explicitClick) {
+        const clickHandler = /** @type {EventListener} */ (/** @type {any} */ (explicitClick));
+        el.addEventListener('click', clickHandler);
+        el.addEventListener('keydown', (e) => {
+          if (e.target !== el) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); explicitClick(e); }
+        });
+      } else {
+        // 拖拽 / 横滑 / 滑动返回防误触：起手到落点位移超阈值不打开；✕/重试/进度控件
+        // 的点击不触发打开（删除按钮自身亦 stopPropagation，双闸）。
+        let down = null;
+        const isControl = (target) => target instanceof Element && !!target.closest(ATT_FACE_CONTROL_SEL);
+        el.addEventListener('pointerdown', (e) => {
+          down = isControl(e.target) ? null : { x: e.clientX, y: e.clientY };
+        });
+        el.addEventListener('pointercancel', () => { down = null; });
+        el.addEventListener('click', (e) => {
+          if (isControl(e.target)) return;
+          let moved = 0;
+          if (down) {
+            moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+            down = null;
+          }
+          if (moved > ATT_DRAG_SLOP_PX) return;
+          defaultActivate(el, kind);
+        });
+        el.addEventListener('keydown', (e) => {
+          if (e.target !== el) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            defaultActivate(el, kind);
+          }
+        });
+      }
     }
     if (o.rm) el.appendChild(o.rm);
     return el;

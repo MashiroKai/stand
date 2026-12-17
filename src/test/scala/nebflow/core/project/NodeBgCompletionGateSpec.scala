@@ -12,7 +12,7 @@ import nebflow.actor.{ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRec
 import nebflow.agent.{AgentLibrary, SharedResources, SpecResources}
 import nebflow.core.processor.TaskStuckWatcher
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{BgTaskRegistry, FileLockManager, NodeEditTool, ShellSession, ToolContext}
+import nebflow.core.tools.{BgTaskRegistry, FileLockManager, TestNodeEdit, ShellSession, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.gateway.WsHub
 import nebflow.llm.ModelCandidate
@@ -343,7 +343,7 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
       // （`{pass,failed}/result`）；bare `"Nebula"` 今日 = 纯出口标记（零投递）。
       "out" -> Json.fromString(extraOut.getOrElse("(pass,failed)Nebula"))
     )
-    NodeEditTool
+    TestNodeEdit
       .call(nodeInput(project, name, extras*).asObject.get, ctx)
       .map(_.left.map(_.message))
       .flatMap {
@@ -390,7 +390,7 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
   /** 流程图事件留痕（FlowMapEventLog JSONL）读取。 */
   private def readEvents(ws: os.Path): IO[List[String]] =
     IO.blocking {
-      val f = ws / ".nebflow" / "flow-map-events.jsonl"
+      val f = ws / ".stand" / "flow-map-events.jsonl"
       if os.exists(f) then os.read(f).linesIterator.toList else Nil
     }
 

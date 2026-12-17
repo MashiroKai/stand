@@ -279,26 +279,22 @@ class AskAnswerLandingSpec extends CatsEffectSuite:
 
   // ───────────── decide 纯函数判据（单点分派表固化） ─────────────
 
-  test("L4 decide 判据表：三臂 + 宿主缺席各分支（按形状分派，不与文案全等）") {
+  test("L4 decide 判据表：两臂 + 宿主缺席各分支（按形状分派，不与文案全等）") {
     import AskAnswerLanding.*
     import AskAnswerLanding.Landing.*
     def shapeOf(l: Landing): String = l match
       case ProjectReentry => "ProjectReentry"
-      case DelegateInjection => "DelegateInjection"
       case Fail(_) => "Fail"
     // 归因缺席 ⇒ 失败出口（原因文案由 land 端到端面承载，L2 断言其内容）
-    assertEquals(shapeOf(decide(false, false, false, false)), "Fail")
-    // 臂1：节点在项目图内 + 宿主带指令面（图内分派只看 projectActorPresent，
-    // delegateHostAlive 不参与——land 的图内调用点恒传 false）
-    assertEquals(shapeOf(decide(true, true, true, true)), "ProjectReentry")
-    assertEquals(shapeOf(decide(true, true, true, false)), "ProjectReentry")
+    assertEquals(shapeOf(decide(false, false, false)), "Fail")
+    // 臂1：节点在项目图内 + 宿主带指令面
+    assertEquals(shapeOf(decide(true, true, true)), "ProjectReentry")
     // 图内但 actorRef 缺席 ⇒ 失败（decide 仅凭布尔表态；文案分派在 land 单点）
-    assertEquals(shapeOf(decide(true, true, false, true)), "Fail")
-    // 臂2：节点不在项目图（委托作用域）+ 委托宿主活
-    assertEquals(shapeOf(decide(true, false, false, true)), "DelegateInjection")
-    assertEquals(shapeOf(decide(true, false, false, false)), "Fail")
+    assertEquals(shapeOf(decide(true, true, false)), "Fail")
+    // 节点不在项目图（委托作用域图已退役）⇒ 失败
+    assertEquals(shapeOf(decide(true, false, false)), "Fail")
     // 归因缺席的 Fail 确实是 Fail 分支（非对象臂）
-    decide(false, false, false, false) match
+    decide(false, false, false) match
       case Fail(_) => ()
       case other => fail(s"归因缺席必须判 Fail，实际：$other")
   }

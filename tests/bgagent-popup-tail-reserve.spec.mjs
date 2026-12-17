@@ -123,7 +123,8 @@ async function popupCase(browser, { tag, dark, view, mobile, status, tools = 6, 
       const pend = sent.filter((fr) => fr.type === 'getHistory' && fr.sessionId === sid);
       if (pend.length > window.__n) {
         window.__n = pend.length;
-        window.__wsMock.onmessage({ data: JSON.stringify({ type: 'historyPage', sessionId: sid, messages: msgs, total: msgs.length, offset: 0, hasMore: false }) });
+        const req = pend.at(-1);
+        window.__wsMock.onmessage({ data: JSON.stringify({ type: 'historyPage', sessionId: sid, messages: msgs, total: msgs.length, offset: 0, hasMore: false, ...(req && req.requestId ? { requestId: req.requestId } : {}) }) });
       }
     }, 40);
   }, [SID, historyRows(tools)]);

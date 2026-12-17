@@ -951,63 +951,53 @@ object BackoffSupervisor:
         final case class CompletionForce(note: String) extends CompletionDecision
 
         /**
-         * 可信后代段（三段闸的 ②）：作用域图在飞节点 ②a（DelegateInflightGate 读数
-         * 单点——图内节点即「我派出的工作」）∪ 子代理任务行在飞 ②b（parentSessionId
-         * == 本会话、status ∈ {running, restarting}——行先于 actor 注册落盘，排队/
-         * 启动中/派生竞态天然被行覆盖）∪ 会话启动 lease 在持 ②c（revival/续起在飞 ⇒
-         * 短暂 defer，锁释放后重评）。任何一段命中 ⇒ hold：不终态化、不归档、不卸载
-         * ——中途回复按进度消息投递（[[deliverProgressMessage]]），绝不冒充完成。
+         * 可信后代段（三段闸的 ②）：子代理任务行在飞 ②b（parentSessionId == 本会话、
+         * status ∈ {running, restarting}——行先于 actor 注册落盘，排队/启动中/派生竞态
+         * 天然被行覆盖）∪ 会话启动 lease 在持 ②c（revival/续起在飞 ⇒ 短暂 defer，锁释放
+         * 后重评）。任何一段命中 ⇒ hold：不终态化、不归档、不卸载——中途回复按进度消息投
+         * 递（[[deliverProgressMessage]]），绝不冒充完成。
+         * 作用域图在飞节点段（原 ②a）随节点引擎退役删除。
          * 本段**不设强制终态 cap**：卡死后代由 ChildOrphanWatch/BgTaskReaper 既有
          * 看护收割；cap（completionCapMs/bgIdleCapMs）只服务后台作业段 ①。
          */
         def trustedDescendantHold: IO[Option[String]] =
-          nebflow.core.delegate.DelegateInflightGate.read(subagentId).flatMap { reading =>
-            if reading.inFlight then
-              IO.pure(
-                Some(
-                  s"${reading.nodes.size} in-flight chain node(s): " +
-                    reading.nodes.map(n => s"${n.name}(${n.status})").take(5).mkString(", ")
-                )
-              )
-            else
-              resources.subAgentTaskStore.findRunningTasks
-                .map(_.filter(t => t.parentSessionId == subagentId && InFlightChildStatuses.contains(t.status)))
-                .flatMap { inflight =>
-                  if inflight.nonEmpty then
-                    // Bounded escalation: a child row with no live actor and no progress beyond the
-                    // escalation window is flagged (never terminalized); a parked child keeps its
-                    // registry entry and therefore stays a legitimate hold.
-                    val escalationMs = Defaults.DelegateDescendantHoldEscalationMs
-                    val description =
-                      s"${inflight.size} child task row(s) in flight: " +
-                        inflight.map(t => s"${t.taskId}(${t.status})").take(5).mkString(", ")
-                    if escalationMs <= 0L then IO.pure(Some(description))
-                    else
-                      resources.agentRegistry.get.flatMap { registry =>
-                        val now = System.currentTimeMillis()
-                        val (live, orphaned) = inflight.partition(t => registry.contains(t.taskId))
-                        val stalled = orphaned.filter { t =>
-                          val since = t.activityAt.orElse(t.statusAt).getOrElse(t.spawnedAt)
-                          now - since >= escalationMs
-                        }
-                        if live.isEmpty && stalled.nonEmpty && stalled.size == inflight.size then
-                          stalled.traverse_(t => resources.subAgentTaskStore.markSuspectedLostTerminal(t)) *>
-                            logger
-                              .warn(
-                                s"BackoffSupervisor: delegate $subagentId descendant hold escalated — " +
-                                  s"${stalled.size} child row(s) have no live actor after ${escalationMs}ms " +
-                                  s"(${stalled.map(t => s"${t.taskId}(${t.status})").mkString(", ")}); " +
-                                  "flagged for manual review, completion released instead of held silently"
-                              )
-                              .as(None)
-                        else IO.pure(Some(description))
-                      }
-                    end if
-                  else if nebflow.core.delegate.SessionStartLease.isHeld(subagentId) then
-                    IO.pure(Some("session start lease held (revival/continuation in progress)"))
-                  else IO.pure(None)
-                }
-          }
+          resources.subAgentTaskStore.findRunningTasks
+            .map(_.filter(t => t.parentSessionId == subagentId && InFlightChildStatuses.contains(t.status)))
+            .flatMap { inflight =>
+              if inflight.nonEmpty then
+                // Bounded escalation: a child row with no live actor and no progress beyond the
+                // escalation window is flagged (never terminalized); a parked child keeps its
+                // registry entry and therefore stays a legitimate hold.
+                val escalationMs = Defaults.DelegateDescendantHoldEscalationMs
+                val description =
+                  s"${inflight.size} child task row(s) in flight: " +
+                    inflight.map(t => s"${t.taskId}(${t.status})").take(5).mkString(", ")
+                if escalationMs <= 0L then IO.pure(Some(description))
+                else
+                  resources.agentRegistry.get.flatMap { registry =>
+                    val now = System.currentTimeMillis()
+                    val (live, orphaned) = inflight.partition(t => registry.contains(t.taskId))
+                    val stalled = orphaned.filter { t =>
+                      val since = t.activityAt.orElse(t.statusAt).getOrElse(t.spawnedAt)
+                      now - since >= escalationMs
+                    }
+                    if live.isEmpty && stalled.nonEmpty && stalled.size == inflight.size then
+                      stalled.traverse_(t => resources.subAgentTaskStore.markSuspectedLostTerminal(t)) *>
+                        logger
+                          .warn(
+                            s"BackoffSupervisor: delegate $subagentId descendant hold escalated — " +
+                              s"${stalled.size} child row(s) have no live actor after ${escalationMs}ms " +
+                              s"(${stalled.map(t => s"${t.taskId}(${t.status})").mkString(", ")}); " +
+                              "flagged for manual review, completion released instead of held silently"
+                          )
+                          .as(None)
+                    else IO.pure(Some(description))
+                  }
+                end if
+              else if nebflow.core.delegate.SessionStartLease.isHeld(subagentId) then
+                IO.pure(Some("session start lease held (revival/continuation in progress)"))
+              else IO.pure(None)
+            }
 
         /**
          * 闸 hold 时的进度消息：本轮末条 assistant 文本按 `kind="delegate-progress"`

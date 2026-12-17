@@ -6,7 +6,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.actor.AgentCommand
 import nebflow.bridge.AskAnswerReceipt
-import nebflow.core.project.{DelegateFlowHosts, FlowMapEventLog, ProjectRuntimeRegistry}
+import nebflow.core.project.{FlowMapEventLog, ProjectRuntimeRegistry}
 import nebflow.core.tools.ToolContext
 import nebflow.shared.{AskItem, NebflowLogger}
 
@@ -69,12 +69,11 @@ private[agent] object AskAnswerLanding:
     s"已收到。发起会话已结束，答案已转交引擎重入（「$target」将以该答复继续）。"
 
   /**
-   * 着陆判定（纯函数，单点分派；spec 固化三臂判据）。
+   * 着陆判定（纯函数，单点分派；spec 固化判据）。
    *
    * @param hasAttribution     归因二元组 (project, flowNodeId) 是否齐备
-   * @param nodeInProjectGraph 节点在归因项目图内（非委托作用域节点）
+   * @param nodeInProjectGraph 节点在归因项目图内
    * @param projectActorPresent 项目宿主带 ProjectActor（重入指令面）
-   * @param delegateHostAlive  委托作用域宿主在册且委托会话存活（臂2 前提）
    */
   sealed trait Landing
 
@@ -82,24 +81,19 @@ private[agent] object AskAnswerLanding:
     /** 臂1：项目链引擎重入（ProjectActor.AskAnswerReentry）。 */
     case object ProjectReentry extends Landing
 
-    /** 臂2：委托链注入委托会话（作用域根的 ImmediateInput）。 */
-    case object DelegateInjection extends Landing
-
     /** 臂3：失败出口（显式回执 + 审计 + toast，绝不静默）。 */
     final case class Fail(reason: String) extends Landing
 
   def decide(
     hasAttribution: Boolean,
     nodeInProjectGraph: Boolean,
-    projectActorPresent: Boolean,
-    delegateHostAlive: Boolean
+    projectActorPresent: Boolean
   ): Landing =
     if !hasAttribution then Landing.Fail("归因缺席：发起会话非项目/委托节点会话（root/直会话已结束），答案无法重入")
     else if nodeInProjectGraph then
       if projectActorPresent then Landing.ProjectReentry
       else Landing.Fail("宿主不在：项目已挂载但无引擎指令面（ProjectActor 缺席），答案无法重入")
-    else if delegateHostAlive then Landing.DelegateInjection
-    else Landing.Fail("宿主不在：归因节点已不在任何在册引擎图中（项目图无此节点、委托宿主未在册或已收割），答案无法重入")
+    else Landing.Fail("宿主不在：归因节点已不在任何在册引擎图中（项目图无此节点；委托作用域图已退役），答案无法重入")
 
   /**
    * 着陆执行面（bridge `sessionAlive=false` 分支的唯一入口）。
@@ -125,8 +119,7 @@ private[agent] object AskAnswerLanding:
           decide(
             hasAttribution = false,
             nodeInProjectGraph = false,
-            projectActorPresent = false,
-            delegateHostAlive = false
+            projectActorPresent = false
           ) match
             case Landing.Fail(r) => r
             case _ => "归因缺席"
@@ -144,61 +137,26 @@ private[agent] object AskAnswerLanding:
                   decide(
                     hasAttribution = true,
                     nodeInProjectGraph = true,
-                    projectActorPresent = rt.actorRef.isDefined,
-                    delegateHostAlive = false
+                    projectActorPresent = rt.actorRef.isDefined
                   ) match
                     case Landing.ProjectReentry => reenterProject(requestId, node, answerText, rt, ctx)
                     case Landing.Fail(reason) =>
                       failWith(reason, Some(rt.project.workspace), Some(project), Some(nodeId))
-                    case Landing.DelegateInjection =>
-                      failWith("宿主不在：项目图无重入指令面", Some(rt.project.workspace), Some(project), Some(nodeId))
-                case None =>
-                  // 项目宿主在但节点不在其图内 = 节点属委托作用域（归因 project =
-                  // 挂载项目名 / general 座位名）——扫委托宿主定臂。
-                  delegateHost(ctx).flatMap {
-                    case Some((host, ref)) =>
-                      decide(
-                        hasAttribution = true,
-                        nodeInProjectGraph = false,
-                        projectActorPresent = false,
-                        delegateHostAlive = ref.isDefined
-                      ) match
-                        case Landing.DelegateInjection => injectDelegate(requestId, host, ref.get, answerText, ctx)
-                        case Landing.Fail(reason) =>
-                          failWith(reason, Some(host.baseWorkspace), Some(project), Some(nodeId))
-                        case Landing.ProjectReentry =>
-                          failWith("宿主不在：委托图无分发器指令面", Some(host.baseWorkspace), Some(project), Some(nodeId))
-                    case None =>
-                      failWith(
-                        "宿主不在：归因节点已不在任何在册引擎图中（项目图无此节点、委托宿主未在册或已收割）",
-                        Some(rt.project.workspace),
-                        Some(project),
-                        Some(nodeId)
-                      )
-                  }
-              }
-            case None =>
-              // 归因项目未挂载：仍可能属委托作用域（general 座位名等）——同序扫描。
-              delegateHost(ctx).flatMap {
-                case Some((host, ref)) =>
-                  decide(
-                    hasAttribution = true,
-                    nodeInProjectGraph = false,
-                    projectActorPresent = false,
-                    delegateHostAlive = ref.isDefined
-                  ) match
-                    case Landing.DelegateInjection => injectDelegate(requestId, host, ref.get, answerText, ctx)
-                    case Landing.Fail(reason) => failWith(reason, Some(host.baseWorkspace), Some(project), Some(nodeId))
-                    case Landing.ProjectReentry =>
-                      failWith("宿主不在：委托图无分发器指令面", Some(host.baseWorkspace), Some(project), Some(nodeId))
                 case None =>
                   failWith(
-                    "宿主不在：归因项目已卸载（或链已归档），答案无法重入",
-                    None,
+                    "宿主不在：归因节点已不在任何在册引擎图中（项目图无此节点；委托作用域图已退役）",
+                    Some(rt.project.workspace),
                     Some(project),
                     Some(nodeId)
                   )
               }
+            case None =>
+              failWith(
+                "宿主不在：归因项目已卸载（或链已归档），答案无法重入",
+                None,
+                Some(project),
+                Some(nodeId)
+              )
         }
 
     end match
@@ -248,81 +206,7 @@ private[agent] object AskAnswerLanding:
 
   end reenterProject
 
-  /**
-   * 委托作用域宿主探测：归因根会话（= 作用域键 = 引擎根）即委托会话 id——
-   * 按 `DelegateFlowHosts.get(scope)` 精确取宿主，活性查统一注册表（与 bridge
-   * `sessionAlive` 同一权威）。
-   */
-  private def delegateHost(
-    ctx: ToolContext
-  ): IO[Option[(nebflow.core.project.DelegateFlowRuntime, Option[nebflow.actor.ActorRef[AgentCommand]])]] =
-    ctx.rootSessionId.map(_.trim).filter(_.nonEmpty) match
-      case None => IO.pure(None)
-      case Some(scope) =>
-        DelegateFlowHosts.get(scope).flatMap {
-          case None => IO.pure(None)
-          case Some(host) =>
-            ctx.sharedResources match
-              case Some(res) =>
-                res.agentRegistry.get
-                  .map(_.get(scope).map(_.ref))
-                  .handleError(_ => None)
-                  .map(ref => Some((host, ref)))
-              case None => IO.pure(Some((host, None)))
-        }
-
-  /** 臂2：委托链——答案注入委托会话（作用域根），由它折进节点任务重激活。 */
-  private def injectDelegate(
-    requestId: String,
-    host: nebflow.core.project.DelegateFlowRuntime,
-    delegateRef: nebflow.actor.ActorRef[AgentCommand],
-    answerText: String,
-    ctx: ToolContext
-  ): IO[Unit] =
-    val workspace = host.baseWorkspace
-    val project = host.engine.projectName
-    FlowMapEventLog
-      .append(
-        workspace,
-        project,
-        ctx.flowNodeId.getOrElse("-"),
-        AuditEventType,
-        s"social answer re-entry: requestId=$requestId answer injected into delegate session ${host.delegateId}"
-      )
-      .handleErrorWith(e => logger.warn(s"ask-answer landing: audit append failed ($project): ${e.getMessage}")) *>
-      (delegateRef ! AgentCommand.ImmediateInput(
-        text = delegateInjectionText(answerText, ctx.flowNodeId),
-        source = Some(nebflow.actor.AskUserAnswerSource.AnswerSource),
-        eventType = Some(nebflow.actor.AskUserAnswerSource.AnswerSource),
-        fromUser = true
-      )) *>
-      logger.info(
-        s"askUser answer bridge: requestId=$requestId — node session gone, answer injected into delegate " +
-          s"session ${host.delegateId}"
-      ) *>
-      AskAnswerReceipt.take(requestId).flatMap {
-        case Some(e) =>
-          e.send(reentryReceiptLine(project))
-            .handleErrorWith(err =>
-              logger.warn(s"ask-answer receipt: delegate confirmation send failed (${err.getMessage})")
-            )
-        case None => IO.unit
-      }
-
-  end injectDelegate
-
-  /** 委托注入文本：答案 = 对该问题的直接回答 + 折进节点任务的指令（5b 语义）。 */
-  private def delegateInjectionText(answerText: String, flowNodeId: Option[String]): String =
-    val nodeNote = flowNodeId.map(id => s"（节点 $id）").getOrElse("")
-    s"""── AskUser answer arrived (the asking node session has ended; social-channel answer) ──
-       |
-       |A node you dispatched$nodeNote asked the user a question; the node's session has since ended.
-       |The user's answer arrived via a social channel:
-       |
-       |$answerText
-       |
-       |Fold this answer into the task's context and continue the work with the answer in hand
-       |(the task's graph state lives in the project flow map).""".stripMargin
+  // 臂2（委托链注入）已随节点引擎退役删除。
 
   /** 臂3：失败出口——WARN + 审计（有锚点时）+ 桌面 toast + 渠道回执。绝不静默。 */
   private def fail(

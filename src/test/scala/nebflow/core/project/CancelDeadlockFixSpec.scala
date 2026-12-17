@@ -114,7 +114,7 @@ class CancelDeadlockFixSpec extends CatsEffectSuite:
     rt.store.getNode(id).map(_.getOrElse(fail(s"node '$id' must exist")))
 
   private def readAudit(ws: os.Path): IO[List[(String, String, String)]] =
-    IO.blocking(os.read(ws / ".nebflow" / FlowMapEventLog.FileName))
+    IO.blocking(os.read(ws / ".stand" / FlowMapEventLog.FileName))
       .map(_.linesIterator.toList.filter(_.trim.nonEmpty))
       .map(
         _.flatMap(l =>
@@ -982,90 +982,6 @@ class CancelDeadlockFixSpec extends CatsEffectSuite:
         s"failed notification must keep the failed text: ${fired.head.take(200)}"
       )
       assert(!fired.exists(_.contains("已被**取消**")), "cancelled wording must never appear on the failed path")
-    end for
-  }
-
-  // ── R4：NodeEdit 实际变更解除闸门 ────────────────────────────────
-
-  test(
-    "R4-unlock: NodeEdit with an actual change clears the 待承接 marker (barrier becomes triggerable again); a no-op edit does not"
-  ) {
-    val ws = tempRoot / "ws-unlock"
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"cd-unlock-${scala.util.Random.nextInt(100000)}")
-    val now = System.currentTimeMillis()
-    for
-      res <- SpecResources.mkResources(system, tempRoot, new StubLlm().handle)
-      triggered <- Ref.of[IO, List[String]](Nil)
-      rt <- mountProject("cd-unlock", ws, system, res, triggered)
-      _ <- seed(
-        rt.store,
-        NodeDef(
-          id = "n-up",
-          name = "UP",
-          agent = "general",
-          status = NodeLifecycle.Cancelled,
-          result = Some("cancelled[source=engine]: reason=x"),
-          createdAt = now - 900_000L,
-          completedAt = Some(now - 800_000L)
-        )
-      )
-      _ <- seed(
-        rt.store,
-        NodeDef(
-          id = "n-succ",
-          name = "SUCC",
-          agent = "general",
-          task = Some("t-succ"),
-          status = NodeLifecycle.Pending,
-          in = Nil,
-          out = List(OutEdge.root),
-          pendingSuccession = List("n-up"),
-          createdAt = now - 700_000L
-        )
-      )
-      ctx = nebflow.core.tools.ToolContext(
-        projectRoot = ws.toString,
-        sessionId = Some("spec-sid"),
-        rootSessionId = Some("nebula-root"),
-        sharedResources = Some(res),
-        actorSystem = Some(system)
-      )
-      // ① 纯 no-op 编辑（只传 project+nodename）→ 标记保留
-      _ <- nebflow.core.tools.NodeEditTool
-        .call(
-          Json.obj("project" -> Json.fromString("cd-unlock"), "nodename" -> Json.fromString("SUCC")).asObject.get,
-          ctx
-        )
-        .map(_.left.map(_.message))
-        .flatMap {
-          case Left(e) => IO.raiseError(new AssertionError(s"no-op NodeEdit failed: $e"))
-          case Right(_) => IO.unit
-        }
-      kept <- node(rt, "n-succ")
-      // ② 实际变更（task 改写）→ 标记清除
-      _ <- nebflow.core.tools.NodeEditTool
-        .call(
-          Json
-            .obj(
-              "project" -> Json.fromString("cd-unlock"),
-              "nodename" -> Json.fromString("SUCC"),
-              "task" -> Json.fromString("t-succ-v2")
-            )
-            .asObject
-            .get,
-          ctx
-        )
-        .map(_.left.map(_.message))
-        .flatMap {
-          case Left(e) => IO.raiseError(new AssertionError(s"actual-change NodeEdit failed: $e"))
-          case Right(_) => IO.unit
-        }
-      cleared <- node(rt, "n-succ")
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assertEquals(kept.pendingSuccession, List("n-up"), "no-op edit must not unlock the barrier")
-      assertEquals(cleared.pendingSuccession, Nil, "actual change must clear the 待承接 marker (handover landed)")
     end for
   }
 

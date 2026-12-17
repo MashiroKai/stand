@@ -136,10 +136,13 @@ export async function addFileAttachment(file, callback, target) {
 
   let mimeType = inferAttachmentMime(file);
   const isImage = mimeType.startsWith('image/');
+  const isVideo = mimeType.startsWith('video/');
   const canCompress = isImage && mimeType !== 'image/gif' && mimeType !== 'image/svg+xml';
   let uploadBlob = file;
   let previewUrl = '';
-  if (isImage && mimeType !== 'image/heic' && mimeType !== 'image/heif') {
+  if ((isImage && mimeType !== 'image/heic' && mimeType !== 'image/heif') || isVideo) {
+    // 视频也留一枚本地 objectURL：上传完成前/后点击附件面都能立即走统一播放路径
+    // （视觉仍是类型图标档，仅补字节源）。
     try { previewUrl = URL.createObjectURL(file); } catch { /* ignore */ }
   }
 

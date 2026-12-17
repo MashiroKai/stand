@@ -917,17 +917,22 @@ body.mobile-layer .mobile-panel-capsule {
   left: 50%;
   transform: translateX(-50%);
                                                     
-  height: var(--band-d, 48px);
-  line-height: calc(var(--band-d, 48px) - 2px);
+  /* 无截断悬浮（mobile-no-truncate 批）：标题胶囊随内容自适应高度换行，
+     短名仍保持 48px 档；禁固定高裁切、禁省略号（作者令「不用…号」）。 */
+  min-height: var(--band-d, 48px);
   max-width: calc(100% - 160px);
-  padding: 0 var(--ds-space-4);
+  padding: var(--ds-space-1) var(--ds-space-4);
   border-radius: var(--ds-radius-pill);
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   white-space: normal;
   overflow: visible;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
   text-align: center;
   pointer-events: none;
-;overflow-wrap: anywhere;}
+}
 body.mobile-layer .mobile-panel-capsule::-webkit-scrollbar { display: none; }
 body.mobile-layer .mobile-panel-actions {
   position: absolute;
@@ -988,7 +993,7 @@ body.mobile-layer .mobile-back-btn svg {
    穿过并透过毛玻璃折射，零顶部硬切截断。 */
 body.mobile-layer .mobile-subpage {
   border-radius: var(--ds-radius-none);
-  --mobile-scroll-end: calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px));
+  --mobile-subpage-scroll-end: calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px));
   position: fixed;
   inset: 0;
   z-index: 9000;
@@ -1008,7 +1013,7 @@ body.mobile-layer .mobile-subpage-scroll {
   padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
   padding-left: var(--ds-space-4, 16px);
   padding-right: var(--ds-space-4, 16px);
-  padding-bottom: var(--mobile-scroll-end, calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px)));
+  padding-bottom: var(--mobile-subpage-scroll-end, calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px)));
   scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
   box-sizing: border-box;
 }
@@ -2849,7 +2854,13 @@ body.mobile-layer .mf-deck-card {
     transform var(--dur-2, 320ms) cubic-bezier(0.22, 0.61, 0.36, 1),
     opacity 220ms ease;
   will-change: transform, opacity;
-  cursor: pointer; overflow-y: auto;
+  /* 8e8233a7b 误给卡面加 `overflow-y:auto` 使其成为滚动容器（touch-action 解析落
+     自身 auto）⇒ CDP/浏览器在斜滑/竖滑中发 pointercancel，轴锁手势被中途收走
+     （mobile-stack-swipe-axis-lock A1/A2/A3/A3b 全红）。卡面是只读快照（内层已按
+     槽宽等比缩放进 thumb），不需要原生滚动；显式 touch-action:none 把双轴交回
+     stage 的 JS 轴锁。 */
+  cursor: pointer;
+  touch-action: none;
 }
 body.mobile-layer .mf-deck-card.is-far { pointer-events: none; visibility: hidden; }
 /* 拖 Gesture 中跟手（JS 每次 layoutDeck 改变量）：过渡关掉，直写即跟手。 */
@@ -3098,14 +3109,13 @@ body.mobile-layer #usage-overlay.closing {
    返回/双关闭——页面壳 .mobile-page-header 唯一「<」统管出页；桌面关闭路径
    本身保留（Escape/外部关闭 ⇒ 对账弹栈，见 navController）。
    清查面：设置 X / 用量 X（沿袭）＋ 搜索 X / 心跳 X / 会话窗 ✕ /
-   任务面板 X / 项目页链视图返回条（返回条其余件——标题/摘要/视图筛选——保留）。 */
+   任务面板 X。 */
 body.mobile-layer #settings-modal-close,
 body.mobile-layer #usage-close,
 body.mobile-layer #search-modal-close,
 body.mobile-layer #daemon-close-btn,
 body.mobile-layer #mobile-pages .fm-modal-close,
-body.mobile-layer #mobile-pages .mh-tpanel .tp-x,
-body.mobile-layer #mobile-pages .flowmap-nav-bar .flowmap-back-btn {
+body.mobile-layer #mobile-pages .mh-tpanel .tp-x {
   display: none !important;
 }
 
@@ -4987,9 +4997,21 @@ body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] {
    改前文件盒被交互标准抬到 --mtap(44) 而缩略帧仍 28 ⇒ 大小不一的实际成因）。
    件间距按小盘档外溢算：18/2 + 4 = 13 → 取 18px 留净空（作者令第 4 条零碰撞）。 */
 body.mobile-layer #attachment-preview .att-strip-atts,
-body.mobile-layer .fm-quote-strip .att-strip-atts {
+body.mobile-layer .fm-quote-strip .att-strip-atts,
+body.mobile-layer .ask-answer-attach-chips {
   --att-face-size: var(--mtap);
   --att-quote-gap: 18px;
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove {
+  --att-remove-size: 18px;
+  font-size: var(--mfs-min);
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove::after {
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove svg {
+  width: var(--mfs-min);
+  height: var(--mfs-min);
 }
 /* 上留白（18/2 + 4 = 13px）与基座同一条条件：只在第一行**确有引用胶囊**时存在
    （附件-only 引用批 2026-12-13 —— 胶囊不渲染时不留空高）。 */
@@ -5502,19 +5524,13 @@ body.mobile-layer #mobile-pages .project-link-btn:not([hidden]) {
   padding: 0 var(--ds-space-1);
 }
 /* 浮动圆钮 40 → 48（与站内全部悬浮圆钮 --mtap-lg 同档）。 */
-body.mobile-layer .proj-create-fab,
-body.mobile-layer .proj-flowmap-fab {
+body.mobile-layer .proj-create-fab {
   width: var(--fab-size, var(--mtap-lg));
   height: var(--fab-size, var(--mtap-lg));
   min-width: var(--fab-size, var(--mtap-lg));
   min-height: var(--fab-size, var(--mtap-lg));
   right: var(--fab-corner-right, 16px);
-}
-body.mobile-layer .proj-create-fab {
   bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
-}
-body.mobile-layer .proj-flowmap-fab {
-  bottom: calc(var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px)) + var(--fab-size, 48px) + var(--fab-corner-gap, 8px));
 }
 
 /* ── 搜索面：类型行 tabs（44×31）与「重试」小键（50×27）───────────────── */

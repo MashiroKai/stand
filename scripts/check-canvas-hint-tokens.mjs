@@ -75,10 +75,6 @@ const INVENTORY = [
   ['css/split.css', '.epub-toc-title', 'divider', 'epub 面·目录标题'],
   ['css/split.css', '.canvas-md-viewer .nf-backlinks', 'foot', '文档面·文末脚注'],
   ['css/split.css', '.deck-card .n-sub', 'foot', '叠层卡·副标题'],
-  ['css/flowMap.css', '.fm-barrier-hint', 'status', '流程图面·barrier 状态提示'],
-  ['css/flowMap.css', '.fm-panel-empty', 'empty', '流程图面·归档面板空态'],
-  ['css/flowMap.css', '.fm-panel-guide', 'foot', '流程图面·读取指引'],
-  ['css/flowMap.css', '.fm-panel-count', 'foot', '流程图面·面板计数'],
   ['css/projectPanel.css', '.project-empty-tag', 'empty', '项目面·空标记'],
   ['css/projectPanel.css', '.dev-hintline', 'page', '项目面·远端语义提示行'],
   ['css/diffView.css', '.nf-fc-empty', 'empty', '差异面·空态'],
@@ -262,7 +258,7 @@ const BARE_RGB = /rgba?\(\s*\d/;
 // ── R7 标记白名单 ──────────────────────────────────────────────────────
 {
   const files = ['js/plugins.js', 'js/agentManager.js', 'js/fileSearch.js',
-    'js/viewers/markdown.js', 'js/viewers/readerChrome.js', 'js/flowMapArchive.js', 'js/fmNodeCard.js',
+    'js/viewers/markdown.js', 'js/viewers/readerChrome.js',
     'js/diffPanel.js', 'js/diffCanvas.js', 'js/diffRender.js', 'js/projectTab.js', 'index.html'];
   const hits = [];
   for (const f of files) {

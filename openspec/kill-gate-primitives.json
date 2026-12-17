@@ -31,7 +31,6 @@
     "src/main/scala/nebflow/agent/SessionChildCascade.scala",
     "src/main/scala/nebflow/agent/SubagentCrashRecovery.scala",
     "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
-    "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
     "src/main/scala/nebflow/core/project/NodeCanceller.scala",
     "src/main/scala/nebflow/core/project/NodeStarter.scala",
     "src/main/scala/nebflow/core/project/ProjectActor.scala",
@@ -54,11 +53,6 @@
   "detectorSignSites": [],
   "detectorSignCountdownTarget": 0,
   "humanSignSites": [
-    {
-      "file": "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
-      "count": 1,
-      "reason": "用户点 Flow 取消——非卡驱动的用户直接命令（P2 起 `humanCommand`，操作者带 WS 命令来源；无卡可验）"
-    },
     {
       "file": "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
       "count": 1,
@@ -177,7 +171,6 @@
         "src/main/scala/nebflow/agent/SessionChildCascade.scala",
         "src/main/scala/nebflow/agent/SubagentCrashRecovery.scala",
         "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
-        "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
         "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
         "src/main/scala/nebflow/core/project/NodeStarter.scala",
         "src/main/scala/nebflow/core/project/ProjectActor.scala",
@@ -204,7 +197,6 @@
         "src/main/scala/nebflow/agent/SessionChildCascade.scala",
         "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
         "src/main/scala/nebflow/core/delegate/SessionResumption.scala",
-        "src/main/scala/nebflow/core/entity/FlowResultBridge.scala",
         "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
         "src/main/scala/nebflow/core/project/NodeLoopRunner.scala",
         "src/main/scala/nebflow/core/project/NodeRecovery.scala",
@@ -247,7 +239,6 @@
       "reason": "进程树回收 + 后台任务注销 + WS cancelled 帧。",
       "allowedCallers": [
         "src/main/scala/nebflow/agent/AgentActor.scala",
-        "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
         "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
         "src/main/scala/nebflow/core/project/NodeCanceller.scala",
         "src/main/scala/nebflow/core/project/NodeStarter.scala",

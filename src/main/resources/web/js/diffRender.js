@@ -1,8 +1,7 @@
-// diffRender.js — pure HTML renderers for the per-node file-change diff report.
+// diffRender.js — pure HTML renderers for unified diff bodies.
 //
 // Zero imports, zero DOM access at module scope: the render core is consumable
-// from plain Node (fixture checks) as well as the browser. The browser wiring
-// (fetch + mount) lives in diffView.js.
+// from plain Node (fixture checks) as well as the browser.
 //
 // Wire contract (GET /api/projects/<name>/flow-map/nodes/<nodeId>/file-changes):
 //   { nodeId, generatedAt, root, files: [{ path, changeType, added, removed,
@@ -74,72 +73,47 @@ export function renderDiffHtml(diffText) {
   return `<div class="nf-diff"><pre class="nf-diff-body">${rows.map(diffRowHtml).join('')}</pre></div>`;
 }
 
-/** Change-type badge for a file row. */
-function changeBadge(changeType) {
-  const t = String(changeType || 'modified');
-  return `<span class="nf-fc-badge nf-fc-badge-${esc(t)}">${esc(t)}</span>`;
+/** Normalize one `---` / `+++` header path: drop the tab-separated timestamp,
+ *  surrounding quotes and git's `a/` / `b/` prefix; `/dev/null` → ''. */
+function diffHeaderPath(raw) {
+  let p = String(raw ?? '').split('\t')[0].trim();
+  if (!p || p === '/dev/null') return '';
+  if (p.length >= 2 && p.startsWith('"') && p.endsWith('"')) p = p.slice(1, -1);
+  return p.replace(/^[ab]\//, '');
 }
 
-/** Source tag: where the diff came from (git recompute vs tool-captured ledger). */
-function sourceTag(source) {
-  const s = String(source || '');
-  if (!s) return '';
-  return `<span class="nf-fc-src" title="diff source">${esc(s)}</span>`;
-}
-
-/** One file entry: a <details> row — click expands the diff inline (the Flow
- *  Map node detail face keeps its in-place reader).
- *  （2026-10-22 拆面板批：chat 链接行形态（opts.mode==='chat'）随其唯一消费者
- *  退役——聊天面现在只渲染交付气泡顶部的摘要 chip（injectedRows.js），文件列表
- *  迁往左栏面板（diffPanel.js 自建行 DOM）。本函数回到唯一现存面 = 节点详情。）
- *  Render-only module: no DOM listeners here. */
-function fileEntryHtml(f) {
-  const path = String(f?.path || '(unknown)');
-  const added = Number(f?.added) || 0;
-  const removed = Number(f?.removed) || 0;
-  const counts = `<span class="nf-fc-counts"><span class="nf-fc-added">+${added}</span> <span class="nf-fc-removed">−${removed}</span></span>`;
-  const row = `
-      <summary class="nf-fc-row">
-        ${changeBadge(f?.changeType)}
-        <span class="nf-fc-path" title="${esc(path)}">${esc(path)}</span>
-        ${counts}
-        ${sourceTag(f?.source)}
-      </summary>`;
-  let body;
-  if (typeof f?.diffText === 'string' && f.diffText.length > 0) {
-    body = renderDiffHtml(f.diffText);
-  } else if (f?.diffText === '' ) {
-    body = '<div class="nf-fc-empty" data-cv-hint="empty">Empty file — no content lines.</div>';
-  } else {
-    const reason = f?.degradedReason
-      ? `Diff not shown (${esc(String(f.degradedReason))}).`
-      : 'Diff not available.';
-    body = `<div class="nf-fc-empty" data-cv-hint="empty">${reason} File: <code>${esc(path)}</code></div>`;
+/** Display file name of a unified diff (`b/utils.js` in the `+++` header → `utils.js`).
+ *  Scans only the header block before the first hunk so added/removed content
+ *  lines that happen to start with `++`/`--` are never mistaken for headers. */
+export function diffFileLabel(diffText) {
+  let plus = '';
+  let minus = '';
+  for (const line of String(diffText ?? '').split('\n')) {
+    if (line.startsWith('@@')) break;
+    if (line.startsWith('--- ')) minus = diffHeaderPath(line.slice(4));
+    else if (line.startsWith('+++ ')) plus = diffHeaderPath(line.slice(4));
   }
-  return `
-    <details class="nf-fc">${row}
-      <div class="nf-fc-body">${body}</div>
-    </details>`;
+  return plus || minus || '';
 }
 
-/**
- * Render the whole file-changes section (header + file list).
- * Returns '' for payloads without files, so callers can skip mounting.
- * （消费者 = Flow Map 节点详情内联阅读面（diffView.js）；聊天卡面已于
- * 2026-10-22 拆面板批改走摘要 chip + 左栏面板 + Canvas 阅读器。）
- */
-export function renderFileChangesHtml(payload) {
-  const files = Array.isArray(payload?.files) ? payload.files : [];
-  if (files.length === 0) return '';
-  const totals = files.reduce((acc, f) => {
-    acc.a += Number(f?.added) || 0;
-    acc.r += Number(f?.removed) || 0;
-    return acc;
-  }, { a: 0, r: 0 });
-  const head = `Changes · ${files.length} file${files.length === 1 ? '' : 's'} <span class="nf-fc-counts"><span class="nf-fc-added">+${totals.a}</span> <span class="nf-fc-removed">−${totals.r}</span></span>`;
-  return `
-    <div class="nf-filechanges">
-      <div class="fm-detail-sec nf-filechanges-head" data-fc-open="1">${head}</div>
-      <div class="nf-filechanges-list">${files.map((f) => fileEntryHtml(f)).join('')}</div>
-    </div>`;
+/** +/- line counts of a unified diff body (shared classifier). */
+export function diffStats(diffText) {
+  let added = 0;
+  let removed = 0;
+  for (const row of parseUnifiedDiff(diffText)) {
+    if (row.kind === 'add') added += 1;
+    else if (row.kind === 'del') removed += 1;
+  }
+  return { added, removed, file: diffFileLabel(diffText) };
+}
+
+/** Render a ```diff / ```patch Markdown fence body on the SAME diff surface
+ *  as the review faces (`renderDiffHtml` rows + `.nf-diff*` styles), but with
+ *  a <div> body so the Markdown <pre> wrapper never re-wraps it. Trailing
+ *  newline of the fence payload is not a content line. */
+export function renderDiffFenceBody(diffText) {
+  const text = String(diffText ?? '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+  const rows = parseUnifiedDiff(text);
+  if (!rows.length) return '';
+  return `<div class="nf-diff"><div class="nf-diff-body nf-diff-fence-body">${rows.map(diffRowHtml).join('')}</div></div>`;
 }

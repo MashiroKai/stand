@@ -78,10 +78,21 @@ async function measure(page, root) {
       return Boolean(occluderAt((left + right) / 2, (top + bottom) / 2));
     }
     const boxes=leaves.map(el=>({el,r:visibleRect(el)})).filter(({r})=>r.right>r.left && r.bottom>r.top);
+    // 手机面板顶栏单源批（2026-11-30）：悬浮胶囊/返回键/分类签/搜索行对滚动内容
+    // 是**浮层语义**（作者裁定：与返回钮悬浮于滚过内容同类）——滚动列表穿过浮层
+    // 下方是设计预期，不是「独立兄弟相压」；注入遮挡负控不属于浮层，仍会被抓到。
+    const FLOATING='.mobile-panel-capsule,.mobile-back-btn,.cfp-search,.cfp-tabs';
+    const floatingOverScroll=(a,b)=>{
+      const fa=a.closest(FLOATING), fb=b.closest(FLOATING);
+      if(fa&&!fb) return !!b.closest('.cfp-body');
+      if(fb&&!fa) return !!a.closest('.cfp-body');
+      return false;
+    };
     for(let i=0;i<boxes.length;i++) for(let j=i+1;j<boxes.length;j++) {
       const a=boxes[i],b=boxes[j];
       if(!reallyOverlaps(a.r,b.r)) continue;
       if(!painted(a.el) || !painted(b.el)) continue;
+      if(floatingOverScroll(a.el,b.el)) continue;
       pairs.push([a.el.outerHTML.slice(0,160),b.el.outerHTML.slice(0,160)]);
     }
     for (const row of root.querySelectorAll('.cfp-row')) {
@@ -216,12 +227,17 @@ try {
       const originalTab=await tab.textContent();
       for(const sample of samples.slice(0,3)) {
         await tab.evaluate((el,text)=>{el.textContent=text;},sample);
-        const dimensions=await tab.evaluate(el=>({sw:el.scrollWidth,cw:el.clientWidth,parent:el.parentElement.scrollWidth,parentWidth:el.parentElement.clientWidth}));
-        assert(dimensions.sw<=dimensions.cw && dimensions.parent<=dimensions.parentWidth,'button label overflow');
+        const dimensions=await tab.evaluate(el=>({sw:el.scrollWidth,cw:el.clientWidth,parent:el.parentElement.scrollWidth,parentWidth:el.parentElement.clientWidth,overflowX:getComputedStyle(el.parentElement).overflowX}));
+        // 手机档（ecbe345cf）：分类签 = 横向可滚的胶囊条（.cfp-tabs overflow-x:auto，
+        // 签 flex:0 0 auto + nowrap）⇒ 不要求整条塞进视口，只要求签内文本不被裁
+        // 且父条可横向滚动把完整标签带到眼前；桌面档仍保持条内零横向溢出。
+        const mobileScroll = width < 500;
+        assert(dimensions.sw<=dimensions.cw && (mobileScroll ? /(auto|scroll)/.test(dimensions.overflowX) : dimensions.parent<=dimensions.parentWidth),'button label overflow');
         assertNoOverlap(await measure(s.page,root));
-        await tab.evaluate(el=>{el.style.whiteSpace='nowrap';el.style.overflowWrap='normal';});
+        if (mobileScroll) await tab.evaluate(el=>{el.style.maxWidth='80px';el.style.overflow='hidden';});
+        else await tab.evaluate(el=>{el.style.whiteSpace='nowrap';el.style.overflowWrap='normal';});
         const brokenTab=await tab.evaluate(el=>({sw:el.scrollWidth,cw:el.clientWidth,parent:el.parentElement.scrollWidth,parentWidth:el.parentElement.clientWidth}));
-        assert.throws(()=>assert(brokenTab.sw<=brokenTab.cw && brokenTab.parent<=brokenTab.parentWidth,'button label overflow'),/button label overflow/);
+        assert.throws(()=>assert(brokenTab.sw<=brokenTab.cw && (mobileScroll || brokenTab.parent<=brokenTab.parentWidth),'button label overflow'),/button label overflow/);
         await tab.evaluate(el=>el.removeAttribute('style'));
       }
       await tab.evaluate((el,text)=>{el.removeAttribute('style');el.textContent=text;},originalTab);

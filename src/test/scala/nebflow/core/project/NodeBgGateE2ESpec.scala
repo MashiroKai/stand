@@ -9,7 +9,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{BgTaskRegistry, FileLockManager, NodeEditTool, ToolContext}
+import nebflow.core.tools.{BgTaskRegistry, FileLockManager, TestNodeEdit, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig, ToolCall}
@@ -180,7 +180,7 @@ class NodeBgGateE2ESpec extends CatsEffectSuite:
         sharedResources = Some(res),
         actorSystem = Some(system)
       )
-      _ <- NodeEditTool
+      _ <- TestNodeEdit
         .call(
           Json
             .obj(

@@ -519,6 +519,72 @@ body.mobile-layer .input-recovery-btn {
    成 28×28 图标盒并隐藏文件名。display:none 在此 = 桌面零回归的唯一闸门。 */
 .att-file .att-file-icon { display: none; }
 
+/* 可点开的附件面（图片缩略帧 / 视频图标面）：复用图片卡的光标 + 键盘焦点环语言，
+   不改布局尺寸（几何仍由 .att-thumb / .att-file 基座决定）。 */
+.att-thumb-wrap.is-clickable,
+.att-file.is-clickable {
+  cursor: pointer;
+  border-radius: var(--ds-radius-input);
+}
+.att-thumb-wrap.is-clickable:focus-visible,
+.att-file.is-clickable:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
+/* ── AskUser 卡答复附件区（#5181）：与主会话 composer 附件条同一组件/几何。──
+   容器复用 `.att-strip-atts`（同一 --att-face-size / --att-quote-gap）；
+   下面只补“可点预览钮包住同一张脸”的包装与键盘焦点环，视觉面仍是
+   renderAttachmentFace 单源产出的 `.att-thumb` / `.att-file.is-icon`。 */
+.ask-answer-attach-chip {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
+  max-width: 100%;
+}
+.ask-answer-attach-chip .ask-answer-attach-open {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-input);
+  background: transparent;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+.ask-answer-attach-chip .ask-answer-attach-open:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.ask-answer-attach-chip .att-thumb { margin: 0; max-width: 100%; }
+/* 失败档：脸保持 28px 原盒（红描边由共享 .att-upload-error 给），重试钮作为
+   预览钮之外的兄弟并排（按钮不可嵌套），chip 随内容变宽。 */
+.ask-answer-attach-chip[data-upload-state="failed"] {
+  width: auto;
+  gap: var(--ds-space-half);
+}
+.ask-answer-attach-chip[data-upload-state="failed"] .ask-answer-attach-open {
+  flex: none;
+  width: var(--att-face-size, 28px);
+}
+.ask-answer-attach-chip > .att-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+}
+.ask-answer-attach-chip .att-thumb-wrap,
+.ask-answer-attach-chip .att-thumb,
+.ask-answer-attach-chip .att-file.is-icon,
+.ask-answer-attach-chip .att-file-icon {
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
+}
 /* ── 输入框附件的「纯类型图标」档（composer-quote-attachment-unify 批 2026-12-12，
    作者已确认规格逐字：「只显示图片纯缩略图或文件类型图标，**不显示文件名**」）──
    形态 = 与 `.att-thumb` 逐值同盒的 28px 图标盒（尺寸/圆角/描边同档），面上只有
@@ -746,7 +812,8 @@ body.mobile-layer .input-recovery-btn {
    `--att-quote-gap`(≥16px) 与 `.att-strip-atts` 的 margin-top(≥6px) 吸收 ⇒ 零碰撞。
    卡区（无该前缀）继续用 .att-remove 的 16px 原值，逐字节不变。 */
 #attachment-preview .att-remove,
-.fm-quote-strip .att-remove { --att-remove-size: 12px; }
+.fm-quote-strip .att-remove,
+.ask-answer-attach-chips .att-remove { --att-remove-size: 12px; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] {
   gap: var(--ds-space-1);
   padding: 0 var(--ds-space-1h) 0 var(--ds-space-2);

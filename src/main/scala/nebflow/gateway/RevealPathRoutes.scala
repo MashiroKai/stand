@@ -18,6 +18,7 @@
  *   | 403  | path-refused         | 凭据位置 / 指向凭据 inode 的硬链接（nf-file 同判据）  |
  *   | 404  | not-found            | 路径不存在，或不是常规文件（含悬空链接、已被删除）    |
  *   | 400  | missing-path         | body 里没有 `path`                                   |
+ *   | 400  | not-absolute         | `path` 不是绝对路径（绝不按引擎 cwd 解析，防错位）    |
  *   | 409  | not-a-file           | realpath 存在但不是常规文件（目录 / 设备 / 竞态替换） |
  *   | 501  | unsupported-platform | 本机没有该平台的打开器（无 os.name / 无 xdg-open）    |
  *   | 500  | spawn-failed         | 打开器起不来（异常原文进 `error`）                    |
@@ -194,6 +195,7 @@ private[gateway] object RevealPathRoutes:
       (Status.NotImplemented, "peer-unsupported")
     else if m.startsWith("opener-failed") then (Status.BadGateway, "peer-opener-failed")
     else if m.startsWith("path-refused") then (Status.Forbidden, "path-refused")
+    else if m.startsWith("not-absolute") then (Status.BadRequest, "not-absolute")
     else if m.startsWith("not-found") || m.startsWith("not-a-file") || m.startsWith("missing-path") then
       (Status.NotFound, "not-found")
     else (Status.BadGateway, "peer-failed")

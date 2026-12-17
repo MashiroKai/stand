@@ -229,17 +229,24 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
     val sec = PromptSections.uiCardSelectionSection
     assert(!sec.contains("(in Ask sessions, use `Card`)"), "stale '(in Ask sessions, use `Card`)' must be removed")
     assert(!sec.contains("(or `Card` in Ask)"), "stale '(or `Card` in Ask)' must be removed")
-    assert(sec.contains("一次性演示/画稿（可含交互）"), "new Card demo rule must be present")
-    assert(sec.contains("交付物/要留存的文件（不限 HTML）"), "new Pop delivery rule must be present")
+    assert(sec.contains("复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）"), "new Card demo rule must be present")
+    assert(
+      sec.contains("要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）"),
+      "new Pop delivery rule must be present"
+    )
     assert(sec.contains("delegate/subagent"), "secondary agent exclusion must be stated")
 
     val botBlocks = PromptSections.buildConditionalBlocks(
       PromptSections.PromptContext(
         availableTools = BotIdentityResolver.BotMandatoryTools + "Pop",
-        isMainBot = true
+        isMainBot = true,
+        isBotSession = true
       )
     )
-    assert(botBlocks.contains("一次性演示/画稿（可含交互）"), "Bot prompt must inject new uiCardSelectionSection")
+    assert(
+      botBlocks.contains("复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）"),
+      "Bot prompt must inject new uiCardSelectionSection"
+    )
     assert(
       !botBlocks.contains("(in Ask sessions, use `Card`)"),
       "Bot prompt must not carry stale Ask-only Card wording"
@@ -247,5 +254,13 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
 
     val nebulaTpl = nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate
     assert(!nebulaTpl.contains("Card tool is retired"), "PromptCatalog must not claim Card tool is retired")
+    assert(!nebulaTpl.contains("main sessions only"), "PromptCatalog must not carry stale 'main sessions only' Card wording")
+    assert(nebulaTpl.contains("Bot and Temp sessions only"), "PromptCatalog Card audience must match Bot+Temp")
+    val cardDesc = cardTool.description
+    assert(
+      !cardDesc.contains("Mail(address=\"kernel\""),
+      "Card workflow must not route material through the retired kernel Mail leg"
+    )
+    assert(cardDesc.contains("Delegate(task="), "Card workflow must point at the current Delegate dispatch entry")
 
 end CardToolReviveFaceSpec

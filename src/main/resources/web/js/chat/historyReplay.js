@@ -75,7 +75,6 @@ export function replayHistoryPageInitialLoad(msg, view) {
     state.sessionTexts[sid] || null,
     state.pendingRestore[sid] || null,
     (state.sessionPendingTools[sid] && state.sessionPendingTools[sid].label) || null,
-    (state.sessionAskBuffers[sid] && state.sessionAskBuffers[sid].answer) || null,
     !!(state.answeredPermissions && state.answeredPermissions.has(sid)),
   ]);
   const chatEl = activeView.dom.chat;
@@ -273,23 +272,6 @@ export function replayHistoryPageInitialLoad(msg, view) {
       }
     }
 
-    const askBuf = state.sessionAskBuffers[sid];
-    if (isStillBusy && askBuf && askBuf.answer) {
-      activeView.stream.askAnswerText = askBuf.answer;
-      const chat = activeView.dom.chat;
-      const row = document.createElement('div');
-      activeView.stream.currentAskBubble = document.createElement('div');
-      activeView.stream.currentAskBubble.className = 'bubble ai';
-      const label = document.createElement('div');
-      label.className = 'ask-label';
-      label.textContent = t('chat.askLabel');
-      const content = document.createElement('div');
-      setHtmlTree(content, renderMarkdownWithMath(activeView.stream.askAnswerText, true, { cache: false, stream: true }) + '<span class="cursor"></span>');
-      activeView.stream.currentAskBubble.appendChild(label);
-      activeView.stream.currentAskBubble.appendChild(content);
-      row.appendChild(activeView.stream.currentAskBubble);
-      chat.appendChild(row);
-    }
     // Re-create pending tool card if this session has an in-progress tool.
     // Also restored in sidebar.js resetChatForActiveSession() for immediate
     // feedback before history arrives. This re-creation ensures the spinner

@@ -52,23 +52,14 @@
       "requirement": "CAE-REQ-002",
       "scenario": "CAE-SCN-003",
       "implementation": [
-        "src/main/scala/nebflow/core/ask/AskBashGuard.scala",
         "src/main/scala/nebflow/core/ask/AskSessions.scala"
       ],
-      "tests": [
-        {
-          "path": "src/test/scala/nebflow/core/ask/AskBashGuardSpec.scala",
-          "name": "validator refuses unknown and write commands"
-        },
-        {
-          "path": "src/test/scala/nebflow/core/ask/AskBashGuardSpec.scala",
-          "name": "validator is fail-closed on parse failures and limits"
-        },
-        {
-          "path": "src/test/scala/nebflow/core/ask/AskBashGuardSpec.scala",
-          "name": "executor runs read-only git subcommands with the pager pinned off"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "AskBashGuard/AskBashExecutor/AskBashFace were retired by the 2026-12-13 author ruling (c5960f08d, ask Bash returns to the generic path) and deleted in 766ffd4e2 together with AskBashGuardSpec.scala; the query-only shell face for file-bound Canvas Ask no longer exists.",
+        "steps": "No shell-validator test exists; for the successor doc-bound temp session run the docedit guard tests and the generic Bash path owner tests.",
+        "expected": "Ask Bash runs the generic execution path; the bound-document write boundary is enforced by DocPathBoundary/BoundDocGuard for temp doc sessions and by AskPathBoundary for legacy ask sessions."
+      }
     }
   ]
 }

@@ -9,7 +9,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SpecResources}
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
+import nebflow.core.tools.{FileLockManager, TestNodeEdit, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
@@ -93,7 +93,7 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
     )
 
   private def nodeEdit(input: Json, ctx: ToolContext): IO[Either[String, String]] =
-    NodeEditTool.call(input.asObject.get, ctx).map(_.left.map(_.message))
+    TestNodeEdit.call(input.asObject.get, ctx).map(_.left.map(_.message))
 
   private def waitUntil(timeout: FiniteDuration, every: Long = 50)(cond: IO[Boolean]): IO[Unit] =
     def go(deadline: Long): IO[Unit] =
@@ -209,7 +209,7 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
     }
 
   private def readAuditTypes(ws: os.Path): IO[List[(String, String)]] =
-    IO.blocking(os.read(ws / ".nebflow" / FlowMapEventLog.FileName))
+    IO.blocking(os.read(ws / ".stand" / FlowMapEventLog.FileName))
       .map(_.linesIterator.toList.filter(_.trim.nonEmpty))
       .map(lines =>
         lines.flatMap(l =>
@@ -370,7 +370,7 @@ class NotifyDispatcherSpec extends CatsEffectSuite:
       nodeId <- idOf(rt, "notify-one")
       node <- rt.store.snapshot.map(_.nodes(nodeId))
       audit <- readAuditTypes(ws)
-      resultFile = ws / ".nebflow" / "results" / s"$nodeId.md"
+      resultFile = ws / ".stand" / "results" / s"$nodeId.md"
       _ <- waitUntil(20.seconds)(IO.delay(os.exists(resultFile)))
       resultText <- IO.blocking(os.read(resultFile))
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)

@@ -44,7 +44,7 @@ import { askSourceParts, botDisplayNameForSession, removePendingAsk, askAnswerFr
 import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine } from './reference.js';
 // 附件面单源组件（社交同标准批 2026-11-30）：主会话附件条 / AskUser 卡附件区 /
 // 消息窗三面 composer 预发送条消费同一实现（js/chat/attachmentFace.js，纯 DOM 叶子）。
-import { renderAttachmentFace as attachmentFace, attachmentRemoveButton } from './chat/attachmentFace.js';
+import { renderAttachmentFace as attachmentFace, attachmentRemoveButton, attachmentProgressRing, updateAttachmentProgressRing } from './chat/attachmentFace.js';
 // composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用胶囊 + 其归属附件独立
 // 成组」的**唯一**装配点（消息窗三面 composer 消费同一实现；数据面仍各自的 store）。
 import { composerStrip, removeQuoteAttachment, isMessageQuoteRef } from './input/quoteAttachmentGroup.js';
@@ -121,7 +121,7 @@ export { formatDuration, formatLiveDuration, pickThinkingPhrase, createMsgFooter
 // 不缩水，取到的即 A 侧新语义）；本行只留 B 侧独有的 `applyPopCard` 兼容名——
 // 同时保持 ./chat/popArtifact.js 在 bundle 图内（禁孤儿化）。
 export { applyPopCard } from './chat/popArtifact.js';
-export { renderAskBubble, renderSkillBubble } from './chat/askBubbles.js';
+export { renderSkillBubble } from './chat/askBubbles.js';
 export { bindCollapsibleToggle, chevronSvg } from './chat/collapsible.js';
 export { injectedSourceLabel, buildInjectedRow, renderInjectedBubble } from './chat/injectedRows.js';
 
@@ -3631,13 +3631,21 @@ function renderAskAttachments(box, attachments, originLabel, opts = {}) {
     });
   }
 
-  /** 非图片档：类型小图标 + 文件名 chip（截断走可见省略号，不靠渐隐）。 */
+  /** 非图片档：类型小图标 + 文件名 chip（截断走可见省略号，不靠渐隐）。
+   *  视频档仍用同一张脸（视觉不变），但不挂下载 onClick —— 由 attachmentFace 单源
+   *  默认激活走统一视频播放路径（与正常视频消息同一条开法）。 */
   function attachFileFace(item) {
-    const chip = renderAttachmentFace({ name: item.base }, {
-      className: 'ask-att-file',
-      ariaLabel: t('askUser.attachmentDownload', { name: item.base }),
-      onClick: () => { downloadAttachmentFile(item.path, item.base).then(ok => { if (!ok) degradeAskAttachment(item, 'network'); }); },
-    });
+    const isVideo = item.kind === 'video';
+    const chip = renderAttachmentFace(
+      isVideo ? { name: item.base, path: item.path, mime: 'video/mp4' } : { name: item.base },
+      {
+        className: 'ask-att-file',
+        ariaLabel: isVideo ? item.base : t('askUser.attachmentDownload', { name: item.base }),
+        ...(isVideo ? {} : {
+          onClick: () => { downloadAttachmentFile(item.path, item.base).then(ok => { if (!ok) degradeAskAttachment(item, 'network'); }); },
+        }),
+      },
+    );
     chip.dataset.askAttPath = item.path;
     return chip;
   }
@@ -4776,7 +4784,7 @@ function renderAttachmentPreviewInner(target) {
       });
       // 面本体 = 单源组件（图片档 ⇒ .att-thumb 真缩略帧 + ✕；卡区同函数同面）。
       const wrap = renderAttachmentFace(
-        { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg' },
+        { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg', path: att.path || '' },
         { rm, iconOnly: true },
       );
       decorateUploadState(wrap, att, idx);
@@ -4787,52 +4795,17 @@ function renderAttachmentPreviewInner(target) {
         if (typeof att.abortUpload === 'function') att.abortUpload();
         removeAttachmentFromStrip(attachments, att, idx, target);
       });
-      const wrap = renderAttachmentFace({ name: nameText }, { rm, iconOnly: true });
+      // 视频附件：面仍是类型图标档，但把字节源/路径交给单源默认激活（点开走统一
+      // 视频播放路径）；普通文件仍不传媒体字段 ⇒ 面上行为逐字不变。
+      const wrap = renderAttachmentFace(
+        { name: nameText, mime: att.mimeType || '', path: att.path || '', src: att.preview || '' },
+        { rm, iconOnly: true },
+      );
       decorateUploadState(wrap, att, idx);
       strip.addDirect(wrap);
     }
   });
   renderUploadSummaryEl(attPreview, attachments);
-}
-
-const ATT_RING_CIRCUMFERENCE = 2 * Math.PI * 13;
-
-function buildProgressRing(pct) {
-  const ring = document.createElement('span');
-  ring.className = 'att-progress-ring';
-  ring.setAttribute('role', 'progressbar');
-  ring.setAttribute('aria-valuemin', '0');
-  ring.setAttribute('aria-valuemax', '100');
-  ring.setAttribute('aria-valuenow', String(pct));
-
-  const svgNs = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNs, 'svg');
-  svg.setAttribute('class', 'att-progress-svg');
-  svg.setAttribute('viewBox', '0 0 32 32');
-  svg.setAttribute('aria-hidden', 'true');
-
-  const track = document.createElementNS(svgNs, 'circle');
-  track.setAttribute('class', 'att-progress-track');
-  track.setAttribute('cx', '16');
-  track.setAttribute('cy', '16');
-  track.setAttribute('r', '13');
-
-  const arc = document.createElementNS(svgNs, 'circle');
-  arc.setAttribute('class', 'att-progress-arc');
-  arc.setAttribute('cx', '16');
-  arc.setAttribute('cy', '16');
-  arc.setAttribute('r', '13');
-  arc.style.strokeDasharray = `${ATT_RING_CIRCUMFERENCE.toFixed(2)}`;
-  arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - pct / 100)).toFixed(2)}`;
-
-  svg.append(track, arc);
-
-  const pctEl = document.createElement('span');
-  pctEl.className = 'att-progress-pct';
-  pctEl.textContent = `${pct}%`;
-
-  ring.append(svg, pctEl);
-  return ring;
 }
 
 /** 上传阶段：`finalizing` = 字节已全部发出，等待服务端确认/落盘/提交。
@@ -4849,14 +4822,9 @@ function decorateUploadState(wrap, att, idx) {
     const finalizing = isUploadFinalizing(att);
     wrap.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
     const pct = finalizing ? 99 : Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
-    const ring = buildProgressRing(pct);
+    const ring = attachmentProgressRing(pct, { finalizing, finalizingLabel: t('messages.attachFinalizing') });
     ring.dataset.uploadPhase = wrap.dataset.uploadPhase;
-    if (finalizing) {
-      ring.classList.add('att-finalizing');
-      const pctEl = ring.querySelector('.att-progress-pct');
-      if (pctEl) pctEl.textContent = t('messages.attachFinalizing');
-      if (att.name) wrap.title = `${att.name}: ${t('messages.attachFinalizing')}`;
-    }
+    if (finalizing && att.name) wrap.title = `${att.name}: ${t('messages.attachFinalizing')}`;
     if (wrap.classList.contains('att-file')) {
       wrap.prepend(ring);
     } else {
@@ -4932,94 +4900,11 @@ export function updateAttachmentProgressUI(target) {
     if (!chip) return;
     const finalizing = isUploadFinalizing(att);
     chip.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
-    const pct = finalizing ? 99 : Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
-    const ring = chip.querySelector('.att-progress-ring');
-    if (ring) {
-      ring.setAttribute('aria-valuenow', String(pct));
-      ring.dataset.uploadPhase = chip.dataset.uploadPhase;
-      ring.classList.toggle('att-finalizing', finalizing);
-    }
-    const arc = chip.querySelector('.att-progress-arc');
-    if (arc) arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - pct / 100)).toFixed(2)}`;
-    const pctEl = chip.querySelector('.att-progress-pct');
-    if (pctEl) pctEl.textContent = finalizing ? t('messages.attachFinalizing') : `${pct}%`;
+    const pct = att.uploadProgress || 0;
+    updateAttachmentProgressRing(chip.querySelector('.att-progress-ring'), pct, { finalizing, finalizingLabel: t('messages.attachFinalizing') });
     if (finalizing && att.name) chip.title = `${att.name}: ${t('messages.attachFinalizing')}`;
   });
   renderUploadSummaryEl(attPreview, attachments);
-}
-
-// ---------- /ask bubble rendering ----------
-
-export function appendAskAnswer(delta) {
-  const view = activeView;
-  const chat = view.dom.chat;
-  view.stream.askAnswerText += delta;
-  if (!view.stream.currentAskBubble) {
-    const row = document.createElement('div');
-    row.className = 'row ai';
-    view.stream.currentAskBubble = document.createElement('div');
-    view.stream.currentAskBubble.className = mainBubbleClass('ai');
-    const label = document.createElement('div');
-    label.className = 'ask-label';
-    label.textContent = t('chat.askLabel');
-    const content = document.createElement('div');
-    view.stream.currentAskBubble.appendChild(label);
-    view.stream.currentAskBubble.appendChild(content);
-    row.appendChild(view.stream.currentAskBubble);
-    appendChatRow(chat, row);
-  }
-  // rAF-throttled render (same scheduler as appendAiText)
-  const bubble = view.stream.currentAskBubble;
-  bubble._nfText = view.stream.askAnswerText || '';
-  scheduleStreamRender(view, 'ask',
-    { view, bubble, chat },
-    (target) => {
-      if (!target.bubble.isConnected) return;
-      const contentEl = target.bubble.querySelector('div:not(.ask-label)');
-      if (contentEl) {
-        // P0 块级冻结 (#5183)：ask 流式帧同样走增量渲染器（已闭合块缓存复用）。
-        const visible = reportFaceText(target.bubble._nfText || '', true);
-        renderStreamMarkdown(contentEl, visible, true, imgKeepFor(contentEl), false, null);
-        contentEl.insertAdjacentHTML('beforeend', '<span class="cursor"></span>');
-      }
-      rafScrollChat(target);
-    });
-}
-
-export function finishAskAnswer(durationMs, model) {
-  cancelStreamRender(activeView, 'ask');
-  if (activeView.stream.currentAskBubble) {
-    const contentEl = activeView.stream.currentAskBubble.querySelector('div:not(.ask-label)');
-    if (contentEl) {
-      _streamMdState.delete(contentEl);
-      setHtmlTree(contentEl, renderMarkdownWithMath(reportFaceText(activeView.stream.askAnswerText || '')));
-      void enhanceChatMarkdownImages(contentEl);
-    }
-    if (durationMs != null && durationMs > 0) {
-      const seed = activeView.dom.chat.querySelectorAll('.duration-badge').length;
-      // v1.2 footer ruling: time + copy only (metadata lives in the summary row)
-      renderDurationBadge(activeView.stream.currentAskBubble, durationMs, model, seed, Date.now(), activeView.stream.askAnswerText);
-    } else {
-      // v1.2 unified footer (2026-09-06 补齐批): no-duration ask answers
-      // still get time + copy (mirrors finishAi's no-duration fallback).
-      const askRow = activeView.stream.currentAskBubble.closest('.row');
-      if (askRow) askRow.appendChild(createMsgFooterBadge(Date.now(), activeView.stream.askAnswerText));
-    }
-    activeView.stream.currentAskBubble = null;
-    activeView.stream.askAnswerText = '';
-  }
-}
-
-export function renderAskError(msg) {
-  cancelStreamRender(activeView, 'ask');
-  // Clean up any in-progress ask bubble
-  if (activeView.stream.currentAskBubble) {
-    const row = activeView.stream.currentAskBubble.closest('.row');
-    if (row) row.remove();
-    activeView.stream.currentAskBubble = null;
-    activeView.stream.askAnswerText = '';
-  }
-  renderError(msg || t('chat.askFailed'));
 }
 
 // ---------- Thinking bubble rendering ----------

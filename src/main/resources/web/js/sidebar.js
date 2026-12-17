@@ -2010,7 +2010,7 @@ function renderSessionSidebarInner(sessionData, activeId) {
   computeAgentStates();
 }
 
-// Persist sessionInputDrafts to localStorage (strip transient skill/ask mode)
+// Persist sessionInputDrafts to localStorage (strip transient skill mode)
 function persistDrafts() {
   const stripped = {};
   for (const [sid, draft] of Object.entries(state.sessionInputDrafts)) {
@@ -2031,13 +2031,11 @@ export function saveInputDraft(sessionId, view) {
     desc: view.skillModeDesc,
     argHint: view.skillModeArgHint,
   } : null;
-  const askMode = !!view.stream.askMode;
-  if (text.trim() !== '' || attachments.length > 0 || skillMode || askMode) {
+  if (text.trim() !== '' || attachments.length > 0 || skillMode) {
     state.sessionInputDrafts[sessionId] = {
       text,
       attachments: JSON.parse(JSON.stringify(attachments)),
       skillMode,
-      askMode,
     };
     if (unarchiveBotSession(sessionId)) {
       void persistBotSessionArchive(sessionId, false);
@@ -2114,7 +2112,7 @@ export function restoreInputDraft(sessionId, view) {
   }
   import('./input.js').then(({ applyInputModes }) => {
     setActiveView(view);
-    applyInputModes(draft?.skillMode, draft?.askMode);
+    applyInputModes(draft?.skillMode);
   });
 }
 
@@ -2512,7 +2510,6 @@ export function deleteSession(sessionId) {
   if (state.lastSelectedSessionId === sessionId) state.lastSelectedSessionId = null;
   delete state.sessionBusyTimeouts[sessionId];
   delete state.sessionTexts[sessionId];
-  delete state.sessionAskBuffers[sessionId];
   delete state.sessionToolCards[sessionId];
   delete state.sessionPendingTools[sessionId];
   delete state.sessionPendingAiMessages[sessionId];

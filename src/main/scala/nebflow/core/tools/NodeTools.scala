@@ -63,12 +63,6 @@ object NodeTools:
   // ── N1 刀2（v3 §10.1 A4 授能/作用域闸）────────────────────────────────────
 
   /**
-   * delegate 会话的四件工具面（挂载点 = `buildAllowedToolSet` 尾段 `delegateSession`
-   * 腿；本集是报错文案与 spec 断言的名字单点，禁字面量散落）。
-   */
-  val DelegateNodeToolsFace: Set[String] = Set("NodeEdit", "NodeList", "NodeCancel", "ChainWrite")
-
-  /**
    * **运行时解析单点（A4 作用域闸）**：delegate 会话 → **只解析自己的作用域图**
    * （`DelegateFlowHosts.get(ctx.sessionId)`；查无宿主 = fail-closed 显式报错，
    * 禁静默回落 per-project 面）；其余身份（分发器白名单过渡期照旧 / Nebula /
@@ -99,16 +93,8 @@ object NodeTools:
       "(DELEGATE_SCOPE_FOREIGN)"
 
   private def resolveDelegateScope(project: Option[String], ctx: ToolContext): IO[Either[String, ProjectRuntime]] =
-    val scopeId = ctx.sessionId.getOrElse("")
-    nebflow.core.project.DelegateFlowHosts.get(scopeId).flatMap {
-      case None => IO.pure(Left(scopeUnavailableError(scopeId)))
-      case Some(h) =>
-        val scopeName = h.engine.projectName
-        project match
-          case Some(p) if !p.equalsIgnoreCase(scopeName) && p != scopeId =>
-            IO.pure(Left(scopeForeignError(scopeId, p, scopeName)))
-          case _ => IO.pure(Right(h.projectRuntime))
-    }
+    // 委托作用域图宿主已随节点引擎退役：delegate 会话的节点工具面恒 fail-closed。
+    IO.pure(Left(scopeUnavailableError(ctx.sessionId.getOrElse(""))))
 
   // ── N1 刀2（v3 §10.1 A5 双寻址）──────────────────────────────────────────
 

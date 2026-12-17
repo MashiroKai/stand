@@ -21,21 +21,13 @@ import nebflow.shared.PathUtil
  *     形状（read port / setSource）零改动**，字段差异由前端适配层吸收（v3 §9）。
  *   - [[chainJson]]（`GET /api/chains/:key`）：键 = ChainStore.keyFor 口径（台账号
  *     优先，delegateId 回落）。响应 = `record`（[[ChainStore]] 三行族原样 JSON——前端
- *     既有 chainFromStoreRecord 适配层的直接输入）+ `chain`（delegate 作用域
- *     **FlowMap 衍生投影**：已挂载宿主现读；未挂载 = 盘面探针式 open 只读——崩溃恢复
- * 「探针式 open 幂等收敛」同款；作用域目录不存在（外部执行器/从未建图）= null，
- *     视图降级为三行族投影）。节点态映射 = v3 §9 逐字表（[[rowStatusOf]] 单点）：
- *     pending/wiring→pending、running/interrupted→running、completed/blocked/failed/
- *     cancelled 直映；ChainView 形（taskId/delegateId/nodes/worktree/verdict/
- *     frames）不变。
+ *     既有 chainFromStoreRecord 适配层的直接输入）+ `chain`（恒 null：#5195 节点
+ *     引擎退役批移除 delegate 作用域 FlowMap 投影后，链视图恒降级为三行族投影）。
  *
  * == 纪律 ==
- *  - **只读**：本件零写盘（探针 open 的目录已存在性先行检查，防无目录副作用建目录；
- *    openScope 对已存在目录的 ledger 载入幂等——ProjectCrashRecovery 探针先例）。
- *  - **零第二权威**：节点投影 = 已挂载腿只取活动区快照（归档成员的终态故事由三行族
- *    verdict/spawn 投影承载）；未挂载探针腿读活动区 ∪ 归档区（R3 flowmap 退役批：
- *    宽限窗只读补拉窗，见 [[scopeProjection]] 注）。不合成 chain-registered/
- *    chain-node-state 帧行（候定集透传纪律不破——前端禁造第二权威，后端同守）。
+ *  - **只读**：本件零写盘；投影只读既有存储/快照，不建目录、不写盘。
+ *  - **零第二权威**：不合成 chain-registered/chain-node-state 帧行（候定集透传纪律
+ *    不破——前端禁造第二权威，后端同守）。
  *  - **fail-soft**：单行/单键坏形只降级该行（WARN），绝不让整面 500。
  */
 
@@ -232,7 +224,7 @@ object ChainsReadFace:
 
   end continuationLinks
 
-  /** 记录的「座位」：项目 workspace 优先，回落派发 cwd（scopeProjection 同款取序）。 */
+  /** 记录的「座位」：项目 workspace 优先，回落派发 cwd。 */
   private[project] def seatOf(rec: DelegateRegistry.Record): String =
     rec.projectWorkspace.getOrElse(rec.cwd)
 
@@ -375,10 +367,9 @@ object ChainsReadFace:
    *     subagent-star / agentflow 的行附 `{mode, children[], steps[]}`——
    *     `children` = [[nebflow.shared.SubAgentTask]] 星扇全集（`childrenOf` 由路由侧
    *     注入 SubAgentTaskStore.findByParent——store 实例在 SharedResources，本面不持，
-   *     零第二读取路径；失败 = 空集 fail-soft）；`steps` = agentflow 行的作用域
-   *     FlowMap 活动区节点紧凑形 `{id,label,status,deps}`（状态映射复用 [[rowStatusOf]]
-   *     同一单点；作用域图缺席 = 空集）。single / 旧盘（mode 缺失）行**零 topology
-   *     键**（条件键缺省纪律）。
+   *     零第二读取路径；失败 = 空集 fail-soft）；`steps` = 恒 `[]`（#5195：delegate
+   *     作用域 FlowMap 投影已退役，键保留为空数组以稳形状）。single / 旧盘（mode
+   *     缺失）行**零 topology 键**（条件键缺省纪律）。
    */
   def delegatesJson(
     registry: Map[String, nebflow.actor.AgentRecord],
@@ -392,7 +383,7 @@ object ChainsReadFace:
     rowsJson(registry, archived, taskStatuses, taskRows, adoptedIds).flatMap { body =>
       val rows = body.hcursor.downField("rows").as[List[Json]].getOrElse(Nil)
       val scoped = project.fold(rows)(p => rows.filter(rowProjectOf(_).contains(p)))
-      scoped.traverse(withTopology(_, childrenOf, registry, adoptedIds)).map(rs => Json.obj("rows" -> rs.asJson))
+      scoped.traverse(withTopology(_, childrenOf)).map(rs => Json.obj("rows" -> rs.asJson))
     }
 
   /** 行的挂载项目名（Record.project 透传键；缺席 = ""——缺省座位行）。 */
@@ -401,21 +392,19 @@ object ChainsReadFace:
 
   /**
    * 行 + 子过程拓扑（delegates 臂专属）：编排模式非 single / 旧盘才附 `topology` 键
-   * （🔴 缺键纪律：不加空壳键）。children/steps 双腿各自 fail-soft（单腿失败 = 该腿
-   * 空集，行本体零损）。
+   * （🔴 缺键纪律：不加空壳键）。`children` 腿 fail-soft（失败 = 空集，行本体零损）；
+   * `steps` 键保留为空数组（#5195：作用域 FlowMap 投影已退役，不再现读/探盘）。
    */
   private def withTopology(
     row: Json,
-    childrenOf: String => IO[List[nebflow.shared.SubAgentTask]],
-    registry: Map[String, nebflow.actor.AgentRecord],
-    adoptedIds: Set[String]
+    childrenOf: String => IO[List[nebflow.shared.SubAgentTask]]
   ): IO[Json] =
     val id = row.hcursor.get[String]("id").getOrElse("")
     val mode = row.hcursor.get[String]("orchestrationMode").getOrElse("")
     if id.isEmpty || (mode != DelegateRegistry.ModeSubagentStar && mode != DelegateRegistry.ModeAgentflow) then
       IO.pure(row)
     else
-      val childrenIO = childrenOf(id)
+      childrenOf(id)
         .map(children => Json.obj("children" -> children.map(topologyChildJson).asJson))
         .handleErrorWith(e =>
           nebflow.shared.NebflowLogger
@@ -423,42 +412,17 @@ object ChainsReadFace:
             .warn(s"delegates topology: children read failed for '$id': ${e.getMessage}")
             .as(Json.obj("children" -> List.empty[Json].asJson))
         )
-      val stepsIO: IO[Json] =
-        if mode != DelegateRegistry.ModeAgentflow then IO.pure(Json.obj("steps" -> List.empty[Json].asJson))
-        else
-          IO.blocking(DelegateRegistry.find(id)).flatMap {
-            case None => IO.pure(Json.obj("steps" -> List.empty[Json].asJson))
-            case Some(rec) =>
-              scopeProjection(rec, registry, adoptedIds)
-                .map { chain =>
-                  val nodes =
-                    chain.flatMap(_.hcursor.downField("nodes").as[List[Json]].toOption).getOrElse(Nil)
-                  val steps = nodes.flatMap { n =>
-                    for
-                      nid <- n.hcursor.get[String]("id").toOption
-                      label <- n.hcursor.get[String]("label").toOption
-                      status <- n.hcursor.get[String]("status").toOption
-                      deps <- n.hcursor.downField("deps").as[List[String]].toOption
-                    yield Json.obj(
-                      "id" -> nid.asJson,
-                      "label" -> label.asJson,
-                      "status" -> status.asJson,
-                      "deps" -> deps.asJson
-                    )
-                  }
-                  Json.obj("steps" -> steps.asJson)
-                }
-                .handleErrorWith(e =>
-                  nebflow.shared.NebflowLogger
-                    .forName("stand.core.project.chains-read-face")
-                    .warn(s"delegates topology: steps read failed for '$id': ${e.getMessage}")
-                    .as(Json.obj("steps" -> List.empty[Json].asJson))
-                )
-          }
-      (childrenIO, stepsIO).mapN { (ch, st) =>
-        row.mapObject(_.add("topology", Json.obj("mode" -> mode.asJson).deepMerge(ch).deepMerge(st)))
-      }
-    end if
+        .map(ch =>
+          row.mapObject(
+            _.add(
+              "topology",
+              Json
+                .obj("mode" -> mode.asJson)
+                .deepMerge(ch)
+                .deepMerge(Json.obj("steps" -> List.empty[Json].asJson))
+            )
+          )
+        )
   end withTopology
 
   /** 星扇子条目紧凑投影（SubAgentTask → {taskId,agentName,description,status,spawnedAt,completedAt}）。 */
@@ -506,7 +470,7 @@ object ChainsReadFace:
 
   /**
    * per-task 链视图投影（chains/:key 臂）。`None` = 查无 delegate 记录（HTTP 404 面）；
-   * `Some` 的 `chain` 字段可为 null（作用域图不存在 = 三行族降级投影）。
+   * `Some` 的 `chain` 字段恒为 null（#5195：作用域 FlowMap 投影已退役，三行族降级投影）。
    */
   def chainJson(
     key: String,
@@ -517,20 +481,16 @@ object ChainsReadFace:
     else
       IO.blocking(findRecord(key)).flatMap {
         case None => IO.pure(None)
-        case Some(rec) =>
-          val storeRecord = IO.blocking(ChainStore.readSync(key)).map {
+        case Some(_) =>
+          IO.blocking(ChainStore.readSync(key)).map {
             case Some(r) => r.asJson
             case None => Json.obj("taskId" -> key.asJson, "entries" -> List.empty[Json].asJson)
-          }
-          scopeProjection(rec, registry, adoptedIds).flatMap { chain =>
-            storeRecord.map(record =>
-              Some(
-                Json.obj(
-                  "key" -> key.asJson,
-                  "record" -> record,
-                  // chain 缺席 = JSON null（作用域图不存在——视图降级为三行族投影）。
-                  "chain" -> chain.getOrElse(Json.Null)
-                )
+          }.map { record =>
+            Some(
+              Json.obj(
+                "key" -> key.asJson,
+                "record" -> record,
+                "chain" -> Json.Null
               )
             )
           }
@@ -583,111 +543,5 @@ object ChainsReadFace:
   /** 键 → 记录：台账号（taskId）优先命中，delegateId 等价命中（keyFor 同口径双向）。 */
   private def findRecord(key: String): Option[DelegateRegistry.Record] =
     DelegateRegistry.list().find(r => r.taskId.contains(key) || r.id == key)
-
-  /**
-   * delegate 作用域的 FlowMap 衍生投影：已挂载宿主现读 → 未挂载盘面探针（作用域目录
-   * 在才开——防读面建目录副作用）→ 目录也无 = null。
-   *
-   * 读区差异（R3 flowmap 退役批 2026-10-29 · 设计 §5.6 第 3 步「宽限窗内结果文件仍
-   * 可经本面盘面探针只读补拉」）：**已挂载腿照旧只取活动区快照**（零第二权威纪律，
-   * 活动面板投影不变）；**未挂载探针腿读活动区 ∪ 归档区**（[[FlowMapStore.combinedNodes]]
-   * 同源单点）——退役作用域在宽限窗内的出库成员（含 result 全文载体）只有归档区还
-   * 持有，探针不读归档区 = 「宽限窗可补拉」的承诺空转。目录删除后本面照旧 null
-   * （三行族降级投影）——窗口有界，纪律不变。
-   */
-  private def scopeProjection(
-    rec: DelegateRegistry.Record,
-    registry: Map[String, nebflow.actor.AgentRecord],
-    adoptedIds: Set[String]
-  ): IO[Option[Json]] =
-    DelegateFlowHosts.get(rec.id).flatMap {
-      case Some(h) => h.store.snapshot.map(s => Some(chainNodesJson(rec.id, mounted = true, s, registry, adoptedIds)))
-      case None =>
-        val baseWs = rec.projectWorkspace.getOrElse(rec.cwd)
-        IO.blocking {
-          val dir =
-            os.Path(baseWs, nebflow.shared.PathUtil.dataRoot) / ".stand" / FlowMapStore.FlowMapsDirName / rec.id
-          if os.exists(dir) && os.isDir(dir) then Some(dir) else None
-        }.flatMap {
-          case None => IO.pure(None)
-          case Some(_) =>
-            val projectName = rec.project.getOrElse(os.Path(baseWs).last)
-            FlowMapStore
-              .openScope(rec.id, projectName, baseWs)
-              .flatMap { probe =>
-                probe.combinedNodes.map(nodes =>
-                  Some(
-                    chainNodesJson(
-                      rec.id,
-                      mounted = false,
-                      FlowMapState(project = projectName, updatedAt = 0L, nodes = nodes),
-                      registry,
-                      adoptedIds
-                    )
-                  )
-                )
-              }
-              .handleErrorWith { e =>
-                nebflow.shared.NebflowLogger
-                  .forName("stand.core.project.chains-read-face")
-                  .warn(s"chains/:key probe open failed for scope '${rec.id}': ${e.getMessage}")
-                  .as(None)
-              }
-        }
-    }
-
-  /**
-   * 活动区节点 → ChainNode 形 JSON（label=任务首行，description=短描述，状态经
-   * [[rowStatusOf]] v3 §9 映射表单点；执行器 = ''（继承链——ChainNode 契约））。
-   */
-  private def chainNodesJson(
-    scope: String,
-    mounted: Boolean,
-    s: FlowMapState,
-    registry: Map[String, nebflow.actor.AgentRecord],
-    adoptedIds: Set[String]
-  ): Json =
-    Json.obj(
-      "scope" -> scope.asJson,
-      "mounted" -> mounted.asJson,
-      "nodes" ->
-        s.nodes.values.toList
-          .sortBy(_.createdAt)
-          .map { n =>
-            val label = n.task
-              .map(_.linesIterator.nextOption().getOrElse("").trim.take(NodePayload.TaskPreviewMaxChars))
-              .filter(_.nonEmpty)
-              .getOrElse(n.name)
-            Json.obj(
-              "id" -> n.id.asJson,
-              "kind" -> "flow-step".asJson,
-              "label" -> label.asJson,
-              "description" -> n.description.getOrElse("").asJson,
-              "status" -> (if n.status == "running" && !n.sessionRef.exists(id =>
-                               nebflow.core.delegate.DelegateLiveness
-                                 .verdictOf(registry.get(id), adoptedIds.contains(id))
-                                 .running
-                             )
-                           then "interrupted"
-                           else rowStatusOf(n.status)).asJson,
-              "deps" -> n.deps.asJson,
-              "executor" -> "".asJson
-            )
-          }
-          .asJson
-    )
-
-  /**
-   * 底座节点态 → ROW_STATUS 映射（v3 §9 逐字表；interrupted = 运行族休眠态归
-   * running——sendNodeMessage 同判据先例；未知态归 pending 非终态保守侧）。
-   */
-  private[project] def rowStatusOf(nodeStatus: String): String = nodeStatus match
-    case "pending" | "wiring" => "pending"
-    case "running" | "interrupted" => "running"
-    case "completed" => "completed"
-    case "blocked" => "blocked"
-    case "failed" => "failed"
-    case "cancelled" => "cancelled"
-    case _ => "pending"
 
 end ChainsReadFace
