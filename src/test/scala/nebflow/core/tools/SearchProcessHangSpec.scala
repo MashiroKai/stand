@@ -37,9 +37,10 @@ class SearchProcessHangSpec extends FunSuite:
     val prev = sys.props.get(key)
     sys.props.update(key, value)
     try body
-    finally prev match
-      case Some(v) => sys.props.update(key, v)
-      case None => sys.props.remove(key)
+    finally
+      prev match
+        case Some(v) => sys.props.update(key, v)
+        case None => sys.props.remove(key)
 
   private def withFixture(body: os.Path => Unit): Unit =
     val tmp = os.Path(Files.createTempDirectory("nb-search-hang"))
@@ -120,8 +121,7 @@ class SearchProcessHangSpec extends FunSuite:
 
   private def killOwn(pid: Long): Unit =
     val h = ProcessHandle.of(pid)
-    if h.isPresent && h.get().isAlive then
-      ProcessTree.killProcessTree(h.get()).unsafeRunSync()
+    if h.isPresent && h.get().isAlive then ProcessTree.killProcessTree(h.get()).unsafeRunSync()
 
   private def findRgChild(timeoutMs: Long): Option[ProcessHandle] =
     val deadline = System.currentTimeMillis + timeoutMs

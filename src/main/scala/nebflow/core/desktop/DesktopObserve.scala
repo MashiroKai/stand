@@ -49,8 +49,8 @@ object DesktopObserve:
       // 启动即关 stdin：系统命令不会去等标准输入。
       try proc.getOutputStream.close()
       catch case _: java.io.IOException => ()
-      // 2026-12-17 修复：stdout 从启动起并发读（旧实现先 readAllBytes 再 waitFor，
-      // 15s 超时被阻塞读架空）；超时到点统一杀进程树。
+        // 2026-12-17 修复：stdout 从启动起并发读（旧实现先 readAllBytes 再 waitFor，
+        // 15s 超时被阻塞读架空）；超时到点统一杀进程树。
       val p = proc
       val outBuf = new java.io.ByteArrayOutputStream()
       val runnable: Runnable = () =>
@@ -68,9 +68,10 @@ object DesktopObserve:
       reader.start()
       val finished =
         try p.waitFor(timeoutSec, TimeUnit.SECONDS)
-        catch case _: InterruptedException =>
-          Thread.currentThread().interrupt()
-          false
+        catch
+          case _: InterruptedException =>
+            Thread.currentThread().interrupt()
+            false
       if !finished then
         nebflow.core.util.ProcessTree.killProcessTreeNow(p)
         reader.join(2000L)

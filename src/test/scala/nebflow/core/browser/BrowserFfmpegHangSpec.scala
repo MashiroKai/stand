@@ -165,7 +165,9 @@ class BrowserFfmpegHangSpec extends FunSuite:
       val wrapper = writeWrapper(tmp, "stdin_ffmpeg.py", script)
       withProp("nebflow.ffmpeg.executable", wrapper.toString) {
         withProp("nebflow.ffmpeg.probeTimeoutMs", "5000") {
-          val ex = try BrowserSessions.requireFfmpeg() catch case e: Throwable => fail(s"probe should succeed: $e")
+          val ex =
+            try BrowserSessions.requireFfmpeg()
+            catch case e: Throwable => fail(s"probe should succeed: $e")
           assertEquals(ex.toString, wrapper.toString)
           val content = Try(Files.readString(marker)).getOrElse("")
           assert(content == "stdin-closed", s"ffmpeg probe saw open stdin (marker='$content')")

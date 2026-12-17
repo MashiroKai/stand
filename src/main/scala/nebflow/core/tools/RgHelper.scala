@@ -229,20 +229,26 @@ object RgHelper:
     val lower = stderr.toLowerCase(java.util.Locale.ROOT)
     val hint =
       if lower.contains("regex parse error") || lower.contains("error parsing regex") || lower.contains("unclosed") ||
-        lower.contains("unrecognized escape") then
+        lower.contains("unrecognized escape")
+      then
         Some(
           "Hint: ripgrep rejected the regex — check unbalanced character classes [] or groups (), " +
             "escape literal quotes/backslashes, or simplify the pattern and retry on a narrower path."
         )
       else if lower.contains("no such file") || lower.contains("could not find") || lower.contains("os error 2") ||
-        lower.contains("os error 3") || lower.contains("系统找不到") then
+        lower.contains("os error 3") || lower.contains("系统找不到")
+      then
         Some(
           "Hint: a searched path does not exist — verify the path with Glob, or omit `path` to search the project root."
         )
       else None
     hint.fold(raw)(h => s"$raw\n$h")
 
-  private final case class TempFiles(dir: java.nio.file.Path, config: Option[java.nio.file.Path], pattern: Option[java.nio.file.Path])
+  private final case class TempFiles(
+    dir: java.nio.file.Path,
+    config: Option[java.nio.file.Path],
+    pattern: Option[java.nio.file.Path]
+  )
 
   /**
    * Temp channel for dynamic rg arguments. ripgrep's config file is line-based
@@ -278,7 +284,8 @@ object RgHelper:
         java.nio.file.Files.deleteIfExists(t.dir.resolve("pattern.txt"))
         java.nio.file.Files.deleteIfExists(t.dir)
       catch case _: Exception => ()
-    }.attempt.void
+    }.attempt
+      .void
 
   private def closeStdin(proc: Process): IO[Unit] =
     IO.delay {
@@ -287,9 +294,11 @@ object RgHelper:
     }
 
   private def killIfAlive(proc: Process): IO[Unit] =
-    IO.delay(proc.isAlive).flatMap { alive =>
-      if alive then ProcessTree.killProcessTree(proc).attempt.void else IO.unit
-    }.handleError(_ => ())
+    IO.delay(proc.isAlive)
+      .flatMap { alive =>
+        if alive then ProcessTree.killProcessTree(proc).attempt.void else IO.unit
+      }
+      .handleError(_ => ())
 
   /**
    * Cancel-safe run of an already-started process:
@@ -348,7 +357,8 @@ object RgHelper:
       if timedOut.get() then Left(ToolError(timeoutMessage(elapsedMs, timeoutMs)))
       else
         outR match
-          case Left(e) => Left(ToolError(s"Failed to read rg output: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+          case Left(e) =>
+            Left(ToolError(s"Failed to read rg output: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
           case Right((stdout, truncated)) =>
             if truncated && !truncateOnOverflow then Left(ToolError(sizeLimitMessage))
             else
@@ -356,7 +366,7 @@ object RgHelper:
                 case Left(e) =>
                   Left(ToolError(s"Failed to wait for rg: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
                 case Right(exitCode) =>
-                  val stderr = errR.getOrElse(( "", false ))._1
+                  val stderr = errR.getOrElse(("", false))._1
                   Right((stdout, stderr, exitCode, truncated))
 
   private def runProcessIO(

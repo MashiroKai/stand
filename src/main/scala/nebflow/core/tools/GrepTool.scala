@@ -139,31 +139,30 @@ Usage:
       val offset = input("offset").flatMap(_.asNumber).flatMap(_.toInt).getOrElse(0)
       val effectiveLimit = if limit == 0 then Int.MaxValue else limit
       (pattern, workDir, baseDir, searchRootEither, mode, offset, effectiveLimit)
-    }.flatMap {
-      case (pattern, workDir, baseDir, searchRootEither, mode, offset, effectiveLimit) =>
-        // §A.3 读闸门：搜索根 canonicalize + readableRoots contain（2026-09-06 读宽
-        // 批后 contain 恒真，检查链保留）；rg 从 canonical 根起跑（检查对象=执行
-        // 对象）。rg 默认不跟随 symlink 下钻（无 --follow）→
-        // 遍历不逃逸（§A.8-4）。
-        searchRootEither.flatMap(rawRoot => FileSandbox.checkReadRoot(ctx, rawRoot)) match
-          case Left(err) => IO.pure(Left(err))
-          case Right(canonicalRoot) =>
-            // [沙箱拆围栏批 S1，R3=c1 读侧放开] agents/<agent>/memory.md 的**遍历排除
-            // 已退役**（原为 rg `--glob !memory.md`；其定义壳已由定义清理批 v81 删除）：
-            // 读侧不留假闸——排除只挡 rg 遍历、挡不住 Bash cat，保留只制造「有保护」
-            // 的错觉（design §1 F3/F9 与 R3 推荐理由）。写侧例外仍由
-            // FileSandbox.checkWrite 独立承载（数据完整性规则，与围栏无关）。
-            runGrep(
-              pattern,
-              canonicalRoot.toString,
-              mode,
-              offset,
-              effectiveLimit,
-              workDir,
-              baseDir,
-              input,
-              ctx.sessionId
-            )
+    }.flatMap { case (pattern, workDir, baseDir, searchRootEither, mode, offset, effectiveLimit) =>
+      // §A.3 读闸门：搜索根 canonicalize + readableRoots contain（2026-09-06 读宽
+      // 批后 contain 恒真，检查链保留）；rg 从 canonical 根起跑（检查对象=执行
+      // 对象）。rg 默认不跟随 symlink 下钻（无 --follow）→
+      // 遍历不逃逸（§A.8-4）。
+      searchRootEither.flatMap(rawRoot => FileSandbox.checkReadRoot(ctx, rawRoot)) match
+        case Left(err) => IO.pure(Left(err))
+        case Right(canonicalRoot) =>
+          // [沙箱拆围栏批 S1，R3=c1 读侧放开] agents/<agent>/memory.md 的**遍历排除
+          // 已退役**（原为 rg `--glob !memory.md`；其定义壳已由定义清理批 v81 删除）：
+          // 读侧不留假闸——排除只挡 rg 遍历、挡不住 Bash cat，保留只制造「有保护」
+          // 的错觉（design §1 F3/F9 与 R3 推荐理由）。写侧例外仍由
+          // FileSandbox.checkWrite 独立承载（数据完整性规则，与围栏无关）。
+          runGrep(
+            pattern,
+            canonicalRoot.toString,
+            mode,
+            offset,
+            effectiveLimit,
+            workDir,
+            baseDir,
+            input,
+            ctx.sessionId
+          )
     }
 
   private def buildGrepArgs(

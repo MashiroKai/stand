@@ -160,23 +160,22 @@ object GlobTool extends Tool:
       // 否则默认隐藏（负向 glob 实现，防误扫 .git/node_modules 内部）。
       val dotExplicit = rawPattern.replace('\\', '/').split('/').exists(_.startsWith("."))
       (relPattern, workDir, searchRootEither, headLimit, dotExplicit)
-    }.flatMap {
-      case (relPattern, workDir, searchRootEither, headLimit, dotExplicit) =>
-        // §A.3 读闸门：搜索根 canonicalize + readableRoots contain（读侧放宽后
-        // 恒真，检查链保留）；rg 从 canonical 根起跑（检查对象=执行
-        // 对象）。rg 默认不跟随 symlink 下钻（无 --follow），遍历逃逸由该默认承担
-        // （§A.8-4）。
-        (searchRootEither, headLimit) match
-          case (Left(err), _) => IO.pure(Left(err))
-          case (_, Left(err)) => IO.pure(Left(err))
-          case (Right(searchRootPath), Right(limit)) =>
-            FileSandbox.checkReadRoot(ctx, searchRootPath) match
-              case Left(err) => IO.pure(Left(err))
-              case Right(canonicalRoot) =>
-                // agents/<agent>/memory.md 的**遍历
-                // 排除已退役**（原为 rg `--glob !memory.md`；其定义壳已删除）：读侧不留假闸（排除拦不住 Bash cat，保留只制造「有保护」
-                // 的错觉）。写侧例外仍由 FileSandbox.checkWrite 独立承载。
-                runGlob(relPattern, canonicalRoot, workDir, dotExplicit, limit, ctx.sessionId)
+    }.flatMap { case (relPattern, workDir, searchRootEither, headLimit, dotExplicit) =>
+      // §A.3 读闸门：搜索根 canonicalize + readableRoots contain（读侧放宽后
+      // 恒真，检查链保留）；rg 从 canonical 根起跑（检查对象=执行
+      // 对象）。rg 默认不跟随 symlink 下钻（无 --follow），遍历逃逸由该默认承担
+      // （§A.8-4）。
+      (searchRootEither, headLimit) match
+        case (Left(err), _) => IO.pure(Left(err))
+        case (_, Left(err)) => IO.pure(Left(err))
+        case (Right(searchRootPath), Right(limit)) =>
+          FileSandbox.checkReadRoot(ctx, searchRootPath) match
+            case Left(err) => IO.pure(Left(err))
+            case Right(canonicalRoot) =>
+              // agents/<agent>/memory.md 的**遍历
+              // 排除已退役**（原为 rg `--glob !memory.md`；其定义壳已删除）：读侧不留假闸（排除拦不住 Bash cat，保留只制造「有保护」
+              // 的错觉）。写侧例外仍由 FileSandbox.checkWrite 独立承载。
+              runGlob(relPattern, canonicalRoot, workDir, dotExplicit, limit, ctx.sessionId)
     }
 
   private def runGlob(

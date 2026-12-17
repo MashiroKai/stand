@@ -10,13 +10,7 @@ import munit.FunSuite
 import nebflow.core.desktop.{DesktopObserve, DesktopRecord}
 import nebflow.core.project.GitGraph
 import nebflow.core.util.ProcessTree
-import nebflow.core.{
-  DeviceIdentityView,
-  NeblinkClientPort,
-  NeblinkServicePort,
-  PresenceServicePort,
-  RelayTunnelPort
-}
+import nebflow.core.{DeviceIdentityView, NeblinkClientPort, NeblinkServicePort, PresenceServicePort, RelayTunnelPort}
 import nebflow.shared.PeerInfo
 
 import java.net.InetSocketAddress
@@ -348,6 +342,7 @@ class ProcessHangYellowSpec extends FunSuite:
     def addDataHandler(handler: io.circe.Json => IO[Unit]): IO[Unit] = IO.unit
     def sendData(deviceId: String, channel: String, payload: io.circe.Json): IO[Boolean] = IO.pure(false)
     def relayClientOpt: Option[NeblinkClientPort] = None
+
     private[nebflow] def httpBackend: sttp.client4.SyncBackend =
       sttp.client4.httpclient.HttpClientSyncBackend()
     def relayTunnelOpt: Option[RelayTunnelPort] = None
@@ -385,18 +380,19 @@ class ProcessHangYellowSpec extends FunSuite:
     val re = new RemoteExecutor(new StubNeblink, dispatcher, None)
     val callPool = Executors.newSingleThreadExecutor(daemonFactory("remote-exec-test-call"))
     try
-      val fut = callPool.submit(new Callable[Either[ToolError, String]] {
-        def call(): Either[ToolError, String] =
-          re.p2pExecuteAt(
-            peer,
-            endpoint,
-            "self-device-id",
-            "Bash",
-            JsonObject("command" -> "echo hi".asJson),
-            1.second,
-            P2pPathDecision.probeBudget(true)
-          ).unsafeRunSync()
-      })
+      val fut = callPool.submit(
+        new Callable[Either[ToolError, String]]:
+          def call(): Either[ToolError, String] =
+            re.p2pExecuteAt(
+              peer,
+              endpoint,
+              "self-device-id",
+              "Bash",
+              JsonObject("command" -> "echo hi".asJson),
+              1.second,
+              P2pPathDecision.probeBudget(true)
+            ).unsafeRunSync()
+      )
       val t0 = System.nanoTime()
       val result =
         try fut.get(6000L, TimeUnit.MILLISECONDS)

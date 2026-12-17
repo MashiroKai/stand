@@ -2785,8 +2785,10 @@ class RemoteExecutor(
    *
    * One P2P HTTP dispatch against one concrete endpoint.
    */
-  /** 沿 cause 链找超时特征：sttp sync backend 会把 JDK HttpTimeoutException 包成
-   *  「Exception when sending request」而丢掉顶层 timeout 字样。 */
+  /**
+   * 沿 cause 链找超时特征：sttp sync backend 会把 JDK HttpTimeoutException 包成
+   *  「Exception when sending request」而丢掉顶层 timeout 字样。
+   */
   private def timeoutLike(t: Throwable): Boolean =
     var cur = t
     var depth = 0
@@ -2794,9 +2796,8 @@ class RemoteExecutor(
     while cur != null && depth < 8 && !found do
       val cls = cur.getClass.getName.toLowerCase
       val msg = Option(cur.getMessage).getOrElse("").toLowerCase
-      found =
-        cls.contains("timeout") || cls.contains("sockettimeout") ||
-          msg.contains("timeout") || msg.contains("timed out")
+      found = cls.contains("timeout") || cls.contains("sockettimeout") ||
+        msg.contains("timeout") || msg.contains("timed out")
       cur = cur.getCause
       depth += 1
     found
