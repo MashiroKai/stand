@@ -90,7 +90,9 @@ def ensureGitignoreRules(workspace, report, before_check=lambda: None, details=N
             def _satisfied(rule):
                 if rule.encode() in present:
                     return True
-                return rule.startswith('.stand/') and (b'.stand/' in present or b'.stand' in present)
+                return (rule == '/.stand/' or rule.startswith('.stand/')) and (
+                    b'.stand/' in present or b'.stand' in present
+                )
             missing = [rule for rule in RULES if not _satisfied(rule)]
             if not missing:
                 for rule in RULES:
