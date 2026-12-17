@@ -881,6 +881,14 @@ export default {
   // Hard-recovery P7（2026-09-07）：标签与后端真实执行的动作一一对应
   'manage.stuckHardAbort': '卡死 · 正在强制中断',
   'manage.stuckFailed': '卡死 · 需人工处理（进度已保存）',
+  // #5247（stuck 自动出口）：无裁决卡挂出时的自动重启 / 冻结 / 仅通知
+  'manage.stuckFrozen': '卡死 · 已冻结待人工处理',
+  'manage.stuckInconclusive': '卡死 · 无法判定进度，仅通知',
+  'manage.stuckCannotRestart': '卡死 · 无法自动重启，仅通知',
+  // #5247 通知卡文案（WS stuckAutoNotice 帧）：占位符 {task} {tool} {secs} {restarts} {wake} {reason}
+  'stuckNotice.frozenText': '任务 {task} 卡在工具调用 {tool}（已持续 {secs}s），已自动重启 {restarts} 次仍无进展，现冻结（非失败，状态保留）。需要你：排查 {tool} 为何不返回，然后唤醒 {wake} 或面板唤醒，必要时取消并重新委派。',
+  'stuckNotice.inconclusiveText': '任务 {task} 卡在工具调用 {tool}（已持续 {secs}s），该工具没有进度信号，无法判断是否仍在运行，未自动重启。需要你：检查该任务并决定是否手动重启。',
+  'stuckNotice.cannotRestartText': '任务 {task} 卡在工具调用 {tool}（已持续 {secs}s），但无法自动重启：{reason}。需要你：检查该任务并手动处理。',
   // Sub-Agents 面板（2026-08-25 subagents-panel spec）——状态标签与空态
   'subagents.header': '子智能体 · {count}',
   // 行级删除／恢复圆钮（作者令 2026-11-26 17:09：面板不再有历史折叠态；每条右边
@@ -949,6 +957,8 @@ export default {
   'subagents.freezeRecoveringReason': '等待恢复中 · {reason}',
   'subagents.freezeRecoveringTip': '供应商暂时不可用（不是任务失败，也不需要你做什么）：引擎正在退避重试 / 换可用的供应商，恢复后在原会话上接着跑——已完成的不重做。不向上汇报，也不需要唤醒。',
   'subagents.frozenInfraTip': '供应商故障（不是任务失败）：引擎自己探测恢复，恢复后自动续跑同一会话（续在检查点、已完成的不重做，有次数上限与递增间隔）；也可以现在点「唤醒」立即续跑。不向上级汇报——本面板就是它的状态面。',
+  'subagents.frozenFormatRepairTip': '请求形状被拒（tool_call_id 配对失配 / 图片超限）：引擎自动修历史后重试；修不了就点「唤醒」或换模型。',
+  'subagents.frozenFormatNoAutoTip': '请求形状被拒且无法自动修复——请查看错误原文；点「唤醒」重试、换模型，或取消任务。',
   'subagents.frozenAutoResumes': '已自动续跑 {n} 次',
   'subagents.frozenAutoResumesSpent': '自动续跑次数已用尽——需要你：充值 / 换模型 / 取消',
   'subagents.providerFailureGroup': '后台 {count} 个任务服务商不可用 · {provider}',

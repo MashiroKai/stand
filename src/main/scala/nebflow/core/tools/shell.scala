@@ -305,6 +305,18 @@ final class ShellSession private (
   private[tools] def cancelCleanupFiber(): IO[Unit] =
     cleanupFiber.cancel.handleErrorWith(_ => IO.unit)
 
+  /**
+   * 2026-12-17（Grep 卡死修复批）：把非 Bash 辅助子进程（如 RgHelper 起的 rg）
+   * 登记进本会话的活动表——restart/Stop 的 killSessionProcesses 直接杀进程树，
+   * 不依赖 IO 取消是否能打断阻塞读。返回注销动作（bracket release 调）。
+   */
+  private[tools] def registerAuxiliaryProcess(proc: Process): IO[IO[Unit]] =
+    activeProcesses.update(_ + proc).as(activeProcesses.update(_ - proc))
+
+  /** 测试观测面：当前登记在本会话活动表里的进程 pid（等辅助进程登记落定用；生产无调用方）。 */
+  private[tools] def activeProcessIds: IO[Set[Long]] =
+    activeProcesses.get.map(_.map(_.pid))
+
   private def checkAlive: IO[Unit] =
     isAlive.get.flatMap {
       case true => IO.unit
@@ -2049,6 +2061,21 @@ object ShellSession:
           case Some(s) => s.isDead.map(dead => if dead then None else Some(s))
           case None => IO.pure(None)
       }
+
+  /**
+   * 2026-12-17（Grep 卡死修复批）：登记非 Bash 辅助进程（rg 等）进已存在的会话
+   * 活动表。不创建会话（纯搜索不应凭空造 ShellSession）；会话不存在时返回 no-op
+   * 注销动作——取消仍由调用方 fiber 取消钩子杀进程树兜底。
+   */
+  private[tools] def registerAuxiliaryProcess(sessionId: Option[String], proc: Process): IO[IO[Unit]] =
+    sessionId.map(_.trim).filter(_.nonEmpty) match
+      case None => IO.pure(IO.unit)
+      case Some(sid) =>
+        sessions.get.flatMap { m =>
+          m.get(sid) match
+            case Some(s) => s.registerAuxiliaryProcess(proc)
+            case None => IO.pure(IO.unit)
+        }
 
   /**
    * 机制 E：restart/Stop 联动——杀该 session 全部 OS 进程树（前台进程 +

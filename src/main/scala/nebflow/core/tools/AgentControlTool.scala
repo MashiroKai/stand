@@ -1535,6 +1535,49 @@ When to use:
     rec: AgentRecord,
     reason: String
   ): IO[Either[ToolError, String]] =
+    doRestartCore(
+      resources,
+      callerSessionId = ctx.sessionId.getOrElse(""),
+      callerDesc = callerLabel(ctx),
+      wsSend = ctx.wsSend,
+      rec = rec,
+      reason = reason
+    )
+
+  /**
+   * #5247：看门狗自动出口的**同一重启入口**（与手动 AgentControl restart 逐字共用
+   * [[doRestartCore]]：task row → restarting + 向子会话发带 TerminateTurn 票的 Stop →
+   * supervisor 收 Terminated 后从最近持久化检查点续跑；已完成工作保留）。进程树销毁
+   * 不在本函数重复实现——Stop handler 走既有 `killSessionShellProcesses` →
+   * `BgTaskRegistry.reclaimSession` → `ShellSession.killSessionProcesses`。
+   */
+  def restartByWatchdog(
+    resources: AgentRuntimePort,
+    rec: AgentRecord,
+    reason: String,
+    wsSend: Option[io.circe.Json => IO[Unit]]
+  ): IO[Either[ToolError, String]] =
+    resources.executionProtection(rec.sessionId).flatMap {
+      case nebflow.shared.ExecutionProtection.Unprotected =>
+        doRestartCore(
+          resources,
+          callerSessionId = "task-stuck-watcher",
+          callerDesc = "TaskStuckWatcher",
+          wsSend = wsSend,
+          rec = rec,
+          reason = reason
+        )
+      case _ => IO.pure(Left(ToolError("Protected or unknown execution requires exact-ref recovery.")))
+    }
+
+  private def doRestartCore(
+    resources: AgentRuntimePort,
+    callerSessionId: String,
+    callerDesc: String,
+    wsSend: Option[io.circe.Json => IO[Unit]],
+    rec: AgentRecord,
+    reason: String
+  ): IO[Either[ToolError, String]] =
     for
       childAlive <- nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref)
       supAlive <- rec.supervisorRef.fold(IO.pure(false))(sup =>
@@ -1547,7 +1590,7 @@ When to use:
               (rec.ref ! AgentCommand.Stop(
                 s"agent-control-restart-orphan${if reason.nonEmpty then s": $reason" else ""}",
                 nebflow.shared.killgate.KillPermit.agent(
-                  ctx.sessionId.getOrElse(""),
+                  callerSessionId,
                   rec.sessionId,
                   nebflow.shared.killgate.KillPermit.Action.StopChild,
                   s"agent-control restart: stale child orphan${if reason.nonEmpty then s": $reason" else ""}"
@@ -1557,7 +1600,7 @@ When to use:
           stopStaleChild *>
             resources.agentRegistry.update(_ - rec.sessionId) *>
             clearRegistryEscalation(resources, rec.sessionId) *>
-            resources.reviveDeadDelegate(ctx.wsSend, rec.sessionId, reason).map(_.leftMap(ToolError(_)))
+            resources.reviveDeadDelegate(wsSend, rec.sessionId, reason).map(_.leftMap(ToolError(_)))
         else
           resources.subAgentTaskStore.findByTaskId(rec.sessionId).flatMap {
             case None =>
@@ -1600,10 +1643,10 @@ When to use:
                       _ <- rec.ref ! AgentCommand.Stop(
                         s"agent-control-restart${if reason.nonEmpty then s": $reason" else ""}",
                         nebflow.shared.killgate.KillPermit.agent(
-                          ctx.sessionId.getOrElse(""),
+                          callerSessionId,
                           rec.sessionId,
                           nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
-                          s"agent-control restart by ${callerLabel(ctx)}${if reason.nonEmpty then s": $reason" else ""}"
+                          s"agent-control restart by $callerDesc${if reason.nonEmpty then s": $reason" else ""}"
                         )
                       )
                       // 父决策销账（v2 反推送风暴批）：restart 即关闭其未决升级事件。

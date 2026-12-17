@@ -243,14 +243,21 @@ object LlmKernel:
     cand: ModelCandidate
   ): IO[Either[Throwable, KernelReply]] =
     val send: IO[Either[Throwable, KernelReply]] =
-      adapter.sendMessage(assemble(withSmallLlmThinking(call, cand), cand)).attempt.map {
-        // 空回文（HTTP 200 但 body 空）= provider 侧故障，与传输错同侧处理：试下一
-        // 候选，不落 parse-fail（parse-fail 只收「有回文但不可用」的模型行为面）。
-        case Right(resp) if resp.reply.trim.isEmpty =>
-          Left(new RuntimeException("empty reply (HTTP 200, empty body)"))
-        case Right(resp) => Right(KernelReply(resp.reply, resp.usage, cand.providerId, cand.model))
-        case Left(e) => Left(e)
-      }
+      // task #5251: direct adapter call (small-LLM / auxiliary one-shot) — same
+      // image-limit 400 recovery (pre-strip learned cap + strip-oldest retry).
+      ImageLimitRetry
+        .recoverSendParams(assemble(withSmallLlmThinking(call, cand), cand), cand.providerId, cand.model) { p =>
+          adapter.sendMessage(p)
+        }
+        .attempt
+        .map {
+          // 空回文（HTTP 200 但 body 空）= provider 侧故障，与传输错同侧处理：试下一
+          // 候选，不落 parse-fail（parse-fail 只收「有回文但不可用」的模型行为面）。
+          case Right(resp) if resp.reply.trim.isEmpty =>
+            Left(new RuntimeException("empty reply (HTTP 200, empty body)"))
+          case Right(resp) => Right(KernelReply(resp.reply, resp.usage, cand.providerId, cand.model))
+          case Left(e) => Left(e)
+        }
     call.timeout.fold(send)(d => send.timeout(d))
 
   end oneShot
@@ -411,7 +418,11 @@ object LlmKernel:
           case cand :: _ =>
             adapterFor(registry, call, cand.providerId).map { adapter =>
               CacheAttribution.accountStream(
-                adapter.sendMessageStream(assemble(call, cand)),
+                // task #5251: direct adapter stream (probe / auxiliary) — same
+                // image-limit 400 recovery as the LlmHandle path.
+                ImageLimitRetry.recoverSendParamsStream(assemble(call, cand), cand.providerId, cand.model) { p =>
+                  adapter.sendMessageStream(p)
+                },
                 call.sessionId.orElse(Some(call.purpose)).getOrElse(call.purpose),
                 cand.providerId,
                 cand.model,

@@ -74,6 +74,28 @@ class ProviderRecoveryBudgetSpec extends munit.FunSuite:
     )
   }
 
+  test(
+    "format-rejected: only the mechanically repairable subtypes are probe-resumed (capped at the automatic budget)"
+  ) {
+    val orphan =
+      "trigger=failed-event; errorType=LlmFailed; family=format-rejected; raw: " +
+        "messages.[16].tool_call_id: 'call_5978c5fb216ccfaac595a9dd' not found in the 'tool_calls' of messages.[14]"
+    val image =
+      "trigger=failed-event; errorType=LlmFailed; family=format-rejected; raw: " +
+        "Invalid multimodal request: the request carries 11 image items, above this model's limit of 10"
+    List(orphan, image).foreach { d =>
+      assert(FreezeAlertSweep.automaticRecoveryAllowed(d, "delegate-frozen:llm-failure", 0), d)
+      assert(FreezeAlertSweep.automaticRecoveryAllowed(d, "delegate-frozen:llm-failure", max - 1), d)
+      assert(!FreezeAlertSweep.automaticRecoveryAllowed(d, "delegate-frozen:llm-failure", max), d)
+    }
+    val unrepairable400 =
+      "trigger=failed-event; errorType=LlmFailed; family=format-rejected; raw: HTTP 400 invalid request: unknown parameter 'foo'"
+    assert(!FreezeAlertSweep.automaticRecoveryAllowed(unrepairable400, "delegate-frozen:llm-failure", 0))
+    val imageWithoutLimit =
+      "trigger=failed-event; errorType=LlmFailed; family=format-rejected; raw: 11 image items, above the limit"
+    assert(!FreezeAlertSweep.automaticRecoveryAllowed(imageWithoutLimit, "delegate-frozen:llm-failure", 0))
+  }
+
   test("temporary errors stop at the automatic budget") {
     val detail = "HTTP 503 service unavailable"
     assert(FreezeAlertSweep.automaticRecoveryAllowed(detail, "delegate-frozen:engine-fault", 0))

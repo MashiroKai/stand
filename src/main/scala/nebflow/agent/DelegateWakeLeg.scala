@@ -105,53 +105,99 @@ object DelegateWakeLeg:
           )
         )
       case Some(record) =>
-        def wakeAdmitted(): IO[Result] =
-          val frozenSince = record.frozenSince.getOrElse(0L)
-          val banner = nebflow.core.delegate.DelegateFreeze.wakeBanner(
-            delegateId,
-            record.frozenReason.getOrElse(""),
-            record.frozenDetail.getOrElse("")
-          )
-          val body = if instruction.trim.isEmpty then banner else s"$banner\n\n$instruction"
-          resources.agentRegistry.get.flatMap { reg =>
-            val verified = reg.get(delegateId).fold(IO.pure(Option.empty[nebflow.actor.AgentRecord])) { record =>
-              resources.actorSystem.isAlive(record.ref.path).map(alive => Option.when(alive)(record))
-            }
-            verified.flatMap { current =>
-              current match
-                case Some(live) if live.kind == nebflow.actor.AgentKind.Delegate =>
-                  // 无感恢复批 2026-11-07：唤醒载荷单点 = [[nebflow.core.ResumeHandoff]]。
-                  // 冻结可能发生在工具批次中途（断点处留下无 result 的 tool_use）⇒ 模型
-                  // 收到那次调用的 tool_result，接着往下走；无工具边界时才注入唤醒横幅。
-                  val handoff = nebflow.core.ResumeHandoff.plan(
-                    transcript,
-                    nebflow.core.ResumeHandoff.Cause.Freeze,
-                    instruction = instruction,
-                    legacyText = body
-                  )
-                  IO(
-                    nebflow.core.ResumeHandoff.logPlan(delegateId, handoff, nebflow.core.ResumeHandoff.Cause.Freeze)
-                  ) *>
-                    (live.ref ! nebflow.core.ResumeHandoff.userInput(
-                      handoff,
-                      replyTo = live.supervisorRef,
-                      // 幂等键：同一次冻结只认一次唤醒（面板连点 / 引擎自愈撞车 ⇒ 单回合）。
-                      clientMessageId = Some(s"frozen-wake:$delegateId:$frozenSince"),
-                      sender = Some(via),
-                      eventType = Some("info")
-                    )) *>
-                    nebflow.core.delegate.DelegateFreeze
-                      .onWoken(resources, delegateId, via, wsSend)
-                      .handleErrorWith(e =>
-                        nebflow.shared.NebflowLogger
-                          .forName("stand.agent.delegate-wake")
-                          .warn(s"[delegate-wake] onWoken failed for $delegateId: ${e.getMessage}")
+        // #5248 — 格式修复接线（所有唤醒入口统一经过这里）：冻结原因是
+        // llm-failure 且 detail 属可机械修复子型（孤儿 tool_result / 图片超限）时，
+        // 先修历史并 durableSwapMessages，再进入唤醒（live 注入 / revived 复活）。
+        // 只改请求/持久历史 → 落盘即修复；幂等（已配对/图已剥时 repair 返回 None）。
+        // 放在 route probe 通过之后：路由不可解析的拒绝腿绝不改转录。
+        def repairedTranscript: IO[(List[nebflow.shared.Message], Boolean)] =
+          val reasonWire = record.frozenReason.getOrElse("")
+          val detail = record.frozenDetail.getOrElse("")
+          val isLlmFailure = nebflow.core.delegate.DelegateFreeze
+            .parse(reasonWire)
+            .contains(nebflow.core.delegate.DelegateFreeze.Reason.LlmFailure)
+          if !isLlmFailure then IO.pure((transcript, false))
+          else
+            nebflow.core.delegate.FormatRepair.repairFromDetail(transcript, detail) match
+              case None => IO.pure((transcript, false))
+              case Some(rep) =>
+                resources.sessionStore.durableSwapMessages(delegateId, rep.messages).attempt.flatMap {
+                  case Right(_) =>
+                    nebflow.shared.NebflowLogger
+                      .forName("stand.agent.delegate-wake")
+                      .info(
+                        s"[delegate-wake] format-repair applied to $delegateId before wake: " +
+                          rep.changes.mkString("; ")
                       )
-                      .as(Right("live"): Result)
-                case _ =>
-                  DelegateRevival
-                    .wakeFrozen(DelegateRevival.Deps(resources, resources.actorSystem, wsSend), delegateId, instruction)
-                    .map(_.map(_ => "revived"))
+                    IO.pure((rep.messages, true))
+                  case Left(e) =>
+                    nebflow.shared.NebflowLogger
+                      .forName("stand.agent.delegate-wake")
+                      .warn(
+                        s"[delegate-wake] format-repair durable swap failed for $delegateId " +
+                          s"(${e.getMessage}) — continuing the wake with the repaired in-memory transcript"
+                      )
+                    IO.pure((rep.messages, true))
+                }
+
+        def wakeAdmitted(): IO[Result] =
+          repairedTranscript.flatMap { case (currentTranscript, repaired) =>
+            val frozenSince = record.frozenSince.getOrElse(0L)
+            val banner = nebflow.core.delegate.DelegateFreeze.wakeBanner(
+              delegateId,
+              record.frozenReason.getOrElse(""),
+              record.frozenDetail.getOrElse("")
+            )
+            val body = if instruction.trim.isEmpty then banner else s"$banner\n\n$instruction"
+            resources.agentRegistry.get.flatMap { reg =>
+              val verified = reg.get(delegateId).fold(IO.pure(Option.empty[nebflow.actor.AgentRecord])) { record =>
+                resources.actorSystem.isAlive(record.ref.path).map(alive => Option.when(alive)(record))
+              }
+              verified.flatMap { current =>
+                current match
+                  case Some(live) if live.kind == nebflow.actor.AgentKind.Delegate =>
+                    // 无感恢复批 2026-11-07：唤醒载荷单点 = [[nebflow.core.ResumeHandoff]]。
+                    // 冻结可能发生在工具批次中途（断点处留下无 result 的 tool_use）⇒ 模型
+                    // 收到那次调用的 tool_result，接着往下走；无工具边界时才注入唤醒横幅。
+                    val handoff = nebflow.core.ResumeHandoff.plan(
+                      currentTranscript,
+                      nebflow.core.ResumeHandoff.Cause.Freeze,
+                      instruction = instruction,
+                      legacyText = body
+                    )
+                    IO(
+                      nebflow.core.ResumeHandoff
+                        .logPlan(delegateId, handoff, nebflow.core.ResumeHandoff.Cause.Freeze)
+                    ) *>
+                      // #5248 live 腿：durableSwap 只改了盘；活跃 idle actor 仍持旧 state.messages
+                      // ⇒ 先把修好的历史换进内存，再注入 ResumeHandoff（同一发送者 FIFO 保序）。
+                      (if repaired then live.ref ! nebflow.actor.AgentCommand.ReplaceMessages(currentTranscript)
+                       else IO.unit) *>
+                      (live.ref ! nebflow.core.ResumeHandoff.userInput(
+                        handoff,
+                        replyTo = live.supervisorRef,
+                        // 幂等键：同一次冻结只认一次唤醒（面板连点 / 引擎自愈撞车 ⇒ 单回合）。
+                        clientMessageId = Some(s"frozen-wake:$delegateId:$frozenSince"),
+                        sender = Some(via),
+                        eventType = Some("info")
+                      )) *>
+                      nebflow.core.delegate.DelegateFreeze
+                        .onWoken(resources, delegateId, via, wsSend)
+                        .handleErrorWith(e =>
+                          nebflow.shared.NebflowLogger
+                            .forName("stand.agent.delegate-wake")
+                            .warn(s"[delegate-wake] onWoken failed for $delegateId: ${e.getMessage}")
+                        )
+                        .as(Right("live"): Result)
+                  case _ =>
+                    DelegateRevival
+                      .wakeFrozen(
+                        DelegateRevival.Deps(resources, resources.actorSystem, wsSend),
+                        delegateId,
+                        instruction
+                      )
+                      .map(_.map(_ => "revived"))
+              }
             }
           }
         end wakeAdmitted

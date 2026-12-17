@@ -63,4 +63,15 @@ object ContextOverflow:
               cur = if next eq cur then null else next
               depth += 1
           found
+
+  /**
+   * #5274 actionable user-facing message when the compaction ladder still
+   * overflows after the allowed complete round(s). Bilingual (zh + en), no
+   * HTTP status code or internal class name.
+   */
+  def compactionCapExhaustedMessage(rounds: Int): String =
+    s"上下文超出模型上限，压缩后仍超限（已完整压缩 $rounds 轮）。请精简最近的超长内容或新开会话，或换上下文更大的模型。" +
+      s" The context is beyond the model limit and still overflows after compaction " +
+      s"($rounds full compaction round(s) completed). Please trim the recent oversized content, " +
+      "start a new session, or switch to a model with a larger context window."
 end ContextOverflow

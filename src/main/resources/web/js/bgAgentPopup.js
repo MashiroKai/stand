@@ -1879,7 +1879,13 @@ function updateFooterStatus(entry) {
             ? esc(t('manage.stuckHardAbort'))
             : entry.meta.stuck.action === 'failed'
               ? esc(t('manage.stuckFailed'))
-              : esc(t('manage.stuck', { secs: entry.meta.stuck.idleSecs ?? '' }))
+              : entry.meta.stuck.action === 'frozen'
+                ? esc(t('manage.stuckFrozen'))
+                : entry.meta.stuck.action === 'inconclusive'
+                  ? esc(t('manage.stuckInconclusive'))
+                  : entry.meta.stuck.action === 'cannot-restart'
+                    ? esc(t('manage.stuckCannotRestart'))
+                    : esc(t('manage.stuck', { secs: entry.meta.stuck.idleSecs ?? '' }))
       ) + '</span>');
     } else {
       taskEl.textContent = entry.meta.task || 'Session';

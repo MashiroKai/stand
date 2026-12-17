@@ -94,7 +94,8 @@ test('prompt source keeps exact live counts and rejects classifier resurrection 
   try {
     const baseline = run(dir, script);
     assert.equal(baseline.status, 0, baseline.output);
-    assert.match(baseline.output, /17 rules/);
+    // #5160 A 类清理退役 C3 Manager 规则后，单源闸规则面 = 16 条（2026-12-17）。
+    assert.match(baseline.output, /16 rules/);
     for (const literal of [
       'You are {{agent_display_name}}, a Stand bot',
       'You are a Stand delegate — a background executor spawned by',

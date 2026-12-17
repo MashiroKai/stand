@@ -1070,7 +1070,28 @@ class FreezeGateSpec extends CatsEffectSuite:
 
   end TransientFailNThenOkLlm
 
-  /** 恒抛 Timeout（classifyError → Permanent）——不冻结直接 fatal 的对照 mock。 */
+  /**
+   * 恒抛 Fatal 类错误（StuckAbort：classifyError → Fatal）——不冻结直接 fatal 的对照 mock。
+   * （2026-12-16 扩容批起 400 context_length_exceeded 改走压缩阶梯而非 fatal，
+   * 旧夹具会无限压缩循环；这里用真正的 Fatal 形状回到 fatal 路径。）
+   */
+  private class FatalFailLlm(counter: cats.effect.Ref[IO, Int]) extends LlmHandle[IO]:
+
+    def send(req: LlmRequest): IO[LlmResponse] =
+      IO.raiseError(new RuntimeException("send not expected in this test"))
+
+    def sendStream(
+      req: LlmRequest,
+      onAttempt: Option[FallbackAttempt => IO[Unit]] = None
+    ): Stream[IO, StreamChunk] =
+      Stream.eval(counter.update(_ + 1)) >>
+        Stream.raiseError[IO](new nebflow.llm.StuckAbort("freeze-er4"))
+
+  /**
+   * ER-4 原始语义夹具（#5274 恢复）：恒抛 400 `context_length_exceeded`
+   * （ContextOverflow → Fatal）。持续溢出必须在一整轮压缩阶梯之后、有界轮数内
+   * 走 fatal error 收口（不冻结、不无限压缩）。
+   */
   private class PermanentFailLlm(counter: cats.effect.Ref[IO, Int]) extends LlmHandle[IO]:
 
     def send(req: LlmRequest): IO[LlmResponse] =
@@ -1321,7 +1342,7 @@ class FreezeGateSpec extends CatsEffectSuite:
     end try
   }
 
-  test("ER-4: Permanent failure does NOT freeze — fatal path (error event, no frozen event)") {
+  test("ER-4: Fatal failure does NOT freeze — fatal path (error event, no frozen event)") {
     val system = ActorSystem("freeze-er4")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
@@ -1334,7 +1355,7 @@ class FreezeGateSpec extends CatsEffectSuite:
         requests <- IO.ref(List.empty[LlmRequest])
         events <- IO.ref(List.empty[Json])
         schedRef <- IO.ref(openConfig)
-        resources <- mkResources(system, tmp, PermanentFailLlm(counter), schedRef)
+        resources <- mkResources(system, tmp, FatalFailLlm(counter), schedRef)
         sid = "freeze-er4-agent"
         ref <- system.spawn(
           AgentActor(
@@ -1348,13 +1369,13 @@ class FreezeGateSpec extends CatsEffectSuite:
           sid
         )
         _ <- resources.agentRegistry.update(_ + (sid -> AgentRecord(sid, ref, AgentKind.Root, sid, None)))
-        _ <- ref ! AgentCommand.UserInput("permanent failure")
+        _ <- ref ! AgentCommand.UserInput("fatal failure")
         _ <- IO.sleep(800.millis)
         evs <- events.get
-        _ = assert(!frozenEventOf(evs).isDefined, "Permanent failure must NOT emit frozen")
+        _ = assert(!frozenEventOf(evs).isDefined, "Fatal failure must NOT emit frozen")
         _ = assert(
           evs.exists(_.hcursor.downField("type").as[String].contains("error")),
-          "Permanent failure must emit error (fatal path)"
+          "Fatal failure must emit error (fatal path)"
         )
       yield ()
       program.unsafeRunSync()
@@ -1363,6 +1384,69 @@ class FreezeGateSpec extends CatsEffectSuite:
       PathUtil.setDataRoot(prevRoot)
       system.stopAll.attempt.void.unsafeRunSync()
       // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
+    end try
+  }
+
+  test(
+    "ER-4b: persistent context overflow (400 context_length_exceeded) is bounded — one complete ladder, then fatal error (no frozen)"
+  ) {
+    val system = ActorSystem("freeze-er4b")
+    val tmp = os.temp.dir()
+    val prevRoot = PathUtil.dataRoot
+    val prevLlmLog = nebflow.core.LlmLogWriter.isEnabled
+    nebflow.core.LlmLogWriter.setEnabled(false)
+    PathUtil.setDataRoot(tmp / "data")
+    try
+      val program = for
+        counter <- IO.ref(0)
+        events <- IO.ref(List.empty[Json])
+        schedRef <- IO.ref(openConfig)
+        resources <- mkResources(system, tmp, PermanentFailLlm(counter), schedRef)
+        sid = "freeze-er4b-agent"
+        ref <- system.spawn(
+          AgentActor(
+            agentDef = rootDef(),
+            resources = resources,
+            wsSend = json => events.update(_ :+ json),
+            depth = 0,
+            sessionId = Some(sid),
+            sessionName = Some("er4b")
+          ),
+          sid
+        )
+        _ <- resources.agentRegistry.update(_ + (sid -> AgentRecord(sid, ref, AgentKind.Root, sid, None)))
+        _ <- ref ! AgentCommand.UserInput("persistent overflow")
+        _ <- waitUntil(System.currentTimeMillis() + 15_000L)(hasEvent(events, "error"))
+        evs <- events.get
+        callsAtError <- counter.get
+        _ <- IO.sleep(800.millis)
+        callsAfter <- counter.get
+      yield
+        assert(!frozenEventOf(evs).isDefined, "persistent context overflow must NOT emit frozen")
+        val errEv = evs.find(_.hcursor.downField("type").as[String].contains("error"))
+        assert(errEv.isDefined, "persistent context overflow must emit a terminal error frame")
+        val msg = errEv.flatMap(_.hcursor.downField("message").as[String].toOption).getOrElse("")
+        assert(msg.contains("上下文超出模型上限"), s"must carry the actionable zh text: $msg")
+        assert(msg.contains("已完整压缩 1 轮"), s"must report the completed full compaction round(s): $msg")
+        assert(msg.contains("start a new session"), s"must carry the actionable en text: $msg")
+        assert(
+          !msg.contains("400") && !msg.contains("HttpError") && !msg.toLowerCase.contains("context_length_exceeded"),
+          s"must not leak HTTP status / internal error details: $msg"
+        )
+        // Single-message history: L1 slim skipped (no compactable tool results)
+        // ⇒ L0 compact + L2 compact (2 calls) + 2 normal overflow probes = 4.
+        assert(
+          callsAtError <= 4,
+          s"total LLM calls must be bounded (≤ 1 initial overflow + 2 ladder calls + 1 post-ladder overflow), got $callsAtError"
+        )
+        assert(callsAtError >= 2, s"must have attempted compaction before failing, got $callsAtError")
+        assertEquals(callsAfter, callsAtError, "no new LLM requests in the observation window")
+      program.unsafeRunSync()
+    finally
+      nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)
+      PathUtil.setDataRoot(prevRoot)
+      system.stopAll.attempt.void.unsafeRunSync()
       nebflow.testsupport.SpecCleanup.removeTree(tmp)
     end try
   }

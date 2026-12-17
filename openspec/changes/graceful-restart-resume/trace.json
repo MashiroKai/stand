@@ -60,7 +60,7 @@
    "requirement": "GRR-REQ-002",
    "scenario": "GRR-SCN-004",
    "implementation": [
-    "src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala"
+    {"path": "src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala", "deleted": true}
    ],
    "tests": [
     {
@@ -69,9 +69,9 @@
     }
    ],
    "manual": {
-    "reason": "flow 节点的重启后认领属 boot 侧行为，现有用例只在恢复侧钉；节点级重跑仍由 ProjectCrashRecovery 的既有用例覆盖（本批不动）。",
-    "steps": "重启时保持一个 flow 节点 Running；boot 后读节点状态与 ProjectCrashRecovery 的认领日志。",
-    "expected": "节点未进 park 候选/回执；boot 后按 interrupted 认领并整体重跑。"
+    "reason": "flow 节点域已随 #5195 Step4（4b429a8a9）整域退役：ProjectCrashRecovery.scala 已删除，flow 节点 park/认领面不复存在，运行时无可观察行为；实现引用按 deleted:true 如实记账。",
+    "steps": "确认 4b429a8a9 删除了 src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala，且仓内不再有 flow 节点重启认领的实现与调用点。",
+    "expected": "该路径在树中不存在；flow 节点重启认领行为无遗留可验证面。"
    }
   },
   {

@@ -2307,7 +2307,9 @@ object AgentActor extends AgentCore with AgentSession:
         .withLatestUsage(None)
         .withPendingCompaction(None)
         .withCompactionFailures(0)
+        .withOverflowCompactionRounds(0)
         .withLastCompactionFailureAt(0L)
+        .withHardGuardExhaustedEstimate(None)
         .withRecentMessageIds(Nil)
         .invalidateSystemStableCache
         .withPingpongCleared
