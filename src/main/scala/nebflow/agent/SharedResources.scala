@@ -1042,6 +1042,28 @@ case class SharedResources(
       case _ => Left("recovery-checkpoint-unavailable")
     }
 
+  /**
+   * #5138: role-aware revival definition. A temp session is revived with the temp role
+   * definition (single source of the temp prompt = BotIdentityResolver; same shape as
+   * WebSocketRoutes.resolveAgentDef) instead of the root Nebula definition.
+   */
+  override def resolveSessionRoleAgentDef(
+    session: nebflow.shared.SessionMeta,
+    fallback: AgentDef
+  ): IO[AgentDef] =
+    if BotIdentityResolver.isTempSessionMeta(Some(session)) then
+      agentLibrary.get(MainBotIdentity.Name).map {
+        case Some(d) =>
+          d.copy(
+            name = BotIdentityResolver.TempSessionAgentName,
+            displayName = None,
+            skills = Nil,
+            systemPrompt = BotIdentityResolver.buildTempSessionSystemPrompt
+          )
+        case None => fallback
+      }
+    else IO.pure(fallback)
+
   /** 共享 spawn:readTracker/fileHistory 创建 + AgentActor spawn(NodeRunner 原体)。 */
   def spawnAgentActor(system: ActorSystem, p: NodeRunner.SpawnParams): IO[ActorRef[AgentCommand]] =
     if p.protectedExecution.nonEmpty || protectedExecutions.contains(p.sessionId) || !p.admissionGuard then
