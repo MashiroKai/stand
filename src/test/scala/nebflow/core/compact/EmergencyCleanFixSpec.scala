@@ -157,7 +157,7 @@ class EmergencyCleanFixSpec extends FunSuite:
     assertEquals(CompactUtils.repairToolPairsWithReport(legal).repairs, Nil)
   }
 
-  test("F6: stripImagesToLimit removes OLDEST images down to cap, keeps newest and tool_result blocks") {
+  test("F6: stripImagesToLimit removes OLDEST images down to cap, keeps newest and tool_result blocks, placeholder for image-only message") {
     val img = (s: String) => ContentBlock.Image(s, "image/png")
     val msgs: List[Message] = List(
       userText("hi"),
@@ -170,11 +170,16 @@ class EmergencyCleanFixSpec extends FunSuite:
     val res = CompactUtils.stripImagesToLimit(msgs, maxImages = 2)
     assertEquals(res.removedImages, 3)
     assertEquals(res.remainingImages, 2)
-    assertEquals(res.droppedMessages, 1, "the old image-only message disappears")
+    assertEquals(res.placeholderMessages, 1, "the old image-only message is replaced by a placeholder row, not dropped")
+    assertEquals(res.messages.size, msgs.size, "no message is silently dropped")
     val remainingImageData = res.messages.flatMap(_.content.toOption.toList.flatten).collect {
       case ContentBlock.Image(d, _) => d
     }
     assertEquals(remainingImageData, List("NEW1", "NEW2"), "newest images survive")
+    assert(
+      res.messages(1).textContent.contains("[Image removed"),
+      s"the old user image message must keep a visible placeholder line: ${res.messages(1)}"
+    )
     assert(res.messages.exists(_.content.toOption.exists(_.exists {
       case ContentBlock.ToolResult("t1", "res", _) => true
       case _ => false
@@ -185,24 +190,17 @@ class EmergencyCleanFixSpec extends FunSuite:
     assertEquals(unchanged.messages, msgs)
   }
 
-  test("F7: image-limit error predicate and configurable limit resolution chain") {
+  test("F7: image-limit error predicate and error-stated limit parsing (no declarative cap)") {
     val real =
       "Invalid multimodal request: 11 image items, above limit of 10 (request id: req-123)"
     assert(ImageRequestLimit.isMessage(real))
     assert(!ImageRequestLimit.isMessage("upstream=model deepseek-v4-1-flash-261017 does not support image input; choose a vision-capable model"))
     assert(!ImageRequestLimit.isMessage("context window exceeded"))
     assertEquals(ImageRequestLimit.parseLimitFromText(real), Some(10))
-    assertEquals(ImageRequestLimit.parseLimit(Some("12")), Some(12))
-    assertEquals(ImageRequestLimit.parseLimit(Some("0")), None)
-    assertEquals(ImageRequestLimit.parseLimit(Some("oops")), None)
-
-    assertEquals(ImageRequestLimit.effectiveLimit(None, None, None, None, None), ImageRequestLimit.DefaultMaxImages)
-    assertEquals(ImageRequestLimit.effectiveLimit(Some(12), Some(9), None, None, None), 12, "model wins")
-    assertEquals(ImageRequestLimit.effectiveLimit(None, Some(9), None, None, None), 9, "provider next")
-    assertEquals(ImageRequestLimit.effectiveLimit(None, None, None, Some("6"), Some("5")), 6, "env next")
-    assertEquals(ImageRequestLimit.effectiveLimit(None, None, None, None, Some("5")), 5, "prop next")
-    assertEquals(ImageRequestLimit.effectiveLimit(None, None, Some(10), None, None), 10, "error-stated limit next")
-    assertEquals(ImageRequestLimit.effectiveLimit(None, None, None, None, None), ImageRequestLimit.DefaultMaxImages)
+    assertEquals(ImageRequestLimit.parseLimitFromText("Invalid multimodal request: too many images"), None)
+    assertEquals(ImageRequestLimit.parseLimitFromText(null), None)
+    // conservative default exists ONLY for lossy emergency fallback paths (author ruling 23:25)
+    assertEquals(ImageRequestLimit.DefaultMaxImages, 8)
 
     val attempt = FallbackAttempt(
       providerId = "utsc",
@@ -218,30 +216,6 @@ class EmergencyCleanFixSpec extends FunSuite:
     assert(ImageRequestLimit.isError(err), "FallbackExhaustedError attempt message must match")
     assert(ImageRequestLimit.isError(new RuntimeException("outer", new RuntimeException(real))))
     assert(!ImageRequestLimit.isError(new RuntimeException("unrelated 400")))
-
-    val cfg = NebflowServiceConfig(
-      llm = ServiceLlmConfig(
-        providers = Map(
-          "utsc" -> ProviderConfig(
-            baseUrl = "http://example",
-            apiKey = "k",
-            protocol = LlmProtocol.OpenAI,
-            models = List(
-              ModelConfig(id = "deepseek-flash", maxImagesPerRequest = Some(12)),
-              ModelConfig(id = "plain")
-            ),
-            maxImagesPerRequest = Some(9)
-          )
-        )
-      )
-    )
-    assertEquals(ImageRequestLimit.fromConfig(cfg, Some("utsc"), Some("deepseek-flash"), None, None, None), 12)
-    assertEquals(ImageRequestLimit.fromConfig(cfg, Some("utsc"), Some("plain"), None, None, None), 9)
-    assertEquals(
-      ImageRequestLimit.fromConfig(cfg, Some("utsc"), Some("unknown"), None, None, None),
-      9,
-      "provider-level cap applies when the model has no override"
-    )
   }
 
 end EmergencyCleanFixSpec

@@ -368,16 +368,22 @@ object CompactUtils:
     messages: List[Message],
     removedImages: Int,
     remainingImages: Int,
-    droppedMessages: Int
+    placeholderMessages: Int
   )
+
+  /** Placeholder text kept when a message's only blocks were stripped images (author ruling 2026-12-17 23:25: never silently drop a user's image message). */
+  private def imageRemovedPlaceholder(count: Int): String =
+    s"[Image removed to fit the model's image limit — $count image payload(s) removed from this message]"
 
   /**
    * Strip the OLDEST Image blocks until at most `maxImages` remain (image-limit
    * fix, 2026-12-17). Images are dropped in message order (oldest first; the
-   * newest images are the most relevant context); an image-only message whose
-   * images are all removed disappears entirely, while a message that also
-   * carries ToolResult / Text blocks keeps them (the image side of a tool
-   * result is the first thing stripped, the tool_result block stays paired).
+   * newest images are the most relevant context). A message that also carries
+   * ToolResult / Text blocks keeps them (the image side of a tool result is the
+   * first thing stripped, the tool_result block stays paired). A message whose
+   * blocks were ALL stripped images is NOT dropped silently — it is replaced by
+   * a one-line placeholder Text block (author ruling: a user-sent image message
+   * must leave a visible placeholder row instead of vanishing).
    * Legal input with ≤ cap images is returned unchanged (zero drift).
    */
   def stripImagesToLimit(messages: List[Message], maxImages: Int): ImageLimitStripResult =
@@ -387,25 +393,29 @@ object CompactUtils:
     else
       var toRemove = total - cap
       var removed = 0
-      var droppedMessages = 0
+      var placeholderMessages = 0
       val out = messages.flatMap { msg =>
         msg.content match
           case Right(blocks) if toRemove > 0 && blocks.exists(_.isInstanceOf[ContentBlock.Image]) =>
             val kept = scala.collection.mutable.ListBuffer.empty[ContentBlock]
+            var removedHere = 0
             blocks.foreach { b =>
               b match
                 case _: ContentBlock.Image if toRemove > 0 =>
                   toRemove -= 1
                   removed += 1
+                  removedHere += 1
                 case other => kept += other
             }
             if kept.isEmpty then
-              droppedMessages += 1
-              Nil
+              placeholderMessages += 1
+              List(
+                msg.copy(content = Right(List(ContentBlock.Text(imageRemovedPlaceholder(removedHere)))))
+              )
             else List(msg.copy(content = Right(kept.toList)))
           case _ => List(msg)
       }
-      ImageLimitStripResult(out, removed, total - removed, droppedMessages)
+      ImageLimitStripResult(out, removed, total - removed, placeholderMessages)
   end stripImagesToLimit
 
   /**

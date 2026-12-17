@@ -4,30 +4,28 @@ import java.util.Locale
 
 /**
  * Per-request image count limit (2026-12-17 fix batch, incident
- * delegate-nebflow-1d3a0008): strict providers reject a request carrying more
- * images than they allow with HTTP 400 —
+ * delegate-nebflow-1d3a0008; author ruling 2026-12-17 23:25): strict providers
+ * reject a request carrying more images than they allow with HTTP 400 —
  * `Invalid multimodal request: 11 image items, above limit of 10`
- * (UTSC / deepseek-flash). The compaction ladder must react to that error by
- * stripping the OLDEST images (and image-carrying tool results) down to the
- * limit instead of retrying the same oversized request.
+ * (UTSC / deepseek-flash).
  *
- * The limit is configurable, never hard-coded to one provider's number:
- *   1. model config `maxImagesPerRequest` ([[ModelConfig]])
- *   2. provider config `maxImagesPerRequest` ([[ProviderConfig]])
- *   3. env `NEBFLOW_MAX_IMAGES_PER_REQUEST`
- *   4. system property `nebflow.maxImagesPerRequest`
- *   5. the limit stated in the upstream error (`above limit of N`)
- *   6. conservative default [[DefaultMaxImages]]
+ * Author ruling: NO declarative/configurable per-request cap — the model /
+ * provider does not declare it and the author does not fill it in. The limit
+ * is learned from the upstream error text (`above limit of N`); the reaction is
+ * "strip the OLDEST image(s) and retry" (request-level retry in the LLM call
+ * wrapper, compaction-ladder image strip in the emergency path).
  *
- * Pure predicates / resolvers (zero IO) so they are unit-testable.
+ * Pure predicates / parsers (zero IO) so they are unit-testable.
  */
 object ImageRequestLimit:
 
-  /** Conservative default when nothing is configured (strict providers observed at 10). */
+  /**
+   * Conservative fallback when the upstream error names the image-limit class
+   * but does not state the numeric limit. ONLY used in lossy emergency clean
+   * paths (L2 emergency clean / compaction-ladder image strip); the normal
+   * request path must react to the error text only (no pre-flight cap).
+   */
   val DefaultMaxImages: Int = 8
-
-  val EnvVar: String = "NEBFLOW_MAX_IMAGES_PER_REQUEST"
-  val PropKey: String = "nebflow.maxImagesPerRequest"
 
   private val LimitOfPattern = """(?i)limit\s+of\s+(\d+)""".r
 
@@ -66,10 +64,6 @@ object ImageRequestLimit:
               depth += 1
           found
 
-  /** Parse a positive integer limit from raw config/env text. */
-  def parseLimit(raw: Option[String]): Option[Int] =
-    raw.map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption).filter(_ > 0)
-
   /** Parse the `limit of N` number stated in an upstream error text, if any. */
   def parseLimitFromText(text: String): Option[Int] =
     if text == null then None
@@ -78,45 +72,6 @@ object ImageRequestLimit:
         .findFirstMatchIn(text)
         .flatMap(m => m.group(1).toIntOption)
         .filter(_ > 0)
-
-  /**
-   * Effective image cap given the config layers + error hint. Env / prop are
-   * explicit parameters (defaulting to the live process values) so tests can
-   * exercise every precedence step without mutating globals.
-   */
-  def effectiveLimit(
-    modelLimit: Option[Int],
-    providerLimit: Option[Int],
-    errorLimit: Option[Int] = None,
-    envRaw: Option[String] = sys.env.get(EnvVar),
-    propRaw: Option[String] = sys.props.get(PropKey)
-  ): Int =
-    modelLimit.filter(_ > 0)
-      .orElse(providerLimit.filter(_ > 0))
-      .orElse(parseLimit(envRaw))
-      .orElse(parseLimit(propRaw))
-      .orElse(errorLimit.filter(_ > 0))
-      .getOrElse(DefaultMaxImages)
-
-  /** Resolve the effective cap for a provider/model against the live service config. */
-  def fromConfig(
-    config: NebflowServiceConfig,
-    providerId: Option[String],
-    modelId: Option[String],
-    errorLimit: Option[Int] = None,
-    envRaw: Option[String] = sys.env.get(EnvVar),
-    propRaw: Option[String] = sys.props.get(PropKey)
-  ): Int =
-    val providerOpt = providerId.flatMap(config.llm.providers.get).orElse {
-      modelId.flatMap(id => config.llm.providers.values.find(_.models.exists(_.id == id)))
-    }
-    val modelLimit = for
-      p <- providerOpt
-      id <- modelId
-      mc <- p.models.find(_.id == id)
-      v <- mc.maxImagesPerRequest
-    yield v
-    effectiveLimit(modelLimit, providerOpt.flatMap(_.maxImagesPerRequest), errorLimit, envRaw, propRaw)
-  end fromConfig
+  end parseLimitFromText
 
 end ImageRequestLimit

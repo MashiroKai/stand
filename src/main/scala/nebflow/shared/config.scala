@@ -111,19 +111,7 @@ case class ModelConfig(
    * 批实测教训）——缺省字段必须 Option 形（本文件全部缺省字段同律），否则
    * 存量 nebflow.json 解码即抛 Missing required field。
    */
-  unavailableWindows: Option[List[UnavailableWindow]] = None,
-  /**
-   * Per-request image count cap (2026-12-17 image-limit fix batch): strict
-   * providers reject requests carrying more images than their limit (UTSC /
-   * deepseek-flash: `Invalid multimodal request: 11 image items, above limit
-   * of 10`). None = fall through to the provider-level cap, the
-   * `NEBFLOW_MAX_IMAGES_PER_REQUEST` env var / `nebflow.maxImagesPerRequest`
-   * system property, the limit stated in the upstream error, then the
-   * conservative default ([[ImageRequestLimit.DefaultMaxImages]]).
-   * 🔴 Option shape (derived decoder tolerates missing keys; raw-JSON deep
-   * merge preserves the key).
-   */
-  maxImagesPerRequest: Option[Int] = None
+  unavailableWindows: Option[List[UnavailableWindow]] = None
 )
 
 object ModelConfig:
@@ -235,13 +223,7 @@ case class ProviderConfig(
    *    provider 编辑弹窗当前不携带本键 ⇒ 面板保存不会抹掉手写值（缺省关，故今日
    *    无影响；待面板补控制项时再加）。
    */
-  promptCacheKey: Option[Boolean] = None,
-  /**
-   * Provider-level per-request image count cap (2026-12-17 image-limit fix
-   * batch; see [[ModelConfig.maxImagesPerRequest]] for the resolution chain).
-   * Option shape; provider object key preserved by raw-JSON deep merge.
-   */
-  maxImagesPerRequest: Option[Int] = None
+  promptCacheKey: Option[Boolean] = None
 )
 
 object ProviderConfig:
