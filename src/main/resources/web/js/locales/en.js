@@ -2770,6 +2770,7 @@ export default {
   'canvas.revealInExplorer': 'Show in Explorer',
   'canvas.revealInFileManager': 'Open in File Manager',
   'canvas.revealMissing': 'The file no longer exists',
+  'canvas.revealNotAbsolute': 'The path is not absolute — cannot reveal it in the file manager',
   'canvas.revealRefused': 'This location cannot be revealed in the file manager',
   'canvas.revealFailed': 'Could not open the file manager',
   // pop-file-card-ctx batch (2026-12-01): Pop file-card context menu — copy path

@@ -61,6 +61,8 @@ async function bootApp(page, { remoteDevice = null } = {}) {
   const ctl = { copiedReply: null };
   /** @type {any[]} */
   const sent = [];
+  /** @type {any[]} */
+  const revealPosts = [];
 
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
@@ -74,6 +76,10 @@ async function bootApp(page, { remoteDevice = null } = {}) {
     if (p.startsWith('/api/')) {
       // 揭示能力：本机支持（菜单项不降级），探测恒 ok。
       if (p === '/api/reveal-path') {
+        if (route.request().method() === 'POST') {
+          try { revealPosts.push(JSON.parse(route.request().postData() || '{}')); }
+          catch { revealPosts.push({}); }
+        }
         const body = JSON.stringify({ supported: true, platform: 'windows', target: 'explorer', ok: true });
         return route.fulfill({ status: 200, contentType: 'application/json', body });
       }
@@ -174,7 +180,7 @@ async function bootApp(page, { remoteDevice = null } = {}) {
     };
   });
 
-  return { sent, ctl, toasts: () => page.evaluate(() => /** @type {any} */ (window).__toastLog) };
+  return { sent, ctl, revealPosts, toasts: () => page.evaluate(() => /** @type {any} */ (window).__toastLog) };
 }
 
 /** 菜单条目文案（不含 .ctm-reason 原因副行）与右列键位。 */
@@ -451,6 +457,46 @@ test.describe('文件浏览器批 A+B', () => {
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     await page.waitForTimeout(200);
     await page.screenshot({ path: join(SHOTS, 'a08-remote-readonly-dark.png') });
+    expect(errors, errors.join(' | ')).toEqual([]);
+  });
+
+  test('⑨ 默认根（explorerRoot=null）：揭示探测/动作发服务端规范绝对路径，不是裸文件名（#5205）', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const app = await bootApp(page);
+
+    await row(page, 'README.md').click({ button: 'right' });
+    const revealBtn = page.locator('.explorer-context-menu button[data-action="reveal"]');
+    await expect(revealBtn).toBeVisible();
+    // 能力/存在性探测回来后才可点（同一份绝对路径）。
+    await expect.poll(async () => (await revealBtn.isEnabled())).toBe(true);
+    await revealBtn.click();
+
+    // 菜单打开时 refineRevealItem 的 dryRun 探测 + 点击时 performReveal 的探测/动作，
+    // 每一条 POST 的 path 都必须是根列 resolvedPath(/w/demo) + 相对路径。
+    await expect.poll(() => app.revealPosts.some((b) => !b.dryRun)).toBe(true);
+    await expect.poll(() => app.revealPosts.some((b) => b.dryRun === true)).toBe(true);
+    const paths = app.revealPosts.map((b) => b.path);
+    expect(paths.every((p) => p === '/w/demo/README.md'), JSON.stringify(paths)).toBe(true);
+    expect(errors, errors.join(' | ')).toEqual([]);
+  });
+
+  test('⑩ 远端根揭示：带 device + 该设备上的完整绝对路径', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const app = await bootApp(page, { remoteDevice: 'peer-1' });
+
+    await row(page, 'README.md').click({ button: 'right' });
+    const revealBtn = page.locator('.explorer-context-menu button[data-action="reveal"]');
+    await expect(revealBtn).toBeVisible();
+    await expect.poll(async () => (await revealBtn.isEnabled())).toBe(true);
+    await revealBtn.click();
+
+    await expect.poll(() => app.revealPosts.some((b) => !b.dryRun)).toBe(true);
+    await expect.poll(() => app.revealPosts.some((b) => b.dryRun === true)).toBe(true);
+    const paths = app.revealPosts.map((b) => b.path);
+    expect(paths.every((p) => p === '/w/remote/README.md'), JSON.stringify(paths)).toBe(true);
+    expect(app.revealPosts.every((b) => b.device === 'peer-1')).toBe(true);
     expect(errors, errors.join(' | ')).toEqual([]);
   });
 });

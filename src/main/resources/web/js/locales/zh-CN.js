@@ -2694,6 +2694,7 @@ export default {
   'canvas.revealInExplorer': '在资源管理器中显示',
   'canvas.revealInFileManager': '在文件管理器中打开',
   'canvas.revealMissing': '文件已不存在',
+  'canvas.revealNotAbsolute': '路径不是绝对路径，无法在资源管理器中定位',
   'canvas.revealRefused': '这个位置不允许在文件管理器中打开',
   'canvas.revealFailed': '打开文件管理器失败',
   // pop-file-card-ctx 批（2026-12-01，作者令「支持右键复制路径…支持在所在设备的
