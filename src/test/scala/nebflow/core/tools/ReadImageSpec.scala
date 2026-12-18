@@ -64,6 +64,24 @@ class ReadImageSpec extends CatsEffectSuite:
         assertEquals(images.get.head.mediaType, "image/jpeg")
       case Left(err) => fail(s"Read failed: ${err.message}")
 
+  test("Read on legacy mislabeled .png containing JPEG corrects to image/jpeg"):
+    val img = new java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val baos = new java.io.ByteArrayOutputStream()
+    javax.imageio.ImageIO.write(img, "jpeg", baos)
+    val jpegBytes = baos.toByteArray
+    val legacyPath = testDir.resolve("legacy-mislabeled.png").toString
+    Files.write(Paths.get(legacyPath), jpegBytes)
+
+    for result <- ReadTool.call(inputJson(legacyPath), ctx)
+    yield result match
+      case Right(text) =>
+        assert(text.startsWith("[image:"), s"Expected image description, got: $text")
+        assert(text.contains("image/jpeg"), s"Expected corrected jpeg type: $text")
+        val images = ReadTool.extractImages(inputJson(legacyPath), text)
+        assert(images.isDefined, "extractImages should return Some for corrected image")
+        assertEquals(images.get.head.mediaType, "image/jpeg")
+      case Left(err) => fail(s"Read failed: ${err.message}")
+
   test("Read on SVG file returns text content (not image block)"):
     val svgContent = """<?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">

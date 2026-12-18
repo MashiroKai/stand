@@ -3,7 +3,7 @@ import state from '../state.js';
 import { activeView, chatViews, setActiveView, viewForUserAction } from '../chatView.js';
 import { renderAttachmentPreview, updateAttachmentProgressUI } from '../chat.js';
 import { makeReference } from '../reference.js';
-import { uploadAttachmentBinary } from './uploader.js';
+import { uploadAttachmentBinary, nameForMime } from './uploader.js';
 // 媒体压缩批 P1（2026-12-16 · Step 2 单点化）：图片压缩收敛到 attachImagePreview 的
 // makePreviewFrame（chat-preview 档：1600 / WebP 0.8→JPEG 0.8 / 400KiB 软上限）。
 import { makeChatPreviewFrame } from '../attachImagePreview.js';
@@ -43,11 +43,12 @@ export async function imageAttachmentPayload(file) {
   if (preview) {
     try {
       const buffer = await preview.blob.arrayBuffer();
-      return { name: file.name, mimeType: preview.mime, data: arrayBufferToBase64(buffer), size: file.size };
+      return { name: nameForMime(file.name, preview.mime), mimeType: preview.mime, data: arrayBufferToBase64(buffer), size: file.size };
     } catch (e) { /* 落回原字节 */ }
   }
   const buffer = await file.arrayBuffer();
-  return { name: file.name, mimeType: file.type || 'image/jpeg', data: arrayBufferToBase64(buffer), size: file.size };
+  const mime = file.type || 'image/jpeg';
+  return { name: nameForMime(file.name, mime), mimeType: mime, data: arrayBufferToBase64(buffer), size: file.size };
 }
 
 // ---------- File Attachment ----------
@@ -135,6 +136,9 @@ export async function addFileAttachment(file, callback, target) {
   }
 
   let mimeType = inferAttachmentMime(file);
+  // #5432: the upload filename must match the bytes we actually send (the
+  // chat-preview compression below may re-encode a .png source as JPEG).
+  let uploadName = nameForMime(file.name, mimeType);
   const isImage = mimeType.startsWith('image/');
   const isVideo = mimeType.startsWith('video/');
   const canCompress = isImage && mimeType !== 'image/gif' && mimeType !== 'image/svg+xml';
@@ -155,6 +159,7 @@ export async function addFileAttachment(file, callback, target) {
         if (preview && preview.blob.size < file.size) {
           uploadBlob = preview.blob;
           mimeType = preview.mime;
+          uploadName = nameForMime(file.name, mimeType);
           if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
           previewUrl = URL.createObjectURL(preview.blob);
         }
@@ -166,7 +171,7 @@ export async function addFileAttachment(file, callback, target) {
           type: isImage ? 'image' : 'text',
           mimeType,
           data: b64,
-          name: file.name,
+          name: uploadName,
           size: uploadBlob.size,
           ...(previewUrl ? { preview: previewUrl } : {}),
         });
@@ -183,7 +188,7 @@ export async function addFileAttachment(file, callback, target) {
       type: isImage ? 'image' : 'text',
       mimeType,
       data: '',
-      name: file.name,
+      name: uploadName,
       hash: '',
       size: uploadBlob.size,
       path: '',
@@ -218,7 +223,9 @@ export async function addFileAttachment(file, callback, target) {
       if (preview && preview.blob.size < file.size && !att._cancelled && attachments.includes(att)) {
         uploadBlob = preview.blob;
         mimeType = preview.mime;
+        uploadName = nameForMime(file.name, mimeType);
         att.mimeType = mimeType;
+        att.name = uploadName;
         att.size = preview.blob.size;
         if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
         previewUrl = URL.createObjectURL(preview.blob);
@@ -262,7 +269,7 @@ export async function addFileAttachment(file, callback, target) {
       const p = uploadAttachmentBinary({
         sessionId,
         blob: uploadBlob,
-        name: file.name,
+        name: uploadName,
         mimeType,
         signal: ctrl.signal,
         onProgress: ({ loaded, fraction, phase }) => {
@@ -286,6 +293,12 @@ export async function addFileAttachment(file, callback, target) {
           att.uploadState = 'ready';
           att.uploadPhase = 'ready';
           att.uploadProgress = 1;
+          // #5432: the server is authoritative about the stored name/mime — it
+          // may have corrected a mislabeled extension from the file's magic
+          // bytes. Adopt the corrected values so the sent frame (and ui.json
+          // row) carries the real type instead of the stale client guess.
+          if (typeof res.name === 'string' && res.name.trim()) att.name = res.name;
+          if (typeof res.mimeType === 'string' && res.mimeType.trim()) att.mimeType = res.mimeType;
           att.uploadedBytes = res.size || uploadBlob.size;
           att.path = res.path;
           att.hash = res.sha256 || '';
