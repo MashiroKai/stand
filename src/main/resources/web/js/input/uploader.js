@@ -3,6 +3,34 @@
 
 import { getActiveDeviceId, appendDeviceRouteQuery } from '../deviceScope.js';
 
+const MIME_EXTENSION = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/bmp': 'bmp',
+};
+
+/**
+ * Align a filename's extension with the actual image MIME (#5432).
+ * Non-image/unknown MIME keeps the name untouched; `.jpeg` is accepted as a
+ * spelling of image/jpeg; a matching extension keeps its original casing.
+ * @param {string} name
+ * @param {string} mimeType
+ * @returns {string}
+ */
+export function nameForMime(name, mimeType) {
+  const raw = String(name || 'file');
+  const mime = String(mimeType || '').trim().toLowerCase();
+  const ext = MIME_EXTENSION[mime];
+  if (!ext) return raw;
+  const dot = raw.lastIndexOf('.');
+  const stem = dot > 0 ? raw.slice(0, dot) : raw;
+  const cur = dot > 0 ? raw.slice(dot + 1).toLowerCase() : '';
+  const ok = ext === 'jpg' ? (cur === 'jpg' || cur === 'jpeg') : cur === ext;
+  return ok ? raw : `${stem}.${ext}`;
+}
+
 export const UPLOAD_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB (relay-friendly, zero base64 overhead)
 export const UPLOAD_MAX_CONCURRENT = 4;
 export const UPLOAD_MAX_RETRIES = 3;
@@ -219,6 +247,7 @@ async function withRetry(fn, signal) {
 export async function uploadAttachmentBinary({ sessionId, blob, name, mimeType, signal, onProgress }) {
   const total = blob ? blob.size : 0;
   const mime = mimeType || (blob && blob.type) || 'application/octet-stream';
+  const uploadName = nameForMime(name || 'file', mime);
 
   // 进度高水位 + 阶段：任何重试/乱序都不能让 loaded 变小。`finalizing`
   // （服务端确认/落盘）只在调用方明确声明字节全部被服务端收下后升级——仅凭
@@ -244,7 +273,7 @@ export async function uploadAttachmentBinary({ sessionId, blob, name, mimeType, 
   if (total <= UPLOAD_CHUNK_SIZE) {
     const qs = new URLSearchParams({
       sessionId,
-      name: name || 'file',
+      name: uploadName,
       mimeType: mime,
     });
     const res = await withRetry(
@@ -317,7 +346,7 @@ export async function uploadAttachmentBinary({ sessionId, blob, name, mimeType, 
     '/api/uploads/init',
     {
       sessionId,
-      name: name || 'file',
+      name: uploadName,
       mimeType: mime,
       size: total,
       chunkSize,

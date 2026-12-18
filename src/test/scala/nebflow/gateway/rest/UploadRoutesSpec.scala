@@ -258,6 +258,150 @@ class UploadRoutesSpec extends CatsEffectSuite:
       os.remove.all(tmp)
   }
 
+  private def imageBytes(format: String): Array[Byte] =
+    val img = new java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val baos = new java.io.ByteArrayOutputStream()
+    javax.imageio.ImageIO.write(img, format, baos)
+    baos.toByteArray
+
+  private def magicBytes(kind: String): Array[Byte] = kind match
+    case "png" => Array[Byte](0x89.toByte, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4)
+    case "jpeg" => Array[Byte](0xff.toByte, 0xd8.toByte, 0xff.toByte, 0xe0.toByte, 0, 16, 'J', 'F', 'I', 'F', 0, 1)
+    case "gif" => "GIF89a".getBytes("US-ASCII") ++ Array[Byte](1, 0, 1, 0, 0, 0, 1)
+    case "webp" =>
+      val b = new Array[Byte](24)
+      "RIFF".getBytes("US-ASCII").copyToArray(b, 0)
+      b(4) = 16
+      "WEBP".getBytes("US-ASCII").copyToArray(b, 8)
+      b
+    case _ => "hello world".getBytes("UTF-8")
+
+  private def singleUpload(
+    api: HttpRoutes[IO],
+    sid: String,
+    session: String,
+    name: String,
+    mimeType: Option[String],
+    payload: Array[Byte],
+    expectedSha: Option[String] = None
+  ): Json =
+    val mimeParam = mimeType.map(m => s"&mimeType=${Uri.encode(m)}").getOrElse("")
+    val shaParam = expectedSha.map(s => s"&sha256=$s").getOrElse("")
+    val req = Request[IO](
+      Method.POST,
+      Uri.unsafeFromString(s"/uploads/single?sessionId=$sid&name=${Uri.encode(name)}$mimeParam$shaParam")
+    )
+      .withBodyStream(fs2.Stream.emits(payload).covary[IO])
+      .addCookie(GatewaySessionStore.CookieName, session)
+    api(req).value.unsafeRunSync() match
+      case Some(resp) =>
+        assertEquals(resp.status, Status.Ok)
+        resp.as[Json].unsafeRunSync()
+      case None => fail("upload route did not answer")
+
+  test("single upload sniffs magic: JPEG bytes named .png are stored as .jpg with image/jpeg (#5432)") {
+    val tmp = os.temp.dir(prefix = "upload-magic-jpeg-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions) <- makeApi(tmp)
+        acc <- sessions.create("acc-magic", GatewaySessionStore.OriginRelayMint, "test")
+        payload = imageBytes("jpeg")
+        sha = sha256Hex(payload)
+        sid = "magic-session-1"
+      yield
+        val json = singleUpload(api, sid, acc.sessionId, "photo.png", Some("image/png"), payload, Some(sha))
+        assertEquals(json.hcursor.downField("ok").as[Boolean], Right(true))
+        assertEquals(json.hcursor.downField("mimeType").as[String], Right("image/jpeg"))
+        assertEquals(json.hcursor.downField("name").as[String], Right("photo.jpg"))
+        assertEquals(json.hcursor.downField("sha256").as[String], Right(sha))
+        val saved = Paths.get(json.hcursor.downField("path").as[String].toOption.get)
+        assertEquals(saved.getFileName.toString.endsWith(".jpg"), true)
+        assert(Files.isRegularFile(saved))
+        assertEquals(sha256Hex(Files.readAllBytes(saved)), sha)
+    ).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+  }
+
+  test("single upload corrects PNG/GIF/WebP extensions and leaves unknown signatures untouched (#5432)") {
+    val tmp = os.temp.dir(prefix = "upload-magic-types-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions) <- makeApi(tmp)
+        acc <- sessions.create("acc-magic-types", GatewaySessionStore.OriginRelayMint, "test")
+        sid = "magic-session-2"
+      yield
+        val cases = List(
+          ("png", "picture.gif", "image/gif", "picture.png", "image/png"),
+          ("gif", "anim.png", "image/png", "anim.gif", "image/gif"),
+          ("webp", "shot.png", "image/png", "shot.webp", "image/webp")
+        )
+        cases.foreach { case (kind, inputName, wrongMime, expectedName, expectedMime) =>
+          val json = singleUpload(api, sid, acc.sessionId, inputName, Some(wrongMime), magicBytes(kind))
+          assertEquals(json.hcursor.downField("mimeType").as[String], Right(expectedMime), s"kind=$kind")
+          assertEquals(json.hcursor.downField("name").as[String], Right(expectedName), s"kind=$kind")
+        }
+        val text = singleUpload(api, sid, acc.sessionId, "notes.txt", Some("text/plain"), magicBytes("text"))
+        assertEquals(text.hcursor.downField("name").as[String], Right("notes.txt"))
+        assertEquals(text.hcursor.downField("mimeType").as[String], Right("text/plain"))
+    ).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+  }
+
+  test("chunked upload also corrects a JPEG named .png at complete time (#5432)") {
+    val tmp = os.temp.dir(prefix = "upload-magic-chunked-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions) <- makeApi(tmp)
+        acc <- sessions.create("acc-magic-chunked", GatewaySessionStore.OriginRelayMint, "test")
+        payload = imageBytes("jpeg")
+        sid = "magic-session-chunked"
+        initReq = Request[IO](Method.POST, Uri.unsafeFromString("/uploads/init"))
+          .withEntity(
+            Json.obj(
+              "sessionId" -> sid.asJson,
+              "name" -> "chunked.png".asJson,
+              "mimeType" -> "image/png".asJson,
+              "size" -> payload.length.toLong.asJson,
+              "chunkSize" -> 262144.asJson,
+              "totalChunks" -> 1.asJson
+            )
+          )
+          .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        initResp <- api(initReq).value
+        initJson <- initResp.get.as[Json]
+        uploadId = initJson.hcursor.downField("uploadId").as[String].toOption.get
+        putReq = Request[IO](Method.PUT, Uri.unsafeFromString(s"/uploads/$uploadId/chunks/0"))
+          .withBodyStream(fs2.Stream.emits(payload).covary[IO])
+          .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        putResp <- api(putReq).value
+        _ = assertEquals(putResp.map(_.status), Some(Status.Ok))
+        completeReq = Request[IO](Method.POST, Uri.unsafeFromString(s"/uploads/$uploadId/complete"))
+          .withEntity(Json.obj())
+          .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        completeResp <- api(completeReq).value
+        _ = assertEquals(completeResp.map(_.status), Some(Status.Ok))
+        json <- completeResp.get.as[Json]
+        _ = assertEquals(json.hcursor.downField("name").as[String], Right("chunked.jpg"))
+        _ = assertEquals(json.hcursor.downField("mimeType").as[String], Right("image/jpeg"))
+        saved = Paths.get(json.hcursor.downField("path").as[String].toOption.get)
+        _ = assertEquals(saved.getFileName.toString.endsWith(".jpg"), true)
+        _ = assertEquals(Files.readAllBytes(saved).toSeq, payload.toSeq)
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+  }
+
   test("replayed complete after commit returns the same Ok response (idempotent finalize)") {
     val tmp = os.temp.dir(prefix = "upload-complete-replay-")
     val original = PathUtil.dataRoot
