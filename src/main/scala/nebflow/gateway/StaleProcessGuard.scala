@@ -71,7 +71,7 @@ object StaleProcessGuard:
    * 数据根的已知品牌根」即判为异实例 ⇒ 拒启、零信号（同 foreign 语义）。
    * `ownDataRoot` 缺省（None）时本判据整体关闭 —— 纯分类 spec / 既有调用零行为变化。
    */
-  val KnownBrandRoots: List[String] = List(".stand", ".stand")
+  val KnownBrandRoots: List[String] = List(".stand", ".nebflow")
 
   def otherInstanceRoot(cmdline: String, ownDataRoot: String): Option[String] =
     val own = ownDataRoot.replace('\\', '/')
