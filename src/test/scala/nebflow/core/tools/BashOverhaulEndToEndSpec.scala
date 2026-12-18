@@ -568,7 +568,7 @@ class BashOverhaulEndToEndSpec extends CatsEffectSuite:
         s"awaited=true pushes=0 ledgerRows=${ledger.size} outputStatus=${output.map(_.status).getOrElse("none")} " +
           s"callbackMs=${System.currentTimeMillis() - t0}ms"
       )
-      yield ()).guarantee(
+    yield ()).guarantee(
       // 完成回调正常已注销注册行；显式兜底注销，防回调路径变化时把全局账本行漏在册。
       BgTaskRegistry.unregister(jobId).attempt.void *>
         IO(system.stopAll.handleErrorWith(_ => IO.unit)).attempt.void
