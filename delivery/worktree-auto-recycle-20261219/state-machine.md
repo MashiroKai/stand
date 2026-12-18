@@ -97,3 +97,32 @@ stateDiagram-v2
     reconcileRegistryRows；幂等；不触碰任何 git ref
   end note
 ```
+
+## After — 观察模式（默认 false；sysprop `stand.wt.observe` > env `STAND_WT_OBSERVE` > 项目配置 > false）
+
+```mermaid
+stateDiagram-v2
+  [*] --> observe_off: 默认 false（live）
+  observe_off --> observe_on: 配置 .stand/wt-auto-recycle.json observe=true / env STAND_WT_OBSERVE=1 / sysprop stand.wt.observe=true
+  observe_on --> would_release_row: reconcileRegistryRows 命中孤儿规则
+  would_release_row --> observe_on: 只写 wt-auto-recycle-observe.jsonl（would_release_registry_row）；registry 与 audit 不动，计入 kept
+  observe_on --> would_reclaim: reclaimNoChangeWorktree / executeCleanup / auto_reclaim_merged / stand-wt land / gc --apply / legacy-clean --apply
+  would_reclaim --> observe_on: 只写 would_* 审计与打印清单；树、分支、registry、cleanup job、binding 全部不动
+  note right of observe_on
+    显式 land 的 merge 提交仍会执行（不是自动清理）；
+    observe 只抑制自动删除与 auto 核销/写回
+  end note
+```
+
+## After — 分支漂移与引用保护闸
+
+```mermaid
+stateDiagram-v2
+  [*] --> candidate: 自动回收候选（已并入+干净+闲置）
+  candidate --> kept_drift: registry 分支 != 检出分支（Python REGISTRY_BRANCH_DRIFT）/ change 分支 != 检出分支（Scala BRANCH_DRIFT_MISMATCH）
+  candidate --> kept_emergency: emergency_until 未过期（emergency_window_active）
+  candidate --> kept_reference: active binding / 非终态 change / 队列活动租约引用（active_reference_reason）
+  kept_drift --> [*]: 保留树与分支；Py 写 cleanup-manual.jsonl，Scala 写 manual（source=closeout）
+  kept_emergency --> [*]: 保留，等窗口过期后重新判定
+  kept_reference --> [*]: 保留，等引用释放后重新判定
+```

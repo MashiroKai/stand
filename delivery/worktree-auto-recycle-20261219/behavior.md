@@ -45,4 +45,11 @@ flowchart LR
   W -->|分支未合入且任务未终态| Y[保留原 state；下次 tick 再判]
   Z[stand-wt.py new --detach] --> AA[登记 detached=true 且计入 cap/reconcile/gc]
   AB[worktree remove 成功后] --> AC[cleanup_worktree_residue：cmd /c rmdir node_modules 联接壳（无 /S）+ 空目录]
+  O --> AD{预演补闸：REGISTRY_BRANCH_DRIFT / emergency_until 未过期 / active binding·非终态 change·租约引用}
+  AD -->|命中| AE[保留树与分支；漂移写 cleanup-manual.jsonl]
+  G --> AF{BRANCH_DRIFT_MISMATCH（树实际检出分支 != change sourceBranch）}
+  AF -->|命中| J
+  L --> AF
+  AX[观察模式 STAND_WT_OBSERVE / .stand/wt-auto-recycle.json observe / stand.wt.observe] --> AY[所有 would-do 只写 wt-auto-recycle-observe.jsonl]
+  AY --> AZ[不删树、不删支、不改 registry、不改 cleanup job/binding]
 ```

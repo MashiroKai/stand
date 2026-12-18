@@ -4,7 +4,7 @@
 
 ## What（改了什么）
 
-本批共 6 个代码提交 + 1 个交付文档提交（基线 `810f2c592`，分支 `feat/worktree-auto-recycle-20261219`；下表列 6 个代码提交，交付文档在 `delivery/worktree-auto-recycle-20261219/`）：
+本批共 8 个代码提交 + 3 个交付文档提交（基线 `810f2c592`，分支 `feat/worktree-auto-recycle-20261219`；下表列 8 个代码提交，交付文档在 `delivery/worktree-auto-recycle-20261219/`，交付文档提交为 `7ac1b9ad0`、`1f737e4ea` 及本次更新）：
 
 | 提交 | 范围 | 内容 |
 | --- | --- | --- |
@@ -14,19 +14,21 @@
 | `bac30ca36` | Scala + spec | `reconcileRegistryRows`（孤儿登记行自动核销）+ Scala 侧 `cleanupWorktreeResidue`（Windows 联接壳残留）+ proof 5、6 |
 | `58a606d28` | Python + 测试 | `new --detach` 支持（登记 + 计数，不再漏出 cap/自动回收视野）；Python 侧 `cleanup_worktree_residue`；`reconcile` 对 detached 分支比较归一；`gc` 允许 `closed_no_change` |
 | `346a12188` | Scala + spec | `reconcileRegistryRows` 只把**未 released 的 binding** 视为保护（已释放绑定不再永久卡住孤儿行） |
+| `31b1df6eb` | Python + 测试 | 观察模式（`STAND_WT_OBSERVE` / `.stand/wt-auto-recycle.json`）+ 预演补闸（registry 分支漂移 / emergency 窗口 / active binding·非终态 change·队列租约引用）；`new` 前回收、`land`、`gc --apply`、`legacy-clean --apply` 在观察模式下只写 would-do 审计；governance 14 用例 |
+| `76d93bede` | Scala + spec | 观察模式（`stand.wt.observe` sysprop > `STAND_WT_OBSERVE` env > 项目配置 > 默认 false）：`reconcileRegistryRows` / `reclaimNoChangeWorktree` / `executeCleanup` 只写 `.stand/registry/wt-auto-recycle-observe.jsonl`；收口回收加 `BRANCH_DRIFT_MISMATCH` 闸；proof 7、8 |
 
 ### 1. 落地成功后同流程删树删支（Scala）
 
-- `ChangeAcceptanceEngine.executeCleanup`（`src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala:2232`）
+- `ChangeAcceptanceEngine.executeCleanup`（`src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala:2330`）
   - 删除前安全闸：pinned 登记（`isRegistryPinned:211`：`pin=true` / `pin_status=approved` / 未过期的 approved `retain_request`）、in-flight git 操作（`MERGE_HEAD` / rebase / cherry-pick / revert / bisect）、dirty 工作树、路径复用检查、**分支 tip 必须是目标线祖先**（`git merge-base --is-ancestor`）。
   - 任一闸命中 → 工作树与分支都不碰，状态写 `SkippedPinned` / `SkippedDirty` / `SkippedOccupied`，并追加统一人工清单 `.stand/registry/cleanup-manual.jsonl`（字段 `at/wt/path/branch/reason/source/detail`，`appendManualCleanup:234`）。
-  - 删支只用 `git branch -d`：`deleteBranchMergedInto:282` 先把分支上游指向目标线（`--set-upstream-to=<target>`）再 `branch -d`，**移除了旧的 `update-ref -d` 兜底（等效 `-D`）**，不再使用 `--force` / `-D`。
-  - 成功删树+删支后 `releaseBinding:609` 释放绑定，并把登记表投影更新为 `state=merged` + `removed_at`（`markRegistryRemoved:266`）。
-  - `worktree remove` 成功后调用 `cleanupWorktreeResidue:303`（见第 6 节）。
+  - 删支只用 `git branch -d`：`deleteBranchMergedInto:346` 先把分支上游指向目标线（`--set-upstream-to=<target>`）再 `branch -d`，**移除了旧的 `update-ref -d` 兜底（等效 `-D`）**，不再使用 `--force` / `-D`。
+  - 成功删树+删支后 `releaseBinding:609` 释放绑定，并把登记表投影更新为 `state=merged` + `removed_at`（`markRegistryRemoved:330`）。
+  - `worktree remove` 成功后调用 `cleanupWorktreeResidue:367`（见第 6 节）。
 
 ### 2. 只读 / 没改代码的批在收口时直接删树
 
-`reconcileQueuedChanges:1683` 对 `superseded_no_commits`（`NO_COMMITS_AHEAD`）调用 `reclaimNoChangeWorktree:1781`；仍执行 pinned / 其他非终态 change 引用 / 队列活动租约 / 分支在别处 checkout / in-flight / dirty / 未合入 全部安全闸，任一命中不碰并进人工清单（`source="closeout"`）；安全则删树 + `branch -d` + 尝试释放绑定，登记表写 `state=closed_no_change`；`CloseoutReport` 增 `reclaimedWorktrees` / `manualCleanup`。
+`reconcileQueuedChanges:1747` 对 `superseded_no_commits`（`NO_COMMITS_AHEAD`）调用 `reclaimNoChangeWorktree:1845`；仍执行 pinned / 其他非终态 change 引用 / 队列活动租约 / 分支在别处 checkout / in-flight / dirty / 未合入 全部安全闸，任一命中不碰并进人工清单（`source="closeout"`）；安全则删树 + `branch -d` + 尝试释放绑定，登记表写 `state=closed_no_change`；`CloseoutReport` 增 `reclaimedWorktrees` / `manualCleanup`。
 
 ### 3. 过期作废的意图不再占位
 
@@ -34,13 +36,13 @@
 
 ### 4. 建工作树前自动回收 + 紧急覆盖留记录（Python）
 
-`scripts/stand-wt.py` `new` 在 cap 检查前调用 `auto_reclaim_merged`（`:595`）：仅回收「分支已并入 base + clean + 非 pinned + 无 in-flight + 未被进程占用 + 闲置超过 `--reclaim-idle-hours`（默认 24h，按 registry mtime / `last_heartbeat_at` / `created_at` 最新者）」；回收后重新计数，仍到达上限才拦截；`--emergency` 保留，并在 registry 增加显式记录 `emergency_reason` / `emergency_until` / `emergency_by`（新增 `--emergency-by`，缺省取 `--owner`）/ `emergency_session` / `emergency_at`，WARNING 行带触发者/原因/到期时间。
+`scripts/stand-wt.py` `new` 在 cap 检查前调用 `auto_reclaim_merged`（`:732`）：仅回收「分支已并入 base + clean + 非 pinned + 无 in-flight + 未被进程占用 + 闲置超过 `--reclaim-idle-hours`（默认 24h，按 registry mtime / `last_heartbeat_at` / `created_at` 最新者）」；回收后重新计数，仍到达上限才拦截；`--emergency` 保留，并在 registry 增加显式记录 `emergency_reason` / `emergency_until` / `emergency_by`（新增 `--emergency-by`，缺省取 `--owner`）/ `emergency_session` / `emergency_at`，WARNING 行带触发者/原因/到期时间。
 
-`stand-wt.py land`（`cmd_land:1017`）落地成功后删树 + `delete_merged_branch`（`:521`，只 `git branch -d`，不 `-D`）；pinned / dirty / in-flight / in-use / 未合入 / `branch -d` 失败均保留并写入 `cleanup-manual.jsonl`。
+`stand-wt.py land`（`cmd_land:1203`）落地成功后删树 + `delete_merged_branch`（`:658`，只 `git branch -d`，不 `-D`）；pinned / dirty / in-flight / in-use / 未合入 / `branch -d` 失败均保留并写入 `cleanup-manual.jsonl`。
 
 ### 5. 孤儿登记行自动核销（#5453 第三轮，Scala）
 
-`reconcileRegistryRows`（`ChangeAcceptanceEngine.scala:1875`）在每次 `reconcileQueuedChanges` 开头执行（先于本轮收口回收，避免刚写 `closed_no_change` 的行在同一次调用被立刻翻成 `released`），只读 git、**只写 `.stand/registry/<wt>.json` 与审计 `.stand/registry/registry-reconcile-audit.jsonl`，不动任何分支或 ref**：
+`reconcileRegistryRows`（`ChangeAcceptanceEngine.scala:1959`）在每次 `reconcileQueuedChanges` 开头执行（先于本轮收口回收，避免刚写 `closed_no_change` 的行在同一次调用被立刻翻成 `released`），只读 git、**只写 `.stand/registry/<wt>.json` 与审计 `.stand/registry/registry-reconcile-audit.jsonl`，不动任何分支或 ref**：
 
 - 跳过：`state=released`、工作树目录仍存在、有**未释放** binding（`binding.worktreeId` 命中或 `binding.taskId` 命中；`state=released` 的绑定不算）、pinned。
 - `state ∈ {merged, merged_pending_clean, closed_no_change}` → `released`（原因 `TREE_GONE_STATE_MERGED` / `TREE_GONE_STATE_MERGED_PENDING_CLEAN` / `TREE_GONE_STATE_CLOSED_NO_CHANGE`）。
@@ -51,7 +53,7 @@
 
 ### 6. Windows `node_modules` 联接壳残留清理（Scala + Python）
 
-`git worktree remove` 在 Windows 上对含联接（junction）依赖目录的树返回 rc=0 后仍留下联接壳。两侧新增同口径清理并在每次 `worktree remove` 后调用（Scala `cleanupWorktreeResidue:303` 用于 `reclaimNoChangeWorktree` / `executeCleanup`；Python `cleanup_worktree_residue` 用于 `auto_reclaim_merged` / `cmd_land` / `cmd_gc`）：只对已知 `<wt>/node_modules` 执行 `cmd /c rmdir`（**不带 /S、不跟随联接，联接目标内容不动**），随后仅在工作树目录已空时 `cmd /c rmdir <wt>`；绝不递归删除常规文件。
+`git worktree remove` 在 Windows 上对含联接（junction）依赖目录的树返回 rc=0 后仍留下联接壳。两侧新增同口径清理并在每次 `worktree remove` 后调用（Scala `cleanupWorktreeResidue:367` 用于 `reclaimNoChangeWorktree` / `executeCleanup`；Python `cleanup_worktree_residue` 用于 `auto_reclaim_merged` / `cmd_land` / `cmd_gc`）：只对已知 `<wt>/node_modules` 执行 `cmd /c rmdir`（**不带 /S、不跟随联接，联接目标内容不动**），随后仅在工作树目录已空时 `cmd /c rmdir <wt>`；绝不递归删除常规文件。
 
 ### 7. `stand-wt.py new --detach`（#5453 第三轮）
 
@@ -117,4 +119,75 @@
 - 不会删除 / 不会误改：pinned、dirty、in-flight git 操作、未合入、被其他非终态 change / 活动租约 / 其他工作树引用的工作树与分支；登记核销不触碰任何分支或 git ref；跳过与保留项进 `.stand/registry/cleanup-manual.jsonl`（或保留在登记表并在审计/报告中列出）。
 - 不改：门检逻辑、mode A/B 策略语义、真实 `.stand/change-queue` 与 `.stand/registry` 存量数据（本批不手改线上 JSON）、现存工作树；不合并 `feat/base`、不 push/tag、VERSION 不动。
 - 上线后预期：下一次对账 tick 会核销线上 25 条孤儿行中的 19 条（见第 9 节表），另 6 条保留并在分支合入/任务终态后自动核销；每个核销写一行 `registry-reconcile-audit.jsonl`。
-- 测试覆盖：`WorktreeAutoRecycleSpec`（8 个端到端断言，真实 `DeliveryQueueDriver.runOnce` + 真实 `executeCleanup`/`reconcile*`，不 mock 落地函数）；`scripts/tests/test_stand_wt_governance.py`（12 个用例，含建树前回收 / emergency 记录 / land 删支 / `--detach` 登记计数 / Windows 联接残留）；既有 `ChangeAcceptanceEngineSpec` / `ChangeQueueCloseoutSpec` / `DeliveryQueueDriverSpec` / `DeliveryMergeCoordinatorSpec` / `DispatchBindingAcceptanceSpec` 全绿（合计 56/56）。
+- 测试覆盖：`WorktreeAutoRecycleSpec`（10 个端到端断言，真实 `DeliveryQueueDriver.runOnce` + 真实 `executeCleanup`/`reconcile*`，不 mock 落地函数）；`scripts/tests/test_stand_wt_governance.py`（14 个用例，含建树前回收 / emergency 记录 / land 删支 / `--detach` 登记计数 / Windows 联接残留 / 观察模式零变更 / 三闸保护）；既有 `ChangeAcceptanceEngineSpec` / `ChangeQueueCloseoutSpec` / `DeliveryQueueDriverSpec` / `DeliveryMergeCoordinatorSpec` / `DispatchBindingAcceptanceSpec` 全绿（合计 58/58）。
+
+
+### 10. 只读预演清单（对着线上登记表 + git 实况逐棵跑闸，不执行删除）
+
+证据：`evidence/preflight_live.py`（只读脚本，复制 `auto_reclaim_merged` 与 `reconcileRegistryRows` 判定，含新增三闸；不写树/分支/registry）与 `evidence/preflight-live.txt`。线上实况：feat/base tip `b0aa2a8bace80b263d26c557172015883977a8b8`；首次采样 36 个工作树，复核采样 37 个（期间新出现 detached 树 `relaunch-4827-4830-baseline-20261219`）；registry 305 行 / bindings 277。
+
+**清单 a：换包后第一次对账 tick 会核销的登记行 = 19 条**（明细见第 9 节表；全部无未释放 binding、非 pinned、树目录不存在）：
+
+- `state=merged`（10 条，`TREE_GONE_STATE_MERGED`）：`5165-delegate-followup-20261217`、`5195-baseline-reds-20261218`、`fix-emergency-compact-20261217`、`fix-format-repair-20261217`、`fix-llm-image-limit-retry-20261217`、`task-5112-record-ui-impl`、`task-5129-branch-dropdown`、`task-5171-ios-longpress`、`task-5183-stream-block-freeze-20261217`、`task-5187-copy-selection-green-20261217`；
+- `state=merged_pending_clean`（1 条，`TREE_GONE_STATE_MERGED_PENDING_CLEAN`）：`moss-deploy-prompt-20261217`；
+- `state=active` 且分支已并入 feat/base（4 条，`TREE_GONE_BRANCH_MERGED`）：`canvas-wide-table-scrollbar-20261215`、`forward-picker-panel-20261216`、`gate-ledger-20261215`、`open-session-bottom-20261216`；
+- `state=active` 且任务账终态（3 条，`TREE_GONE_TASK_TERMINAL`）：`gate-cleanup-20261204`（task-4021 closed）、`todo-apple-realign-20261204`（task-4005 closed）、`plugin-native-deps`（3905 closed）；
+- `state=active` 且分支不存在（1 条，`TREE_GONE_BRANCH_ABSENT`）：`task-5438-reminder-after-delivery`。
+- **保留 6 条**：`beta3-release-20261204`（active，分支未并入）、`beta4-release-20261204`、`beta5-rebuild-20261206`、`beta5-release-20261205`、`spec-cleanup`（branch_only，分支未并入）、`workspace-open-impl`（active，分支未并入）。共 19 释放 + 6 保留 = 25 条孤儿行（与第 9 节表一致）。
+
+**清单 b：现在若调用 `stand-wt.py new`，`auto_reclaim_merged` 会删的树和分支 = 无（none）**（两次采样均如此）。没有一棵树同时满足「已并入 feat/base + 干净 + 非 pinned + 无 in-flight/in-use + 闲置 > 24h + 新三闸全过」。
+
+**清单 c：现存每棵树的保护闸**（完整逐棵输出见 `evidence/preflight-live.txt`；下表为复核采样 37 棵，含主检出）：
+
+| 工作树 | 分支 | 状态 / 已并入 | 保护闸（不保护=会被删） |
+| --- | --- | --- | --- |
+| `stand`（主检出） | feat/base | main | main-checkout |
+| `5429-canvas-haptic-temp-session-20261219` | bug/canvas-gesture-scroll-20261219 | 未登记 / 未并入 | NOT_MERGED, unregistered, no_liveness |
+| `5431-thinking-burn-20261219` | bug/5431-thinking-burn-20261219-lf | active / 未并入 | NOT_MERGED, not_idle(3.6h), REGISTRY_BRANCH_DRIFT, EMERGENCY_WINDOW_UNTIL |
+| `base-4853` | detached | 未登记 | detached, unregistered, no_liveness |
+| `clamp-rollback-20261219` | fix/clamp-rollback-20261219 | 未登记 / 已并入 | unregistered, no_liveness, DIRTY |
+| `design-client-20261218` | feat/external-executor-plugins-p1-20261218 | 未并入 | NOT_MERGED, unregistered, no_liveness |
+| `email-bot-plugin-20261218` | feat/email-bot-plugin-20261218 | active / 未并入 | NOT_MERGED, not_idle(16.2h), EMERGENCY_WINDOW_UNTIL |
+| `fix-panel-contract-20261219` | fix/panel-header-contract-20261219 | 未登记 / 已并入 | unregistered, no_liveness |
+| `fix-stale-specs-group1-20261218` | fix/recovered-session-open-perf-20261218 | 未并入 | NOT_MERGED, unregistered, no_liveness |
+| `forward-base-check-5454` | detached | 未登记 | detached, unregistered, no_liveness |
+| `forward-mode-rework-20261219` | feat/forward-mode-rework-20261219 | 未登记 / 未并入 | NOT_MERGED, unregistered, no_liveness, DIRTY |
+| `header-backdrop-root-20261219` | bug/header-backdrop-root-20261219 | active / 未并入 | NOT_MERGED, not_idle(4.4h) |
+| `hostprotect-heap` | feat/hostprotect-heap | active / 已并入（闲置 411h） | pinned, DIRTY, in-flight(MERGE_HEAD) |
+| `land-feat-base-20261216` | feat/beta4-landing2-20261218 | 未登记 / 已并入 | unregistered, no_liveness |
+| `mail-arrival-event-task-20261218` | feat/mail-arrival-event-task-20261218 | active / 未并入 | NOT_MERGED, not_idle(15.6h), EMERGENCY_WINDOW_UNTIL |
+| `media-viewer-index-20261218` | fix/attachment-state-mirrored-ready-20261218 | active / 已并入（闲置 15.8h） | not_idle(15.8h), **REGISTRY_BRANCH_DRIFT**, **EMERGENCY_WINDOW_UNTIL(2026-12-22)** |
+| `merge-5381-20261219`、`…b`、`…c`、`…d`、`…e`、`…f` | detached | 未登记 | detached, unregistered, no_liveness |
+| `merge-5432-20261219`、`merge-fix-panel-20261219` | detached | 未登记 | detached, unregistered, no_liveness |
+| `pwa-home-screen-20261218` | fix/ask-cancel-on-reconnect-20261218 | active / 已并入（闲置 12.4h） | not_idle(12.4h), **REGISTRY_BRANCH_DRIFT**, **EMERGENCY_WINDOW_UNTIL(2026-12-19T17:00+08:00)** |
+| `rec-summarize-20261219` | feat/recording-summarize-20261219 | 未并入 | NOT_MERGED, unregistered, no_liveness |
+| `relaunch-4827-4830-20261219`、`relaunch-4827-4830-baseline-20261219` | detached | 未登记 | detached, unregistered, no_liveness |
+| `release4-20261218-beta1` | feat/group-bot-p4-20261218 | 未并入 | NOT_MERGED, unregistered, no_liveness |
+| `release4a-20261218-beta1` | fix/ask-composer-answer-regression-20261218 | 未登记 / 已并入 | unregistered, no_liveness |
+| `task-4716-21d78fe9` | feat/unified-chat-search-b2-20261213 | active / 未并入（闲置 137h） | NOT_MERGED, REGISTRY_BRANCH_DRIFT, ACTIVE_REFERENCE(binding:4716) |
+| `task-4737-88766891` | fix/reply-image-load-fail-20261218 | active / 未并入（闲置 128h） | NOT_MERGED, REGISTRY_BRANCH_DRIFT, ACTIVE_REFERENCE(binding:4737) |
+| `task-4811-229dfd8e` | feat/group-settings-panel-20261218 | merged / 未并入（闲置 30h） | NOT_MERGED, REGISTRY_BRANCH_DRIFT, ACTIVE_REFERENCE(binding:4811, change chg-3caf75b0 needs_revision) |
+| `task-4827-a78d84ef` | fix/human-decision-card-title-and-actions-20261214 | active / 未并入（闲置 107h） | NOT_MERGED, REGISTRY_BRANCH_DRIFT, ACTIVE_REFERENCE(binding:4827) |
+| `task-4830-1d6a509e` | fix/temp-prompt-owned-repo-ask-20261214 | active / 未并入（闲置 107h） | NOT_MERGED, REGISTRY_BRANCH_DRIFT, ACTIVE_REFERENCE(binding:4830) |
+| `task-5432-upload-magic` | bug/upload-magic-content-type-5432 | active / 未并入 | NOT_MERGED, not_idle(3.6h), EMERGENCY_WINDOW_UNTIL |
+| `wt-auto-recycle-20261219` | feat/worktree-auto-recycle-20261219 | 未登记 / 未并入 | NOT_MERGED, unregistered, no_liveness, DIRTY（本轮改动未提交时采样） |
+
+**点名在飞树的结论**：`task-4827-a78d84ef`、`task-4830-1d6a509e`、`mail-arrival-event-task-20261218`、`5429-canvas-haptic-temp-session-20261219`、`5431-thinking-burn-20261219`、`fix-panel-contract-20261219`、`relaunch-4827-4830-20261219`、`clamp-rollback-20261219`、`wt-auto-recycle-20261219`、`hostprotect-heap` **全部不会被删**：或分支未并入 feat/base、或未登记且无存活时间（不满足闲置判定）、或 detached、或 dirty、或 pinned+MERGE_HEAD；`media-viewer-index-20261218` 与 `pwa-home-screen-20261218` 是唯一「已并入 + 干净 + state=active」的树，被新 `REGISTRY_BRANCH_DRIFT` 与 `EMERGENCY_WINDOW_UNTIL` 双闸保护（原先只靠 `not_idle`，约 8–12 小时后跨 24h 会被误删）。
+
+### 11. 观察模式与新安全闸（第二轮补充，防误删）
+
+- **开关**：
+  - Python：环境变量 `STAND_WT_OBSERVE`（`1/true/yes/on` 与 `0/false/no/off`，优先级最高）> 项目配置 `.stand/wt-auto-recycle.json` 的 `{"observe": true}` > 默认 `false`（live）。
+  - Scala：系统属性 `stand.wt.observe` > 环境变量 `STAND_WT_OBSERVE` > 同一项目配置 > 默认 `false`。
+  - 审计文件：`.stand/registry/wt-auto-recycle-observe.jsonl`（字段 `at/mode=observe/source/action/wt/path/branch/reason/detail`），所有 `would_*` 动作只追加此文件，不动树、分支、registry 行、cleanup job、binding。
+  - 覆盖的自动动作：Python `auto_reclaim_merged`（`new` 前）、`stand-wt.py land` 清理与 registry 写回（显式落地 merge 本身仍执行）、`gc --apply`、`legacy-clean --apply`；Scala `reconcileRegistryRows`（不改 registry、不写 `registry-reconcile-audit.jsonl`，wt 计入 `kept`）、`reclaimNoChangeWorktree`（不删树/不删支/不释放 binding/不改 registry，`report.reclaimedWorktrees` 为空）、`executeCleanup`（不改 job 状态、不删树/支、不释放 binding、不改 registry）。
+- **默认值建议**：默认 `false`（live）保持不变；**首次部署时建议在 `.stand/wt-auto-recycle.json` 置 `{"observe": true}` 先观察一个窗口**，检查 `wt-auto-recycle-observe.jsonl` 的「将要执行」清单与实际树一致后再去掉/置 `false`。理由：新闸虽已覆盖预演发现的漂移/引用/emergency 场景，但线上仍有在飞树与人工登记，一轮只读观察可零风险确认没有意外清树；配置开关无需重新打包，且 env/sysprop 可随时强制覆盖。
+- **新增安全闸**：
+  - Python `auto_reclaim_merged`：`REGISTRY_BRANCH_DRIFT`（registry 分支与检出分支不一致→写 `cleanup-manual.jsonl` 并保留）、`emergency_window_active`（`emergency_until` 未过期→保留）、`active_reference_reason`（未 released binding / 非终态 change / 队列活动租约引用→保留）。
+  - Scala `reclaimNoChangeWorktree`：`BRANCH_DRIFT_MISMATCH`（工作树实际检出分支与 change `sourceBranch` 不一致→保留并写 `cleanup-manual.jsonl`，`source=closeout`）。
+  - 预演发现的两类漏闸：`media-viewer-index-20261218` / `pwa-home-screen-20261218` 的 registry 分支与检出分支不一致且 emergency 窗口未过期；`task-4811-229dfd8e` 被 active binding + `needs_revision` change 引用。三闸 + Scala 漂移闸补上后，这些树均不满足回收条件。
+- **测试**：Python `scripts/tests/test_stand_wt_governance.py` 14 个用例（新增 `test_auto_reclaim_gates_drift_reference_and_emergency_window`、`test_observe_mode_records_would_do_without_mutating`，后者断言观察模式下 `new`/`land`/`gc --apply` 后树、分支、registry 字节均不变且只出现 `would_*` 审计）；Scala `WorktreeAutoRecycleSpec` proof 7（观察模式零变更，含 sysprop 切换）与 proof 8（分支漂移保留 + 人工清单）。
+
+### 12. 既有异常措辞修正（`release/2026.12.18-beta.3`）
+
+作者已核：`release/2026.12.18-beta.3` 的 tip **就是出包时 feat/base 加一个版本号提交，没有被事后追加提交**。此前台账叙述中的「已含 M2/M2b/#5346」是**台账叙述写错，不是分支漂移**；本处按此更正。`task-4827-a78d84ef` / `task-4830-1d6a509e` 两支（12-14 分支）的补落已另批在做（持有 ref，出包后落地），本批不处理。
