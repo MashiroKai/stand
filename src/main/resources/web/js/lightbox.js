@@ -119,7 +119,7 @@ const DRAG_SLOP = 8;
    改开本组件的画廊面：
    · 遮罩 + 居中大图；进/退场 = 平滑淡入淡出（既有 .nf-lightbox-img 的 loaded
      过渡面；缩略图缩放起飞**不做**——申报制）；
-   · 多图（图组）左右滑**跟手**切图 + 页码 `n / m`；下滑**跟手**关闭（图随指
+   · 多图（图组）左右滑**跟手**切图；下滑**跟手**关闭（图随指
      位移 + 淡出，松手过阈提交）；
    · 底层滚动锁：既有 body.nf-lightbox-open{overflow:hidden} 之外，手机页体
      的真实滚动容器 .mobile-page-body 补一条锁（见 lightbox.css——手机层页
@@ -134,8 +134,17 @@ const DRAG_SLOP = 8;
  *          resolver?: (p: string) => string, blob?: Blob}[]|null} 画廊组；null = 非画廊。 */
 let galItems = null;
 let galIndex = 0;
-/** .nf-lightbox-pager 页码（组内 ≥2 才显示）。 */
-let galPagerEl = null;
+/** 媒体统一索引批 P3（2026-12-18）：全历史游标（mediaCursor.createMediaCursor）。
+ *  null = 无游标（旧调用方直接传数组）；非 null 时列表/索引以游标为准，打开与滑动
+ *  零新增 getHistory，滑到最早且 hasMore 时自动加载更早页。 */
+/** @type {any|null} */
+let galCursor = null;
+/** @type {(() => void)|null} */
+let galCursorUnsub = null;
+/** 媒体统一索引批 P6：查看器顶部「定位到消息」钮（仅画廊态且当前项可定位时显示）。 */
+let galLocateBtnEl = null;
+/** @type {((item: any) => any)|null} */
+let galLocateHandler = null;
 /** .nf-lightbox-opentab 「在标签页打开」次级入口钮。 */
 let galTabBtnEl = null;
 let galPrevBtnEl = null;
@@ -185,6 +194,8 @@ let galGesture = null;
 let galMouseDrag = null;
 /** 滑切换序号：慢腿（blob 铸 URL 等）不得盖掉更新的滑。 */
 let galSlideSeq = 0;
+/** 更早页加载中的滑切闸（防连续右滑重复发页请求）。 */
+let galOlderSlidePending = false;
 let galEdgeTimer = 0;
 let galEdgeClassTimer = 0;
 let galWheelAccX = 0;
@@ -1362,13 +1373,12 @@ export function closeLightbox() {
 
 /* ── 画廊模式：开/滑/页码/次级入口/手势 ──────────────────────────────── */
 
-/** 画廊 chrome（页码 + 「在标签页打开」钮）：惰性建一次、只在画廊态显示——桌面
- *  DOM 永不出现这两枚节点（画廊只在手机层进入）。 */
+/** 画廊 chrome（「在标签页打开」/ 上一张 / 下一张 / 定位到消息）：惰性建一次、
+ *  只在画廊态显示。底部计数已按定稿 P1 去掉（2026-12-18 作者裁定 ①）：浮层底部
+ *  不再有任何计数/页码文本，内部索引 galIndex 与 data-nf-lb-gal-total 只为逻辑与
+ *  验收保留。 */
 function ensureGalleryChrome() {
-  if (galPagerEl && galPagerEl.isConnected) { syncMobileLightboxFabs(); return; }
-  galPagerEl = document.createElement('div');
-  galPagerEl.className = 'nf-lightbox-pager';
-  galPagerEl.setAttribute('aria-live', 'polite');
+  if (galTabBtnEl && galTabBtnEl.isConnected) { syncMobileLightboxFabs(); return; }
 
   galTabBtnEl = document.createElement('button');
   galTabBtnEl.type = 'button';
@@ -1431,15 +1441,47 @@ function ensureGalleryChrome() {
   galPrevBtnEl = makeNavBtn(-1, 'M15 18l-6-6 6-6');
   galNextBtnEl = makeNavBtn(1, 'M9 18l6-6-6-6');
 
-  overlayEl.append(galPagerEl, galTabBtnEl, galPrevBtnEl, galNextBtnEl);
+  // 媒体统一索引批 P6（2026-12-18）：查看器顶部「定位到消息」钮。仅当当前项可定位
+  // （有 msg_key / 直查行 / 调用方注入 onLocate）时显示；点击对当前项走三路跳转
+  // （DOM → 保留窗 → 只读归档窗口；好友/群聊走 around 窗口）。
+  galLocateBtnEl = document.createElement('button');
+  galLocateBtnEl.type = 'button';
+  galLocateBtnEl.className = 'nf-lightbox-locate';
+  galLocateBtnEl.style.display = 'none';
+  {
+    const icon = document.createElementNS(svgNs, 'svg');
+    for (const [name, value] of Object.entries({ width: '16', height: '16', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) icon.setAttribute(name, value);
+    const p1 = document.createElementNS(svgNs, 'path');
+    p1.setAttribute('d', 'M12 2v3m0 14v3M2 12h3m14 0h3');
+    const p2 = document.createElementNS(svgNs, 'circle');
+    p2.setAttribute('cx', '12'); p2.setAttribute('cy', '12'); p2.setAttribute('r', '4');
+    icon.append(p1, p2);
+    const text = document.createElement('span');
+    text.textContent = t('lightbox.locateMessage');
+    galLocateBtnEl.append(icon, text);
+    galLocateBtnEl.title = t('lightbox.locateMessage');
+    galLocateBtnEl.setAttribute('aria-label', t('lightbox.locateMessage'));
+  }
+  galLocateBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const item = /** @type {any} */ (galItems && galItems[galIndex]);
+    if (!item) return;
+    const handler = typeof item.onLocate === 'function' ? item.onLocate
+      : (typeof galLocateHandler === 'function' ? galLocateHandler : null);
+    if (!handler) return;
+    // 先收查看器再跳转：目标行/归档窗口需要露在消息面之上；item 引用在 close 前取出。
+    closeLightbox();
+    Promise.resolve(handler(item)).catch(() => {});
+  });
+
+  overlayEl.append(galTabBtnEl, galPrevBtnEl, galNextBtnEl, galLocateBtnEl);
 }
 
-/** 页码读数（`n / m`；组内 ≥2 才显示）。index/total 同步落 data-*，供验收断言。 */
+/** 画廊 chrome 状态同步（无底部计数文本：定稿 P1 去掉页数显示）。当前项是否可
+ *  定位驱动「定位到消息」钮显隐；index/total 同步落 data-*，供验收断言。 */
 function updateGalChrome() {
-  if (!galPagerEl || !galItems) return;
+  if (!galItems) return;
   const n = galItems.length;
-  galPagerEl.style.display = n > 1 ? '' : 'none';
-  galPagerEl.textContent = (galIndex + 1) + ' / ' + n;
   if (galPrevBtnEl) {
     galPrevBtnEl.style.display = n > 1 ? '' : 'none';
     galPrevBtnEl.disabled = galIndex <= 0;
@@ -1448,8 +1490,20 @@ function updateGalChrome() {
     galNextBtnEl.style.display = n > 1 ? '' : 'none';
     galNextBtnEl.disabled = galIndex >= n - 1;
   }
-  overlayEl.setAttribute('data-nf-lb-gal-index', String(galIndex));
-  overlayEl.setAttribute('data-nf-lb-gal-total', String(n));
+  const cur = /** @type {any} */ (galItems[galIndex] || null);
+  const canLocate = !!cur && (typeof cur.onLocate === 'function'
+    || typeof galLocateHandler === 'function'
+    || !!(cur.msgKey || cur.mid || cur.messageId || cur.msg_key || cur._anchorEl));
+  if (galLocateBtnEl) {
+    const showLocate = canLocate && lmode === 'img';
+    galLocateBtnEl.style.display = showLocate ? '' : 'none';
+    galLocateBtnEl.disabled = !canLocate;
+  }
+  if (overlayEl) {
+    overlayEl.setAttribute('data-nf-lb-gal-index', String(galIndex));
+    overlayEl.setAttribute('data-nf-lb-gal-total', String(n));
+    overlayEl.setAttribute('data-nf-lb-locate', canLocate ? 'on' : 'off');
+  }
 }
 
 /** 接管预览媒体元素（同源复用，作者 2026-12-16 10:21 缺陷）：
@@ -1520,10 +1574,17 @@ function restoreAdoptedMedia() {
 /** 画廊态清零：页码/钮隐藏、组内 objectURL 回收、跟手内联样式复位。openLightbox
  *  （单图面进入）与 closeLightbox 都走这里；非画廊时除属性清零外零动作。 */
 function clearGalleryState() {
+  if (galCursorUnsub) {
+    try { galCursorUnsub(); } catch (e) { /* already dead */ }
+    galCursorUnsub = null;
+  }
+  galCursor = null;
+  galLocateHandler = null;
   galItems = null;
   galQuoteHandler = null;
   galIndex = 0;
   galSlideSeq += 1;               // 作废在飞的滑装载
+  galOlderSlidePending = false;
   galPrefetched.clear();
   galDrag = null;
   galPts.clear();                 // 指针登记/捏合会话/跟手层一并清零
@@ -1571,11 +1632,12 @@ function clearGalleryState() {
   overlayEl.removeAttribute('data-nf-lb-edge');
   overlayEl.removeAttribute('data-nf-lb-dbl-at');
   overlayEl.removeAttribute('data-nf-lb-dbl-seq');
+  overlayEl.removeAttribute('data-nf-lb-locate');
   resetOriginUi();
-  if (galPagerEl) galPagerEl.style.display = 'none';
   if (galTabBtnEl) galTabBtnEl.style.display = 'none';
   if (galPrevBtnEl) galPrevBtnEl.style.display = 'none';
   if (galNextBtnEl) galNextBtnEl.style.display = 'none';
+  if (galLocateBtnEl) galLocateBtnEl.style.display = 'none';
   for (const u of galBlobUrls.splice(0)) {
     try { URL.revokeObjectURL(u); } catch (e) { /* already dead */ }
   }
@@ -1584,6 +1646,11 @@ function clearGalleryState() {
 /** 预取相邻项（i-1, i+1）：图片走 nfViewerSource 账本预热并校验 contentCid（立即
  *  释放临时 objectURL，字节留在账本）；视频走 contentAddressedUrl 预热票据与 cid。 */
 function galPrefetch(center) {
+  // 媒体统一索引批 P3：游标腿的预取先走（距已知最早可用项 ≤10 条 ⇒ 预取更早页；
+  // 相邻项的字节由下方既有腿继续预热）。游标缺省时这里零动作。
+  if (galCursor && typeof galCursor.prefetch === 'function') {
+    try { galCursor.prefetch(center); } catch (e) { /* cursor must never break paint */ }
+  }
   if (!galItems || galItems.length < 2) return;
   for (const idx of [center - 1, center + 1]) {
     if (idx < 0 || idx >= galItems.length) continue;
@@ -1706,6 +1773,7 @@ function loadGalleryAv(item, media, seq) {
 function galGo(i) {
   if (!galItems || !galItems.length) return;
   galIndex = Math.min(Math.max(0, i), galItems.length - 1);
+  if (galCursor && typeof galCursor.setIndex === 'function') galCursor.setIndex(galIndex);
   updateGalChrome();
   const item = /** @type {any} */ (galItems[galIndex]);
   syncLightboxFav({ path: item.path || nfPathOf(item.src), title: item.name || '' });
@@ -1927,6 +1995,23 @@ function galSlide(dir) {
   if (!galItems) return;
   const next = galIndex + dir;
   if (next < 0 || next >= galItems.length) {
+    // 媒体统一索引批 P3（定稿 §7.2）：滑到已知最早一张且游标报告 hasMore ⇒ 自动加载
+    // 更早一页后继续滑；只有 hasMore=false 才给「已经是第一张」边界反馈。hasMore 未知
+    // （接口未就绪/失败）不误报到头。
+    if (dir < 0 && next < 0 && galCursor) {
+      if (galCursor.hasMore === false) { galBoundaryFeedback(dir); return; }
+      if (galCursor.hasMore !== true) return;   // 未知：不误报，也不空转
+      if (galOlderSlidePending) return;
+      galOlderSlidePending = true;
+      const seqAtRequest = openSeq;
+      Promise.resolve(galCursor.ensureOlder()).then((loaded) => {
+        galOlderSlidePending = false;
+        if (!galItems || seqAtRequest !== openSeq) return;
+        if (loaded && galIndex > 0) { galSlide(-1); return; }
+        if (galCursor && galCursor.hasMore === false) galBoundaryFeedback(-1);
+      }).catch(() => { galOlderSlidePending = false; });
+      return;
+    }
     galBoundaryFeedback(dir);
     return;
   }
@@ -1954,27 +2039,46 @@ function galSlide(dir) {
  * @returns {boolean} 是否真开（无可装载项 = false，调用方落直开兜底）
  */
 export function openImageGallery(items, index, opts) {
-  const list = (Array.isArray(items) ? items : []).filter(
+  const cursor = opts && opts.cursor ? opts.cursor : null;
+  let list = (Array.isArray(items) ? items : []).filter(
     (it) => it && ['image', 'video', 'audio'].includes(it.kind) && (it.src || it.path || it.blob),
   );
+  if (cursor && Array.isArray(cursor.items) && cursor.items.length) list = cursor.items.slice();
   if (!list.length) return false;
   ensureDom();
   setMode('img');
   syncViewportPin();
   const wasOn = overlayEl.classList.contains('on');
   if (!wasOn) lastFocus = document.activeElement;
-  clearGalleryState();            // 上一组的 objectURL/页码/跟手内联样式先收
+  clearGalleryState();            // 上一组的 objectURL/游标订阅/跟手内联样式先收
   galItems = list;
   galQuoteHandler = (opts && typeof opts.onQuote === 'function') ? opts.onQuote : null;
+  galLocateHandler = (opts && typeof opts.onLocate === 'function') ? opts.onLocate : null;
+  galCursor = cursor;
+  if (galCursor) {
+    // 游标更新 = 以游标为准重取列表/索引（保持当前项身份）；视觉未变只刷 chrome，
+    // 视觉源变化（如 API 项补到了 src）才重绘当前项。
+    const paintKey = (it) => (it ? `${it.kind || ''}|${it.src || ''}|${it.path || ''}|${it.previewSrc || ''}` : '');
+    galCursorUnsub = galCursor.subscribe(() => {
+      if (!galCursor || !galItems || !overlayEl || !overlayEl.classList.contains('on')) return;
+      const beforeItem = galItems[galIndex] || null;
+      const beforeKey = paintKey(beforeItem);
+      galItems = galCursor.items.slice();
+      galIndex = Math.min(Math.max(0, galCursor.index), Math.max(0, galItems.length - 1));
+      updateGalChrome();
+      const after = galItems[galIndex] || null;
+      if (after && paintKey(after) !== beforeKey) galGo(galIndex);
+    });
+  }
   openCount += 1;
   overlayEl.setAttribute('data-nf-open-seq', String(openCount));
   overlayEl.setAttribute('data-nf-lb-gallery', 'on');
   overlayEl.setAttribute('aria-label', t('lightbox.ariaLabel'));
   ensureGalleryChrome();
-  galPagerEl.style.display = '';
   galTabBtnEl.style.display = '';
+  const startIndex = typeof index === 'number' ? index : (galCursor ? galCursor.index : 0);
   // 返回键/右滑返 = 既有链路；每开幂等补注（singleton 首建早于手机层跨档的时序兜底）。
-  galGo(typeof index === 'number' ? index : 0);
+  galGo(startIndex);
   overlayEl.classList.add('on');
   if (!wasOn) {
     pushLayer(overlayEl, { name: 'lightbox' });

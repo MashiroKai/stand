@@ -242,7 +242,7 @@ test.describe('mobile image gallery (WeChat-style overlay)', () => {
   test.describe.configure({ mode: 'serial' });
   test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
 
-  test('G1: stack group tap → in-app gallery, pager 1 / 3, chrome + locks, no new tab', async ({ page }) => {
+  test('G1: stack group tap → in-app gallery, no bottom counter, chrome + locks, no new tab', async ({ page }) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e.message || e)));
     await bootApp(page);
@@ -268,8 +268,8 @@ test.describe('mobile image gallery (WeChat-style overlay)', () => {
     expect(st.gallery).toBe('on');
     expect(st.index).toBe('0');
     expect(st.total).toBe('3');
-    expect(st.pagerText).toBe('1 / 3');
-    expect(st.pagerShown).toBe(true);
+    expect(st.pagerText).toBe('');
+    expect(st.pagerShown).toBe(false);   // P1 去计数：浮层底部不再有页码胶囊
     expect(st.opentab).toBe(true);
     expect(st.back).toBe(true);
     expect(st.imgLoaded).toBe(true);
@@ -306,12 +306,14 @@ test.describe('mobile image gallery (WeChat-style overlay)', () => {
     await drag(page, 187, 400, -160, 0);
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '1', null, { timeout: 5000 });
     let st = await galState(page);
-    expect(st.pagerText).toBe('2 / 3');
+    expect(st.pagerText).toBe('');
+    expect(st.index).toBe('1');
     // 再左滑 → 末张 3 / 3。
     await drag(page, 187, 400, -160, 0);
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '2', null, { timeout: 5000 });
     st = await galState(page);
-    expect(st.pagerText).toBe('3 / 3');
+    expect(st.pagerText).toBe('');
+    expect(st.index).toBe('2');
     // 组端橡皮筋：末张再左滑不过阈也不越界（页码停在 3 / 3）。
     await drag(page, 187, 400, -120, 0);
     // 橡皮筋回弹走得是 CSS 过渡 ⇒ 等 **paint 追上状态**（组端不回退 ⇒ transform 回到钳位值），
@@ -319,7 +321,7 @@ test.describe('mobile image gallery (WeChat-style overlay)', () => {
     await waitPainted(page);
     st = await galState(page);
     expect(st.index).toBe('2');
-    expect(st.pagerText).toBe('3 / 3');
+    expect(st.pagerText).toBe('');
     expect(st.on).toBe(true);
     expect(errors).toEqual([]);
     if (SHOTS_DIR) {
@@ -390,7 +392,7 @@ test.describe('mobile image gallery (WeChat-style overlay)', () => {
     }
   });
 
-  test('G4: single image open → pager hidden (group of 1)', async ({ page }) => {
+  test('G4: single image open → no bottom counter (removed in P1)', async ({ page }) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e.message || e)));
     await bootApp(page);
@@ -408,7 +410,7 @@ test.describe('mobile image gallery (WeChat-style overlay)', () => {
     expect(st.on).toBe(true);
     expect(st.gallery).toBe('on');
     expect(st.total).toBe('1');
-    expect(st.pagerShown).toBe(false);   // 组内 ≥2 才显示页码
+    expect(st.pagerShown).toBe(false);   // 底部计数已去掉，单图/多图都不显示
     expect(st.opentab).toBe(true);       // 单图也保留直开显式入口
     expect(st.openCalls).toBe(0);
     expect(errors).toEqual([]);

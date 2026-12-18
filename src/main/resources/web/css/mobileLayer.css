@@ -3913,6 +3913,15 @@ body.mobile-layer .nf-lightbox-opentab {
   opacity: 1;
 }
 body.mobile-layer .nf-lightbox-close { left: var(--mchrome-top, 16px); }
+/* 「定位到消息」胶囊（媒体统一索引批 P6）：手机层贴着关闭钮右侧，48 触摸档高度。 */
+body.mobile-layer .nf-lightbox-locate {
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  left: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
+  height: var(--mtap-lg, 48px);
+  padding: 0 16px;
+  opacity: 1;
+}
+body.mobile-layer .nf-lightbox-locate svg { width: var(--micon-sm, 20px); height: var(--micon-sm, 20px); }
 body.mobile-layer .nf-lightbox-fav,
 body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab { right: var(--mchrome-top, 16px); }

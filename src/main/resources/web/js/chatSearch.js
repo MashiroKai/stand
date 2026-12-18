@@ -4061,7 +4061,7 @@ function holdRowInView(scroller, row) {
   requestAnimationFrame(step);
 }
 
-function flashRow(el, matchedSnippet = '') {
+export function flashRow(el, matchedSnippet = '') {
   const chat = chatViews.primary?.dom?.chat;
   const row = /** @type {HTMLElement} */ (el.closest('.row') || el);
   if (chat) {

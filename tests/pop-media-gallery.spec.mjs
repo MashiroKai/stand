@@ -240,7 +240,7 @@ try {
         on: lb?.classList.contains('on'),
         index: Number(lb?.getAttribute('data-nf-lb-gal-index')),
         total: Number(lb?.getAttribute('data-nf-lb-gal-total')),
-        pager: lb?.querySelector('.nf-lightbox-pager')?.textContent?.trim(),
+        pagerEl: !!lb?.querySelector('.nf-lightbox-pager'),
         prevDisabled: !!prev?.disabled,
         nextDisabled: !!next?.disabled,
         hasVideo: !!vid,
@@ -252,21 +252,21 @@ try {
     let s = await state();
     assert.equal(s.total, 6, 'Ask card media must be excluded; session total should be 6');
     assert.equal(s.index, 2);
-    assert.equal(s.pager, '3 / 6');
+    assert.equal(s.pagerEl, false, 'bottom counter removed (P1): no .nf-lightbox-pager node');
     assert.equal(s.prevDisabled, false);
     assert.equal(s.nextDisabled, false);
 
     // Next button -> index 3 (p2.png)
     await page.locator('.nf-lightbox-nav.next').click();
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '3');
-    assert.equal((await state()).pager, '4 / 6');
+    assert.equal((await state()).pagerEl, false);
 
     // ArrowRight -> index 4 (clip.webm video across Pop stack boundary!)
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.querySelector('.nf-lightbox video.nf-lightbox-av')?.readyState >= 2, { timeout: 10000 });
     s = await state();
     assert.equal(s.index, 4);
-    assert.equal(s.pager, '5 / 6');
+    assert.equal(s.pagerEl, false);
     assert.equal(s.hasVideo, true);
     assert.equal(s.videoControls, true);
 
@@ -274,7 +274,7 @@ try {
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '5');
     s = await state();
-    assert.equal(s.pager, '6 / 6');
+    assert.equal(s.pagerEl, false);
     assert.equal(s.nextDisabled, true, 'last item next button must be disabled');
 
     // Boundary: clicking disabled next or pressing ArrowRight stays at 5 and does NOT close lightbox
@@ -291,7 +291,7 @@ try {
     }
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '0');
     s = await state();
-    assert.equal(s.pager, '1 / 6');
+    assert.equal(s.pagerEl, false);
     assert.equal(s.prevDisabled, true, 'first item prev button must be disabled');
 
     // Boundary: clicking disabled prev or pressing ArrowLeft stays at 0 and does NOT close lightbox
