@@ -1,0 +1,240 @@
+{
+  "approved": true,
+  "approvedBy": "作者",
+  "approvedAt": "2026-12-18T10:47:31+08:00",
+  "sourceCommit": "7ee828c143664158ee562b2a82a9ff6d5134a808",
+  "panel": "mobile-canvas-html",
+  "viewportNA": {
+    "width": 1280,
+    "reason": "手机层仅在不超过768px时启用"
+  },
+  "browser": "151.0.7922.34",
+  "variants": {
+    "light": {
+      "viewport": {
+        "width": 390,
+        "height": 844,
+        "dpr": 1
+      },
+      "elements": {
+        "host": {
+          "selector": ".mobile-page[data-page=canvas] .mf-cv-host",
+          "styles": {
+            "borderRadius": "0px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "padding": "0px"
+          }
+        },
+        "pane": {
+          "selector": ".mf-cv-host > .canvas-tab-pane[data-type=\"html\"]",
+          "styles": {
+            "borderRadius": "0px",
+            "backgroundColor": "rgb(245, 246, 248)",
+            "overflow": "hidden",
+            "paddingTop": "0px",
+            "paddingBottom": "0px"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        "frame": {
+          "selector": "iframe[data-nf-canvas-html]",
+          "styles": {
+            "borderTopWidth": "0px",
+            "borderTopStyle": "none",
+            "display": "block"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        "strip-chip": {
+          "selector": ".mobile-page[data-page=canvas] .mf-strip-chip.on",
+          "styles": {
+            "borderRadius": "999px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "color": "rgb(27, 30, 38)",
+            "fontSize": "15px",
+            "fontWeight": "500",
+            "padding": "0px 8px",
+            "border": "0px none rgb(27, 30, 38)"
+          }
+        },
+        "close": {
+          "selector": ".mobile-page[data-page=canvas] .mf-cv-close",
+          "styles": {
+            "borderRadius": "999px",
+            "height": "48px",
+            "padding": "0px",
+            "border": "1px solid rgba(255, 255, 255, 0.35)",
+            "boxShadow": "rgba(16, 20, 30, 0.1) 0px 2px 10px 0px"
+          },
+          "box": {
+            "x": 16,
+            "y": 16,
+            "width": 48,
+            "height": 48
+          }
+        },
+        "find-toggle": {
+          "selector": ".mf-cv-host > .canvas-tab-pane[data-type=\"html\"] .canvas-find-toggle",
+          "styles": {
+            "borderRadius": "999px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "height": "36px",
+            "padding": "0px"
+          },
+          "box": {
+            "x": 63,
+            "y": 724,
+            "width": 36,
+            "height": 36
+          }
+        },
+        "ref-select": {
+          "selector": ".mf-cv-host > .canvas-tab-pane[data-type=\"html\"] .canvas-ref-select",
+          "styles": {
+            "borderRadius": "999px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "height": "36px",
+            "padding": "0px"
+          },
+          "box": {
+            "x": 23,
+            "y": 724,
+            "width": 36,
+            "height": 36
+          }
+        },
+        "refback-strip": {
+          "selector": ".mobile-page[data-page=canvas] .mf-strip",
+          "styles": {
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "borderRadius": "0px",
+            "padding": "0px"
+          }
+        }
+      }
+    },
+    "dark": {
+      "viewport": {
+        "width": 390,
+        "height": 844,
+        "dpr": 1
+      },
+      "elements": {
+        "host": {
+          "selector": ".mobile-page[data-page=canvas] .mf-cv-host",
+          "styles": {
+            "borderRadius": "0px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "padding": "0px"
+          }
+        },
+        "pane": {
+          "selector": ".mf-cv-host > .canvas-tab-pane[data-type=\"html\"]",
+          "styles": {
+            "borderRadius": "0px",
+            "backgroundColor": "rgb(19, 22, 28)",
+            "overflow": "hidden",
+            "paddingTop": "0px",
+            "paddingBottom": "0px"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        "frame": {
+          "selector": "iframe[data-nf-canvas-html]",
+          "styles": {
+            "borderTopWidth": "0px",
+            "borderTopStyle": "none",
+            "display": "block"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        "strip-chip": {
+          "selector": ".mobile-page[data-page=canvas] .mf-strip-chip.on",
+          "styles": {
+            "borderRadius": "999px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "color": "rgb(232, 234, 237)",
+            "fontSize": "15px",
+            "fontWeight": "500",
+            "padding": "0px 8px",
+            "border": "0px none rgb(232, 234, 237)"
+          }
+        },
+        "close": {
+          "selector": ".mobile-page[data-page=canvas] .mf-cv-close",
+          "styles": {
+            "borderRadius": "999px",
+            "height": "48px",
+            "padding": "0px",
+            "border": "1px solid rgba(255, 255, 255, 0.06)",
+            "boxShadow": "rgba(16, 20, 30, 0.1) 0px 2px 10px 0px"
+          },
+          "box": {
+            "x": 16,
+            "y": 16,
+            "width": 48,
+            "height": 48
+          }
+        },
+        "find-toggle": {
+          "selector": ".mf-cv-host > .canvas-tab-pane[data-type=\"html\"] .canvas-find-toggle",
+          "styles": {
+            "borderRadius": "999px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "height": "36px",
+            "padding": "0px"
+          },
+          "box": {
+            "x": 63,
+            "y": 724,
+            "width": 36,
+            "height": 36
+          }
+        },
+        "ref-select": {
+          "selector": ".mf-cv-host > .canvas-tab-pane[data-type=\"html\"] .canvas-ref-select",
+          "styles": {
+            "borderRadius": "999px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "height": "36px",
+            "padding": "0px"
+          },
+          "box": {
+            "x": 23,
+            "y": 724,
+            "width": 36,
+            "height": 36
+          }
+        },
+        "refback-strip": {
+          "selector": ".mobile-page[data-page=canvas] .mf-strip",
+          "styles": {
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "borderRadius": "0px",
+            "padding": "0px"
+          }
+        }
+      }
+    }
+  }
+}

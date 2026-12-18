@@ -5,6 +5,16 @@ import { loadPlaywright, launchBrowser, createSession, settle } from '../../scri
 const [panelPath, output, lightShot, darkShot] = process.argv.slice(2);
 if (!darkShot) throw new Error('用法: collect.mjs <面板.json> <基线.json> <亮图> <暗图>');
 const panel = JSON.parse(readFileSync(panelPath, 'utf8'));
+// Deterministic HTML document fixture for the canvas-floating baseline panel.
+const HTML_FIXTURE = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--color-bg,#f7f9fc);color:var(--color-text,#161b22)}
+.wrap{padding:0 18px}
+h1{font-size:24px;margin:14px 0 4px}
+.sub{color:var(--color-text-muted,#5b6472);font-size:13px;margin-bottom:14px}
+li{padding:15px 12px;margin-bottom:6px;border-radius:10px;font-size:20px;line-height:1.4;list-style:none}
+.foot{padding:18px 12px 30px;font-size:14px;color:var(--color-text-muted,#5b6472)}
+</style></head><body><div class="wrap"><h1>CLYC USB 示例工程</h1><p class="sub">clyc-usb-example · readme.html</p><ol>${Array.from({ length: 24 }, (_, i) => `<li>章节 ${i + 1} — 滚动验证内容</li>`).join('')}</ol><div class="foot">END OF DOCUMENT</div></div></body></html>`;
 if (!Array.isArray(panel.openSteps) || !panel.openSteps.length) throw new Error(`${panel.panel}: 缺少 openSteps，无法到达面板`);
 const { mod } = loadPlaywright();
 const { browser, version } = await launchBrowser(mod);
@@ -20,6 +30,13 @@ try {
       });
       await session.boot({ config: { llm: { providers: {} }, features: { friends: true } } });
       const page = session.page;
+      if (panel.openSteps.some((s) => s.action === 'htmlFixture')) {
+        await page.route('**/api/nf-file**', (route) => {
+          const u = decodeURIComponent(route.request().url());
+          if (u.includes('.md')) return route.fulfill({ status: 200, contentType: 'text/markdown; charset=utf-8', body: '# 测试文档\n\n正文段落。\n' });
+          return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: HTML_FIXTURE });
+        });
+      }
       for (const step of panel.openSteps) {
         try {
           if (step.action === 'click') await page.locator(step.selector).first().click({ timeout: 5000 });
@@ -34,6 +51,15 @@ try {
             (await import('/js/mobile/navController.js')).pushPage(p);
           }, step.page);
           else if (step.action === 'canvasFixture') await page.evaluate(async () => { (await import('/js/canvas.js')).openTab('doc-1', '测试文档', { type: 'generic' }); });
+          else if (step.action === 'htmlFixture') await page.evaluate((item) => {
+            window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: { ...item, pinned: true } }));
+          }, {
+            id: 'file:/tmp/appearance-html.html',
+            title: 'readme.html',
+            itemType: 'html',
+            content: HTML_FIXTURE,
+            absPath: '/tmp/appearance-html.html',
+          });
           else throw new Error(`未知操作 ${step.action}`);
         } catch (error) { throw new Error(`${panel.panel} ${theme} openStep ${JSON.stringify(step)}: ${error.message}`); }
       }
