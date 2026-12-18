@@ -4625,6 +4625,14 @@ class WebSocketRoutes(
     // 已于 2026-09-14 退役，此处不再有来源分叉）。
     handleUserText(sessionId, content, source = "rest-turn", fromUser = false)
 
+  private def findLocalFile(
+    name: String,
+    expectedHash: String,
+    expectedSize: Long,
+    searchPaths: List[String]
+  ): Option[String] =
+    WebSocketRoutes.findLocalFile(name, expectedHash, expectedSize, searchPaths)
+
   private def resolveConsoleUserInput(sessionId: String, content: String): IO[String] =
     for
       resolved <- ConsoleQuoteResolver.resolve(content, sharedResources.msgTokens)
