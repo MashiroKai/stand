@@ -2078,7 +2078,9 @@ onMessage('maxTokens', (msg, view) => {
     finishAi();
     failTurn(activeView); // #346: truncated turns stay expanded
     finalizeStreamingFaces(activeView); // 残片清理批终态兜底（截断终态同律）
-    renderError('Max tokens reached — response truncated');
+    // #5431（提交 C）：同一张 maxTokens 提示卡承接「空轮可见反馈」——载荷可带
+    // message（空轮原因）；缺省保持既有截断文案逐字不变。
+    renderError(msg.message || 'Max tokens reached — response truncated');
     clearStatus();
   } else {
     // 未读门（2026-09-16 msunread）不适用：截断终态行 = `.row.error`

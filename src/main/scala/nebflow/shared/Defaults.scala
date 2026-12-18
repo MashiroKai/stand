@@ -107,6 +107,13 @@ object Defaults:
   val MaxTokensStubText: String = "[Response truncated: max output tokens reached]"
 
   /**
+   * #5431（提交 C）：空轮可见反馈文案——任何原因导致「正文与工具调用皆空」的轮次结束
+   * 都不得静默；随 maxTokens 提示帧（同既有提示卡样式）发往前端。
+   */
+  val EmptyTurnNoticeText: String =
+    "The model ended this turn without any visible reply (no text and no tool call)."
+
+  /**
    * #5431（提交 B）：纯思考空烧到输出上限时的**一次性续跑指令**——追加为下一条
    * User 消息后重新请求。明确要求直接给正文、不要再展开思考（不许形成续跑循环：
    * 每轮最多一次，见 AgentState.execution.thinkingBurnRetries）。

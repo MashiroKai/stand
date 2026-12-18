@@ -582,6 +582,25 @@ private[agent] object AgentFinishTurn:
         s"model=${model.getOrElse("-")} thinking=${thinking.map(_.length).getOrElse(0)} msgs=${state.messages.size}"
       )
     val isSubagent = parentRef.isDefined
+    // #5431（提交 C）：空轮可见反馈——任何原因走到这里且正文为空（无工具调用的轮次收尾）
+    // 都不许静默：复用既有 maxTokens 提示卡通道（同一 .row.error 卡与 clearBusyFor），
+    // 附带具体文案；子代理会话走监督者空轮判据，不发用户面帧。
+    val emptyTurnNoticeIO =
+      if text.isEmpty && !isSubagent then
+        state.sessionId.fold(IO.unit) { sid =>
+          ctx.forkTurn(
+            state
+              .wsSend(
+                Json.obj(
+                  "type" -> "maxTokens".asJson,
+                  "sessionId" -> sid.asJson,
+                  "message" -> Defaults.EmptyTurnNoticeText.asJson
+                )
+              )
+              .handleErrorWith(_ => IO.unit)
+          )
+        }
+      else IO.unit
     val sendText = !textAlreadyStreamed && text.nonEmpty
     val assistantContent = assistantContentOf(thinking, thinkingSignature, text)
     // #3372 二次返修（2026-11-29，completion-turn-boundary 批）：本回合的**权威终稿**
@@ -652,6 +671,7 @@ private[agent] object AgentFinishTurn:
         resultRef <- ProtectedAgentExecution.installTerminal(handle, runner, envelope)
         projected <- runner.projectTerminal(resources.subAgentTaskStore, resultRef)
         _ <- IO.fromEither(projected.left.map(new IllegalStateException(_)))
+        _ <- emptyTurnNoticeIO
         _ <- compactionCleanup
         _ <- sendTextIO
         _ <- emitStreamIO(
@@ -674,6 +694,7 @@ private[agent] object AgentFinishTurn:
       end for
     else
       for
+        _ <- emptyTurnNoticeIO
         _ <- compactionCleanup
         _ <- sendTextIO
         result <- finishTurnCont(

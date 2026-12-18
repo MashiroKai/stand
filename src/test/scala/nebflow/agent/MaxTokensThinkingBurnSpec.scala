@@ -411,3 +411,49 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
   test("#5431-B thinkingBurnRetries 随回合收尾归零（ExecutionContext.idle 重建）"):
     assertEquals(AgentState().withThinkingBurnRetries(1).thinkingBurnRetries, 1)
     assertEquals(AgentState().withThinkingBurnRetries(1).resetToIdle(Nil).thinkingBurnRetries, 0)
+
+  // ── 4. 提交 C：空轮可见反馈（任何原因的空轮收尾都不静默）──────────────────────
+
+  test("#5431-C 自然空轮（thinking-only 且无输出上限）不再静默：推 maxTokens 提示帧（带空轮文案）+ done + busy 清除"):
+    val llm = new ScriptedLlm(
+      Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
+        List(
+          Stream(
+            StreamChunk.ThinkingDelta("thought only, no visible reply"),
+            StreamChunk.Done(None, None)
+          )
+        )
+      )
+    )
+    val sid = "task5431-c-empty-turn"
+    runRootTurn("c-empty-turn", llm, sid) { (_, resources, frames) =>
+      waitUntil(60.seconds)(
+        frames.get.map(fs => fs.exists(f => f.hcursor.get[String]("type").contains("done")))
+      ) *>
+        IO.sleep(150.millis) *>
+        frames.get.flatMap { fs =>
+          val maxTokensFrames = fs.filter(_.hcursor.get[String]("type").contains("maxTokens"))
+          assert(
+            maxTokensFrames.nonEmpty,
+            s"empty turn must surface a visible maxTokens notice frame, got types=" +
+              fs.flatMap(_.hcursor.get[String]("type").toOption)
+          )
+          assert(
+            maxTokensFrames.exists(f =>
+              f.hcursor.get[String]("sessionId").contains(sid) &&
+                f.hcursor.get[String]("message").contains(Defaults.EmptyTurnNoticeText)
+            ),
+            s"notice frame must carry sessionId=$sid and the empty-turn message: $maxTokensFrames"
+          )
+          val types = fs.flatMap(_.hcursor.get[String]("type").toOption)
+          assert(types.contains("done"), s"expected done frame, got $types")
+          assert(
+            fs.exists(f =>
+              f.hcursor.get[String]("type").contains("sessionBusy") &&
+                f.hcursor.get[Boolean]("busy").contains(false)
+            ),
+            s"expected sessionBusy(false) to clear busy, got ${fs.filter(_.noSpaces.contains("sessionBusy"))}"
+          )
+          llm.calls.get.map(calls => assertEquals(calls, 1))
+        }
+    }
