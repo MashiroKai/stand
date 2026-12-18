@@ -769,15 +769,19 @@ export function submitAskAnswer({ requestId, sessionId, answers, answerText }) {
 }
 
 /**
- * 取消帧**唯一构造器**（chat.js 卡上「取消」腿同用）。字段与既有帧逐字节同形：
- * `{type:'askUserCancel', requestId, by:'web'}`（hub `CancelRequest` 原语）。
- * @param {{sessionId?:string, requestId:string, by?:string}} o
+ * 取消帧**唯一构造器**（chat.js 卡上「取消」腿同用）。字段与既有帧同形并**显式**
+ * 带 `reason`：`{type:'askUserCancel', requestId, reason:'user-cancelled', by:'web'}`
+ * （hub `CancelRequest` 原语）。修复批（2026-12-18）：旧帧不带 reason，服务端把
+ * 缺省一律记成 user-cancelled —— 非用户发起的取消也被误归因到用户头上。现在
+ * 只有显式用户动作才发本帧，并逐帧声明 reason；重连/网络层不得造取消帧。
+ * @param {{sessionId?:string, requestId:string, by?:string, reason?:string}} o
  * @returns {Record<string, any>}
  */
-export function cancelAskFrame({ sessionId, requestId, by }) {
+export function cancelAskFrame({ sessionId, requestId, by, reason }) {
   return {
     type: 'askUserCancel',
     ...(requestId && { requestId }),
+    reason: reason || 'user-cancelled',
     by: by || 'web'
   };
 }
@@ -1004,18 +1008,14 @@ export function jumpToAsk(entry) {
     // retiring on it would drop a live todo entry.
     if (attempt === 0) { setTimeout(() => settle(1), 500); return; }
     if (!pending.has(entry.requestId)) return; // mirror already empty (frame landed late) — nothing to retire
-    // #5149：本地 pending.delete 只改投影——hub 槽位与 PendingAskLedger 仍在，
-    // 下一拍权威快照（5min 节拍 / 可见性补账 / 重连）会把这一行原样重建回来。
-    // 死行退场必须走权威取消入口 cancelAsk（askUserCancel → hub CancelRequest：
-    // 销槽 + 台账/DB 销账 + `__cancelled__` 落盘行 + askUserClosed 广播），本地
-    // 镜像由同一收口单点摘除并打墓碑（防在途快照复活）。
-    const res = cancelAsk({ requestId: entry.requestId, sessionId: entry.sessionId });
-    if (res && res.ok) {
-      window.__showToast?.(t('askUser.cardGone'), 'info');
-    } else if (res && (res.reason === 'no-transport' || res.reason === 'send-failed')) {
-      // 取消帧没发出去 ⇒ 权威槽仍在：保持待答行，不谎报「已移除」。
-      window.__showToast?.(t('askUser.cancelFailed', { state: res.reason }), 'error');
-    }
+    // 修复批（2026-12-18，生产 :6138 两张待答卡在重连风暴里被自动取消）：
+    // 「DOM 找不到卡」**不是**「问题已死」的证据——WS 重连/重订阅、历史分页尚未
+    // 渲染、会话切换窗口里卡都会暂时不在 DOM。旧实现（#5149）在此处调 cancelAsk
+    // 发 askUserCancel（服务端记成 user-cancelled），于是重连期一次点击/一次自动
+    // 推进就成链把仍在 hub 里的活卡逐张取消（removePendingAsk 自动推进下一张 →
+    // 重试 500ms → 再取消下一张）。取消只认用户的显式操作（卡上取消钮 / 待办条目
+    // 取消入口）；此处保持待答行不动，权威快照/重放会把卡重新挂回。
+    window.__showToast?.(t('askUser.cardPending'), 'info');
   };
   const view = entry.sessionId ? findViewBySessionId(entry.sessionId) : null;
   const isActive = view && activeView && view === activeView;
