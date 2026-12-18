@@ -4,6 +4,7 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -533,6 +534,101 @@ class BranchGovernanceTests(unittest.TestCase):
             self.assertEqual(reg21['emergency_session'], 'session-21')
             self.assertTrue(reg21['emergency_at'])
             self.assertTrue(reg21['emergency_until'])
+
+    def test_new_detached_worktree_registered_and_counted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            base_sha = run('git', 'rev-parse', 'feat/base').strip()
+
+            # --detach cannot be combined with --branch or a non-feat/base base.
+            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-bad', '--purpose', 'x', '--task', 'task-bad', *REQUIRED, '--detach', '--branch', 'feat/nope', expect=2)
+            self.assertIn('--branch cannot be combined with --detach', out)
+            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-bad', '--purpose', 'x', '--task', 'task-bad', *REQUIRED, '--detach', '--base', 'main', expect=2)
+            self.assertIn('detached worktrees must use --base feat/base', out)
+
+            out = run(
+                'python3', TOOL, '--root', str(repo), 'new', 'wt-det',
+                '--purpose', 'detached scratch',
+                '--task', 'task-det',
+                '--owner', 'test-owner', '--session', 'session-det',
+                '--detach',
+            )
+            self.assertIn('Base verified: detached at feat/base', out)
+            wt_path = repo / '.stand' / 'worktrees' / 'wt-det'
+            self.assertTrue(wt_path.is_dir())
+            reg = json.loads((repo / '.stand' / 'registry' / 'wt-det.json').read_text(encoding='utf-8'))
+            self.assertEqual(reg['branch'], '')
+            self.assertTrue(reg['detached'])
+            self.assertEqual(reg['state'], 'active')
+            self.assertEqual(reg['base_ref'], 'feat/base')
+            self.assertEqual(reg['base_sha'], base_sha)
+            self.assertEqual(run('git', 'rev-parse', 'HEAD', cwd=wt_path).strip(), base_sha)
+            run('git', 'symbolic-ref', '-q', 'HEAD', cwd=wt_path, expect=1)
+            porcelain = run('git', 'worktree', 'list', '--porcelain', cwd=repo)
+            self.assertIn('detached', porcelain)
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/wt-det', cwd=repo, expect=1)
+
+            # Registered detached tree is counted as in-use and is visible to reconcile without drift.
+            status = json.loads(run('python3', TOOL, '--root', str(repo), 'status', '--json'))
+            self.assertEqual(status['summary']['in_use_worktrees'], 1)
+            self.assertTrue(any(w['wt'] == 'wt-det' and w['detached'] for w in status['worktrees']))
+            out = run('python3', TOOL, '--root', str(repo), 'reconcile', '--check')
+            self.assertNotIn('wt-det', out)
+
+            # It consumes a cap slot: 19 more brings the total to 20, the 21st is blocked.
+            for i in range(19):
+                run(
+                    'python3', TOOL, '--root', str(repo), 'new', f'wt-{i:02d}',
+                    '--purpose', f'task {i}', '--task', f'task-{3000 + i}', *REQUIRED,
+                )
+            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-over', '--purpose', 'over cap', '--task', 'task-over', *REQUIRED, expect=2)
+            self.assertIn('in-use worktree cap reached (20/20)', out)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows junction residue test')
+    def test_land_cleans_windows_junction_residue(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            ext = Path(tempfile.mkdtemp(prefix='wt-ext-nm-'))
+            try:
+                (ext / 'marker.txt').write_text('external dependency content\n', encoding='utf-8')
+                exclude = repo / '.git' / 'info' / 'exclude'
+                exclude.parent.mkdir(parents=True, exist_ok=True)
+                with exclude.open('a', encoding='utf-8') as fh:
+                    fh.write('\nnode_modules\n')
+                run(
+                    'python3', TOOL, '--root', str(repo), 'new', 'wt-junc',
+                    '--purpose', 'junction fixture', '--task', 'task-junc', *REQUIRED,
+                )
+                wt_path = repo / '.stand' / 'worktrees' / 'wt-junc'
+                try:
+                    mk = subprocess.run(
+                        ['cmd', '/c', 'mklink', '/J', str(wt_path / 'node_modules'), str(ext)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                except OSError as exc:
+                    self.skipTest(f'mklink unavailable: {exc}')
+                self.assertEqual(mk.returncode, 0, 'mklink /J failed')
+                self.assertTrue((wt_path / 'node_modules' / 'marker.txt').is_file())
+                self.assertEqual(run('git', 'status', '--porcelain', cwd=wt_path), '')
+                (wt_path / 'feature.txt').write_text('feature work\n', encoding='utf-8')
+                run('git', 'add', 'feature.txt', cwd=wt_path)
+                run('git', 'commit', '-qm', 'feature commit', cwd=wt_path)
+
+                out = run('python3', TOOL, '--root', str(repo), 'land', 'wt-junc')
+                self.assertIn('LANDED wt-junc', out)
+                self.assertIn('removed worktree and branch', out)
+                self.assertFalse(wt_path.exists())
+                run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/wt-junc', expect=1)
+                self.assertEqual((ext / 'marker.txt').read_text(encoding='utf-8'), 'external dependency content\n')
+                manual = repo / '.stand' / 'registry' / 'cleanup-manual.jsonl'
+                self.assertFalse(manual.exists() and manual.read_text(encoding='utf-8').strip())
+            finally:
+                shutil.rmtree(ext, ignore_errors=True)
 
 
 if __name__ == '__main__':

@@ -549,6 +549,28 @@ def delete_merged_branch(project, branch, target_branch):
     return True, ''
 
 
+def cleanup_worktree_residue(wt_path):
+    """#5455 (#5453 round 3): `git worktree remove` returns rc=0 on Windows yet can leave a
+    junction shell (e.g. `<wt>/node_modules`) behind. Remove ONLY that known junction shell via
+    `cmd /c rmdir` (no /S: a junction is unlinked without touching its target; a real non-empty
+    directory is left alone) and then the worktree directory itself only when it is empty.
+    Never recurses into regular files or follows links.
+    """
+    if os.name != 'nt':
+        return
+    wt_path = Path(wt_path)
+    if not os.path.lexists(wt_path):
+        return
+    node_modules = wt_path / 'node_modules'
+    if os.path.lexists(node_modules):
+        subprocess.run(['cmd', '/c', 'rmdir', str(node_modules)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        if wt_path.is_dir() and not any(wt_path.iterdir()):
+            subprocess.run(['cmd', '/c', 'rmdir', str(wt_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 def registry_last_activity(reg, reg_path):
     """Newest liveness timestamp for a worktree: registry mtime, last_heartbeat_at, created_at."""
     stamps = []
@@ -615,6 +637,7 @@ def auto_reclaim_merged(project, base_ref='feat/base', idle_hours=24.0, now_ts=N
         except subprocess.CalledProcessError as exc:
             append_manual_cleanup(project, wt, entry['path'], branch, 'WORKTREE_REMOVE_FAILED', 'auto-reclaim-before-new', str(exc))
             continue
+        cleanup_worktree_residue(entry['path'])
         deleted, err = delete_merged_branch(project, branch, base_ref)
         if not deleted:
             append_manual_cleanup(project, wt, entry['path'], branch, 'BRANCH_DELETE_FAILED', 'auto-reclaim-before-new', err)
@@ -648,7 +671,7 @@ def reconcile_report(project):
         reg = registries.get(entry['wt'])
         if not reg:
             findings.append((entry['wt'], 'git-only', str(entry['path']), 'unregistered Git worktree; inspect and claim, never auto-delete'))
-        elif reg.get('branch') != entry['branch']:
+        elif (reg.get('branch') or '') != (entry['branch'] or ''):
             findings.append((entry['wt'], 'registry-drift', str(entry['path']), f"registry branch={reg.get('branch')!r}, Git branch={entry['branch']!r}; review before repair"))
         if reg and (not reg.get('purpose') or not reg.get('task_id') or not reg.get('owner') or not reg.get('session_id')):
             findings.append((entry['wt'], 'missing-ownership', str(entry['path']), 'purpose/task/owner/session incomplete; assign explicitly before use'))
@@ -915,11 +938,13 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
             print(f'{mode} detached worktree {wt} ({entry["path"]})')
             if apply:
                 subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
+                cleanup_worktree_residue(entry['path'])
                 removed_wts += 1
         elif kind == 'ttl_branch_only':
             print(f'{mode} ttl-expired worktree {wt} ({entry["path"]}); keeping branch {branch} (branch_only)')
             if apply:
                 subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
+                cleanup_worktree_residue(entry['path'])
                 removed_wts += 1
                 reg = read_registry(project, wt)
                 if reg is None:
@@ -931,6 +956,7 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
             print(f'{mode} merged worktree {wt} ({entry["path"]}) and branch {branch}')
             if apply:
                 subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
+                cleanup_worktree_residue(entry['path'])
                 subprocess.run(['git', 'branch', '-d', branch], cwd=project, check=True)
                 removed_wts += 1
                 removed_branches += 1
@@ -962,7 +988,7 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
                 reg = json.loads(p.read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 continue
-            if reg.get('state') != 'merged' or reg.get('pin'):
+            if reg.get('state') not in ('merged', 'closed_no_change') or reg.get('pin'):
                 continue
             wt_exists = (project / '.stand' / 'worktrees' / p.stem).exists()
             bname = reg.get('branch')
@@ -1120,6 +1146,7 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         return 0
 
     subprocess.run(['git', 'worktree', 'remove', str(target_wt)], cwd=project, check=True)
+    cleanup_worktree_residue(target_wt)
     branch_deleted, branch_err = delete_merged_branch(project, branch, target_branch)
     if reg is not None:
         reg['state'] = 'merged'
@@ -1139,6 +1166,7 @@ def main():
     parser.add_argument('--root', '--project', type=Path, help='project checkout path (default: current working directory); resolves its primary checkout')
     sub = parser.add_subparsers(dest='command', required=True)
     p = sub.add_parser('new'); p.add_argument('name', type=name); p.add_argument('--branch'); p.add_argument('--base', default='feat/base'); p.add_argument('--target', default='feat/base')
+    p.add_argument('--detach', action='store_true', help='create a detached worktree at --base (no branch); still registered and counted')
     p.add_argument('--backend', choices=('native', 'cow'), default='native', help='worktree population backend (default: native, the historic behaviour)')
     p.add_argument('--purpose', default=None, help='short description of what this worktree is for')
     p.add_argument('--task', default='', help='associated task id (e.g. task-3548)')
@@ -1215,20 +1243,32 @@ def main():
         if is_worktree_dirty(project) is True:
             print('WARNING: primary checkout has uncommitted changes (WIP); keep worktree isolation clean')
         target = project / '.stand' / 'worktrees' / args.name
-        branch = args.branch or 'feat/' + args.name
-        if not re.fullmatch(r'(feat|bug)/.+', branch) or branch == 'feat/base' or subprocess.run(['git', 'check-ref-format', 'refs/heads/' + branch], cwd=project).returncode:
-            raise ValueError('new development branches must use feat/* or bug/*; feat/base is reserved')
-        if (args.base, args.target) != ('feat/base', 'feat/base') and not (branch.startswith('bug/') and (args.base, args.target) == ('main', 'main')):
-            raise ValueError('only bug/* hotfixes may use --base main --target main; otherwise use feat/base')
+        if args.detach:
+            if args.branch:
+                raise ValueError('--branch cannot be combined with --detach')
+            if (args.base, args.target) != ('feat/base', 'feat/base'):
+                raise ValueError('detached worktrees must use --base feat/base')
+            branch = ''
+        else:
+            branch = args.branch or 'feat/' + args.name
+            if not re.fullmatch(r'(feat|bug)/.+', branch) or branch == 'feat/base' or subprocess.run(['git', 'check-ref-format', 'refs/heads/' + branch], cwd=project).returncode:
+                raise ValueError('new development branches must use feat/* or bug/*; feat/base is reserved')
+            if (args.base, args.target) != ('feat/base', 'feat/base') and not (branch.startswith('bug/') and (args.base, args.target) == ('main', 'main')):
+                raise ValueError('only bug/* hotfixes may use --base main --target main; otherwise use feat/base')
         base = git('rev-parse', '--verify', 'refs/heads/' + args.base + '^{commit}', cwd=project)
-        exists = subprocess.run(['git', 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch], cwd=project).returncode == 0
-        if exists and git('merge-base', branch, base, cwd=project) != base:
-            raise ValueError(f'merge-base({branch}, {args.base}) is not {base}')
-        if exists and args.base == 'main':
-            raise ValueError('hotfix creation requires a new branch to record its main baseline')
+        exists = False if args.detach else subprocess.run(['git', 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch], cwd=project).returncode == 0
+        if not args.detach:
+            if exists and git('merge-base', branch, base, cwd=project) != base:
+                raise ValueError(f'merge-base({branch}, {args.base}) is not {base}')
+            if exists and args.base == 'main':
+                raise ValueError('hotfix creation requires a new branch to record its main baseline')
         target.parent.mkdir(parents=True, exist_ok=True)
 
         def native_add():
+            # #5453 round 3: detached worktrees are first-class (registered + counted); no branch.
+            if args.detach:
+                subprocess.run(['git', 'worktree', 'add', '--detach', str(target), base], cwd=project, check=True)
+                return
             # Branch existence is re-read here, not taken from the pre-check above: a COW
             # build that falls back may already have created the branch, and re-adding then
             # means "check out the existing branch" rather than "-b" onto it.
@@ -1236,7 +1276,7 @@ def main():
             subprocess.run(['git', 'worktree', 'add', str(target)] + ([branch] if has else ['-b', branch, base]), cwd=project, check=True)
 
         cow = cow_backend()
-        if args.backend == 'cow':
+        if args.backend == 'cow' and not args.detach:
             outcome = cow.create(project, target, native_add, branch=branch, exists=exists, base_sha=base)
         else:
             native_add()
@@ -1245,19 +1285,26 @@ def main():
             print(f'Backend: cow tree={outcome.tree} seed={outcome.seed} elapsed={outcome.elapsed_ms}ms')
         else:
             print(f'Backend: native' + (f' (fallback: {outcome.reason})' if outcome.reason else ''))
-        if git('merge-base', branch, base, cwd=project) != base:
+        if args.detach:
+            if git('rev-parse', 'HEAD', cwd=target) != base:
+                raise ValueError(f'detached worktree HEAD does not match {args.base} ({base})')
+        elif git('merge-base', branch, base, cwd=project) != base:
             raise ValueError(f'merge-base({branch}, {args.base}) validation failed')
         # Delivery-time verification (content, HEAD tree, index, cleanliness, exec bits,
         # symlinks) runs for BOTH backends: the COW path is only trusted because it is checked.
         if outcome.verified:
             problems = []  # create() proved equivalence for this tree already
         else:
-            problems, _ = cow.verify(project, target, git('rev-parse', f'refs/heads/{branch}^{{tree}}', cwd=project))
+            tree_ref = f'{base}^{{tree}}' if args.detach else f'refs/heads/{branch}^{{tree}}'
+            problems, _ = cow.verify(project, target, git('rev-parse', tree_ref, cwd=project))
         if problems:
             cow.discard(project, target)
             raise ValueError('post-build verification failed: ' + '; '.join(problems[:3]))
         cow.record(project, args.name, outcome)
-        print(f'Base verified: merge-base({branch}, {args.base}) = {base}')
+        if args.detach:
+            print(f'Base verified: detached at {args.base} = {base}')
+        else:
+            print(f'Base verified: merge-base({branch}, {args.base}) = {base}')
         if args.base == 'main':
             print(f'Hotfix audit: include this line in the MR description: Hotfix-Main-Baseline: {base} (author approval required)')
         for part in ('delivery', 'evidence'):
@@ -1268,6 +1315,7 @@ def main():
         reg_path = write_registry(project, args.name, {
             'wt': args.name,
             'branch': branch,
+            'detached': bool(args.detach),
             'purpose': purpose,
             'task_id': args.task.strip(),
             'owner': args.owner.strip(),
