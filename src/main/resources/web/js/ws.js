@@ -2187,6 +2187,18 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { checkConnection(); notifyWake('visibility'); }
 });
 
+// bfcache 恢复（iOS Safari 前进/后退回到缓存的页面，`pageshow.persisted=true`）：
+// 页面按原 DOM 与旧 JS 状态复活，不能假设系统一定再补一次 visibilitychange。
+// 与回前台同款收口——重申身份（带挂起申报）→ 探活 → 唤醒数据面；否则旧座位/旧接管卡
+// 会原样留在屏幕上。非 bfcache 的首次 pageshow（persisted=false）不重复触发。
+window.addEventListener('pageshow', (ev) => {
+  if (!ev.persisted) return;
+  if (hiddenSince) { pendingResumeMs = Math.max(1, Date.now() - hiddenSince); hiddenSince = 0; }
+  declareSeatIdentity();
+  checkConnection();
+  notifyWake('pageshow');
+});
+
 window.addEventListener('offline', () => {
   updateConnBanner();
 });

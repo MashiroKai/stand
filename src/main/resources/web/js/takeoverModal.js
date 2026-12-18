@@ -107,24 +107,40 @@ function takeoverMsgFor(msg) {
   return t('takeover.msg');
 }
 
-/** 服务端 `otherUa`（UA 类读数：iphone/android/…）⇒ 人话端类（判不出 ⇒ 空串，不猜）。 */
+/**
+ * 服务端 `otherUa`（UA 类读数：iphone/android/mac/windows/other/…）⇒ 人话端类
+ * （判不出 ⇒ 空串，不猜）。词表与 ConsoleTakeover.uaClass 同源：
+ *   · iphone / ipad / android / mobile* ⇒ 手机；
+ *   · mac / windows ⇒ 电脑；
+ *   · `-`（缺读数）、`other`（经中继/门户腿 UA 被换成 JDK 默认值时必得）、
+ *     `*-headless` 与任何未知值 ⇒ 空串（不把「不知道」硬说成「电脑」——
+ *     2026-12-18 手机截图的「另一台设备（电脑）」正是这个兜底错判）。
+ */
 function deviceWordFor(uaClass) {
-  if (!uaClass || uaClass === '-') return '';
-  if (/iphone|ipad|android|mobile/.test(String(uaClass))) return t('takeover.deviceMobile');
-  return t('takeover.deviceDesktop');
+  const cls = String(uaClass || '').trim().toLowerCase();
+  if (!cls || cls === '-' || cls.includes('headless')) return '';
+  if (/iphone|ipad|android|mobile/.test(cls)) return t('takeover.deviceMobile');
+  if (cls === 'mac' || cls === 'windows') return t('takeover.deviceDesktop');
+  return '';
 }
 
 /**
  * 提示回收（座位误判批 2026-12-06）：服务端已证实「座位仍在本键手里」（回前台按同一
  * clientId 续租成功 / 静默归因为后台挂起）⇒ 那张「已被挤掉、要重新接管」的卡当场撤掉。
- * 只收自己那张（`at` 相等），零整页刷新——用户直接继续用。
+ * 零整页刷新——用户直接继续用。
+ *
+ * 不按 `at` 比对（2026-12-18 修）：服务端 settleResume 发的是
+ * `takeoverClearFrame(now)`——`at` 是**收回时刻**而非当初 takeover 帧的 `at`，
+ * 旧的 `msg.at !== takeoverShownAt` 判据让这条收回帧永远被忽略，卡上屏后再也撤不掉
+ * （挂起/缓存的手机标签页因此会一直留着旧卡）。同一条 WS 内帧严格有序：clear 之后
+ * 若座位又易主，必然后发一条新 takeover 帧，届时重新 show 即可，无需 at 栅栏。
+ * canvas 夺权卡（takeoverShownAt=0）与自愈卡（recoveryMode）不归本帧职权。
  */
-function hideTakeoverNotice(msg) {
+function hideTakeoverNotice() {
   const box = boxEl();
   if (!box || box.style.display === 'none' || box.style.display === '') return;
   if (recoveryMode) return; // 自愈卡走 consoleRecoveryClear，不在本函数职权内
   if (!takeoverShownAt) return; // 非服务端帧驱动的卡（canvas 夺权等）：不归本帧收回
-  if (msg && typeof msg.at === 'number' && msg.at !== takeoverShownAt) return;
   takeoverShownAt = 0;
   state.consoleSuperseded = false;
   hide();
