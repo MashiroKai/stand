@@ -405,15 +405,15 @@ function restoreSystemNoticeRow(m) {
  *
  *  🔴 回落方向（硬口径）：**拿不到作答证据 ⇒ 回落「未作答」（null）**，禁把历史
  *  一律读成「已作答」——「假已作答」正是重放去重判据被击穿、双开首卡恒死的成因。
- *  两条腿、一条回落链（先精确后启发式，**不**把无标记一律读成未作答）：
- *    ① 精确腿（案 B）：本行带 requestId ⇒ 找自称答了这个 id 的作答行
- *       （`answerOf === 本行 requestId`）。与相邻行形态（ai/tool/injected/后续打字）
- *       全无关 —— 关掉 #272 的两条残余边界。
- *    ② 启发式腿（旧数据 / 无标记行的回落）：原 run 读法，逐字不变。
- *  混合（而非「有 requestId 就只认标记」）是刻意的：存量数据里存在「askUser 行带
- *  requestId、作答行无标记」的形态（`tests/fixtures/askuser-answer-source/
- *  answered-fixture.json` 即此形态）—— 只认标记会把它误读成「未作答」，把既有的
- *  正确还原打回成一张待定死卡。故标记缺席时回落启发式，方向仍偏向「未作答」。 */
+ *  两条腿，按本行是否带 requestId 分流（不混用）：
+ *    ① 精确腿（案 B，本行带 requestId）：只认自称答了这个 id 的作答行
+ *       （`answerOf === 本行 requestId`）。找不到 ⇒ **未作答（null）**，不回落启发式。
+ *       （2026-12-18 回归批：Task #4615 恢复 temp 非阻塞后，AskUser pending 期间
+ *       输入框文本按普通用户消息落盘（`midTurn:true`、无 answerOf），旧启发式回落
+ *       把它当答案 ⇒ 刷新后仍 pending 的卡被锁成假已作答、点不动。输入框消息永不
+ *       作答案：带 requestId 的行只认 answerOf，无标记一律未作答。）
+ *    ② 启发式腿（旧数据 / 本行无 requestId）：原 run 读法保留，但跳过 injected 与
+ *       midTurn 的普通用户消息（同一条「输入框消息不作答」口径）。 */
 function askUserAnswerText(msgs, i) {
   const ask = msgs[i];
   const askRid = ask && ask.requestId;
@@ -423,13 +423,14 @@ function askUserAnswerText(msgs, i) {
       const m = msgs[j];
       if (m && m.type === 'user' && m.answerOf === askRid) return m.text;
     }
+    return null;
   }
-  // ② 旧读法（run 启发式）逐字保留
+  // ② 旧读法（run 启发式；旧行无 requestId 时保留，输入框插话不作答案）
   let answer = null;
   for (let j = i + 1; j < msgs.length; j++) {
     const m = msgs[j];
     if (!m || m.type !== 'user') break;
-    if (m.injected || !m.text) continue;
+    if (m.injected || m.midTurn || !m.text) continue;
     answer = m.text;
   }
   return answer;

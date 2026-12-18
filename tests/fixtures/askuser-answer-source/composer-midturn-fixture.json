@@ -1,0 +1,38 @@
+[
+  {
+    "type": "user",
+    "text": "ask me now",
+    "attachments": [],
+    "timestamp": 1797600000000
+  },
+  {
+    "type": "askUser",
+    "requestId": "asknb-composer-regression-1",
+    "agentName": "temp",
+    "items": [
+      {
+        "question": "想把 Gemini娘像素形象做成哪种「宠物」？",
+        "options": [
+          { "label": "桌面常驻桌宠", "description": "桌面常驻" },
+          { "label": "聊天内互动宠物", "description": "聊天内互动" },
+          { "label": "像素宠物素材包", "description": "素材包" }
+        ],
+        "allowOther": true
+      }
+    ]
+  },
+  {
+    "type": "user",
+    "midTurn": true,
+    "text": "就是你刚刚生成的那个形象 挺好的",
+    "attachments": [],
+    "timestamp": 1797600010000
+  },
+  {
+    "type": "ai",
+    "text": "MOCK_DONE(requestId=asknb-composer-regression-1 · 1 question(s) · non-blocking)",
+    "durationMs": 100,
+    "model": "test-model",
+    "timestamp": 1797600012000
+  }
+]
