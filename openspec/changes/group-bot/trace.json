@@ -348,6 +348,11 @@
       "requirement": "GBP-REQ-008",
       "scenario": "GBP-SCN-020",
       "implementation": [
+        "src/main/scala/nebflow/social/GroupAskBridge.scala",
+        "src/main/scala/nebflow/social/GroupBotReplyBridge.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "src/main/scala/nebflow/neblink/core/NeblinkClient.scala",
+        "src/main/resources/web/js/chat/groupAskCard.js",
         "src/main/resources/web/js/messages.js",
         "openspec/changes/group-bot/proposal.md",
         "openspec/changes/group-bot/design.md",
@@ -355,7 +360,20 @@
         "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
         "openspec/changes/group-bot/trace.json"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/GroupAskBridgeSpec.scala",
+          "name": "GBP-SCN-020a：planFromItems 压卡体；secret 整卡退回；不可达题丢弃且保留原槽位；qid 去重"
+        },
+        {
+          "path": "src/test/scala/nebflow/neblink/social/GroupAskBridgeSpec.scala",
+          "name": "GBP-SCN-020e：onGroupMessages 同题先答先得（按时间+消息 id，同批乱序也不覆盖），全题答完自动回灌并广播 answered"
+        },
+        {
+          "path": "src/test/scala/nebflow/neblink/social/GroupAskBridgeSpec.scala",
+          "name": "GBP-SCN-020h：sendGroupAskCard 走 kind=ask + senderBot + clientMsgId=ask-…；off 档/超长直拒零上游"
+        }
+      ],
       "manual": {
         "reason": "多人跨题作答的聚合视图需要真实多设备操作。",
         "steps": "同一 requestId 下由两名成员各答不同题目；再由第三人回答已被答过的题目，观察返回码与卡片视图显示。",
@@ -366,6 +384,7 @@
       "requirement": "GBP-REQ-008",
       "scenario": "GBP-SCN-021",
       "implementation": [
+        "src/main/scala/nebflow/social/GroupAskBridge.scala",
         "src/main/scala/nebflow/core/tools/AskUserQuestionTool.scala",
         "openspec/changes/group-bot/proposal.md",
         "openspec/changes/group-bot/design.md",
@@ -373,7 +392,12 @@
         "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
         "openspec/changes/group-bot/trace.json"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/GroupAskBridgeSpec.scala",
+          "name": "GBP-SCN-020d：onAskUser 发群卡（senderBot=Bot 身份）；secret 整卡不发；发送失败撤销待答"
+        }
+      ],
       "manual": {
         "reason": "secret 题的分流涉及问询构造与群卡渲染两端。",
         "steps": "发起一次同时含普通题与 secret 题的问询，检查群内 ask 卡的 questions 与所有者会话中的待答内容；答完后检查回灌 Bot 的 payload。",
@@ -384,6 +408,13 @@
       "requirement": "GBP-REQ-008",
       "scenario": "GBP-SCN-022",
       "implementation": [
+        "src/main/scala/nebflow/social/GroupAskBridge.scala",
+        "src/main/scala/nebflow/social/GroupBotReplyBridge.scala",
+        "src/main/scala/nebflow/gateway/WsDispatch.scala",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "src/main/resources/web/js/chat/groupAskCard.js",
+        "src/main/resources/web/js/messages.js",
         "src/main/scala/nebflow/agent/InteractionHub.scala",
         "openspec/changes/group-bot/proposal.md",
         "openspec/changes/group-bot/design.md",
@@ -391,7 +422,16 @@
         "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
         "openspec/changes/group-bot/trace.json"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/GroupAskBridgeSpec.scala",
+          "name": "GBP-SCN-022a：earlySend 部分已答 ⇒ 回灌已答子集（reason=early）并广播结果帧+closed；无卡/无答拒绝"
+        },
+        {
+          "path": "src/test/scala/nebflow/neblink/social/GroupAskBridgeSpec.scala",
+          "name": "GBP-SCN-022b：onAskUserClosed 按 rootSessionId 匹配撤销并广播；onTurnInterrupted 只清该会话待答"
+        }
+      ],
       "manual": {
         "reason": "自动送回与失效路径需与真实 turn 生命周期配合。",
         "steps": "答完全部群内题目后检查是否自动回灌；再重放一次只答部分题并点「提前送回」；最后让 turn 超时后继续作答观察卡片状态。",
@@ -528,6 +568,65 @@
         "steps": "让一个 active Bot 发出正文含 @ 另一个 Bot 显示名、且请求体带结构化 mentions 的群消息；检查落库 mentions_json 与 message_new 帧，再检查被 @ 那台托管设备的注入台账。",
         "expected": "落库与帧均无 mentions；被 @ 的 Bot 设备不注入、台账无 injected 记录；该消息本身仍正常扇出与显示。"
       }
+    },
+    {
+      "requirement": "GBP-REQ-012",
+      "scenario": "GBP-SCN-030",
+      "implementation": [
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "群设置面板「群 Bot」页的申请入口与空态属前端另一批（feat/group-settings-panel-20261218）的实现面，本批只交付引擎侧名册/激活信号与规格。",
+        "steps": "在隔离联调环境以群成员账号打开群设置面板「群 Bot」页（名册为空），确认显示一行说明与添加入口且无空标题；选择默认 Bot 不填群内显示名提交，核对提示 invalid_display_name；填写显式名后提交并核对显示为待批准。",
+        "expected": "空态显示说明一行 + 添加入口，无空标题；候选为创建者名下 Bot；默认 Bot 缺显示名被拒并提示 422 invalid_display_name；填写显式名后产生 pending 行并在名册显示为待批准。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-012",
+      "scenario": "GBP-SCN-031",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/GroupBotActivation.scala",
+        "src/main/scala/nebflow/gateway/GroupBotRoutes.scala",
+        "src/main/scala/nebflow/neblink/core/NeblinkClient.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/GroupBotActivationSpec.scala",
+          "name": "GBP-SCN-031：approved 且本机有该 Bot ⇒ 预绑定并自动 activate，成功转 active；失败回滚绑定且带可读原因可重试"
+        }
+      ],
+      "manual": null
+    },
+    {
+      "requirement": "GBP-REQ-012",
+      "scenario": "GBP-SCN-032",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/GroupBotActivation.scala",
+        "src/main/scala/nebflow/gateway/GroupBotRoutes.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/GroupBotActivationSpec.scala",
+          "name": "GBP-SCN-032：本地名册视图对创建者可见 pending/approved/active 三态，过期同步为 expired"
+        }
+      ],
+      "manual": null
     }
   ]
 }

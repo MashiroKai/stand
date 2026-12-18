@@ -847,7 +847,13 @@ case class NebflowServiceConfig(
    * 跨设备控制台持久缓存配置节（[[CrossDeviceCacheConfig]]）：含 `privateFileCacheEnabled`、
    * `messageCacheEnabled`、`diskBudgetBytes`、`maxEntryBytes`、`allowedOrigins`。缺省全开。
    */
-  crossDeviceCache: Option[io.circe.Json] = None
+  crossDeviceCache: Option[io.circe.Json] = None,
+  /**
+   * 群聊 Bot 配置节（group-bot 批4 · [[GroupBotConfig]]）：顶层 `groupBot` 节原样 JSON，
+   * 键 `contextN` = 注入附带前文条数（缺省 10，合法 1..50，越界/非法回退 10）。
+   * 缺省 `None` ⇒ 全部取默认值（零迁移）。
+   */
+  groupBot: Option[io.circe.Json] = None
 )
 
 /**

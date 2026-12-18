@@ -327,7 +327,8 @@ class GroupBotBridgeSpec extends munit.FunSuite:
     hostDeviceId: Option[String] = Some("dev-A"),
     roleAllows: () => Boolean = () => true,
     nowMs: () => Long = () => System.currentTimeMillis(),
-    localDeviceId: Option[String] = Some("dev-A")
+    localDeviceId: Option[String] = Some("dev-A"),
+    contextN: Int = GroupBotBridge.ContextN
   ): IO[EngineFixture] =
     for
       injected <- Ref.of[IO, List[(String, String, Option[String])]](Nil)
@@ -353,7 +354,8 @@ class GroupBotBridgeSpec extends munit.FunSuite:
         localDeviceId = localDeviceId,
         titleOf = _ => IO.pure("群A"),
         inject = (sid, content, sender) => injected.update(_ :+ ((sid, content, sender))),
-        nowMs = nowMs
+        nowMs = nowMs,
+        contextN = contextN
       )
     yield EngineFixture(engine, store, bots, bot, injected, root)
 
@@ -398,6 +400,69 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       assert(content.contains("[本群消息结束 · 共 2 条]"), s"块尾：$content")
       assert(content.contains("u-alice @了你：@Bot 帮我查一下"), s"触发本体行（逐字形态）：$content")
       assertEquals(f.store.groupTriggerState(3L).unsafeRunSync(), Some((f.bot.id, "injected")), "台账=injected")
+    }
+  }
+
+  test("GBP-SCN-026b：N 可配置 —— GroupBotConfig 缺省 10 / 范围 1..50 / 越界与非法回落 10；引擎按 contextN 取前 N 条") {
+    import nebflow.shared.GroupBotConfig
+    // 缺省 / 合法范围
+    assertEquals(GroupBotConfig.load(None).contextN, 10)
+    assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 3.asJson))).contextN, 3)
+    assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 1.asJson))).contextN, 1)
+    assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 50.asJson))).contextN, 50)
+    // 越界 / 非整数 / 非数字 / 非对象 ⇒ 回落缺省 10（fail-safe）
+    assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 0.asJson))).contextN, 10)
+    assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 51.asJson))).contextN, 10)
+    assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> (-5).asJson))).contextN, 10)
+    assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 2.5.asJson))).contextN, 10)
+    assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> "10".asJson))).contextN, 10)
+    assertEquals(GroupBotConfig.load(Some(Json.obj("other" -> 1.asJson))).contextN, 10)
+    assertEquals(GroupBotConfig.load(Some(Json.fromString("x"))).contextN, 10)
+    // 系统属性优先级：合法 prop > file > 缺省；非法/越界 prop 不覆盖 file
+    val propKey = "nebflow.groupBot.contextN"
+    try
+      sys.props.put(propKey, "7")
+      assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 3.asJson))).contextN, 7, "合法系统属性优先")
+      sys.props.put(propKey, "abc")
+      assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 3.asJson))).contextN, 3, "非法系统属性回落到 file")
+      sys.props.put(propKey, "100")
+      assertEquals(GroupBotConfig.load(Some(Json.obj("contextN" -> 3.asJson))).contextN, 3, "越界系统属性回落到 file")
+      sys.props.put(propKey, "7")
+      assertEquals(GroupBotConfig.load(None).contextN, 7)
+    finally sys.props.remove(propKey)
+    // 引擎按 contextN 生效：预置 5 条前文 + 触发消息，contextN=3 ⇒ 只带最近 3 条（最早 2 条不进块）
+    withTempRoot { root =>
+      val f = newEngine(root, contextN = 3).unsafeRunSync()
+      val now = System.currentTimeMillis()
+      f.store
+        .upsertMessages(
+          "conv-1",
+          "group",
+          "u-alice",
+          "群A",
+          List(
+            MessageSummary(1L, "u-alice", "text", "old-1", now - 5000L),
+            MessageSummary(2L, "u-alice", "text", "old-2", now - 4000L),
+            MessageSummary(3L, "u-alice", "text", "keep-3", now - 3000L),
+            MessageSummary(4L, "u-alice", "text", "keep-4", now - 2000L),
+            MessageSummary(5L, "u-alice", "text", "keep-5", now - 1000L)
+          )
+        )
+        .unsafeRunSync()
+      val msg = MessageSummary(
+        id = 6L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot hi",
+        createdAt = now,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(msg)).unsafeRunSync()
+      val content = f.injected.get.unsafeRunSync().headOption.map(_._2).getOrElse(fail("应有注入"))
+      assert(content.contains("[群上下文 · 群A · 最近 3 条"), s"头行应标最近 3 条：$content")
+      assert(content.contains("keep-3") && content.contains("keep-4") && content.contains("keep-5"), content)
+      assert(!content.contains("old-1") && !content.contains("old-2"), s"更早条目不得进入块：$content")
+      assert(content.contains("[本群消息结束 · 共 3 条]"), content)
     }
   }
 
@@ -491,6 +556,38 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       assertEquals(f.store.groupTriggerState(9L).unsafeRunSync(), Some((f.bot.id, "missed")), "窗外记 missed")
       f.engine.onPulledMessages("conv-1", List(fresh)).unsafeRunSync()
       assertEquals(f.injected.get.unsafeRunSync().size, 1, "窗内注入")
+    }
+  }
+
+  test("GBP-SCN-019b：线上线字段 createdAt 为秒（createdAtMs 并存）—— 窗内仍命中注入，上下文行时间戳按毫秒渲染") {
+    withTempRoot { root =>
+      val nowMs = 1797607862142L
+      val f = newEngine(root, nowMs = () => nowMs).unsafeRunSync()
+      val createdSec = nowMs / 1000L
+      f.store
+        .upsertMessages(
+          "conv-1",
+          "group",
+          "u-alice",
+          "群A",
+          List(MessageSummary(20L, "u-alice", "text", "前文一行", createdSec - 2L))
+        )
+        .unsafeRunSync()
+      val msg = MessageSummary(
+        id = 21L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 秒级时间戳触发",
+        createdAt = createdSec,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(msg)).unsafeRunSync()
+      val calls = f.injected.get.unsafeRunSync()
+      assertEquals(calls.size, 1, "秒级 createdAt 不得被误判为窗外")
+      val content = calls.head._2
+      assert(content.contains("- u-alice · 12-18 ") || content.contains("- u-alice · 12-19 ") || content.contains("- u-alice · "), content)
+      assert(!content.contains("1970-"), s"时间戳不得渲染为 1970 年（秒当毫秒的病灶）：$content")
+      assert(content.contains("前文一行"), s"前文进入上下文块：$content")
     }
   }
 

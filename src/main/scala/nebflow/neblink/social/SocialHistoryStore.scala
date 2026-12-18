@@ -972,6 +972,41 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     }
 
   /**
+   * 群聊 Bot 批4 项5（GBP-SCN-031/032）：`roster_group_bots` 缓存的**读面** —— 本地同步
+   * 引擎（[[nebflow.neblink.social.GroupBotActivationEngine]]）从缓存读到本账号名下的
+   * 全部 state 行，用于（a）决定哪些 `approved` 行可激活、（b）向前端输出三态名册。
+   * 只读 SELECT，排序按 `created_ms ASC, conversation_id ASC, bot_id ASC`（确定性输出）。
+   */
+  def listRosterGroupBots(): IO[Either[SocialStoreError, List[MyGroupBotRow]]] =
+    withRead { conn =>
+      val ps = conn.prepareStatement(
+        """SELECT conversation_id, owner_user_id, bot_id, display_name, state,
+          |       host_device_id, created_ms, removed_by
+          |FROM roster_group_bots
+          |ORDER BY created_ms ASC, conversation_id ASC, bot_id ASC
+          |""".stripMargin
+      )
+      try
+        val rs = ps.executeQuery()
+        try
+          val buf = List.newBuilder[MyGroupBotRow]
+          while rs.next() do
+            buf += MyGroupBotRow(
+              conversationId = rs.getString("conversation_id"),
+              ownerUserId = rs.getString("owner_user_id"),
+              botId = rs.getString("bot_id"),
+              displayName = rs.getString("display_name"),
+              state = rs.getString("state"),
+              hostDeviceId = Option(rs.getString("host_device_id")).map(_.trim).filter(_.nonEmpty),
+              createdAtMs = rs.getLong("created_ms"),
+              removedBy = Option(rs.getString("removed_by")).map(_.trim).filter(_.nonEmpty)
+            )
+          buf.result()
+        finally rs.close()
+      finally ps.close()
+    }.map(_.map(_.getOrElse(Nil)))
+
+  /**
    * 群聊 Bot 批2（design §7，GBP-SCN-017/019）：触发幂等台账的**记账面**。
    * reserve-then-inject：`INSERT OR IGNORE` 先记账（同 `message_id` 第二次到达
    * changes=0 ⇒ 返回 false，调用方跳过不注入）；`state` 直接落终态

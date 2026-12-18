@@ -168,7 +168,13 @@ final class WsDispatchCtx(
    */
   handleAskUserTextImpl: (String, String, List[Json], List[ContentBlock]) => IO[Unit] = (_, _, _, _) => IO.unit,
   /** canvas ask 附图批：已认证会话主体（落盘登记所有权；缺席 ⇒ 不落盘，与主会话同律）。 */
-  val askOwnerAccess: Option[OwnerAccess] = None
+  val askOwnerAccess: Option[OwnerAccess] = None,
+  /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：「提前送回」入口 —— WS 帧
+   * `groupAskEarlySend {conversationId, requestId}` 委托群 Ask 桥的 `earlySend`；
+   * 缺省空操作（既有构造点零改动）。
+   */
+  groupAskEarlySendImpl: (String, String) => IO[Unit] = (_, _) => IO.unit
 ):
 
   def replayPendingAsks(
@@ -196,6 +202,10 @@ final class WsDispatchCtx(
     payload: io.circe.Json
   ): IO[Unit] =
     forwardInteractionAnswerImpl(requestId, sessionId, payload)
+
+  /** 群聊 Bot 批4 项2：提前送回群内问题卡（引擎侧回灌已答子集）。 */
+  def groupAskEarlySend(conversationId: String, requestId: String): IO[Unit] =
+    groupAskEarlySendImpl(conversationId, requestId)
   def isRootScopeSession(sessionId: String): IO[Boolean] = isRootScopeSessionImpl(sessionId)
   def compactThresholdInfo(sessionId: String): IO[Json] = compactThresholdInfoImpl(sessionId)
 
