@@ -59,10 +59,11 @@ import java.nio.file.{Files, Path, Paths}
  * `nfTicket.ticketUrl(path)` is the single URL builder (the tool-side
  * `%20`-form encoder retired with the Canvas direct-open face).
  *
- * 2026-09-10 author ruling (unchanged): Pop = Nebula 专属工具——除 Nebula 本体
- * 根会话外，任何 agent / 节点会话 / 子 agent 一律不得调用。收口两层（缺一即不
- * 完整）：①定义/授能层（AgentCore.NebulaExclusiveTools 携带 Pop …）；②分发层
- * （本文件）：call 最前的身份闸——先于任何副作用。
+ * 2026-09-10 author ruling (authorization unchanged); 2026-12-18 v3 §6 #2 wording
+ * unified: Pop = Bot 会话 / 临时会话工具——授权范围与判据结构不变，文案与说明
+ * 不再使用默认 Bot 专属措辞。收口两层（缺一即不完整）：①定义/授能层
+ * （AgentCore.BotOrchestrationTools 携带 Pop …）；②分发层（本文件）：call 最前
+ * 的身份闸——先于任何副作用。
  */
 object PopTool extends Tool:
 
@@ -227,7 +228,7 @@ Example (URL): {"filePath": "https://example.com"}"""
    * （仓内 ToolError 惯例：`<Tool>: ... (CODE)`）。
    */
   private val RootOnlyError: ToolError = ToolError(
-    "Pop: permission denied — Pop 已收归 Nebula 专属；交付物请沿 out 边交给链末端 / Nebula，由 Nebula 决定是否展示 (POP_NEBULA_ONLY)"
+    "Pop: permission denied — Pop 仅对 Bot 会话与临时会话开放；当前会话类型不可展示 (POP_SESSION_ONLY)"
   )
 
   /**
@@ -559,7 +560,9 @@ Example (URL): {"filePath": "https://example.com"}"""
     remotePath: Option[String] = None,
     remotePointer: Boolean = false,
     pointer: Option[Json] = None,
-    project: Option[String] = None
+    project: Option[String] = None,
+    /** 媒体查看器统一索引（P4）：入库后的稳定 itemId（加性字段，旧消费面忽略）。 */
+    mediaId: Option[String] = None
   )
 
   private def itemJson(i: PopItem): Json = Json.fromFields(
@@ -578,7 +581,8 @@ Example (URL): {"filePath": "https://example.com"}"""
       i.remotePath.map(p => "remotePath" -> p.asJson).toList ++
       i.pointer.map(p => "pointer" -> p).toList ++
       i.project.map(p => "project" -> p.asJson).toList ++
-      Option.when(i.remotePointer)("remotePointer" -> true.asJson).toList
+      Option.when(i.remotePointer)("remotePointer" -> true.asJson).toList ++
+      i.mediaId.map(m => "mediaId" -> m.asJson).toList
   )
 
   /**
@@ -974,6 +978,8 @@ Example (URL): {"filePath": "https://example.com"}"""
                 case r: RemoteRef => fetchRemoteRef(r, budget)
               }
               val sessionCtx = ctx.rootSessionId.orElse(ctx.sessionId)
+              val ingestTs = System.currentTimeMillis()
+              val dataRoot = nebflow.shared.PathUtil.dataRoot
               val projectsIO = nebflow.core.project.ProjectStore.list().handleError(_ => Nil)
               val botsIO = nebflow.core.BotStore.default.list.handleError(_ => Nil)
               (perItem.sequence, projectsIO, botsIO)
@@ -998,7 +1004,36 @@ Example (URL): {"filePath": "https://example.com"}"""
                             bots = bots
                           )
                         )
-                        items += ok.copy(project = resolvedProj)
+                        // P4 展示时入库（best-effort）：本地图片（≤5MB、图片扩展名）复制到
+                        // uploads/<sid>/<sha256>.<ext> 并改写 path 为稳定路径 + 加 mediaId；
+                        // 失败/非图片/超限保留原展示。
+                        val ord = items.size
+                        val enriched = ok.copy(project = resolvedProj)
+                        val finalItem =
+                          if enriched.kind == "image" && enriched.path.nonEmpty then
+                            try
+                              sessionCtx.flatMap { sid =>
+                                nebflow.core.media.MediaIngest
+                                  .resolveLocalPath(dataRoot, enriched.path)
+                                  .flatMap { srcPath =>
+                                    nebflow.core.media.MediaIngest.ingestImage(
+                                      dataRoot,
+                                      sid,
+                                      srcPath,
+                                      "agent-pop",
+                                      s"tool:$ingestTs:Pop:$ord",
+                                      ingestTs,
+                                      ord,
+                                      "assistant",
+                                      enriched.name
+                                    )
+                                  }
+                              } match
+                                case Some(ing) => enriched.copy(path = ing.stablePath, mediaId = Some(ing.itemId))
+                                case None => enriched
+                            catch case _: Throwable => enriched
+                          else enriched
+                        items += finalItem
                         itemNotes.foreach(n => if !notes.contains(n) then notes += n)
                       case Left(rejected) =>
                         // A decoded-form hit is DISCLOSED even when the item went

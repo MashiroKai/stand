@@ -731,6 +731,8 @@ private[gateway] object SocialRoutes:
           sharedResources.friendService match
             case None => NotFound(Json.obj("error" -> "NebLink not enabled".asJson))
             case Some(fs) =>
+              val aroundParam = req.params.get("around")
+              val aroundOpt = aroundParam.flatMap(_.toLongOption)
               val beforeOpt = req.params.get("before").flatMap(_.toLongOption)
               val after = req.params.get("after").flatMap(_.toLongOption).getOrElse(0L)
               val limit = req.params.get("limit").flatMap(_.toIntOption).getOrElse(50)
@@ -751,21 +753,43 @@ private[gateway] object SocialRoutes:
                   })
                   rec.message.copy(attachments = updatedAtts)
                 }
-              beforeOpt match
-                case Some(before) =>
-                  fs.listMessagesBeforeWithMedia(conversationId, before, limit).flatMap {
-                    case Left(err) =>
-                      InternalServerError(err.asStructuredJson)
-                    case Right((records, hasMore)) =>
-                      Ok(Json.obj("messages" -> enrichRecords(records).asJson, "hasMore" -> hasMore.asJson))
-                  }
-                case None =>
-                  fs.listMessagesWithMedia(conversationId, after, limit).flatMap {
-                    case Left(err) =>
-                      InternalServerError(err.asStructuredJson)
-                    case Right(records) =>
-                      Ok(enrichRecords(records).asJson)
-                  }
+              if aroundParam.isDefined then
+                // 媒体查看器统一索引 P5（定稿 §5.4）：around 窗口 {messages, hasMore, found}
+                aroundOpt match
+                  case None => BadRequest(Json.obj("error" -> "invalid_around".asJson))
+                  case Some(aroundId) =>
+                    val beforeCount = math.max(0, math.min(req.params.get("before").flatMap(_.toIntOption).getOrElse(25), 200))
+                    val afterCount = math.max(0, math.min(req.params.get("after").flatMap(_.toIntOption).getOrElse(25), 200))
+                    fs.historyStore.listMessagesAroundWithMedia(conversationId, aroundId, beforeCount, afterCount).flatMap {
+                      case Left(err) => InternalServerError(err.asStructuredJson)
+                      case Right((records, hasBefore, hasAfter, found)) =>
+                        if !found then
+                          Ok(Json.obj("messages" -> Json.arr(), "hasMore" -> false.asJson, "found" -> false.asJson))
+                        else
+                          Ok(
+                            Json.obj(
+                              "messages" -> enrichRecords(records).asJson,
+                              "hasMore" -> (hasBefore || hasAfter).asJson,
+                              "found" -> true.asJson
+                            )
+                          )
+                    }
+              else
+                beforeOpt match
+                  case Some(before) =>
+                    fs.listMessagesBeforeWithMedia(conversationId, before, limit).flatMap {
+                      case Left(err) =>
+                        InternalServerError(err.asStructuredJson)
+                      case Right((records, hasMore)) =>
+                        Ok(Json.obj("messages" -> enrichRecords(records).asJson, "hasMore" -> hasMore.asJson))
+                    }
+                  case None =>
+                    fs.listMessagesWithMedia(conversationId, after, limit).flatMap {
+                      case Left(err) =>
+                        InternalServerError(err.asStructuredJson)
+                      case Right(records) =>
+                        Ok(enrichRecords(records).asJson)
+                    }
         }
 
       /** Local-authoritative conversation history delete (no server round-trip). */

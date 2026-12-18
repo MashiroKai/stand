@@ -363,6 +363,12 @@ try {
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await seedSessionStream(page, { includeAsk: false });
     await page.waitForSelector('.pop-stack-view img.pop-img[src^="blob:"]', { timeout: 10000 });
+    // 显式等待 p2 预览水合完成（初始 hydration 晚于首个 blob 时，后续失效/覆盖会被
+    // 迟到的旧字节写回，造成 60x80 旧预览常驻的竞态）。
+    await page.waitForFunction(() => {
+      const p2 = Array.from(document.querySelectorAll('img.pop-img')).find((i) => i.alt === 'p2.png');
+      return !!p2 && p2.complete && p2.naturalWidth === 60 && String(p2.src).startsWith('blob:');
+    }, { timeout: 10000 });
 
     // Reset byte request counters after initial hydration
     srv.byteRequests.clear();
@@ -383,10 +389,36 @@ try {
     assert.equal(srv.byteRequests.get('/tmp/md1.png'), beforeSwitchCount, 'switching to prefetched item must hit cache with zero extra byte requests');
 
     // Overwrite /tmp/p2.png on disk before switching to index 3 -> contentCid changes!
+    // 引擎写路径的真形 = nf-cache-invalidate（前端账本逐出）+ 新一轮票据 metadata 刷新
+    // （freshMeta ⇒ cid 跟着内容变）；测试显式触发两者，避免等 TTL/事件竟态。
     const p2Before = srv.byteRequests.get('/tmp/p2.png') || 0;
-    srv.files.set('/tmp/p2.png', makePng(64, 64, [10, 240, 240, 255]));
+    const newP2 = makePng(64, 64, [10, 240, 240, 255]);
+    srv.files.set('/tmp/p2.png', newP2);
+    const p2Cid = srv.shaCid(newP2);
+    await page.evaluate(async (p) => {
+      const cache = await import('/js/nfFileCache.js');
+      await cache.nfCacheInvalidatePath(p);
+      const ticket = await import('/js/nfTicket.js');
+      await ticket.contentAddressedUrl(p, undefined, { freshMeta: true });
+    }, '/tmp/p2.png');
     await page.keyboard.press('ArrowRight'); // 2 (p1)
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '2');
+    // 显式等待 index 2 的相邻项预取把 p2 新字节水合进账本（contentCid = 新 cid 且字节
+    // 真能解码为 64×64），再切过去——切图瞬间 presentImage 的同步账本快路必须有货。
+    // 注意：不能把 async 谓词交给 waitForFunction（Playwright 不等其 Promise，首个 poll
+    // 即真 ⇒ 竞态）；用 Node 侧轮询 evaluate 显式等账本就绪。
+    let p2Ready = false;
+    for (let i = 0; i < 100 && !p2Ready; i++) {
+      p2Ready = await page.evaluate(async ({ p, cid }) => {
+        const cache = await import('/js/nfFileCache.js');
+        const blob = await cache.nfCachedBlob('nf:' + p, cid);
+        if (!blob) return false;
+        const bmp = await createImageBitmap(blob);
+        return bmp.width === 64 && bmp.height === 64;
+      }, { p: '/tmp/p2.png', cid: p2Cid });
+      if (!p2Ready) await page.waitForTimeout(100);
+    }
+    assert.ok(p2Ready, 'p2 prefetch must hydrate new bytes (64x64) into the cache ledger before switching');
     await page.keyboard.press('ArrowRight'); // 3 (p2)
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '3');
     await page.waitForFunction(() => {

@@ -20,7 +20,7 @@ import munit.FunSuite
  *  - **batch face**: `filePath` accepts a string or an array (≤ MaxPopFiles).
  *  - **identity gate** (2026-09-10 作者裁定, unchanged): call 最前的两道同真判据
  *    ——① ctx.agentDef 名为 Nebula；② ctx.depth == 0。agentDef=None fail-closed。
- *    拒答含逐字作者文案 + POP_NEBULA_ONLY，先于任何副作用。
+ *    拒答含「Bot 会话 / 临时会话」统一文案 + POP_SESSION_ONLY，先于任何副作用。
  *
  * The per-item probing/inlining/budget/decoding details are pinned in
  * `PopToolFileRefSpec` + `FileRefsInlineBudgetSpec` + `FileRefsServabilityScopeSpec`.
@@ -29,6 +29,16 @@ class PopToolSpec extends FunSuite:
 
   // Phase 5 解耦接线:FileRefs 的端点判据窄端口(生产在 GatewayMain 装配;spec 自接线)。
   nebflow.core.FilePolicyPort.install(nebflow.gateway.NfFilePolicy)
+
+  // P4 展示时入库会写 uploads/<sid>/ 与 memory.db 媒体表——spec 指向临时数据根，避免污染真实数据根。
+  private val tempDataRoot: os.Path =
+    os.pwd / "target" / s"test-pop-data-root-${java.util.UUID.randomUUID().toString.take(6)}"
+  private val originalDataRoot = nebflow.shared.PathUtil.dataRoot
+  override def beforeAll(): Unit =
+    nebflow.shared.PathUtil.setDataRoot(tempDataRoot)
+    os.makeDir.all(tempDataRoot)
+  override def afterAll(): Unit =
+    nebflow.shared.PathUtil.setDataRoot(originalDataRoot)
 
   /** Nebula 本体根会话身份（正常放行面）。 */
   private val nebulaDef = nebflow.actor.AgentDef(name = "Nebula", description = "", tools = Nil)
@@ -520,9 +530,9 @@ class PopToolSpec extends FunSuite:
   // Nebula 专属身份闸（2026-09-10 作者裁定，逐字不变）
   // ====================================================================
 
-  /** 逐字作者文案（裁定原文，不得改述）。 */
+  /** 拒答文案（2026-12-18 v3 §6 #2 文案统一：Bot 会话 / 临时会话，不再用默认 Bot 专属措辞）。 */
   private val VerbatimDeny =
-    "Pop 已收归 Nebula 专属；交付物请沿 out 边交给链末端 / Nebula，由 Nebula 决定是否展示"
+    "Pop 仅对 Bot 会话与临时会话开放；当前会话类型不可展示"
 
   private val gateInput = JsonObject("filePath" -> "/nonexistent/pop-gate-probe.html".asJson)
 
@@ -543,7 +553,7 @@ class PopToolSpec extends FunSuite:
     PopTool.call(gateInput, ctxWith(buf, agentDef, depth)).unsafeRunSync() match
       case Left(err) =>
         assert(err.message.contains(VerbatimDeny), s"$label: verbatim author text missing in: ${err.message}")
-        assert(err.message.contains("POP_NEBULA_ONLY"), s"$label: error code missing in: ${err.message}")
+        assert(err.message.contains("POP_SESSION_ONLY"), s"$label: error code missing in: ${err.message}")
         assert(
           !err.message.toLowerCase.contains("not found"),
           s"$label: gate must run BEFORE path resolution/file read, got: ${err.message}"
@@ -594,11 +604,11 @@ class PopToolSpec extends FunSuite:
     // RemoteExecutor.remoteableTools，remote-exec 接收侧不传 agentDef 也不传 wsSend。
     assertDenied("agentDef=None", None, 0)
 
-  test("identity gate: denial precedes even input validation (no filePath still POP_NEBULA_ONLY)"):
+  test("identity gate: denial precedes even input validation (no filePath still POP_SESSION_ONLY)"):
     val buf = scala.collection.mutable.ListBuffer.empty[Json]
     PopTool.call(JsonObject.empty, ctxWith(buf, Some(defNamed("general")), 0)).unsafeRunSync() match
       case Left(err) =>
-        assert(err.message.contains("POP_NEBULA_ONLY"), err.message)
+        assert(err.message.contains("POP_SESSION_ONLY"), err.message)
         assertEquals(buf.size, 0)
       case Right(ok) => fail(s"must be denied before input validation, got Right($ok)")
 

@@ -18,28 +18,25 @@ import java.nio.file.{Files, Path, Paths}
  * The frontend injects the auth token into these URLs before rendering.
  * Only whitelisted media extensions are processed — arbitrary files are skipped.
  *
- * == 授权面（card-tool-revive 批，2026-11-18 作者令）==
+ * == 授权面（2026-12-18 v3 §6 #3 头注修正，与实现一致）==
  *
- * 作者令「找到我们 git 历史中的 card 工具 让 canvas ask 可以使用 card 工具」：
- * 实现与语义按退役前最后一版（`02d781530^`）**一字未改**复活，授权面收窄为
- * **Canvas Ask 唯一**（`AskSessions.AskExclusiveTools` 单点；非 ask 身份被
- * `buildAllowedToolSet` 尾段剥净），工具内侧另有 `isAskSession` 身份闸兜底。
- * Nebula root / 项目节点 / 分发器 / delegate / subagent / kernel 工具面逐字不变。
+ * Card 工具按实际 gate 覆盖 **Bot 会话 / 临时会话 / Canvas Ask 会话**
+ * （`call` 判据：`AskSessions.isAskSession` 或 `SessionScope.isMainSession`；
+ * 后台/节点会话被拒 `CARD_FORBIDDEN`）。实现与语义沿用 card-tool-revive 批
+ * （`02d781530^`）基线；本批只修正头注与展示时入库（P4），不改授权结构。
  *
  * == 与 Pop 的分工（两牌并存、职责不重叠）==
  *
- *   - **Card（本件，ask 专属）**：提问的人在 canvas 文件问答里让 agent 直接给一张
- *     HTML 卡（图表 / 表格 / 小工具）——渲染在 ask 会话的对话流里，源与告警回给
- *     模型，载荷给浏览器。它**不是**工件交付面，也没有对应的 Canvas tab。
- *   - **Pop（Nebula 专属，2026-09-10 裁定，逐字不动）**：Nebula root 展示**已完成
- *     工件**——媒体（图 / 视频 / 音频）在对话内直显（多件叠卡），其余文件渲染成
- *     文件卡、转发按钮开 Canvas。Pop 的「不得授予他人」红线与 Nebula 专属语义
- *     本批零触碰；插件白名单（`BuiltinToolWhitelist`）两边都不含。
+ *   - **Card（本件，Bot / 临时 / Canvas Ask 可用）**：agent 直接给一张
+ *     HTML 卡（图表 / 表格 / 小工具）——渲染在对话流里，源与告警回给模型，
+ *     载荷给浏览器。它**不是**工件交付面，也没有对应的 Canvas tab。
+ *   - **Pop（Bot 会话 / 临时会话，2026-09-10 裁定）**：展示**已完成工件**——
+ *     媒体（图 / 视频 / 音频）在对话内直显（多件叠卡），其余文件渲染成文件卡、
+ *     转发按钮开 Canvas。插件白名单（`BuiltinToolWhitelist`）两边都不含。
  *
- * 什么情况该出卡 / 什么情况该 Pop：**在 ask 会话里要向提问者呈现一张由本次问答
- * 现场生成的 HTML 视图** ⇒ Card；**在 Nebula 根会话里要把一个已经存在的磁盘工件
- * （文件 / 媒体 / URL）呈现给用户** ⇒ Pop。ask 身份拿不到 Pop，Nebula 身份拿不到
- * Card，故不存在「同一场景两张牌都可用」的歧义面。
+ * 展示时入库（P4）：被 Card 引用的本地图片（图片扩展名、≤5MB）复制到
+ * `uploads/<sid>/<sha256>.<ext>`（`origin=card`，`msg_key=tool:<ts>:Card:<ord>`），
+ * 内嵌 / `/api/nf-file` 引用改用稳定路径；失败/超限保留原引用。
  */
 object CardTool extends Tool:
 
@@ -373,7 +370,7 @@ object CardTool extends Tool:
    * replacement already covers, because splicing overlapping ranges would
    * corrupt the document.
    */
-  private def embedLocalFiles(html: String): EmbedOutcome =
+  private def embedLocalFiles(html: String, sid: Option[String] = None): EmbedOutcome =
     val matches: List[ScannedRef] =
       (SrcAttrRegex
         .findAllMatchIn(html)
@@ -447,14 +444,42 @@ object CardTool extends Tool:
     var budgetDeferred = 0
     var inlined = 0
     var proxied = 0
+    val cardTs = System.currentTimeMillis()
+    val dataRoot = nebflow.shared.PathUtil.dataRoot
+    var ingestOrd = 0
     // Refusals the inline leg actually took over — they must NOT be reported as
     // failures (nothing failed: the bytes are in the payload).
     val takenOver = scala.collection.mutable.ListBuffer.empty[RejectedRef]
     val replacements: List[(Int, Int, String)] = rewriteSpans.flatMap { (start, end, ref) =>
+      // P4 展示时入库（best-effort）：本地图片（图片扩展名、≤5MB）复制到
+      // uploads/<sid>/<sha256>.<ext>，改写统一用稳定路径；失败保留原路径。
+      val stablePath: Option[Path] =
+        if !ref.resourceFace then None
+        else
+          sid match
+            case None => None
+            case Some(s) =>
+              ref.path.flatMap { p =>
+                if !nebflow.core.media.MediaIngest.isEmbeddableImage(p.toString) then None
+                else
+                  val sz = try Files.size(p) catch case _: Throwable => -1L
+                  if sz <= 0L || sz > nebflow.core.media.MediaIngest.MaxEmbedImageSize then None
+                  else
+                    try
+                      val ord = ingestOrd
+                      nebflow.core.media.MediaIngest
+                        .copyImageForCard(dataRoot, s, p, cardTs, ord, p.getFileName.toString)
+                        .map { i =>
+                          ingestOrd += 1
+                          Paths.get(i.stablePath)
+                        }
+                    catch case _: Throwable => None
+              }
+      val effectivePath: Option[Path] = stablePath.orElse(ref.path)
       val attempt: Either[InlineSkip, String] =
         if !ref.resourceFace then Left(InlineSkip.NotEmbeddable)
         else
-          ref.path match
+          effectivePath match
             case None => Left(InlineSkip.NotEmbeddable)
             case Some(p) => embedImage(p, budget)
       attempt match
@@ -472,7 +497,10 @@ object CardTool extends Tool:
             case RefDecision.Proxy(url) =>
               if skip == InlineSkip.OverBudget then budgetDeferred += 1
               proxied += 1
-              Some((start, end, url))
+              val finalUrl = stablePath match
+                case Some(sp) => s"/api/nf-file?path=${FileRefs.encodePathParam(sp.toString)}"
+                case None => url
+              Some((start, end, finalUrl))
             // Nothing was embedded and there is no URL to emit: the endpoint's
             // refusal stands, so the raw value stays in the markup and the
             // rejection is reported (`failed` + a `warnings` entry with a fix).
@@ -1174,7 +1202,7 @@ Example (render a card from a file on disk — including one you saved earlier a
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     if nebflow.core.ask.AskSessions.isAskSession(ctx.sessionId) ||
       ctx.sessionId.exists(nebflow.shared.SessionScope.isMainSession)
-    then renderCard(input)
+    then renderCard(input, ctx.sessionId.filter(_.trim.nonEmpty))
     else
       IO.pure(
         Left(
@@ -1184,7 +1212,7 @@ Example (render a card from a file on disk — including one you saved earlier a
         )
       )
 
-  private def renderCard(input: JsonObject): IO[Either[ToolError, String]] =
+  private def renderCard(input: JsonObject, sid: Option[String] = None): IO[Either[ToolError, String]] =
     val suppliedHtml = input("html").flatMap(_.asString).filter(_.nonEmpty)
     val suppliedFilePath = input("filePath").flatMap(_.asString).filter(_.nonEmpty)
     (suppliedHtml, suppliedFilePath) match
@@ -1204,14 +1232,14 @@ Example (render a card from a file on disk — including one you saved earlier a
         IO.blocking {
           readCardSource(filePath) match
             case Left(error) => Left(error)
-            case Right((sourcePath, source)) => Right(completeCardSource(source, title, Some(sourcePath)))
+            case Right((sourcePath, source)) => Right(completeCardSource(source, title, Some(sourcePath), sid))
         }
       case _ =>
         extractHtml(input) match
           case Some(rawHtml) =>
             val title = extractTitle(input)
             IO.blocking {
-              Right(completeCardSource(rawHtml, title))
+              Right(completeCardSource(rawHtml, title, sid = sid))
             }
 
           case None =>
@@ -1247,9 +1275,14 @@ Example (render a card from a file on disk — including one you saved earlier a
    * 不再另存副本 —— persist.path 就是该文件本身，成功与失败都指向同一路径。
    * 只有来源在卡片目录之外（项目/临时文件，或 `html` 直传）才复制进 `cards/`。
    */
-  private def completeCardSource(source: String, title: String, sourceFile: Option[Path] = None): String =
+  private def completeCardSource(
+    source: String,
+    title: String,
+    sourceFile: Option[Path] = None,
+    sid: Option[String] = None
+  ): String =
     val outcomeAttempt =
-      try Right(embedLocalFiles(source))
+      try Right(embedLocalFiles(source, sid))
       catch
         case e: Throwable =>
           logger.warn(

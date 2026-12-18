@@ -185,6 +185,8 @@ class RestApiRoutes(
       // imagegen 双层批（2026-10-24，调试状态）：腿②插件 MCP 的本机阻塞面——
       // 编译期 seal 门控（release 构建 = HttpRoutes.empty，零痕迹可验证）。
       (if nebflow.core.ImageGenSeal.CompiledIn then ImageGenRoutes.routes(ctx) else HttpRoutes.empty[IO]) <+>
+      // 媒体查看器统一索引（#5276）：/api/media 分页 + /api/media/{itemId} 字节流。
+      MediaRoutes.routes(ctx) <+>
       SocialRoutes.routes(ctx) <+> SecretsRoutes.routes(ctx) <+>
       // 统一 daemon 批（2026-10-29）：引擎侧 ingest 三腿（deliver/broadcast/llm，
       // token 门）——必须在感知代理腿之前（/api/perception/internal/* 与面板
