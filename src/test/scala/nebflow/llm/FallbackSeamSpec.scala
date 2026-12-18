@@ -39,10 +39,8 @@ class FallbackSeamSpec extends CatsEffectSuite:
 
   override val munitIOTimeout = 45.seconds
 
-  // Distinct ports from every other mock (GateWedge 18341/2, NoProgress 18401/3).
-  private val PortStall = 18501
-  private val PortOk = 18503
-  private val PortNever = 18505
+  // 端口一律绑定 0（内核分配临时口）并从实际绑定的地址读回——不再占用固定口
+  // （旧固定口 18501/18503/18505 会被本机遗留进程占住，BindException 与产品无关）。
 
   private val messageStart =
     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_mock\",\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n"
@@ -65,9 +63,11 @@ class FallbackSeamSpec extends CatsEffectSuite:
    * / "never" (park BEFORE response headers — cancellable, first-token timeout,
    * locked=false).
    */
-  private def startMock(port: Int, mode: String, hits: java.util.concurrent.atomic.AtomicInteger): IO[HttpServer] =
+  private def startMock(mode: String, hits: java.util.concurrent.atomic.AtomicInteger): IO[(HttpServer, Int)] =
     IO.blocking {
-      val server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0)
+      // Port 0 = kernel-assigned ephemeral port; the actual port is read back from
+      // the bound server address (no fixed test ports that a leftover process can hold).
+      val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
       // Multi-threaded executor: JDK HttpServer default serializes exchanges.
       server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool())
       server.createContext(
@@ -106,7 +106,7 @@ class FallbackSeamSpec extends CatsEffectSuite:
           end match
       )
       server.start()
-      server
+      (server, server.getAddress.getPort)
     }
 
   private def mkConfig(stall: Int, ok: Int): NebflowServiceConfig =
@@ -177,12 +177,12 @@ class FallbackSeamSpec extends CatsEffectSuite:
     var serverB: HttpServer = null
     try
       val program = for
-        a <- startMock(PortStall, "stall", hitsA)
-        _ = serverA = a
-        b <- startMock(PortOk, "ok", hitsB)
-        _ = serverB = b
+        a <- startMock("stall", hitsA)
+        _ = serverA = a._1
+        b <- startMock("ok", hitsB)
+        _ = serverB = b._1
         t0 <- IO.monotonic
-        (result, _) <- runOneTurn(mkConfig(PortStall, PortOk), "seam-stall")
+        (result, _) <- runOneTurn(mkConfig(a._2, b._2), "seam-stall")
         elapsed <- IO.monotonic.map(_ - t0)
         _ <- IO.blocking { serverA.stop(0); serverB.stop(0) }.attempt.void
       yield (result, elapsed)
@@ -227,11 +227,11 @@ class FallbackSeamSpec extends CatsEffectSuite:
     var serverB: HttpServer = null
     try
       val program = for
-        a <- startMock(PortNever, "never", hitsA)
-        _ = serverA = a
-        b <- startMock(PortOk, "ok", hitsB)
-        _ = serverB = b
-        (result, monitor) <- runOneTurn(mkConfig(PortNever, PortOk), "seam-never")
+        a <- startMock("never", hitsA)
+        _ = serverA = a._1
+        b <- startMock("ok", hitsB)
+        _ = serverB = b._1
+        (result, monitor) <- runOneTurn(mkConfig(a._2, b._2), "seam-never")
         states <- monitor.getStates
         avoids <- monitor.getAvoidUntil
         _ <- IO.blocking { serverA.stop(0); serverB.stop(0) }.attempt.void
