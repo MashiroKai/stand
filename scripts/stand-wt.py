@@ -42,6 +42,7 @@ VALID_REGISTRY_STATES = frozenset({
     'branch_only',
     'stale',
     'abandoned',
+    'closed_no_change',
 })
 
 
@@ -484,6 +485,155 @@ def find_registry_for_branch(registries, branch):
     return None, None
 
 
+def append_manual_cleanup(project, wt, path, branch, reason, source, detail=''):
+    """Record a worktree/branch that auto-reclaim refused to delete (human follow-up needed)."""
+    rdir = registry_dir(project)
+    rdir.mkdir(parents=True, exist_ok=True)
+    entry = {
+        'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
+        'wt': str(wt or ''),
+        'path': str(path or ''),
+        'branch': str(branch or ''),
+        'reason': str(reason or ''),
+        'source': str(source or ''),
+        'detail': str(detail or ''),
+    }
+    with (rdir / 'cleanup-manual.jsonl').open('a', encoding='utf-8', newline='\n') as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + '\n')
+
+
+def pinned_reason(registries, wt=None, branch=None):
+    """Unified pin check: explicit pin flag, approved pin_status, or approved retain_request until>now."""
+    candidates = []
+    if wt and wt in registries:
+        candidates.append(registries[wt])
+    if branch:
+        candidates.extend(reg for reg in registries.values() if reg.get('branch') == branch)
+    for reg in candidates:
+        if reg.get('pin'):
+            return str(reg.get('pin_reason') or 'pinned')
+        if reg.get('pin_status') == 'approved':
+            return str(reg.get('pin_reason') or 'approved retention')
+    pinned, reason = is_pinned(registries, wt=wt, branch=branch)
+    return reason if pinned else ''
+
+
+def delete_merged_branch(project, branch, target_branch):
+    """Delete a branch ONLY via `git branch -d` (never -D) after proving it is contained in target_branch.
+
+    The branch's upstream is pointed at target_branch first so `git branch -d` enforces
+    "merged into target" even when the primary checkout is on another branch.
+    """
+    if not branch or is_fixed_branch(branch):
+        return False, f'refusing to delete branch {branch!r}'
+    if not is_ancestor(project, branch, target_branch):
+        return False, f'NOT_MERGED: branch {branch} is not contained in {target_branch}'
+    up = subprocess.run(
+        ['git', 'branch', f'--set-upstream-to={target_branch}', branch],
+        cwd=project,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    if up.returncode != 0:
+        return False, (up.stdout or '').strip() or 'git branch --set-upstream-to failed'
+    res = subprocess.run(
+        ['git', 'branch', '-d', branch],
+        cwd=project,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    if res.returncode != 0:
+        return False, (res.stdout or '').strip() or 'git branch -d failed'
+    return True, ''
+
+
+def registry_last_activity(reg, reg_path):
+    """Newest liveness timestamp for a worktree: registry mtime, last_heartbeat_at, created_at."""
+    stamps = []
+    if reg_path is not None and reg_path.is_file():
+        try:
+            stamps.append(reg_path.stat().st_mtime)
+        except OSError:
+            pass
+    for key in ('last_heartbeat_at', 'created_at'):
+        raw = (reg or {}).get(key)
+        if raw:
+            try:
+                t = dt.datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
+                if t.tzinfo is None:
+                    t = t.replace(tzinfo=dt.timezone.utc)
+                stamps.append(t.timestamp())
+            except (TypeError, ValueError):
+                continue
+    return max(stamps) if stamps else None
+
+
+def auto_reclaim_merged(project, base_ref='feat/base', idle_hours=24.0, now_ts=None):
+    """Reclaim clean, merged, unpinned, idle worktrees before the cap is enforced.
+
+    Safety: dirty / pinned / in-flight / in-use / unmerged / unknown-liveness worktrees are
+    never touched. Deletion uses `git worktree remove` (no --force) and `git branch -d` (no -D).
+    """
+    if idle_hours < 0:
+        raise ValueError('--reclaim-idle-hours must be non-negative')
+    now = time.time() if now_ts is None else now_ts
+    base_exists = subprocess.run(
+        ['git', 'show-ref', '--verify', '--quiet', f'refs/heads/{base_ref}'],
+        cwd=project,
+    ).returncode == 0
+    if not base_exists:
+        return []
+    registries = load_all_registries(project)
+    reclaimed = []
+    idle_limit = idle_hours * 3600.0
+    for entry in list_worktrees(project):
+        if entry['is_main'] or entry['locked'] or entry['prunable']:
+            continue
+        wt = entry['wt']
+        branch = entry['branch']
+        if not branch or entry['detached'] or is_fixed_branch(branch):
+            continue
+        if not is_ancestor(project, branch, base_ref):
+            continue
+        if pinned_reason(registries, wt=wt, branch=branch):
+            continue
+        last = registry_last_activity(registries.get(wt) or {}, registry_path(project, wt))
+        if last is None or (now - last) <= idle_limit:
+            continue
+        if is_worktree_dirty(entry['path']) is not False:
+            continue
+        in_flight, _ = has_in_flight_git_op(entry['path'])
+        if in_flight:
+            continue
+        in_use, _ = is_path_in_use_by_process(entry['path'])
+        if in_use:
+            continue
+        try:
+            subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
+        except subprocess.CalledProcessError as exc:
+            append_manual_cleanup(project, wt, entry['path'], branch, 'WORKTREE_REMOVE_FAILED', 'auto-reclaim-before-new', str(exc))
+            continue
+        deleted, err = delete_merged_branch(project, branch, base_ref)
+        if not deleted:
+            append_manual_cleanup(project, wt, entry['path'], branch, 'BRANCH_DELETE_FAILED', 'auto-reclaim-before-new', err)
+        now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+        reg_path = registry_path(project, wt)
+        if reg_path.is_file():
+            reg = read_registry(project, wt) or dict(registries.get(wt) or {})
+            reg.setdefault('merged_at', now_iso)
+            reg['state'] = 'merged'
+            reg['removed_at'] = now_iso
+            reg['reclaimed_by'] = 'auto-reclaim-before-new'
+            write_registry(project, wt, reg)
+        idle_h = (now - last) / 3600.0
+        branch_note = f'and branch {branch}' if deleted else f'(branch {branch} kept: {err})'
+        print(f'AUTO-RECLAIM merged worktree {wt} ({entry["path"]}) {branch_note} (idle {idle_h:.1f}h)')
+        reclaimed.append(wt)
+    return reclaimed
+
+
 def reconcile_report(project):
     """Read-only registry × Git worktree × canonical-directory reconciliation."""
     entries = list_worktrees(project)
@@ -870,7 +1020,8 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
     if not mb:
         raise ValueError(f'no common merge-base between {branch} and {target_branch}')
 
-    pinned, pin_reason = is_pinned({wt: reg} if reg else {}, wt=wt, branch=branch)
+    pin_reason = pinned_reason({wt: reg} if reg else {}, wt=wt, branch=branch)
+    pinned = bool(pin_reason)
 
     if dry_run:
         # Check conflict-free mergeability without touching working tree when git supports merge-tree --write-tree.
@@ -883,7 +1034,7 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         )
         if mt.returncode == 1:
             raise ValueError(f'dry-run merge conflict between {branch} and {target_branch}')
-        action = f'keep worktree and branch (pinned: {pin_reason})' if pinned else 'remove worktree; keep branch'
+        action = f'keep worktree and branch (pinned: {pin_reason})' if pinned else 'remove worktree and branch'
         gate_note = f' gate={gate_cmd!r}' if gate_cmd else ''
         print(f'DRY-RUN land {wt}: {branch} -> {target_branch} (--no-ff){gate_note}; cleanup: {action}')
         return 0
@@ -931,43 +1082,55 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         reg['merge_completed_at'] = now_iso
         reg['state'] = 'merged'
         write_registry(project, wt, reg)
-    # A successful land reclaims only the worktree. Branch retirement is a separate decision.
+    # A successful land reclaims the worktree and (when merged into the target) the branch (#5455).
     if pinned:
         if reg is not None:
             reg['state'] = 'merged'
             reg['merged_at'] = now_iso
             write_registry(project, wt, reg)
+        append_manual_cleanup(project, wt, target_wt, branch, 'PINNED_WORKTREE', 'stand-wt land', f'pinned: {pin_reason}')
         print(f'LANDED {wt} ({branch} -> {target_branch}); kept worktree and branch (pinned: {pin_reason})')
         return 0
 
     # Three preconditions before reclaiming worktree & branch.
     skip_reason = None
+    skip_code = None
     d = is_worktree_dirty(target_wt)
     if d is True or d == 'unknown':
         skip_reason = f'dirty={d}'
+        skip_code = 'DIRTY_WORKTREE'
     else:
         inf, r = has_in_flight_git_op(target_wt)
         if inf:
             skip_reason = r
+            skip_code = 'IN_FLIGHT_GIT_OP'
         else:
             inu, ur = is_path_in_use_by_process(target_wt)
             if inu:
                 skip_reason = ur
+                skip_code = 'IN_USE_BY_PROCESS'
 
     if skip_reason:
         if reg is not None:
             reg['state'] = 'merged_pending_clean'
             reg['merged_at'] = now_iso
             write_registry(project, wt, reg)
+        append_manual_cleanup(project, wt, target_wt, branch, skip_code, 'stand-wt land', skip_reason)
         print(f'LANDED {wt} ({branch} -> {target_branch}); skipped cleanup: {skip_reason}')
         return 0
 
     subprocess.run(['git', 'worktree', 'remove', str(target_wt)], cwd=project, check=True)
+    branch_deleted, branch_err = delete_merged_branch(project, branch, target_branch)
     if reg is not None:
         reg['state'] = 'merged'
         reg['merged_at'] = now_iso
         write_registry(project, wt, reg)
-    print(f'LANDED {wt} ({branch} -> {target_branch}); removed worktree; kept branch; merge={merged_sha}')
+    if branch_deleted:
+        print(f'LANDED {wt} ({branch} -> {target_branch}); removed worktree and branch; merge={merged_sha}')
+    else:
+        code = 'SOURCE_NOT_MERGED' if branch_err.startswith('NOT_MERGED') else 'BRANCH_DELETE_FAILED'
+        append_manual_cleanup(project, wt, target_wt, branch, code, 'stand-wt land', branch_err)
+        print(f'LANDED {wt} ({branch} -> {target_branch}); removed worktree; kept branch ({branch_err}); merge={merged_sha}')
     return 0
 
 
@@ -987,6 +1150,8 @@ def main():
     p.add_argument('--emergency', action='store_true', help=f'override the {MAX_IN_USE_WORKTREES}-worktree cap in an emergency')
     p.add_argument('--emergency-reason', default='', help='reason for an over-cap worktree')
     p.add_argument('--emergency-until', default='', help='ISO date/time when the over-cap exception expires')
+    p.add_argument('--emergency-by', default='', help='who triggered the emergency override (default: --owner)')
+    p.add_argument('--reclaim-idle-hours', type=float, default=24.0, help='auto-reclaim merged+clean worktrees idle longer than this before the cap check (default: 24)')
     sub.add_parser('list')
     p = sub.add_parser('status'); p.add_argument('--base', default='feat/base'); p.add_argument('--stale-days', type=float, default=DEFAULT_STALE_DAYS); p.add_argument('--drift-commits', type=int, default=DEFAULT_DRIFT_COMMITS); p.add_argument('--json', action='store_true')
     p = sub.add_parser('gc'); p.add_argument('--base', default='feat/base'); p.add_argument('--apply', action='store_true'); p.add_argument('--dry-run', action='store_true'); p.add_argument('--include-detached', action='store_true'); p.add_argument('--ttl-days', type=float, default=TTL_DAYS); p.add_argument('--registry-ttl-days', type=float, default=TTL_DAYS)
@@ -1028,6 +1193,12 @@ def main():
             raise ValueError('--emergency-reason/--emergency-until require --emergency')
         if args.pin or args.pin_reason.strip():
             raise ValueError('--pin is not self-approval; submit a retain request with pin-request')
+        # #5455(ii): reclaim merged + clean + idle worktrees before enforcing the cap.
+        reclaimed = auto_reclaim_merged(project, base_ref=args.base, idle_hours=args.reclaim_idle_hours)
+        if reclaimed:
+            print(f'Pre-create reclaim: {len(reclaimed)} merged idle worktree(s) reclaimed: {", ".join(reclaimed)}')
+        emergency_by = (args.emergency_by.strip() or args.owner.strip()) if args.emergency else ''
+        emergency_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds') if args.emergency else ''
         in_use_count, _ = count_in_use_worktrees(project)
         if args.emergency and in_use_count < MAX_IN_USE_WORKTREES:
             raise ValueError('--emergency is only allowed when the worktree cap is exceeded')
@@ -1035,9 +1206,12 @@ def main():
             if not args.emergency:
                 raise ValueError(
                     f'in-use worktree cap reached ({in_use_count}/{MAX_IN_USE_WORKTREES}): '
-                    'clean up merged/stale trees with `stand-wt.py gc --apply` first, or pass --emergency to override'
+                    'auto-reclaim found no merged+clean+idle worktree; clean up with `stand-wt.py gc --apply` first, or pass --emergency to override'
                 )
-            print(f'WARNING: bypassing in-use worktree cap ({in_use_count}/{MAX_IN_USE_WORKTREES}) via --emergency')
+            print(
+                f'WARNING: bypassing in-use worktree cap ({in_use_count}/{MAX_IN_USE_WORKTREES}) via --emergency '
+                f'by={emergency_by} reason={args.emergency_reason.strip()!r} until={emergency_until.isoformat()}'
+            )
         if is_worktree_dirty(project) is True:
             print('WARNING: primary checkout has uncommitted changes (WIP); keep worktree isolation clean')
         target = project / '.stand' / 'worktrees' / args.name
@@ -1100,6 +1274,9 @@ def main():
             'session_id': args.session.strip(),
             'emergency_reason': args.emergency_reason.strip(),
             'emergency_until': emergency_until.isoformat() if emergency_until else '',
+            'emergency_by': emergency_by,
+            'emergency_session': args.session.strip() if args.emergency else '',
+            'emergency_at': emergency_at,
             'base_ref': args.base,
             'base_sha': base,
             'created_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),

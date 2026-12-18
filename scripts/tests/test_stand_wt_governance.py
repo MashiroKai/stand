@@ -318,10 +318,10 @@ class BranchGovernanceTests(unittest.TestCase):
             run('git', 'commit', '-qm', 'add feature B', cwd=wt_b)
 
             land_out = run('python3', TOOL, '--root', str(repo), 'land', 'feat-b', '--gate-cmd', 'python3 -c "import sys; sys.exit(0)"')
-            self.assertIn('LANDED feat-b (feat/feat-b -> feat/base); removed worktree', land_out)
+            self.assertIn('LANDED feat-b (feat/feat-b -> feat/base); removed worktree and branch', land_out)
             self.assertEqual(run('git', 'branch', '--show-current', cwd=main_worktree_path).strip(), primary_branch)
             self.assertFalse(wt_b.exists())
-            self.assertEqual(run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/feat-b', expect=0), '')
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/feat-b', expect=1)
             reg_b = json.loads((repo / '.stand' / 'registry' / 'feat-b.json').read_text(encoding='utf-8'))
             self.assertEqual(reg_b['state'], 'merged')
             self.assertEqual(reg_b['merge_target'], 'feat/base')
@@ -348,6 +348,15 @@ class BranchGovernanceTests(unittest.TestCase):
             run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/demo-c')
             reg_c = json.loads((repo / '.stand' / 'registry' / 'demo-c.json').read_text(encoding='utf-8'))
             self.assertEqual(reg_c['state'], 'merged')
+            manual = [
+                json.loads(line)
+                for line in (repo / '.stand' / 'registry' / 'cleanup-manual.jsonl').read_text(encoding='utf-8').splitlines()
+                if line.strip()
+            ]
+            self.assertTrue(
+                any(m['wt'] == 'demo-c' and m['reason'] == 'PINNED_WORKTREE' and m['source'] == 'stand-wt land' for m in manual),
+                manual,
+            )
 
     def test_gc_ttl_expired_unmerged_demotes_to_branch_only_and_protects_dirty(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -422,6 +431,108 @@ class BranchGovernanceTests(unittest.TestCase):
             self.assertIn('feat/ttl-clean', unlinked)
             self.assertEqual(unlinked['feat/ttl-clean']['state'], 'branch_only')
             self.assertEqual(unlinked['feat/ttl-clean']['purpose'], 'stale feature')
+
+
+    def test_new_reclaims_merged_idle_before_cap_and_records_emergency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+
+            for i in range(20):
+                run(
+                    'python3', TOOL, '--root', str(repo), 'new', f'wt-{i:02d}',
+                    '--purpose', f'task {i}',
+                    '--task', f'task-{2000 + i}',
+                    '--owner', 'test-owner', '--session', f'session-{i}',
+                )
+
+            old_iso = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=48)).isoformat(timespec='seconds')
+            old_ts = dt.datetime.now(dt.timezone.utc).timestamp() - 48 * 3600
+
+            def age_registry(wt_name):
+                reg_path = repo / '.stand' / 'registry' / f'{wt_name}.json'
+                reg = json.loads(reg_path.read_text(encoding='utf-8'))
+                reg['created_at'] = old_iso
+                reg_path.write_text(json.dumps(reg), encoding='utf-8')
+                os.utime(reg_path, (old_ts, old_ts))
+
+            # wt-00: merged + clean + idle -> reclaimable
+            age_registry('wt-00')
+            # wt-01: dirty merged worktree -> never reclaimed
+            age_registry('wt-01')
+            (repo / '.stand' / 'worktrees' / 'wt-01' / 'wip.txt').write_text('wip\n', encoding='utf-8')
+            # wt-02: pinned merged worktree -> never reclaimed
+            run('python3', TOOL, '--root', str(repo), 'pin-request', 'wt-02', '--reason', 'retain wt-02', '--until', (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).isoformat(), '--applicant', 'test-owner')
+            reg02_path = repo / '.stand' / 'registry' / 'wt-02.json'
+            reg02 = json.loads(reg02_path.read_text(encoding='utf-8'))
+            reg02['retain_request']['approval'] = 'approved'
+            reg02['retain_request']['until'] = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).isoformat()
+            reg02_path.write_text(json.dumps(reg02), encoding='utf-8')
+            age_registry('wt-02')
+            # wt-03: idle but has an unmerged commit -> never reclaimed
+            wt03 = repo / '.stand' / 'worktrees' / 'wt-03'
+            (wt03 / 'feat.txt').write_text('unmerged\n', encoding='utf-8')
+            run('git', 'add', 'feat.txt', cwd=wt03)
+            run('git', 'commit', '-qm', 'unmerged commit', cwd=wt03)
+            age_registry('wt-03')
+
+            # 21st creation: pre-create reclaim frees wt-00, then creation succeeds without --emergency.
+            out = run(
+                'python3', TOOL, '--root', str(repo), 'new', 'wt-20',
+                '--purpose', 'after reclaim',
+                '--task', 'task-20',
+                '--owner', 'test-owner', '--session', 'session-20',
+            )
+            self.assertIn('AUTO-RECLAIM merged worktree wt-00', out)
+            self.assertIn('Pre-create reclaim: 1 merged idle worktree(s) reclaimed: wt-00', out)
+            self.assertFalse((repo / '.stand' / 'worktrees' / 'wt-00').exists())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/wt-00', expect=1)
+            reg00 = json.loads((repo / '.stand' / 'registry' / 'wt-00.json').read_text(encoding='utf-8'))
+            self.assertEqual(reg00['state'], 'merged')
+            self.assertEqual(reg00['reclaimed_by'], 'auto-reclaim-before-new')
+            self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-20').exists())
+            # Protected classes are untouched.
+            self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-01').exists())
+            self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-02').exists())
+            self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-03').exists())
+            self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-19').exists(), 'non-idle merged worktree must not be reclaimed')
+
+            status = json.loads(run('python3', TOOL, '--root', str(repo), 'status', '--json'))
+            self.assertEqual(status['summary']['in_use_worktrees'], 20)
+
+            # At cap with no reclaimable idle tree (idle threshold huge) -> blocked without override.
+            out = run(
+                'python3', TOOL, '--root', str(repo), 'new', 'wt-21',
+                '--purpose', 'over cap',
+                '--task', 'task-21',
+                '--owner', 'test-owner', '--session', 'session-21',
+                '--reclaim-idle-hours', '100000',
+                expect=2,
+            )
+            self.assertIn('in-use worktree cap reached (20/20)', out)
+            self.assertFalse((repo / '.stand' / 'worktrees' / 'wt-21').exists())
+
+            # Emergency override remains explicit and records who/why/until/session/at.
+            future = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).isoformat()
+            out = run(
+                'python3', TOOL, '--root', str(repo), 'new', 'wt-21',
+                '--purpose', 'emergency',
+                '--task', 'task-21',
+                '--owner', 'test-owner', '--session', 'session-21',
+                '--reclaim-idle-hours', '100000',
+                '--emergency',
+                '--emergency-reason', 'capacity spike',
+                '--emergency-until', future,
+                '--emergency-by', 'author-override',
+            )
+            self.assertIn('WARNING: bypassing in-use worktree cap (20/20) via --emergency', out)
+            reg21 = json.loads((repo / '.stand' / 'registry' / 'wt-21.json').read_text(encoding='utf-8'))
+            self.assertEqual(reg21['emergency_by'], 'author-override')
+            self.assertEqual(reg21['emergency_reason'], 'capacity spike')
+            self.assertEqual(reg21['emergency_session'], 'session-21')
+            self.assertTrue(reg21['emergency_at'])
+            self.assertTrue(reg21['emergency_until'])
 
 
 if __name__ == '__main__':
