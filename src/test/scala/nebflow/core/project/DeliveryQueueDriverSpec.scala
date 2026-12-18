@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.Comparator
 import java.util.concurrent.atomic.AtomicInteger
+import scala.util.Try
 
 /**
  * #5336-M2 队列驱动接线回归 guard（临时 git 仓库夹具）：
@@ -66,7 +67,8 @@ class DeliveryQueueDriverSpec extends FunSuite:
     baseBranch: String = "feat/base",
     sourceBranch: String = "feat/demo",
     wtName: String = "wt-1",
-    withSource: Boolean = true
+    withSource: Boolean = true,
+    copyCheckDelivery: Boolean = false
   ): (Path, String, String, Path) =
     val repo = Files.createTempDirectory("dq-driver-spec-")
     git(repo, "init", "-b", "seed")
@@ -75,6 +77,11 @@ class DeliveryQueueDriverSpec extends FunSuite:
     Files.writeString(repo.resolve("README.md"), "init\n", StandardCharsets.UTF_8)
     Files.createDirectories(repo.resolve(".stand"))
     Files.writeString(repo.resolve(".stand/branch-policy.json"), policyJson, StandardCharsets.UTF_8)
+    if copyCheckDelivery then
+      val script = Path.of("scripts/check-delivery.py").toAbsolutePath.normalize
+      assert(Files.isRegularFile(script), s"real repo script missing: $script (cwd=${Path.of(".").toAbsolutePath})")
+      Files.createDirectories(repo.resolve("scripts"))
+      Files.copy(script, repo.resolve("scripts/check-delivery.py"))
     git(repo, "add", ".")
     git(repo, "commit", "-m", "init")
     if baseBranch != "seed" then git(repo, "branch", baseBranch)
@@ -180,11 +187,11 @@ class DeliveryQueueDriverSpec extends FunSuite:
       val ch = submit(repo, sourceSha)
       val calls = new AtomicInteger(0)
       val driftingGate = new GateRunner:
-        def run(dir: Path, command: String): (Int, String) =
+        def run(dir: Path, command: String, timeoutMs: Long): GateResult =
           if calls.getAndIncrement() == 0 then
             git(repo, "update-ref", "refs/heads/feat/base", advancedSha)
-            (0, "gate-ok")
-          else (0, "gate-ok")
+            GateResult(0, "gate-ok")
+          else GateResult(0, "gate-ok")
 
       val notes = DeliveryQueueDriver.runOnce(repo, gateRunner = driftingGate)
       assert(notes.notes.exists(_.startsWith(s"LANDED: ${ch.changeId}")), notes.notes.mkString(" | "))
@@ -230,9 +237,9 @@ class DeliveryQueueDriverSpec extends FunSuite:
       assert(acquired.isRight, s"acquireRound failed: $acquired")
       val gated = new AtomicInteger(0)
       val countingGate = new GateRunner:
-        def run(dir: Path, command: String): (Int, String) =
+        def run(dir: Path, command: String, timeoutMs: Long): GateResult =
           gated.incrementAndGet()
-          (0, "gate-ok")
+          GateResult(0, "gate-ok")
       val skipNotes = DeliveryQueueDriver.runOnce(repo, gateRunner = countingGate)
       assert(skipNotes.notes.exists(_.startsWith("SERIAL_SKIP:")), skipNotes.notes.mkString(" | "))
       assertEquals(gated.get(), 0, "gate must not run while a round lease is active")
@@ -302,7 +309,7 @@ class DeliveryQueueDriverSpec extends FunSuite:
       val ch = submit(repo, sourceSha)
       val sink = new CapturingSink
       val failingGate = new GateRunner:
-        def run(dir: Path, command: String): (Int, String) = (1, "gate boom")
+        def run(dir: Path, command: String, timeoutMs: Long): GateResult = GateResult(1, "gate boom")
       val notes = DeliveryQueueDriver.runOnce(repo, cardSink = sink, gateRunner = failingGate)
       assert(notes.notes.exists(_.startsWith(s"GATE_FAILED: ${ch.changeId}")), notes.notes.mkString(" | "))
       assertEquals(sink.requests.size, 0, "failed precheck must not request an author card")
@@ -416,9 +423,9 @@ class DeliveryQueueDriverSpec extends FunSuite:
       )
       val calls = new AtomicInteger(0)
       val countingGate = new GateRunner:
-        def run(dir: Path, command: String): (Int, String) =
+        def run(dir: Path, command: String, timeoutMs: Long): GateResult =
           calls.incrementAndGet()
-          (0, "gate-ok")
+          GateResult(0, "gate-ok")
       val notes = DeliveryQueueDriver.runOnce(repo, gateRunner = countingGate)
       assert(!notes.notes.exists(_.contains(s"LANDED: ${ch.changeId}")), notes.notes.mkString(" | "))
       assertEquals(calls.get(), 0, "ancestor change must not run the gate")
@@ -448,9 +455,9 @@ class DeliveryQueueDriverSpec extends FunSuite:
       )
       val calls = new AtomicInteger(0)
       val countingGate = new GateRunner:
-        def run(dir: Path, command: String): (Int, String) =
+        def run(dir: Path, command: String, timeoutMs: Long): GateResult =
           calls.incrementAndGet()
-          (0, "gate-ok")
+          GateResult(0, "gate-ok")
       val notes = DeliveryQueueDriver.runOnce(repo, gateRunner = countingGate)
       assert(notes.notes.exists(_.startsWith(s"ANCESTOR_SKIP: ${ch.changeId}")), notes.notes.mkString(" | "))
       assertEquals(calls.get(), 0, "ancestor skip must not run the gate")
@@ -502,9 +509,190 @@ class DeliveryQueueDriverSpec extends FunSuite:
     finally deleteRecursive(repo)
   }
 
+  test("driver merge-result linked worktree passes real check-delivery.py --manifest-only (explicit driver-tree SKIP)") {
+    val (repo, baseSha, sourceSha, _) = initRepo(ModeBPolicy, copyCheckDelivery = true)
+    try
+      val ch = submit(repo, sourceSha)
+      val rev = ch.revisions.last
+      val outcome = DeliveryQueueDriver.precheck(
+        repo,
+        ch,
+        rev,
+        baseSha,
+        "python scripts/check-delivery.py --manifest-only",
+        GateRunner.Shell
+      )
+      assertEquals(outcome.status, "ready", s"real python manifest precheck on driver tree failed: $outcome")
+      assertEquals(outcome.reasonCode, "GATE_GREEN")
+      assert(outcome.candidateSha.nonEmpty, s"candidate missing: $outcome")
+    finally deleteRecursive(repo)
+  }
+
+  test("manifest precheck stays strict for batch worktrees (incl. one named tree) and for driver-shaped dirs without marker") {
+    val (repo, baseSha, _, _) = initRepo(ModeBPolicy, withSource = false, copyCheckDelivery = true)
+    try
+      val batchTree = repo.resolve(".stand/worktrees/tree")
+      Files.createDirectories(batchTree.getParent)
+      git(repo, "worktree", "add", "-b", "feat/batch-tree", batchTree.toString, "feat/base")
+      try
+        val res = runShell(batchTree, "python scripts/check-delivery.py --manifest-only", 60000L)
+        assertNotEquals(res.exit, 0, s"batch worktree must still require MANIFEST.md: ${res.output}")
+        assert(res.output.contains("Missing or malformed temporary manifest"), res.output)
+        assert(!res.output.contains("SKIP temporary manifest"), res.output)
+      finally gitResult(repo, "worktree", "remove", "--force", batchTree.toString)
+
+      val fakeTemp = Files.createTempDirectory("stand-queue-driver-")
+      val fakeTree = fakeTemp.resolve("tree")
+      try
+        git(repo, "worktree", "add", "--detach", fakeTree.toString, baseSha)
+        val fakeRes = runShell(fakeTree, "python scripts/check-delivery.py --manifest-only", 60000L)
+        assertNotEquals(fakeRes.exit, 0, s"driver-shaped path without marker must still fail: ${fakeRes.output}")
+        assert(fakeRes.output.contains("Missing or malformed temporary manifest"), fakeRes.output)
+        assert(!fakeRes.output.contains("SKIP temporary manifest"), fakeRes.output)
+      finally
+        gitResult(repo, "worktree", "remove", "--force", fakeTree.toString)
+        deleteRecursive(fakeTemp)
+    finally deleteRecursive(repo)
+  }
+
+  test("gate timeout: shell run is bounded, kills the process tree, and reports timedOut") {
+    val dir = Files.createTempDirectory("dq-timeout-")
+    try
+      Files.writeString(
+        dir.resolve("hang.py"),
+        "import subprocess, sys, time\n" +
+          "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n" +
+          "open('child.pid', 'w').write(str(c.pid))\n" +
+          "time.sleep(60)\n",
+        StandardCharsets.UTF_8
+      )
+      val started = System.currentTimeMillis()
+      val res = runShell(dir, "python hang.py", 3000L)
+      val elapsed = System.currentTimeMillis() - started
+      assert(res.timedOut, s"expected timeout, got $res")
+      assertEquals(res.exit, GateTimeoutExitCode)
+      assert(res.output.contains("GATE_TIMEOUT"), res.output)
+      assert(elapsed < 15000L, s"runShell must return promptly after timeout, took ${elapsed}ms")
+      val pidFile = dir.resolve("child.pid")
+      assert(Files.isRegularFile(pidFile), "child process must have started before the timeout")
+      val childPid = Files.readString(pidFile, StandardCharsets.UTF_8).trim.toLong
+      var alive = true
+      var tries = 0
+      while alive && tries < 20 do
+        alive = ProcessHandle.of(childPid).map(_.isAlive).orElse(false)
+        if alive then
+          Thread.sleep(250L)
+          tries += 1
+      assert(!alive, s"descendant process $childPid must be killed with the tree")
+    finally deleteRecursive(dir)
+  }
+
+  test("gate timeout in driver: GATE_TIMEOUT is recorded on attempt and change (not swallowed as GATE_FAILED)") {
+    val (repo, baseSha, sourceSha, _) = initRepo(ModeBPolicy)
+    try
+      val ch = submit(repo, sourceSha)
+      val timedOutGate = new GateRunner:
+        def run(dir: Path, command: String, timeoutMs: Long): GateResult =
+          GateResult(GateTimeoutExitCode, "simulated hung gate\n[delivery-driver] GATE_TIMEOUT", timedOut = true)
+      val notes = DeliveryQueueDriver.runOnce(repo, gateRunner = timedOutGate)
+      assert(notes.notes.exists(_.startsWith(s"GATE_TIMEOUT: ${ch.changeId}")), notes.notes.mkString(" | "))
+      val store = new ChangeQueueStore(repo)
+      assertEquals(store.getChange(ch.changeId).map(_.status), Some(ChangeStatus.NeedsRevision))
+      assertEquals(store.getChange(ch.changeId).map(_.reasonCode), Some("GATE_TIMEOUT"))
+      assert(store.getChange(ch.changeId).map(_.detail).exists(_.contains("GATE_TIMEOUT")))
+      assert(store.listAttempts(ch.changeId).exists(a => a.reasonCode == "GATE_TIMEOUT" && a.outcome == "failed"))
+      assertEquals(git(repo, "rev-parse", "refs/heads/feat/base"), baseSha)
+      val qKey = ChangeAcceptanceEngine.queueKeyFor("stand", "refs/heads/feat/base")
+      assertEquals(store.getQueue(qKey).flatMap(_.activeChangeId), None, "lease must be released after timeout")
+    finally deleteRecursive(repo)
+  }
+
+  test("residual merge-result tree: clean removal returns None; locked tree is recorded visibly (jsonl + WARN)") {
+    val root = Files.createTempDirectory("dq-residual-")
+    val isWindows = System.getProperty("os.name", "").toLowerCase.contains("win")
+    try
+      val tempOk = root.resolve("stand-queue-driver-ok")
+      val treeOk = tempOk.resolve("tree")
+      Files.createDirectories(treeOk)
+      Files.writeString(treeOk.resolve("f.txt"), "x\n", StandardCharsets.UTF_8)
+      assertEquals(removeMergeWorktree(root, treeOk, tempOk), None)
+      assert(!Files.exists(tempOk), s"temp dir must be removed: $tempOk")
+
+      val tempLocked = root.resolve("stand-queue-driver-lock")
+      val treeLocked = tempLocked.resolve("tree")
+      Files.createDirectories(treeLocked)
+      Files.writeString(treeLocked.resolve("locked.txt"), "held\n", StandardCharsets.UTF_8)
+      // hold the tree directory as a child process working directory (Windows cannot delete a live cwd)
+      val holder = new ProcessBuilder("python", "-c", "import time; time.sleep(30)")
+        .directory(treeLocked.toFile)
+        .redirectErrorStream(true)
+        .start()
+      try
+        Thread.sleep(500L)
+        val residual = removeMergeWorktree(root, treeLocked, tempLocked)
+        if isWindows then
+          assert(residual.isDefined, "locked tree must remain and be reported by removeMergeWorktree")
+          val record = root.resolve(".stand/change-queue/driver/residual-merge-trees.jsonl")
+          assert(Files.isRegularFile(record), s"residual record must exist: $record")
+          val text = Files.readString(record, StandardCharsets.UTF_8)
+          assert(text.contains("stand-queue-driver-lock"), text)
+          assert(text.contains("residual") || text.contains("treePath"), text)
+      finally
+        Try(holder.destroyForcibly())
+        Try(holder.waitFor())
+    finally deleteRecursive(root)
+  }
+
+  test("sbt slot: acquire writes owner.txt, busy slot times out, stale slot reclaimed, release removes slot") {
+    val root = Files.createTempDirectory("dq-slot-")
+    val slot = root.resolve("sbt-slot")
+    try
+      val taken = acquireSbtSlot(slot, System.currentTimeMillis() + 5000L, "spec-branch", pollMs = 50L)
+      assert(taken.isRight, s"acquire failed: $taken")
+      assert(Files.isRegularFile(slot.resolve("owner.txt")), "owner.txt must be written on acquire")
+      val owner = Files.readString(slot.resolve("owner.txt"), StandardCharsets.UTF_8)
+      assert(owner.contains("branch=spec-branch"), owner)
+      assertEquals(sbtSlotDir(k => if k == "STAND_SBT_SLOT_DIR" then Some(root.toString) else None), root)
+
+      val busy = acquireSbtSlot(slot, System.currentTimeMillis() + 200L, "other", pollMs = 50L)
+      assert(busy.isLeft, s"busy slot must not be acquired: $busy")
+      assert(busy.left.exists(_.contains("timed out waiting for sbt slot")), s"unexpected: $busy")
+      assert(Files.readString(slot.resolve("owner.txt"), StandardCharsets.UTF_8).contains("branch=spec-branch"))
+
+      releaseSbtSlot(taken.toOption.get)
+      assert(!Files.exists(slot), s"slot must be released: $slot")
+
+      Files.createDirectory(slot)
+      Files.writeString(slot.resolve("owner.txt"), "branch=old time=2000-01-01T00:00:00Z\n", StandardCharsets.UTF_8)
+      Files.setLastModifiedTime(
+        slot.resolve("owner.txt"),
+        java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 121L * 60L * 1000L)
+      )
+      val reclaimed = acquireSbtSlot(slot, System.currentTimeMillis() + 1000L, "spec-new", pollMs = 50L)
+      assert(reclaimed.isRight, s"stale slot should be reclaimed: $reclaimed")
+      assert(Files.readString(slot.resolve("owner.txt"), StandardCharsets.UTF_8).contains("branch=spec-new"))
+      assert(root.toFile.list().exists(_.contains("sbt-slot.stale-")), s"stale dir must be parked visibly under $root")
+      releaseSbtSlot(reclaimed.toOption.get)
+      assert(!Files.exists(slot))
+    finally deleteRecursive(root)
+  }
+
+  test("sbt slot: needs-slot detection, external-hold override and foreign sbt matcher") {
+    assert(!needsSbtSlot("echo gate-ok"))
+    assert(!needsSbtSlot("python scripts/check-delivery.py --manifest-only"))
+    assert(needsSbtSlot("python scripts/run-accept-gate.py"))
+    assert(needsSbtSlot("sbt testOnly nebflow.core.project.FooSpec"))
+    assert(!sbtSlotHeldExternally(_ => None))
+    assert(sbtSlotHeldExternally(k => if k == "STAND_SBT_SLOT_HELD" then Some("1") else None))
+    assert(isForeignSbtCommand(42L, Some("java -jar sbt-launch.jar"), Set(1L)))
+    assert(isForeignSbtCommand(42L, Some("java -cp xsbt.boot.Boot"), Set(1L)))
+    assert(!isForeignSbtCommand(42L, Some("java -jar sbt-launch.jar"), Set(1L, 42L)))
+    assert(!isForeignSbtCommand(42L, Some("python scripts/check-delivery.py"), Set(1L)))
+  }
+
   test("recommended branch-policy decodes as mode B and protects main/release*; default mode without mode field is A") {
     val recommended =
-      """{"version":1,"mode":"B","integrationLine":"feat/base","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"protectedPush":["*"],"gateTier":"two-tier-format-affected-tests","acceptCheck":"python scripts/run-accept-gate.py"}"""
+      """{"version":1,"mode":"B","integrationLine":"feat/base","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"protectedPush":["*"],"acceptCheck":"python scripts/run-accept-gate.py","queueExpiryHours":168,"leaseTtlMinutes":30}"""
     val (repo, _, _, _) = initRepo(recommended)
     try
       val policy = DeliveryMergeCoordinator.resolvePolicy(repo, None).fold(e => fail(e), identity)
