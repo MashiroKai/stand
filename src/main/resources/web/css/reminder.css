@@ -123,14 +123,16 @@
   align-items: center;
   justify-content: center;
   max-width: calc(100% - 128px);
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   font-size: var(--ds-fs-body);
   font-weight: 600;
   color: var(--color-text);
   letter-spacing: -0.02em;
   pointer-events: none;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .reminder-panel-header-right {
   display: none;
 }

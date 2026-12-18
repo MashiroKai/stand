@@ -3,16 +3,6 @@
   "generatedAt": "2026-11-18",
   "static": [
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mobile-panel-capsule > .mobile-panel-capsule-text",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 946,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer .mobile-panel-capsule > .mobile-panel-capsule-text",
-      "severity": "exempt",
-      "reason": "2026-12-19 两行封顶批：作者令 2026-12-19 00:47 逐字「UI 问题：顶部的胶囊应该强制限制为两行，不能像现在这样无限变大，目前它已经遮挡到下面的内容了。」（手机录音文稿详情页实拍：标题胶囊折三行、盖住下方状态行）。裁断=无限变高的唯一解：文本盒 -webkit-line-clamp: 2 + 省略号；全名通道 = 胶囊 DOM 文本（未裁）/ 列表行与导出文件名同标题；胶囊盒高恒 ≤ 48px 档（2 × 1.25 × 14px + 内距 8 = 43 ≤ 48）⇒ 底缘 64 恒在页面体首件让位 72 之下，零遮挡",
-      "owner": "rec-title-capsule-clamp-20261219"
-    },
-    {
       "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-title .t-name",
       "file": "src/main/resources/web/css/split.css",
       "line": 1546,
@@ -4181,6 +4171,846 @@
       "severity": "exempt",
       "reason": "作者令 2026-12-18 21:50（同批 delegate 状态卡多行回归，同一 8e8233a7b 波次）：恢复 nowrap + 省略号，模型胶囊不折行撑高；完整模型 ref 在 title 悬停可读",
       "owner": "fix/mobile-style-regressions-20261218"
+    },
+    {
+      "key": "src/main/resources/web/css/ask.css::text-truncation::.ask-handoff-chip",
+      "file": "src/main/resources/web/css/ask.css",
+      "line": 593,
+      "rule": "text-truncation",
+      "selector": ".ask-handoff-chip",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/base.css::text-truncation::.nf-link-chip-text",
+      "file": "src/main/resources/web/css/base.css",
+      "line": 1182,
+      "rule": "text-truncation",
+      "selector": ".nf-link-chip-text",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/base.css::text-truncation::.nf-link-card-desc",
+      "file": "src/main/resources/web/css/base.css",
+      "line": 1324,
+      "rule": "text-truncation",
+      "selector": ".nf-link-card-desc",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/base.css::text-truncation::.nf-source-domain",
+      "file": "src/main/resources/web/css/base.css",
+      "line": 1419,
+      "rule": "text-truncation",
+      "selector": ".nf-source-domain",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/base.css::text-truncation::.nf-source-title",
+      "file": "src/main/resources/web/css/base.css",
+      "line": 1429,
+      "rule": "text-truncation",
+      "selector": ".nf-source-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.bot-identity-pill-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1451,
+      "rule": "text-truncation",
+      "selector": ".bot-identity-pill-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-hr-bot-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1585,
+      "rule": "text-truncation",
+      "selector": ".nf-hr-bot-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-bs-intro",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1707,
+      "rule": "text-truncation",
+      "selector": ".nf-bs-intro",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-hm-source-label",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2308,
+      "rule": "text-truncation",
+      "selector": ".nf-hm-source-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.bg-task-bot-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2469,
+      "rule": "text-truncation",
+      "selector": ".bg-task-bot-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::body:not(.mobile-layer) #header.bot-frameless-header #session-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2978,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) #header.bot-frameless-header #session-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::clip-path::.bot-status-text",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 3186,
+      "rule": "clip-path",
+      "selector": ".bot-status-text",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 clip-path: inset(50%)（.bot-status-text 读屏专用隐藏样式，非视觉面）；作者授权重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/boundDoc.css::text-truncation::.bound-doc-chip-name",
+      "file": "src/main/resources/web/css/boundDoc.css",
+      "line": 31,
+      "rule": "text-truncation",
+      "selector": ".bound-doc-chip-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/boundDoc.css::text-truncation::.bound-doc-chip-range",
+      "file": "src/main/resources/web/css/boundDoc.css",
+      "line": 39,
+      "rule": "text-truncation",
+      "selector": ".bound-doc-chip-range",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/boundDoc.css::text-truncation::.bound-doc-history-title",
+      "file": "src/main/resources/web/css/boundDoc.css",
+      "line": 91,
+      "rule": "text-truncation",
+      "selector": ".bound-doc-history-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/boundDoc.css::text-truncation::.bound-doc-history-pop .bound-doc-history-title",
+      "file": "src/main/resources/web/css/boundDoc.css",
+      "line": 187,
+      "rule": "text-truncation",
+      "selector": ".bound-doc-history-pop .bound-doc-history-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.bot-mention-name",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 1970,
+      "rule": "text-truncation",
+      "selector": ".bot-mention-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.html-card-footer-name",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 4501,
+      "rule": "text-truncation",
+      "selector": ".html-card-footer-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.nf-finish-card__title",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 7632,
+      "rule": "text-truncation",
+      "selector": ".nf-finish-card__title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.nf-finish-card__chip-name",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 7674,
+      "rule": "text-truncation",
+      "selector": ".nf-finish-card__chip-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/deliveryConfigPanel.css::text-truncation::.cq-kpi-val",
+      "file": "src/main/resources/web/css/deliveryConfigPanel.css",
+      "line": 182,
+      "rule": "text-truncation",
+      "selector": ".cq-kpi-val",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/design-system.css::text-truncation::.ds-bgwait-group-card__title",
+      "file": "src/main/resources/web/css/design-system.css",
+      "line": 1091,
+      "rule": "text-truncation",
+      "selector": ".ds-bgwait-group-card__title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/forwardPicker.css::text-truncation::.nf-fwd-header-title",
+      "file": "src/main/resources/web/css/forwardPicker.css",
+      "line": 101,
+      "rule": "text-truncation",
+      "selector": ".nf-fwd-header-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/forwardPicker.css::text-truncation::.nf-fwd-confirm-target-name",
+      "file": "src/main/resources/web/css/forwardPicker.css",
+      "line": 295,
+      "rule": "text-truncation",
+      "selector": ".nf-fwd-confirm-target-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/forwardPicker.css::text-truncation::.nf-fwd-confirm-preview",
+      "file": "src/main/resources/web/css/forwardPicker.css",
+      "line": 313,
+      "rule": "text-truncation",
+      "selector": ".nf-fwd-confirm-preview",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/forwardPicker.css::clip-no-scroll::.nf-fwd-confirm-preview",
+      "file": "src/main/resources/web/css/forwardPicker.css",
+      "line": 313,
+      "rule": "clip-no-scroll",
+      "selector": ".nf-fwd-confirm-preview",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 display:-webkit-box + -webkit-line-clamp: 3 + max-height + overflow:hidden（转发确认预览三行封顶，无滚轴）；作者授权重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-req-row .fm-row-name, .fm-req-row .fm-row-sub, .fm-friend-row .fm-row-name, .fm-friend-row .fm-row-sub",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 125,
+      "rule": "text-truncation",
+      "selector": ".fm-req-row .fm-row-name, .fm-req-row .fm-row-sub, .fm-friend-row .fm-row-name, .fm-friend-row .fm-row-sub",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-result-card .fm-row-name, .fm-result-card .fm-row-sub",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 149,
+      "rule": "text-truncation",
+      "selector": ".fm-result-card .fm-row-name, .fm-result-card .fm-row-sub",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header .ui-panel-title",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2670,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header .ui-panel-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-msg-bot-owner",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2780,
+      "rule": "text-truncation",
+      "selector": ".fm-msg-bot-owner",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-gs-bot-name",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2813,
+      "rule": "text-truncation",
+      "selector": ".fm-gs-bot-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-gs-bot-sub",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2821,
+      "rule": "text-truncation",
+      "selector": ".fm-gs-bot-sub",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-group-ask-answer-text",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2874,
+      "rule": "text-truncation",
+      "selector": ".fm-group-ask-answer-text",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-group-ask-answerer-name",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2882,
+      "rule": "text-truncation",
+      "selector": ".fm-group-ask-answerer-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/input.css::text-truncation::.composer-bot-chip-name",
+      "file": "src/main/resources/web/css/input.css",
+      "line": 1812,
+      "rule": "text-truncation",
+      "selector": ".composer-bot-chip-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/migrationPanel.css::text-truncation::.mig-path-picker-val",
+      "file": "src/main/resources/web/css/migrationPanel.css",
+      "line": 172,
+      "rule": "text-truncation",
+      "selector": ".mig-path-picker-val",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mobile-panel-capsule",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 914,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .mobile-panel-capsule",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免；共享标题胶囊 body.mobile-layer .mobile-panel-capsule 按作者 2026-12-19 05:16 裁定回到 pre-wave15 单行契约（height 48px / block / nowrap / hidden / ellipsis）",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 2494,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::contain-clip::body.mobile-layer .mf-deck-card",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 2831,
+      "rule": "contain-clip",
+      "selector": "body.mobile-layer .mf-deck-card",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 contain: layout style paint（浮层/卡片合成隔离）；作者授权重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .nf-anchor-menu button .nf-anchor-label",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 4653,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .nf-anchor-menu button .nf-anchor-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name)",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 5710,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name)",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer.mobile-layer :is( .fm-conv-summary, .todo-entry-summary, .entry-name, .bot-conv-sub, .bot-conv-name, .dock-key .dock-label, .mf-me-name, .mf-me-sub, .mf-me-field-value, .mf-hub-row-val, .tfl-row-badge, .tfl-row-notes, .ud-card-label, .ud-card-value, .fm-row-name, .settings-identity-username, .tp-stats )",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 6461,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer.mobile-layer :is( .fm-conv-summary, .todo-entry-summary, .entry-name, .bot-conv-sub, .bot-conv-name, .dock-key .dock-label, .mf-me-name, .mf-me-sub, .mf-me-field-value, .mf-hub-row-val, .tfl-row-badge, .tfl-row-notes, .ud-card-label, .ud-card-value, .fm-row-name, .settings-identity-username, .tp-stats )",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/modal.css::text-truncation::body:not(.mobile-layer) #settings-modal #settings-modal-title",
+      "file": "src/main/resources/web/css/modal.css",
+      "line": 573,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) #settings-modal #settings-modal-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/modal.css::text-truncation::.nebflow-toast-msg",
+      "file": "src/main/resources/web/css/modal.css",
+      "line": 1217,
+      "rule": "text-truncation",
+      "selector": ".nebflow-toast-msg",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/perception.css::text-truncation::.pdraft-preview",
+      "file": "src/main/resources/web/css/perception.css",
+      "line": 261,
+      "rule": "text-truncation",
+      "selector": ".pdraft-preview",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.project-open-primary-label",
+      "file": "src/main/resources/web/css/projectPanel.css",
+      "line": 149,
+      "rule": "text-truncation",
+      "selector": ".project-open-primary-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingEngines.css::text-truncation::#recording-proto .ui-seg-tab, #recording-role .ui-seg-tab",
+      "file": "src/main/resources/web/css/recordingEngines.css",
+      "line": 57,
+      "rule": "text-truncation",
+      "selector": "#recording-proto .ui-seg-tab, #recording-role .ui-seg-tab",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::text-truncation::.recording-vp-title",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "line": 207,
+      "rule": "text-truncation",
+      "selector": ".recording-vp-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::text-truncation::body:not(.mobile-layer) .recording-vp-title",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "line": 228,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) .recording-vp-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/reminder.css::text-truncation::.reminder-panel-title",
+      "file": "src/main/resources/web/css/reminder.css",
+      "line": 114,
+      "rule": "text-truncation",
+      "selector": ".reminder-panel-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.set-row-label-with-info .set-row-title",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 561,
+      "rule": "text-truncation",
+      "selector": ".set-row-label-with-info .set-row-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::#settings-content .update-step-name",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 806,
+      "rule": "text-truncation",
+      "selector": "#settings-content .update-step-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.profile-hero-name",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 923,
+      "rule": "text-truncation",
+      "selector": ".profile-hero-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.profile-hero-sub",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 945,
+      "rule": "text-truncation",
+      "selector": ".profile-hero-sub",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.profile-value-mono",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 1082,
+      "rule": "text-truncation",
+      "selector": ".profile-value-mono",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.profile-card-ap-shell .set-row.profile-card-row .set-row-label",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 1147,
+      "rule": "text-truncation",
+      "selector": ".profile-card-ap-shell .set-row.profile-card-row .set-row-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.profile-modal-title",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 1262,
+      "rule": "text-truncation",
+      "selector": ".profile-modal-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.profile-member-name",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 1353,
+      "rule": "text-truncation",
+      "selector": ".profile-member-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.profile-subpage-title-pill",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 1432,
+      "rule": "text-truncation",
+      "selector": ".profile-subpage-title-pill",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/sidebar.css::text-truncation::body:not(.mobile-layer) #settings-profile-overlay .sp-modal-title",
+      "file": "src/main/resources/web/css/sidebar.css",
+      "line": 925,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) #settings-profile-overlay .sp-modal-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/sidebar.css::text-truncation::.plugins-type-pill.project",
+      "file": "src/main/resources/web/css/sidebar.css",
+      "line": 2673,
+      "rule": "text-truncation",
+      "selector": ".plugins-type-pill.project",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.live-sessions-title",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 251,
+      "rule": "text-truncation",
+      "selector": ".live-sessions-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.live-session-title",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 320,
+      "rule": "text-truncation",
+      "selector": ".live-session-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.live-session-sub",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 328,
+      "rule": "text-truncation",
+      "selector": ".live-session-sub",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.fm-context-menu .fm-menu-label",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 557,
+      "rule": "text-truncation",
+      "selector": ".fm-context-menu .fm-menu-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.explorer-context-menu .fm-menu-label",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 617,
+      "rule": "text-truncation",
+      "selector": ".explorer-context-menu .fm-menu-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-title:has(.bu-header-status:not([hidden])) .t-name, .canvas-tab[data-tab-id^=\"browser-\"] .canvas-tab-title",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 1955,
+      "rule": "text-truncation",
+      "selector": ".canvas-title:has(.bu-header-status:not([hidden])) .t-name, .canvas-tab[data-tab-id^=\"browser-\"] .canvas-tab-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::contain-clip::.deck-card",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 2449,
+      "rule": "contain-clip",
+      "selector": ".deck-card",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 contain: layout style paint（浮层/卡片合成隔离）；作者授权重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::contain-clip::.deck-card .card-thumb",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 2539,
+      "rule": "contain-clip",
+      "selector": ".deck-card .card-thumb",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 contain: layout style paint（浮层/卡片合成隔离）；作者授权重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::contain-clip::.deck-card .card-snap",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 2591,
+      "rule": "contain-clip",
+      "selector": ".deck-card .card-snap",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 contain: layout style paint（浮层/卡片合成隔离）；作者授权重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.nf-remote-pointer-path",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 2889,
+      "rule": "text-truncation",
+      "selector": ".nf-remote-pointer-path",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.cn-note-composer-quote",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 4937,
+      "rule": "text-truncation",
+      "selector": ".cn-note-composer-quote",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.cn-note-item-quote",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 5157,
+      "rule": "text-truncation",
+      "selector": ".cn-note-item-quote",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.nf-term-search-title",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 5283,
+      "rule": "text-truncation",
+      "selector": ".nf-term-search-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.nf-term-item-name",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 5390,
+      "rule": "text-truncation",
+      "selector": ".nf-term-item-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.nf-term-item-def",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 5404,
+      "rule": "text-truncation",
+      "selector": ".nf-term-item-def",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.nf-term-ref-raw",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 5512,
+      "rule": "text-truncation",
+      "selector": ".nf-term-ref-raw",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.ppt-thumb-mini-title",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 6690,
+      "rule": "text-truncation",
+      "selector": ".ppt-thumb-mini-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.excel-table th, .excel-table td",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 6912,
+      "rule": "text-truncation",
+      "selector": ".excel-table th, .excel-table td",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-primary-label",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 7041,
+      "rule": "text-truncation",
+      "selector": ".office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-primary-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/standSelect.css::text-truncation::.stand-select-val",
+      "file": "src/main/resources/web/css/standSelect.css",
+      "line": 65,
+      "rule": "text-truncation",
+      "selector": ".stand-select-val",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/standSelect.css::text-truncation::body.mobile-layer #mobile-device-switch-menu .stand-select-item-name",
+      "file": "src/main/resources/web/css/standSelect.css",
+      "line": 244,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer #mobile-device-switch-menu .stand-select-item-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-keyname",
+      "file": "src/main/resources/web/css/usage.css",
+      "line": 479,
+      "rule": "text-truncation",
+      "selector": ".ud-keyname",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-topagent-name-clamped",
+      "file": "src/main/resources/web/css/usage.css",
+      "line": 553,
+      "rule": "text-truncation",
+      "selector": ".ud-topagent-name-clamped",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
     }
   ],
   "runtime": [

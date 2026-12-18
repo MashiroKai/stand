@@ -350,7 +350,7 @@
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  overflow-x: hidden; overflow-y: auto;
+  overflow-x: clip; overflow-y: auto;
 }
 
 #reminder-panel .v2-auto-shell {
@@ -358,7 +358,7 @@
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  overflow-x: hidden; overflow-y: auto;
+  overflow-x: clip; overflow-y: auto;
 }
 
 #reminder-panel .v2-auto-scroll {
@@ -368,7 +368,7 @@
   padding-bottom: var(--cc-bottom-clearance);
   scroll-padding-bottom: var(--cc-bottom-clearance);
   min-width: 0;
-  overflow-x: hidden; overflow-y: auto;
+  overflow-x: clip; overflow-y: auto;
 }
 
 body:not(.mobile-layer) #reminder-panel .v2-auto-shell {

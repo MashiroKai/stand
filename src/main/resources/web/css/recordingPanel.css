@@ -207,9 +207,11 @@
 .recording-vp-title {
   min-width: 0;
   color: var(--color-frame-text-bright);
-  white-space: normal;
-  overflow: visible;
-;overflow-wrap: anywhere;}
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 body:not(.mobile-layer) .recording-vp-head {
   position: absolute;
   top: 0;
@@ -240,10 +242,12 @@ body:not(.mobile-layer) .recording-vp-title {
   font-weight: var(--ds-panel-title-fw);
   line-height: 1;
   color: var(--color-frame-text-bright);
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   pointer-events: none;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 body:not(.mobile-layer) .recording-vp-body {
   padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
@@ -313,33 +317,15 @@ body.mobile-layer .recording-doc { padding: var(--ds-space-2) var(--ds-space-2) 
    槽宽由默认 48px 改为随内容；其余页维持原值。 */
 body.mobile-layer .mobile-page[data-page="recordings"] .mobile-panel-actions,
 body.mobile-layer .mobile-page[data-page="recording-detail"] .mobile-panel-actions { width: auto; }
-/* 录音文稿页标题胶囊：`${标题} · ${时长}` 较长，逐项收口：
+/* 录音文稿页标题胶囊：`${标题} · ${时长}` 较长，走共享单行省略规则（nowrap + hidden +
+   ellipsis + 固定 48 档高）；宽度收口：
    · 宽 = min(150px, 100% − 236px)：236 = 2 × (右侧动作胶囊 94 + 边距 16 + 呼吸 8)
-     —— 390/375 档恒取 150（不与右动作胶囊相交）；320 档收到 84（修前固定 150
-     ⇒ 右缘 235 与动作胶囊左缘 210 相交 25px）；
-   · 字档 --ds-fs-subtitle (14) + 标签词元（.rm-cap-tok，inline-block）换行只落在
-     空格上：390 档「录音 2026-12-19」/「00:11 · 00:29」两行完整显示，日期
-     「2026-12-19」不被拆开；两行封顶由共享胶囊文本盒承担。 */
+     —— 390/375 档恒取 150（不与右动作胶囊相交）；320 档收到 84（固定 150 时
+     右缘 235 与动作胶囊左缘 210 相交 25px）；
+   · 字档 --ds-fs-subtitle (14)，长标题以省略号收束（全名保留在 DOM 文本）。 */
 body.mobile-layer .mobile-page[data-page="recording-detail"] .mobile-panel-capsule {
   max-width: min(150px, calc(100% - 236px));
   font-size: var(--ds-fs-subtitle);
-}
-body.mobile-layer .mobile-page[data-page="recording-detail"] .rm-cap-tok {
-  display: inline-block;
-  max-width: 100%;
-}
-/* 窄档（<360，320 实测）：胶囊收到 84px 后内容宽仅 50px，词元 inline-block 会在自身
-   内折成多行且让 -webkit-line-clamp 失效（实测 5 行 62.5 高 → 底缘 78.5 压首件 72）。
-   窄档退回 8px 内距 + 词元按普通文本换行：行钳回到文本盒生效（恒 ≤ 2 行 ≤ 48），
-   日期可能被拆行 —— 窄档的取舍是「不遮挡优先」。 */
-@media (max-width: 359px) {
-  body.mobile-layer .mobile-page[data-page="recording-detail"] .mobile-panel-capsule {
-    padding-inline: var(--ds-space-2);
-  }
-  body.mobile-layer .mobile-page[data-page="recording-detail"] .rm-cap-tok {
-    display: inline;
-    max-width: none;
-  }
 }
 body.mobile-layer .rm-act {
   display: inline-flex;

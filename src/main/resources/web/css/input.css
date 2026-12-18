@@ -1812,10 +1812,12 @@ html[data-theme="dark"] .composer-bot-chip {
 .composer-bot-chip-name {
   font-weight: 500;
   line-height: 1.2;
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   min-width: 0;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .composer-bot-chip-remove {
   display: inline-flex;
   align-items: center;

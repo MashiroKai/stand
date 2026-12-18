@@ -795,12 +795,24 @@ try {
               }
               if (m.capsule.radius !== '999px') failures.push(`${tag} 胶囊圆角 ${m.capsule.radius} !== 999px`);
               if (m.capsule.left < 0 || m.capsule.right > m.vw) failures.push(`${tag} 胶囊越界 left=${m.capsule.left} right=${m.capsule.right} vw=${m.vw}`);
-              if (m.capsule.textOverflow === 'ellipsis' && m.capsule.whiteSpace === 'nowrap') failures.push(`${tag} 胶囊仍用 ellipsis+nowrap 截断`);
+              // G2：居中标题胶囊单行省略契约（作者裁定 2026-12-19 05:16「单行省略，改那条测试」）：
+              // 必须 nowrap；共享标题胶囊必须 text-overflow:ellipsis；纵向不得溢出 sh <= ch + 1；
+              // 横向溢出只允许带省略号（sw > cw + 1 且 textOverflow 不是 ellipsis 才失败）。
+              // 两处已登记的 T-3 例外不强制外层 ellipsis（各有专属契约守护，未放宽）：
+              //   · Canvas 活签 `.mf-strip-chip.on`：文本盒是内层 `.mf-strip-label`（§3.2 #24 例外，
+              //     省略号由 mobile-no-truncate O5 守护）；
+              //   · delegate 悬浮标题 `.bgagent-mobile-title`：#5167 复核回滚固定 clip 收边
+              //     （R3 / delegate-live-banner-ui 守护；noclip 禁为其新增 ellipsis 豁免）。
+              const capCls = (m.capsule.cls || '').split(/\s+/);
+              const capNonTitleException = capCls.includes('mf-strip-chip') || capCls.includes('bgagent-mobile-title');
+              if (m.capsule.whiteSpace !== 'nowrap') failures.push(`${tag} 胶囊必须单行 white-space:nowrap（实测 ${m.capsule.whiteSpace}）`);
+              if (!capNonTitleException && m.capsule.textOverflow !== 'ellipsis') failures.push(`${tag} 胶囊必须 text-overflow:ellipsis（实测 ${m.capsule.textOverflow}）`);
               if (m.capsule.text.includes('…') || m.capsule.text.includes('...')) failures.push(`${tag} 胶囊文本不得含省略号: "${m.capsule.text}"`);
               if (sc.id === 'canvas-doc' && !m.capsule.text.includes('wireframe-desktop-very-long-filename.html')) {
                 failures.push(`${tag} Canvas 文档页胶囊未完整显示长文件名: "${m.capsule.text}"`);
               }
-              if (m.capsule.sw > m.capsule.cw + 1 || m.capsule.sh > m.capsule.ch + 1) failures.push(`${tag} 胶囊内容溢出 sw=${m.capsule.sw}/cw=${m.capsule.cw} sh=${m.capsule.sh}/ch=${m.capsule.ch}`);
+              if (m.capsule.sh > m.capsule.ch + 1) failures.push(`${tag} 胶囊内容纵向溢出 sh=${m.capsule.sh}/ch=${m.capsule.ch}`);
+              if (m.capsule.sw > m.capsule.cw + 1 && m.capsule.textOverflow !== 'ellipsis') failures.push(`${tag} 胶囊内容横向溢出但无省略号 sw=${m.capsule.sw}/cw=${m.capsule.cw} textOverflow=${m.capsule.textOverflow}`);
               if (overlap(m.left, m.capsule)) failures.push(`${tag} 左按钮与胶囊重叠`);
             }
           }

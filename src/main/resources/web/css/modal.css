@@ -587,10 +587,12 @@ body:not(.mobile-layer) #settings-modal #settings-modal-title {
   font-weight: var(--ds-panel-title-fw, 600);
   line-height: 1;
   color: var(--color-frame-text-bright);
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   pointer-events: none;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 body:not(.mobile-layer) #settings-modal #settings-content {
   padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
@@ -1215,8 +1217,11 @@ body.canvas-open .nebflow-toast-stack {
 .nebflow-toast-msg {
   min-width: 0;
   overflow-wrap: anywhere;
-  overflow: visible;
-;display: block;}
+  overflow: hidden;
+;display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 
 .nebflow-toast-count {
   flex-shrink: 0;

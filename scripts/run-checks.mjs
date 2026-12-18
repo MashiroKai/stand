@@ -93,6 +93,11 @@ export const CHECKS = [
   // 修前必红（负控），录屏 .webm 随 evidence 归档。
   { name: 'mobile-no-truncate', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/mobile-no-truncate.spec.mjs'] },
+  // 长文本面高度不变量闸（#5459 第二步 / 作者裁定 2026-12-19 05:16 单行省略契约）：
+  // 长标题/长预览夹具下断言关键面高度不变量（后台任务/录音详情标题胶囊固定 48 档 +
+  // nowrap+ellipsis 单行、消息列表 bot/好友会话行 44px、聊天长段落气泡不裁切）。
+  { name: 'mobile-long-text-clamp', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/mobile-long-text-clamp.spec.mjs'] },
   // 截断/重叠巡检闸（作者令 2026-11-24 09:54 + 继续令「一次建全」2026-11-25）：
   // 真 Chromium 390×844 量全面板清册——发起群聊 / 后台 agent 弹窗 / 主会话消息流 /
   // 联系人 / 设置 / 待办列表 / 看板文档阅读面 / AskUser 决策卡（P1–P8），另加桌面
