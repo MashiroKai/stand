@@ -10,7 +10,8 @@ import java.security.MessageDigest
  * 退役 sidecar 模型字段迁移（会话模型三类收敛批，2026-12-11 拍板）。
  *
  * 钉住四条用户可感知的契约：
- *   ① 只剥离四个退役槽 `agent.json` 里的模型字段（`model` / `modelChain` /
+ *   ① 只剥离全部退役槽（`RetiredSidecarModelMigration.RetiredRoles`，含 cac5c9936 新增的
+ *      `stand`）`agent.json` 里的模型字段（`model` / `modelChain` /
  *      `preferredModel` / `fallbackModels`），其余字段与同目录 `system.md` 一字不动；
  *   ② 动手前把原始字节逐字备份进 `<dataRoot>/migrations/retired-sidecar-models/...`，
  *      并写 `manifest.json`（含 sha256 / sizeBytes / rollbackNote）；
@@ -55,7 +56,7 @@ class RetiredSidecarModelMigrationSpec extends FunSuite:
     val base = root / os.RelPath(RootRel)
     if !os.exists(base) then Nil else os.list(base).filter(os.isDir).toList
 
-  test("migrate strips model fields from all four retired sidecars, keeps the rest, and audits the original bytes") {
+  test("migrate strips model fields from all retired sidecars, keeps the rest, and audits the original bytes") {
     val root = os.temp.dir(prefix = "nb-retired-sidecar-")
     val originals = seedSidecars(root)
     val systemMd = root / "agents" / "project-dispatcher" / "system.md"
@@ -121,7 +122,11 @@ class RetiredSidecarModelMigrationSpec extends FunSuite:
       "rollback note names the recovery entry point"
     )
     val manifestEntries = cursor.downField("entries").as[List[Json]].getOrElse(fail("manifest entries"))
-    assertEquals(manifestEntries.size, 4)
+    assertEquals(
+      manifestEntries.size,
+      RetiredSidecarModelMigration.RetiredRoles.size,
+      "manifest 必须覆盖全部退役槽（cac5c9936 起含新增的 stand）"
+    )
     RetiredSidecarModelMigration.RetiredRoles.foreach { role =>
       val e = manifestEntries
         .find(_.hcursor.downField("role").as[String].toOption.contains(role))
@@ -169,7 +174,7 @@ class RetiredSidecarModelMigrationSpec extends FunSuite:
     }
   }
 
-  test("restoreFromAudit restores the exact original bytes of all four files") {
+  test("restoreFromAudit restores the exact original bytes of all retired files") {
     val root = os.temp.dir(prefix = "nb-retired-sidecar-restore-")
     val originals = seedSidecars(root)
     val systemMd = root / "agents" / "project-dispatcher" / "system.md"
@@ -186,7 +191,7 @@ class RetiredSidecarModelMigrationSpec extends FunSuite:
 
     val restored = RetiredSidecarModelMigration.restoreFromAudit(auditDir)
 
-    assertEquals(restored, RetiredSidecarModelMigration.RetiredRoles.size, "all four sidecars restored")
+    assertEquals(restored, RetiredSidecarModelMigration.RetiredRoles.size, "all retired sidecars restored")
     RetiredSidecarModelMigration.RetiredRoles.foreach { role =>
       assertEquals(
         os.read.bytes(root / "agents" / role / "agent.json").toList,
@@ -216,9 +221,12 @@ class RetiredSidecarModelMigrationSpec extends FunSuite:
     val auditDir = os.Path(report.auditDir.getOrElse(fail("the one present slot still needs an audit dir")))
     val manifestEntries =
       parseJson(auditDir / "manifest.json").hcursor.downField("entries").as[List[Json]].getOrElse(Nil)
+    val expectedStatuses = RetiredSidecarModelMigration.RetiredRoles.map { role =>
+      if role == only then "migrated" else "skipped-missing"
+    }.sorted
     assertEquals(
       manifestEntries.flatMap(_.hcursor.downField("status").as[String].toOption).sorted,
-      List("migrated", "skipped-missing", "skipped-missing", "skipped-missing")
+      expectedStatuses
     )
     // The absent slots were not conjured into existence.
     (RetiredSidecarModelMigration.RetiredRoles.filterNot(_ == only)).foreach { role =>

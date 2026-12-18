@@ -22,6 +22,18 @@ class StandaloneSearchSpec extends CatsEffectSuite:
 
   override val munitIOTimeout = 30.seconds
 
+  // Suite-level isolation: never read/write the real `~/.stand` (stand.json search section).
+  // Without this, executeProviderSearchFor loaded the developer's real search config and
+  // issued real external search requests from unit tests.
+  private val originalRoot = PathUtil.dataRoot
+  private val tempRoot = os.temp.dir(prefix = "nb-standalone-search-spec-")
+
+  override def beforeAll(): Unit = PathUtil.setDataRoot(tempRoot)
+
+  override def afterAll(): Unit =
+    PathUtil.setDataRoot(originalRoot)
+    os.remove.all(tempRoot)
+
   // ── scripted LlmHandle (same pattern as SearchProviderResolverSpec) ───
 
   private class ScriptedLlm(scripts: List[LlmResponse]) extends LlmHandle[IO]:
@@ -370,26 +382,21 @@ class StandaloneSearchSpec extends CatsEffectSuite:
 
   test("DeepSeek Fetch: standaloneFetchConfigFrom & executeProviderFetchFor work and degrade on failure") {
     val base = s"http://127.0.0.1:${nebflow.testsupport.TestPort.free()}"
+    // Fixture key aligned with the expectation below (the old inline duplicate
+    // carried a mismatching 10-char key while the expected config said the 6-char value).
+    val fetchKey = "ds-key"
     val fetchCfg = SearchProviderResolver.standaloneFetchConfigFrom(
       SearchConfig(
         provider = "deepseek",
-        apiKey = "ds-key",
+        apiKey = fetchKey,
         fetchProvider = Some("deepseek"),
         fetchBaseUrl = Some(base),
         enabled = Some(true)
       )
     )
     assertEquals(
-      SearchProviderResolver.standaloneFetchConfigFrom(
-        SearchConfig(
-          provider = "deepseek",
-          apiKey = "<redacted>",
-          fetchProvider = Some("deepseek"),
-          fetchBaseUrl = Some(base),
-          enabled = Some(true)
-        )
-      ),
-      Some(StandaloneFetchConfig("deepseek", "ds-key", s"$base/v1/tools/fetch"))
+      fetchCfg,
+      Some(StandaloneFetchConfig("deepseek", fetchKey, s"$base/v1/tools/fetch"))
     )
 
     val disabledFetch = SearchProviderResolver.standaloneFetchConfigFrom(
