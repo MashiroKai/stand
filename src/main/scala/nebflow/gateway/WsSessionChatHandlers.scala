@@ -684,7 +684,10 @@ private[gateway] object WsSessionChatHandlers:
     val json = parsedJson(text)
     val hc = json.hcursor
     val requestId = hc.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
-    val reason = hc.downField("reason").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("user-cancelled")
+    // 修复批（2026-12-18）：缺省不再归因给用户——旧默认 "user-cancelled" 把一切
+    // 无 reason 的取消帧（旧前端、重连期误发的帧）都记成用户取消。现在只有显式
+    // 声明 reason=user-cancelled 的帧才是用户取消；未声明记 "unspecified"。
+    val reason = hc.downField("reason").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("unspecified")
     val by = hc.downField("by").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("web")
     def resultFrame(ok: Boolean, v: AskUserCancelRoutes.Verdict): IO[Unit] =
       wsSend(
@@ -706,7 +709,7 @@ private[gateway] object WsSessionChatHandlers:
         )
       case Some(rid) =>
         AskUserCancelRoutes.cancelOnce(sharedResources, sessionStore, rid, reason, by).flatMap { v =>
-          logger.info(s"askUserCancel requestId=$rid by=$by → ${v.state}") *>
+          logger.info(s"askUserCancel requestId=$rid by=$by reason=$reason → ${v.state}") *>
             resultFrame(v.ok, v)
         }
     end match
