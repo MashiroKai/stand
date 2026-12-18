@@ -402,11 +402,50 @@ class DeliveryQueueDriverSpec extends FunSuite:
 
   // ── 7. 祖先保护 ────────────────────────────────────────────────────────
 
-  test("ancestor guard: source already ancestor of target is not landed and is delegated to reconcile") {
+  test("ancestor guard: source ancestor of target is never landed by the driver (handed to M1 closeout)") {
     val (repo, baseSha, _, _) = initRepo(ModeBPolicy, withSource = false)
     try
       git(repo, "branch", "feat/old", "feat/base")
-      val ch = submit(repo, baseSha, sourceBranch = "feat/old", taskId = "task-old", worktreeId = "wt-old")
+      val ch = submit(
+        repo,
+        baseSha,
+        sourceBranch = "feat/old",
+        taskId = "task-old",
+        worktreeId = "wt-old",
+        repoId = ChangeAcceptanceEngine.canonicalRepoId(repo)
+      )
+      val calls = new AtomicInteger(0)
+      val countingGate = new GateRunner:
+        def run(dir: Path, command: String): (Int, String) =
+          calls.incrementAndGet()
+          (0, "gate-ok")
+      val notes = DeliveryQueueDriver.runOnce(repo, gateRunner = countingGate)
+      assert(!notes.notes.exists(_.contains(s"LANDED: ${ch.changeId}")), notes.notes.mkString(" | "))
+      assertEquals(calls.get(), 0, "ancestor change must not run the gate")
+      assertEquals(git(repo, "rev-parse", "refs/heads/feat/base"), baseSha, "target must remain untouched")
+      val store = new ChangeQueueStore(repo)
+      assert(!store.listReceipts().exists(_.changeId == ch.changeId), "driver must not write a landing receipt")
+      val qKey = ChangeAcceptanceEngine.queueKeyFor("stand", "refs/heads/feat/base")
+      assertEquals(store.getQueue(qKey).flatMap(_.activeChangeId), None)
+      // M1 closeout owns the terminal state: either superseded (no commits) or landed-manual, never Queued.
+      assert(
+        store.getChange(ch.changeId).exists(c => c.status != ChangeStatus.Queued),
+        s"stale ancestor should be closed out by M1 reconcile: ${store.getChange(ch.changeId)}"
+      )
+    finally deleteRecursive(repo)
+  }
+
+  test("ancestor guard (direct): a pending ancestor change still in the queue is skipped with ANCESTOR_SKIP") {
+    val (repo, baseSha, _, _) = initRepo(ModeBPolicy, withSource = false)
+    try
+      git(repo, "branch", "feat/old", "feat/base")
+      val ch = submit(repo, baseSha, sourceBranch = "feat/old", taskId = "task-old2", worktreeId = "wt-old2")
+      // Force a non-terminal status that M1 closeout keeps in pending (NeedsRevision/TARGET_DRIFT), so the
+      // driver itself must exercise its own ancestor guard before acquireRound / gate / land.
+      val store = new ChangeQueueStore(repo)
+      store.saveChange(
+        ch.copy(status = ChangeStatus.NeedsRevision, reasonCode = "TARGET_DRIFT", detail = "retest requested")
+      )
       val calls = new AtomicInteger(0)
       val countingGate = new GateRunner:
         def run(dir: Path, command: String): (Int, String) =
@@ -416,9 +455,8 @@ class DeliveryQueueDriverSpec extends FunSuite:
       assert(notes.notes.exists(_.startsWith(s"ANCESTOR_SKIP: ${ch.changeId}")), notes.notes.mkString(" | "))
       assertEquals(calls.get(), 0, "ancestor skip must not run the gate")
       assertEquals(git(repo, "rev-parse", "refs/heads/feat/base"), baseSha)
-      val store = new ChangeQueueStore(repo)
-      assertEquals(store.getChange(ch.changeId).map(_.status), Some(ChangeStatus.Queued))
       assert(!store.listReceipts().exists(_.changeId == ch.changeId))
+      assertEquals(store.getChange(ch.changeId).map(_.status), Some(ChangeStatus.NeedsRevision))
       val qKey = ChangeAcceptanceEngine.queueKeyFor("stand", "refs/heads/feat/base")
       assertEquals(store.getQueue(qKey).flatMap(_.activeChangeId), None)
     finally deleteRecursive(repo)
