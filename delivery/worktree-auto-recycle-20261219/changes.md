@@ -4,7 +4,7 @@
 
 ## What（改了什么）
 
-本批共 6 个提交（基线 `810f2c592`，分支 `feat/worktree-auto-recycle-20261219`）：
+本批共 6 个代码提交 + 1 个交付文档提交（基线 `810f2c592`，分支 `feat/worktree-auto-recycle-20261219`；下表列 6 个代码提交，交付文档在 `delivery/worktree-auto-recycle-20261219/`）：
 
 | 提交 | 范围 | 内容 |
 | --- | --- | --- |

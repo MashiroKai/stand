@@ -6,7 +6,7 @@
 
 - 工作树：`D:\stand\stand\.stand\worktrees\wt-auto-recycle-20261219`，分支 `feat/worktree-auto-recycle-20261219`
 - 基线 tip：`810f2c59291c56691fc8ed15c297cd83af516aac`
-- 提交（6 个，均带 `#5455`，不 amend / 不 push / 不合并 feat/base / VERSION 不动）：
+- 提交（6 个代码提交，均带 `#5455`，不 amend / 不 push / 不合并 feat/base / VERSION 不动；另有 1 个交付文档提交，内容为本目录 5 个文件）：
 
 | 提交 | 说明 | 文件 | 增删 |
 | --- | --- | --- | --- |
