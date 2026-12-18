@@ -69,7 +69,7 @@ class WebSocketRoutes(
   sttService: Option[SttService] = None,
   /**
    * C2-6: the `/api/nf-file` ticket store, created (TTL from
-   * `nebflow.json`) and injected by GatewayMain. The default keeps every
+   * `stand.json`) and injected by GatewayMain. The default keeps every
    * existing construction site (specs, tooling) compiling.
    */
   nfTicketStore: NfTicketStore = NfTicketStore.unsafeDefault(),
@@ -347,7 +347,7 @@ class WebSocketRoutes(
       folderId = metaOpt.flatMap(_.folderId)
       resolvedProjectRoot <- sharedResources.sessionStore.resolveProjectRoot(folderId)
       agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
-      // Compute effective projectRoot: folder setting → unified ~/.nebflow/projects
+      // Compute effective projectRoot: folder setting → unified ~/.stand/projects
       effectiveProjectRoot <- resolvedProjectRoot match
         case Some(pr) => IO.pure(Some(pr))
         case None =>
@@ -378,7 +378,7 @@ class WebSocketRoutes(
                     None
                 }
       // 2026-09-13（permshield S1）权限档位 = **应用级持久值**：agent 参数取唯一有效
-      // 档位（`SharedResources.effectiveSafetyMode` ⇒ `nebflow.json` 的
+      // 档位（`SharedResources.effectiveSafetyMode` ⇒ `stand.json` 的
       // `safety.defaultMode`）。这里既不消费 `SessionMeta.safetyMode`（盘上遗留值，
       // 非权威），也没有"本会话覆盖"可保留——档位对**所有**会话一致（作者 09-13
       // 「落全局持久，重启后仍生效」）。
@@ -413,7 +413,7 @@ class WebSocketRoutes(
           safetyMode = nebflow.core.SafetyMode.toString(effectiveMode),
           gitBranch = metaOpt.flatMap(_.gitBranch),
           rootSessionId = sessionId,
-          // Nebula 会话沙箱启用（2026-09-05 作者裁定 13:09）：写根=~/.nebflow
+          // Nebula 会话沙箱启用（2026-09-05 作者裁定 13:09）：写根=~/.stand
           // 数据根（root 特判在 AgentCore，按 SandboxPolicy.isNebulaRootSession
           // 取 PathUtil.dataRoot）。判定基准=WS 根会话 ∧ agent==Nebula——此处
           // 是 depth=0 全仓唯一 spawn 点，agentDef.name 是 agent 身份权威
@@ -938,7 +938,7 @@ class WebSocketRoutes(
 
   /**
    * ctxthresh 批：**作用域闸**（口径①/③；静态泄漏判据见
-   * `.nebflow/tools/20260915_ctxthresh_leak-check.sh`）——本功能**仅对 Nebula 的
+   * `.stand/tools/20260915_ctxthresh_leak-check.sh`）——本功能**仅对 Nebula 的
    * root 会话开放**。判据 = 下列合取（全部为真才放行）：
    *
    *   ① **身份面**：`isRootIdentitySession`（上）——排除主窗口切过去的 standalone
@@ -958,7 +958,7 @@ class WebSocketRoutes(
    * `_index.json` 落盘 `compactThresholdRatio=0.5`；且原实现只有 kind 闸，主窗口
    * 切到 general agent 会话时点环即写进该会话并持久化（违反作者逐字口径③）。
    * 现改为 fail-closed + Nebula 身份门（返工探针见
-   * `.nebflow/tools/20260915_ctxthresh_scope-recheck.mjs`）。
+   * `.stand/tools/20260915_ctxthresh_scope-recheck.mjs`）。
    */
   private def isRootScopeSession(sessionId: String): IO[Boolean] =
     if sessionId.isEmpty then IO.pure(false)
@@ -3285,7 +3285,7 @@ class WebSocketRoutes(
           end if
 
         case req @ GET -> _ if req.uri.path.renderString.startsWith("/voice-models/") =>
-          // Serve pre-downloaded voice model files from ~/.nebflow/voice-models/
+          // Serve pre-downloaded voice model files from ~/.stand/voice-models/
           // Allows offline Whisper inference without CDN dependency.
           val segs = req.uri.path.segments.map(_.encoded).toList
           if segs.sizeIs < 2 then NotFound()
@@ -3435,7 +3435,7 @@ class WebSocketRoutes(
   end broadcastServerConfig
 
   /**
-   * Persist thinking config to nebflow.json — targeted field update.
+   * Persist thinking config to stand.json — targeted field update.
    * 冻结修复（2026-08-27）：不再吞写盘错误——失败必须上浮给调用方回执
    * configUpdateFailed，否则用户看到「已保存」而重启后配置回滚（off 假成功）。
    * 调用方负责 writeLocked 串行化。
@@ -3961,7 +3961,7 @@ class WebSocketRoutes(
                                       val searchPaths = projectRoot.toList ::: commonDirs ::: List(home)
                                       val localPath =
                                         if !isFrontendBlob && hash.nonEmpty && fileSize > 0 then
-                                          findLocalFile(name, hash, fileSize, searchPaths)
+                                          WebSocketRoutes.findLocalFile(name, hash, fileSize, searchPaths)
                                         else None
                                       // Fallback: macOS Spotlight (finds files in Library, Containers, etc.)
                                       val spotlightPath = localPath match
@@ -4625,49 +4625,6 @@ class WebSocketRoutes(
     // 已于 2026-09-14 退役，此处不再有来源分叉）。
     handleUserText(sessionId, content, source = "rest-turn", fromUser = false)
 
-  // ============================================================
-  // Local file search for smart attachment resolution
-  // ============================================================
-
-  /** Directories to skip during filesystem search — build artifacts, caches, system dirs. */
-  private val skipDirs = Set(
-    "node_modules",
-    ".git",
-    "build",
-    "target",
-    "dist",
-    ".cache",
-    "__pycache__",
-    ".gradle",
-    ".idea",
-    ".vscode",
-    ".stand",
-    // L3 rebrand compat: the brand data dir name must be ignored too
-    // (identical to ".nebflow" today; duplicate entries are harmless here)
-    Branding.homeDirName,
-    "Library",
-    "Applications",
-    "Trash",
-    ".Trash",
-    ".npm",
-    ".yarn",
-    ".pnpm-store",
-    ".cargo",
-    ".rustup",
-    ".conda",
-    ".venv",
-    "venv",
-    "DerivedData",
-    ".m2",
-    ".ivy2",
-    ".sbt",
-    ".coursier",
-    "Pods",
-    "vendor",
-    "bower_components",
-    "Movies"
-  )
-
   private def resolveConsoleUserInput(sessionId: String, content: String): IO[String] =
     for
       resolved <- ConsoleQuoteResolver.resolve(content, sharedResources.msgTokens)
@@ -4840,91 +4797,6 @@ class WebSocketRoutes(
       }
 
   end quotesFromRefs
-
-  /**
-   * Search for a file by name and verify its SHA-256 hash matches.
-   * Searches directories in priority order. Does NOT follow symlinks.
-   * First matches by filename + size (cheap), then verifies by SHA-256 (expensive).
-   *
-   * @param name filename to search for
-   * @param expectedHash SHA-256 hex hash of the uploaded file
-   * @param expectedSize file size in bytes (used for fast pre-filtering)
-   * @param searchPaths directories to search in priority order
-   * @return absolute path of a matching local file, or None
-   */
-  private def findLocalFile(
-    name: String,
-    expectedHash: String,
-    expectedSize: Long,
-    searchPaths: List[String]
-  ): Option[String] =
-    import java.nio.file.{FileVisitResult, Files, Path, SimpleFileVisitor}
-    import java.security.MessageDigest
-
-    val targetName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
-    if targetName.isEmpty then None
-    else
-      val candidates = scala.collection.mutable.ListBuffer.empty[(Path, Long, Long)] // (path, mtime, size)
-
-      for searchRoot <- searchPaths if candidates.isEmpty do
-        val rootPath = Path.of(searchRoot)
-        if Files.isDirectory(rootPath) then
-          try
-            // No FOLLOW_LINKS — avoids symlink loops on macOS bundles (.fcpcache etc.)
-            Files.walkFileTree(
-              rootPath,
-              java.util.EnumSet.noneOf(classOf[java.nio.file.FileVisitOption]),
-              Integer.MAX_VALUE,
-              new SimpleFileVisitor[Path]:
-                override def preVisitDirectory(
-                  dir: Path,
-                  attrs: java.nio.file.attribute.BasicFileAttributes
-                ): FileVisitResult =
-                  if skipDirs.contains(dir.getFileName.toString) then FileVisitResult.SKIP_SUBTREE
-                  else FileVisitResult.CONTINUE
-
-                override def visitFile(
-                  file: Path,
-                  attrs: java.nio.file.attribute.BasicFileAttributes
-                ): FileVisitResult =
-                  // Fast filter: match filename + size before expensive hash computation
-                  if file.getFileName.toString == targetName && attrs.isRegularFile && attrs.size == expectedSize then
-                    candidates += ((file, attrs.lastModifiedTime.toMillis, attrs.size))
-                  FileVisitResult.CONTINUE
-
-                override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
-                  FileVisitResult.CONTINUE
-            )
-          catch
-            case _: Exception => // skip inaccessible directories
-        end if
-      end for
-      if candidates.isEmpty then None
-      else
-        // Verify SHA-256 for each candidate (already pre-filtered by name + size)
-        val hashMatches = candidates.toList.filter { (path, _, _) =>
-          try
-            val bytes = Files.readAllBytes(path)
-            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-            val hex = digest.map(b => String.format("%02x", b)).mkString
-            hex == expectedHash
-          catch case _: Exception => false
-        }
-
-        hashMatches match
-          case Nil => None
-          case (p, _, _) :: Nil => Some(p.toString)
-          case multiple =>
-            // Multiple identical copies: pick the most recently modified with shortest path
-            val sorted = multiple.sortBy { (path, mtime, _) =>
-              (-mtime, path.toString.length)
-            }
-            val chosen = sorted.head._1.toString
-            logger.info(s"Attachment '$name': ${multiple.size} local copies with same hash, chose: $chosen")
-            Some(chosen)
-      end if
-    end if
-  end findLocalFile
 
   /**
    * macOS Spotlight fallback — finds files that the filesystem walk misses
@@ -5531,6 +5403,135 @@ class WebSocketRoutes(
 end WebSocketRoutes
 
 object WebSocketRoutes:
+
+  // ============================================================
+  // Local file search for smart attachment resolution
+  // ============================================================
+
+  /** Directories to skip during filesystem search — build artifacts, caches, system dirs. */
+  private[gateway] val skipDirs: Set[String] = Set(
+    "node_modules",
+    ".git",
+    "build",
+    "target",
+    "dist",
+    ".cache",
+    "__pycache__",
+    ".gradle",
+    ".idea",
+    ".vscode",
+    // L3 rebrand compat: both brand state dir names must be ignored
+    // (canonical Branding.homeDirName + the legacy ".nebflow" spelling kept
+    // for the migration window; duplicate entries are harmless here)
+    ".nebflow",
+    Branding.homeDirName,
+    "Library",
+    "Applications",
+    "Trash",
+    ".Trash",
+    ".npm",
+    ".yarn",
+    ".pnpm-store",
+    ".cargo",
+    ".rustup",
+    ".conda",
+    ".venv",
+    "venv",
+    "DerivedData",
+    ".m2",
+    ".ivy2",
+    ".sbt",
+    ".coursier",
+    "Pods",
+    "vendor",
+    "bower_components",
+    "Movies"
+  )
+
+  /**
+   * Search for a file by name and verify its SHA-256 hash matches.
+   * Searches directories in priority order. Does NOT follow symlinks.
+   * First matches by filename + size (cheap), then verifies by SHA-256 (expensive).
+   *
+   * @param name filename to search for
+   * @param expectedHash SHA-256 hex hash of the uploaded file
+   * @param expectedSize file size in bytes (used for fast pre-filtering)
+   * @param searchPaths directories to search in priority order
+   * @return absolute path of a matching local file, or None
+   */
+  private[gateway] def findLocalFile(
+    name: String,
+    expectedHash: String,
+    expectedSize: Long,
+    searchPaths: List[String]
+  ): Option[String] =
+    import java.nio.file.{FileVisitResult, Files, Path, SimpleFileVisitor}
+    import java.security.MessageDigest
+
+    val targetName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
+    if targetName.isEmpty then None
+    else
+      val candidates = scala.collection.mutable.ListBuffer.empty[(Path, Long, Long)] // (path, mtime, size)
+
+      for searchRoot <- searchPaths if candidates.isEmpty do
+        val rootPath = Path.of(searchRoot)
+        if Files.isDirectory(rootPath) then
+          try
+            // No FOLLOW_LINKS — avoids symlink loops on macOS bundles (.fcpcache etc.)
+            Files.walkFileTree(
+              rootPath,
+              java.util.EnumSet.noneOf(classOf[java.nio.file.FileVisitOption]),
+              Integer.MAX_VALUE,
+              new SimpleFileVisitor[Path]:
+                override def preVisitDirectory(
+                  dir: Path,
+                  attrs: java.nio.file.attribute.BasicFileAttributes
+                ): FileVisitResult =
+                  if skipDirs.contains(dir.getFileName.toString) then FileVisitResult.SKIP_SUBTREE
+                  else FileVisitResult.CONTINUE
+
+                override def visitFile(
+                  file: Path,
+                  attrs: java.nio.file.attribute.BasicFileAttributes
+                ): FileVisitResult =
+                  // Fast filter: match filename + size before expensive hash computation
+                  if file.getFileName.toString == targetName && attrs.isRegularFile && attrs.size == expectedSize then
+                    candidates += ((file, attrs.lastModifiedTime.toMillis, attrs.size))
+                  FileVisitResult.CONTINUE
+
+                override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
+                  FileVisitResult.CONTINUE
+            )
+          catch
+            case _: Exception => // skip inaccessible directories
+        end if
+      end for
+      if candidates.isEmpty then None
+      else
+        // Verify SHA-256 for each candidate (already pre-filtered by name + size)
+        val hashMatches = candidates.toList.filter { (path, _, _) =>
+          try
+            val bytes = Files.readAllBytes(path)
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            val hex = digest.map(b => String.format("%02x", b)).mkString
+            hex == expectedHash
+          catch case _: Exception => false
+        }
+
+        hashMatches match
+          case Nil => None
+          case (p, _, _) :: Nil => Some(p.toString)
+          case multiple =>
+            // Multiple identical copies: pick the most recently modified with shortest path
+            val sorted = multiple.sortBy { (path, mtime, _) =>
+              (-mtime, path.toString.length)
+            }
+            val chosen = sorted.head._1.toString
+            NebflowLogger.forName("stand.ws").info(s"Attachment '$name': ${multiple.size} local copies with same hash, chose: $chosen")
+            Some(chosen)
+      end if
+    end if
+  end findLocalFile
 
   /**
    * 接管/直连失败码（bu-owner-restore-20261213）：前端 fallback 卡按码分档，而不是
