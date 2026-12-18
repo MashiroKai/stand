@@ -438,6 +438,34 @@ class GroupBotBridgeSpec extends munit.FunSuite:
     }
   }
 
+  test("GBP-SCN-029：Bot 行服务端已强制清空 mentions ⇒ 引擎侧不另判、不触发、零台账（回归确认）") {
+    withTempRoot { root =>
+      val f = newEngine(root).unsafeRunSync()
+      val now = System.currentTimeMillis()
+      // 服务端落库口径（link-server groups.rs ⑧′ + 定案 1）：带 senderBot 的行
+      // mentions_json 被强制清空 ⇒ 到达托管设备时 mentions = None（wire 无该键），
+      // 正文仍可能含 `@另一个Bot显示名` 的字面文本。引擎据此判定不触发。
+      val msg = MessageSummary(
+        id = 21L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@小红薯 请帮我查一下今天的发布窗口",
+        createdAt = now,
+        senderBot = Some(SenderBotIdentity("bot-other", Some("小红薯"))),
+        mentions = None
+      )
+      f.engine.onPulledMessages("conv-1", List(msg)).unsafeRunSync()
+      assertEquals(f.injected.get.unsafeRunSync(), Nil, "Bot 行（mentions 已清空）不得触发任何注入")
+      assertEquals(f.store.groupTriggerState(21L).unsafeRunSync(), None, "不得写 bot_group_triggers 任何状态（含 injected）")
+      // 定案 1 引擎侧不另判：即使陈旧/异常载荷仍带 mentions，senderBot 行依旧跳过（双保险，
+      // GBP-SCN-018 同向）；服务端清空是权威裁决，本侧不解析正文也不重算 mentions。
+      val stale = msg.copy(id = 22L, mentions = Some(List(SocialMentionRef("self-u", f.bot.id))))
+      f.engine.onPulledMessages("conv-1", List(stale)).unsafeRunSync()
+      assertEquals(f.injected.get.unsafeRunSync(), Nil, "陈旧 mentions 载荷亦不触发")
+      assertEquals(f.store.groupTriggerState(22L).unsafeRunSync(), None, "陈旧载荷亦不写台账")
+    }
+  }
+
   test("GBP-SCN-019：30min 补触发窗——窗外记 missed 不注入；窗内注入") {
     withTempRoot { root =>
       val now = System.currentTimeMillis()
