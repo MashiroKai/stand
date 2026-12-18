@@ -398,7 +398,16 @@
     "scala/nebflow/cli/TokenCommandSpec.scala:fixed-port:ca5769f2956e543c0c07c984c9234f3d6994f484ba00b5f48cbdcea436593c19",
     "scala/nebflow/cli/TokenCommandSpec.scala:fixed-port:cc051f10c8fa1648a2fa95cfb47809c8cbffdcb07e4b15daa8e9cc701966911f",
     "scala/nebflow/core/sandbox/SandboxSpec.scala:sleep:500a7eef4a5beb3d69b75a11e681ef9d0621c5353126e93914249b8c3374f1ff",
-    "scala/nebflow/testsupport/SpecCleanup.scala:sleep:c09a4d2713840ba69c91f693c75dcd948c6bcac06142aa986e852c312533c698"
+    "scala/nebflow/testsupport/SpecCleanup.scala:sleep:c09a4d2713840ba69c91f693c75dcd948c6bcac06142aa986e852c312533c698",
+    "scala/nebflow/core/tools/MemoryDirectWriteGuardSpec.scala:real-data-root:80c774567a1eddec95c8c1e936053e830b2b69380bbfb987241a0d2e862ea76e",
+    "scala/nebflow/gateway/auth/NfTicketRoutesSpec.scala:real-data-root:df588432a0917eb9695bbe8e7aa52965e7f9beb4545e210157c57d8bb49e43e6",
+    "scala/nebflow/llm/SearchProviderResolverSpec.scala:real-data-root:90a52fbe00fea3b7963169a14a4429bf2ea68c964ae056bcd4a55b52a893fe19",
+    "scala/nebflow/llm/SearchProviderResolverSpec.scala:real-data-root:1d9d09fe2df9366a29caa595b325663afef0c701e8c9cafee48e929a6a2240c7",
+    "scala/nebflow/llm/SearchProviderResolverSpec.scala:real-data-root:f7f72af96db4552ed4df6fcd7e8d7ee96651bd1ddb194f149d212872b9ad0359",
+    "scala/nebflow/llm/StandaloneSearchSpec.scala:real-data-root:d20c9cc249a8ae01fd0d78e6538d74f198b5b65f21527c71843f85cc38271487",
+    "scala/nebflow/neblink/social/UploadDiskWatermarkGateSpec.scala:real-data-root:c8e4eb14f4eebd2f9a7c717f4f8dc395850e370c9b9192bf1a7451a6dd9784db",
+    "scala/nebflow/testsupport/ToolRegistryIsolation.scala:real-data-root:0ad684a4559ab224c7b3e6f6efdfe59540b41dd9d5c04b332b0cefad1313ff8a",
+    "scala/nebflow/core/tools/RemoteAttachmentsSpec.scala:absolute-path:c6f8a4ea2b6797dc06f62de461d2fd9430ab8a6127be62b8bd8e5effe00014a5"
   ],
   "reasons": {
     "scala/nebflow/cli/DetachedApplySpec.scala:absolute-path:ec175d17a33b89934f99dc3304d43e7fa3b4983f62d4836715f7165eb2ccc04a": "scala/nebflow/cli/DetachedApplySpec.scala:429 absolute-path — 既存（2026-11-21/22 引入，非今晚）：absolute-path 文本命中，本批未改动",

@@ -8,16 +8,16 @@ import munit.CatsEffectSuite
 /**
  * 真实外网学术/通用搜索的联调钉子（arXiv / Crossref / Sogou）。
  *
- * 默认 **skip**（不发真实搜索请求、离线/CI 可跑）：设 `NEBFLOW_LIVE_E2E=1`
- * 才跑（gate 写法同 DeepseekDirectLiveE2ESpec）。运行：
- * `NEBFLOW_LIVE_E2E=1 sbt "testOnly nebflow.core.tools.AcademicSearchSpec"`。
+ * 默认 **skip**（不发真实搜索请求、离线/CI 可跑）：显式注入测试系统属性
+ * `-DNEBFLOW_LIVE_E2E=1` 才跑（不读进程环境变量，密闭性门禁要求显式注入）。运行：
+ * `sbt -DNEBFLOW_LIVE_E2E=1 "testOnly nebflow.core.tools.AcademicSearchSpec"`。
  */
 class AcademicSearchSpec extends CatsEffectSuite:
 
   private def requireLive(): Unit =
     assume(
-      sys.env.get("NEBFLOW_LIVE_E2E").contains("1"),
-      "set NEBFLOW_LIVE_E2E=1 to run live academic search (default: no network)"
+      sys.props.get("NEBFLOW_LIVE_E2E").contains("1"),
+      "set -DNEBFLOW_LIVE_E2E=1 to run live academic search (default: no network)"
     )
 
   private def search(query: String, engine: String) =
