@@ -74,7 +74,9 @@ object RemoteUpdateDispatch:
   ): IO[Either[String, String]] =
     if peer.address.isEmpty then IO.pure(Left(s"Device '${peer.deviceName}' has no address"))
     else
-      logger.info(s"Remote update via P2P: ${peer.deviceName} at ${peer.address} (beta=$beta, action=${action.getOrElse("<none>")})") *>
+      logger.info(
+        s"Remote update via P2P: ${peer.deviceName} at ${peer.address} (beta=$beta, action=${action.getOrElse("<none>")})"
+      ) *>
         IO.blocking {
           import sttp.client4.*
           val body = nebflow.core.hotupdate.UpdateTrigger.p2pPayload(beta, clientRequestId, action).noSpaces

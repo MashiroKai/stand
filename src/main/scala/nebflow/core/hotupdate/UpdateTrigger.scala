@@ -2,8 +2,8 @@ package nebflow.core.hotupdate
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{HCursor, Json}
 import io.circe.syntax.*
+import io.circe.{HCursor, Json}
 
 /**
  * 更新触发报的共享词汇与纯映射（更新包 OSS 直拉 + 两段式，2026-12-18）。
@@ -110,7 +110,9 @@ object UpdateTrigger:
     onProgress: Json => IO[Unit] = _ => IO.unit
   ): IO[Json] =
     if !KnownActions.contains(action) then
-      IO.pure(Json.obj("ok" -> false.asJson, "status" -> "failed".asJson, "error" -> s"Unknown update action: $action".asJson))
+      IO.pure(
+        Json.obj("ok" -> false.asJson, "status" -> "failed".asJson, "error" -> s"Unknown update action: $action".asJson)
+      )
     else
       coordinator match
         case None =>
