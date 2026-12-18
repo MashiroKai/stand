@@ -173,6 +173,54 @@ object DelegateTerminal:
       case None => ()
 
   /**
+   * #5336-M2：委托完成入队（不吞 Left）。
+   *  - mode B / 有绑定的现有路径：[[nebflow.core.project.ChangeAcceptanceEngine.submitOnDelegateCompleted]]；
+   *  - A 模式（引擎不建工作树，无绑定）：回落到 [[nebflow.core.project.DeliveryQueueDriver.enqueueFromDelegateRecord]]
+   *    解析回报的分支/提交锚点入队；
+   *  - 失败 ⇒ WARN + `.stand/change-queue/submit-failures.jsonl` 可见面（原因码写清）；
+   *  - 入队成功（非幂等重放）⇒ fire-and-forget kick 驱动一轮（事件触发）。
+   */
+  def submitCompletedDelegate(
+    rec: DelegateRegistry.Record
+  ): IO[Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck]] =
+    val ws = java.nio.file.Path
+      .of(rec.projectWorkspace.getOrElse(rec.cwd))
+      .toAbsolutePath
+      .normalize
+    IO.blocking {
+      val first: Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck] =
+        (rec.taskId.map(_.trim).filter(_.nonEmpty), rec.project.map(_.trim).filter(_.nonEmpty)) match
+          case (Some(_), Some(_)) =>
+            nebflow.core.project.ChangeAcceptanceEngine.submitOnDelegateCompleted(rec) match
+              case Some(Left(err)) if err.startsWith("NO_BOUND_BRANCH") =>
+                nebflow.core.project.DeliveryQueueDriver.enqueueFromDelegateRecord(rec)
+              case Some(res) => res
+              case None =>
+                nebflow.core.project.DeliveryQueueDriver.enqueueFromDelegateRecord(rec)
+          case _ =>
+            nebflow.core.project.DeliveryQueueDriver.enqueueFromDelegateRecord(rec)
+      first match
+        case Left(err) =>
+          nebflow.core.project.DeliveryQueueDriver.recordSubmitFailure(ws, rec.id, err)
+          Left(err)
+        case Right(ack) =>
+          Right(ack)
+    }.handleErrorWith(e =>
+      val msg = s"SUBMIT_EXCEPTION: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
+      IO.blocking(nebflow.core.project.DeliveryQueueDriver.recordSubmitFailure(ws, rec.id, msg)).attempt.void
+        .as(Left(msg): Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck])
+    ).flatMap {
+      case Right(ack) if !ack.idempotentReplay =>
+        // 事件触发：入队后立即 kick 一轮（不让门检拖住终态回投）。
+        IO.blocking(nebflow.core.project.DeliveryWatchdog.kick(ws))
+          .handleErrorWith(e => IO(nebflow.core.project.DeliveryQueueDriver.logKickFailure(rec.id, e)))
+          .start
+          .void
+          .as(Right(ack): Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck])
+      case other => IO.pure(other)
+    }
+
+  /**
    * 任意终态的统一清理（BackoffSupervisor.notifyParentAndStop 内，gate
    * source="delegate"）：failed/cancelled 的补判词行（completed 腿的判词行已由
    * [[onCompleted]] 写，此处不重复）。
@@ -243,9 +291,17 @@ object DelegateTerminal:
         }
     val autoChangeSubmit: IO[Unit] =
       if eventType == "completed" then
-        IO.blocking {
-          record.foreach(nebflow.core.project.ChangeAcceptanceEngine.submitOnDelegateCompleted)
-        }.handleErrorWith(e => logger.warn(s"delegate auto change-submit failed for $delegateId: ${e.getMessage}"))
+        record match
+          case None => IO.unit
+          case Some(rec) =>
+            submitCompletedDelegate(rec).flatMap {
+              case Left(err) =>
+                logger.warn(s"delegate auto change-submit rejected for $delegateId: $err")
+              case Right(ack) =>
+                logger.info(
+                  s"delegate change enqueued for $delegateId: change=${ack.change.changeId} target=${ack.change.targetRef} replay=${ack.idempotentReplay}"
+                )
+            }
       else IO.unit
     verdictLine *> autoChangeSubmit *> pluginRelease *> standbyClear *> frozenClear
   end onTerminalCleanup
