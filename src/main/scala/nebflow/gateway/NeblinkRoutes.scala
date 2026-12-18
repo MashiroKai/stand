@@ -1318,71 +1318,85 @@ private[gateway] object NeblinkRoutes:
               val channel =
                 if beta then nebflow.core.hotupdate.UpdateChannel.Beta
                 else nebflow.core.hotupdate.UpdateChannel.Stable
-              sharedResources.updateOrchestrator match
-                case None =>
-                  Ok(
-                    Json.obj(
-                      "ok" -> false.asJson,
-                      "error" -> "Update orchestrator is unavailable in this instance".asJson
-                    )
-                  )
-                case Some(orchestrator) =>
-                  val updateReq = nebflow.core.hotupdate.UpdateRequest(
-                    source = source,
-                    confirm = confirmed,
-                    channel = channel,
-                    // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
-                    // 远端/中继触发面不自带等待时长。
-                    idempotencyKey = idemKey
-                  )
+              // 可选 `action`（prepare|confirm|later，词汇与中继隧道逐字一致）：
+              // 带 action 的请求走协调器两段式（prepare = 读官网清单 → 从 OSS HTTPS
+              // 下载 → 校 sha256 与 sizeBytes → 落现有待装区 READY，**不装不重启**）；
+              // 缺席 = 旧编排器路径逐字节不变（会自动装+重启）。
+              val action = nebflow.core.hotupdate.UpdateTrigger.parseAction(hc)
+              val updateReq = nebflow.core.hotupdate.UpdateRequest(
+                source = source,
+                confirm = confirmed,
+                channel = channel,
+                // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                // 远端/中继触发面不自带等待时长。
+                idempotencyKey = idemKey
+              )
+              action match
+                case Some(act) =>
                   logger.info(
-                    s"[neblink] Remote update requested via P2P (source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
+                    s"[neblink] Remote update action requested via P2P (action=$act, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
                   ) *>
-                    orchestrator.request(updateReq).flatMap {
-                      case nebflow.core.hotupdate.UpdateAdmission.Accepted(key) =>
-                        Ok(
-                          Json.obj(
-                            "ok" -> true.asJson,
-                            "accepted" -> true.asJson,
-                            "status" -> "accepted".asJson,
-                            "source" -> source.wire.asJson,
-                            "channel" -> channel.wire.asJson,
-                            "idempotencyKey" -> key.asJson,
-                            "message" -> s"Update accepted (source=${source.wire})".asJson
-                          )
+                    nebflow.core.hotupdate.UpdateTrigger
+                      .routeAction(sharedResources.updateCoordinator, act, updateReq)
+                      .flatMap(Ok(_))
+                case None =>
+                  sharedResources.updateOrchestrator match
+                    case None =>
+                      Ok(
+                        Json.obj(
+                          "ok" -> false.asJson,
+                          "error" -> "Update orchestrator is unavailable in this instance".asJson
                         )
-                      case nebflow.core.hotupdate.UpdateAdmission.AlreadyInFlight(key, phase) =>
-                        Ok(
-                          Json.obj(
-                            "ok" -> true.asJson,
-                            "accepted" -> true.asJson,
-                            "status" -> "already-in-flight".asJson,
-                            "phase" -> phase.wire.asJson,
-                            "source" -> source.wire.asJson,
-                            "idempotencyKey" -> key.asJson,
-                            "message" -> s"Update already in flight (phase=${phase.wire})".asJson
-                          )
-                        )
-                      case nebflow.core.hotupdate.UpdateAdmission.Busy(phase, activeSource, key) =>
-                        Ok(
-                          Json.obj(
-                            "ok" -> false.asJson,
-                            "status" -> "busy".asJson,
-                            "phase" -> phase.wire.asJson,
-                            "activeSource" -> activeSource.wire.asJson,
-                            "idempotencyKey" -> key.asJson,
-                            "error" -> s"Update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)".asJson
-                          )
-                        )
-                      case nebflow.core.hotupdate.UpdateAdmission.Refused(reason, detail) =>
-                        Ok(
-                          Json.obj(
-                            "ok" -> false.asJson,
-                            "reason" -> reason.wire.asJson,
-                            "error" -> s"${reason.wire}: $detail".asJson
-                          )
-                        )
-                    }
+                      )
+                    case Some(orchestrator) =>
+                      logger.info(
+                        s"[neblink] Remote update requested via P2P (source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
+                      ) *>
+                        orchestrator.request(updateReq).flatMap {
+                          case nebflow.core.hotupdate.UpdateAdmission.Accepted(key) =>
+                            Ok(
+                              Json.obj(
+                                "ok" -> true.asJson,
+                                "accepted" -> true.asJson,
+                                "status" -> "accepted".asJson,
+                                "source" -> source.wire.asJson,
+                                "channel" -> channel.wire.asJson,
+                                "idempotencyKey" -> key.asJson,
+                                "message" -> s"Update accepted (source=${source.wire})".asJson
+                              )
+                            )
+                          case nebflow.core.hotupdate.UpdateAdmission.AlreadyInFlight(key, phase) =>
+                            Ok(
+                              Json.obj(
+                                "ok" -> true.asJson,
+                                "accepted" -> true.asJson,
+                                "status" -> "already-in-flight".asJson,
+                                "phase" -> phase.wire.asJson,
+                                "source" -> source.wire.asJson,
+                                "idempotencyKey" -> key.asJson,
+                                "message" -> s"Update already in flight (phase=${phase.wire})".asJson
+                              )
+                            )
+                          case nebflow.core.hotupdate.UpdateAdmission.Busy(phase, activeSource, key) =>
+                            Ok(
+                              Json.obj(
+                                "ok" -> false.asJson,
+                                "status" -> "busy".asJson,
+                                "phase" -> phase.wire.asJson,
+                                "activeSource" -> activeSource.wire.asJson,
+                                "idempotencyKey" -> key.asJson,
+                                "error" -> s"Update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)".asJson
+                              )
+                            )
+                          case nebflow.core.hotupdate.UpdateAdmission.Refused(reason, detail) =>
+                            Ok(
+                              Json.obj(
+                                "ok" -> false.asJson,
+                                "reason" -> reason.wire.asJson,
+                                "error" -> s"${reason.wire}: $detail".asJson
+                              )
+                            )
+                        }
             }
         }
 
@@ -1533,7 +1547,13 @@ private[gateway] object NeblinkRoutes:
             case Some(ns) =>
               req.as[Json].flatMap { body =>
                 val targetDevice = body.hcursor.downField("device").as[String].getOrElse("")
-                val beta = body.hcursor.downField("beta").as[Boolean].getOrElse(false)
+                // 通道标识：CLI 发 `channel`（beta|stable）+ `beta`；此前这里只读 beta，
+                // 把 CLI 显式 `--channel stable` 在 beta 设备上的请求吞成 beta。改为与对端
+                // `/api/neblink/update` / WS 同款的 channel→beta 解析。
+                val beta = nebflow.core.hotupdate.UpdateTrigger.parseBeta(body.hcursor)
+                // 可选 `action`（prepare|confirm|later）：更新包 OSS 直拉两段式的触发报。
+                // 缺席 ⇒ 旧行为逐字节不变（自动装+重启的旧编排器路径）。
+                val action = nebflow.core.hotupdate.UpdateTrigger.parseAction(body.hcursor)
                 // 幂等键（hotupdate 批 3 · G8）：**可选**读取（缺席 = 现行为逐字节不变）；
                 // 空串归一成缺席（与「本次未带键」同语义，见契约 §B.2「缺席 = 本次未带键」）。
                 val clientRequestId = body.hcursor
@@ -1542,7 +1562,7 @@ private[gateway] object NeblinkRoutes:
                   .toOption
                   .map(_.trim)
                   .filter(_.nonEmpty)
-                doRemoteUpdate(ns, targetDevice, beta, clientRequestId).flatMap {
+                doRemoteUpdate(ns, targetDevice, beta, clientRequestId, action).flatMap {
                   // 未走 ApiJson 信封助手:remote-update 族用 success 键(非 ok),字段名属跨端契约,保持手写(2026-09-25)
                   case Right(msg) => Ok(Json.obj("success" -> true.asJson, "message" -> msg.asJson))
                   case Left(err) => Ok(Json.obj("success" -> false.asJson, "error" -> err.asJson))
@@ -1608,14 +1628,21 @@ private[gateway] object NeblinkRoutes:
     ns: nebflow.neblink.core.NeblinkService,
     targetDevice: String,
     beta: Boolean,
-    clientRequestId: Option[String] = None
+    clientRequestId: Option[String] = None,
+    action: Option[String] = None
   )(using ctx: RestApiCtx): IO[Either[String, String]] =
     import ctx.*
 
     // fleet 批（2026-11-01）收口：P2P → 中继的派发**唯一实现**在
     // [[nebflow.neblink.relay.RemoteUpdateDispatch]]（批量推送与单台点击共用同一腿）。
     // 本方法保留为薄壳：调用方（REST 路由此处）零改动，派发语义逐字不变。
-    nebflow.neblink.relay.RemoteUpdateDispatch.dispatchByName(ns, targetDevice, beta, clientRequestId)
+    nebflow.neblink.relay.RemoteUpdateDispatch.dispatchByName(
+      ns,
+      targetDevice,
+      beta,
+      clientRequestId,
+      action
+    )
 
   end doRemoteUpdate
 
