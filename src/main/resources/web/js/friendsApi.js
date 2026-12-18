@@ -1779,6 +1779,51 @@ export async function getGroupBots(groupId) {
   return normalizeGroupBotRoster(entry || { bots: [], selfUserId: String(m.self.userId || '') });
 }
 
+/** POST /api/groups/{id}/bots → 成员把自己名下 Bot 申请入群（群聊 Bot 批1 既有协议；
+ *  2026-12-18 裁定：面板批按批 1 口径补前端调用面，不改协议 / 后端 / 网关）。
+ *  body = `GroupBotApplyBody`（link-server groups.rs:1248-1320）：
+ *  `{botId, displayName, intro?, avatar?, hostDeviceId?}`（只放有值的键）；
+ *  displayName 必填（缺 / 空 ⇒ 422 invalid_display_name；默认 Bot 不得继承默认名）。
+ *  成功回执 201 `{ok:true, bot: GroupBotEntry(state='pending'), selfUserId}`。
+ *  错误码族：404 group_not_found / 403 not_member / 409 bot_name_taken /
+ *  409 bot_already_in_group / 410 bot_invite_expired / 404 bot_not_found /
+ *  409 invalid_bot_state。旧服务端无此路由 ⇒ 404 / 405（或网关未就绪网络错），
+ *  调用方统一按「服务端未就绪」单点提示（见 friendGroups.openGroupSettings）。 */
+export async function applyGroupBot(groupId, payload) {
+  const body = {};
+  if (payload && typeof payload === 'object') {
+    if (payload.botId !== undefined && payload.botId !== null && String(payload.botId).trim()) body.botId = String(payload.botId).trim();
+    if (typeof payload.displayName === 'string' && payload.displayName.trim()) body.displayName = payload.displayName.trim();
+    if (typeof payload.intro === 'string' && payload.intro.trim()) body.intro = payload.intro.trim();
+    if (payload.avatar && typeof payload.avatar === 'object') body.avatar = payload.avatar;
+    if (typeof payload.hostDeviceId === 'string' && payload.hostDeviceId.trim()) body.hostDeviceId = payload.hostDeviceId.trim();
+  }
+  if (!MOCK) return req('POST', `/api/groups/${encodeURIComponent(groupId)}/bots`, body);
+  await delay();
+  const m = mockStore();
+  const selfId = String((m.self && m.self.userId) || '');
+  if (!body.botId) throw mockError('invalid_bot_id', 422);
+  if (!body.displayName) throw mockError('invalid_display_name', 422);
+  const entry = (m.groupBots[groupId] = m.groupBots[groupId] || { bots: [], pendingBots: [] });
+  const all = [...(entry.bots || []), ...(entry.pendingBots || [])];
+  if (all.some((r) => r && r.displayName === body.displayName)) throw mockError('bot_name_taken', 409);
+  if (all.some((r) => r && String(r.botId) === body.botId && String(r.ownerUserId) === selfId)) throw mockError('bot_already_in_group', 409);
+  const row = {
+    ownerUserId: selfId,
+    botId: body.botId,
+    displayName: body.displayName,
+    state: 'pending',
+    intro: body.intro || '',
+    avatar: body.avatar || null,
+    hostDeviceId: body.hostDeviceId || null,
+    hostDeviceOnline: false,
+    createdAtMs: Date.now(),
+  };
+  entry.pendingBots = Array.isArray(entry.pendingBots) ? entry.pendingBots : [];
+  entry.pendingBots.push(row);
+  return { ok: true, bot: row, selfUserId: selfId };
+}
+
 /** POST /api/groups/{id}/bots/{owner}/{botId}/approve → 两阶段第②步（GBP-SCN-003）。
  *  群 owner/admin 权威闸在服务端；错误码族与 group_gate 同源（403 forbidden 等）。 */
 export async function approveGroupBot(groupId, ownerUserId, botId) {

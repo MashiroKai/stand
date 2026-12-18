@@ -151,9 +151,17 @@ const ROSTER = {
 
 const MESSAGES = { 'g-1': GROUP_MSGS, 'g-2': [], 'g-3': [] };
 
+/** 我名下 Bot（GET /api/bots；添加 Bot 候选：默认 Bot 必填显示名 + 自定义 Bot）。 */
+const OWN_BOTS = [
+  { id: 'bot-own-1', name: '速记助手', isDefault: false, intro: '会议纪要与待办整理', avatar: null },
+  { id: 'bot-default', name: 'Nebula', isDefault: true, intro: '默认智能体', avatar: null },
+];
+
 /** Node 侧捕获的群发请求（POST /api/groups/g-1/messages）。 */
 const SENT = [];
-const ROUTE_HITS = { botsG2: 0 };
+const ROUTE_HITS = { botsG2: 0, applyBots: 0 };
+const APPLY_REQ = [];
+let applyFail404 = false;
 /** P5f 名册晚到门闩：置 Promise 则 /members 请求挂起（名册未落定态），置 null 放行。 */
 let membersHold = null;
 let srvSeq = 200;
@@ -167,8 +175,8 @@ const ORIGIN = await new Promise((resolve) => {
 let push = () => {};
 let consoleErrors = [];
 
-async function newPage(browser) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+async function newPage(browser, viewport = { width: 1280, height: 800 }, extraContext = {}) {
+  const context = await browser.newContext({ viewport, ...extraContext });
   const page = await context.newPage();
   consoleErrors = [];
   page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`));
@@ -203,12 +211,34 @@ async function newPage(browser) {
     if (p === '/api/groups') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUPS) });
     if (p === '/api/groups/invites') return route.fulfill({ status: 200, contentType: 'application/json', body: '{"incoming":[]}' });
 
-    // 群 Bot 名册路由（先于通配；g-2 = 旧服务端 404 面）
+    // 我名下 Bot（添加 Bot 候选）
+    if (p === '/api/bots' && method === 'GET') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ bots: OWN_BOTS }) });
+    }
+
+    // 群 Bot 名册路由（先于通配；g-2 = 旧服务端 404 面；POST = 成员申请入群）
     let m = p.match(/^\/api\/groups\/([^/]+)\/bots$/);
     if (m) {
       const gid = decodeURIComponent(m[1]);
       if (gid === 'g-2') { ROUTE_HITS.botsG2++; return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not_found"}' }); }
       const roster = ROSTER[gid];
+      if (method === 'POST') {
+        ROUTE_HITS.applyBots++;
+        let body = {};
+        try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* 容忍 */ }
+        if (applyFail404) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not_found"}' });
+        APPLY_REQ.push({ gid, body });
+        if (!roster) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"group_not_found"}' });
+        if (!body.displayName) return route.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"invalid_display_name"}' });
+        const row = {
+          ownerUserId: SELF_ID, botId: String(body.botId || ''), displayName: String(body.displayName),
+          state: 'pending', intro: body.intro || '', avatar: body.avatar || null,
+          hostDeviceId: null, hostDeviceOnline: false, createdAtMs: T0,
+        };
+        roster.pendingBots = Array.isArray(roster.pendingBots) ? roster.pendingBots : [];
+        roster.pendingBots.push(row);
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, bot: row, selfUserId: SELF_ID }) });
+      }
       if (!roster) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ bots: [], selfUserId: SELF_ID }) });
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(roster) });
     }
@@ -317,6 +347,10 @@ async function newPage(browser) {
   }, undefined, { timeout: 20000 });
   await page.waitForSelector('#chat .row', { timeout: 15000 });
   await page.waitForTimeout(400);
+  if (viewport.width <= 500) {
+    await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), undefined, { timeout: 15000 });
+    await page.waitForTimeout(300);
+  }
   return { page, context };
 }
 
@@ -594,17 +628,29 @@ try {
   check('P8 未知 kind（poll_v2）按文本渲染不丢行 + dataset.unknownKind QA 面',
     !!r110 && r110.unknownKind === 'poll_v2' && r110.textKept && r110.hasBubble, JSON.stringify(r110));
 
-  // ── P9 成员面板 Bot 区（GBP-SCN-003/006 + 025 降级）──────────────────────
-  // 桌面主宿主形态：窗头（含 .fm-gs-open / 关闭键）被 mountInMain 移进 #header；
-  // 抽屉/吐司仍落在 #fm-chat-overlay 的 modal 内。入口选择器取页面级（同一时刻
-  // 只有当前会话的窗头在场）。
+  // ── P9 群聊配置面板 · 群 Bot 页（GBP-SCN-003/006 + 025 降级；#4810 阶段 2）────
+  // 入口不变（窗头 .fm-gs-open）；面板 = Bot 资料卡同壳、body 级模态（不再挂
+  // #fm-chat-overlay 内）；群 Bot 页 = 主页导航行「群 Bot」进入。
   await page.click('.fm-gs-open');
-  await page.waitForSelector('#fm-chat-overlay .fm-group-settings', { timeout: 8000 });
-  await page.waitForSelector('#fm-chat-overlay .fm-group-settings .fm-gs-bots:not([hidden])', { timeout: 10000 });
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings[data-fm-gs-panel="group-settings"]', { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelectorAll('.fm-gs-modal .fm-gs-mem[data-user-id]').length === 4, undefined, { timeout: 10000 });
+  const panel1 = await page.evaluate(() => {
+    const root = document.querySelector('.fm-gs-modal.fm-group-settings');
+    const nav = root ? root.querySelector('[data-fm-gs-nav="bots"]') : null;
+    return {
+      closeBtns: root ? root.querySelectorAll('.ui-close-btn').length : 0,
+      navVisible: !!nav && !nav.hidden && nav.offsetParent !== null,
+      members: root ? root.querySelectorAll('.fm-gs-mem[data-user-id]').length : 0,
+    };
+  });
+  check('P9o 面板打开：Bot 资料卡同壳 + 唯一左上 × + 成员网格 4 人 + 群 Bot 导航行可见',
+    panel1.closeBtns === 1 && panel1.navVisible && panel1.members === 4, JSON.stringify(panel1));
+  await page.click('.fm-group-settings [data-fm-gs-nav="bots"]');
+  await page.waitForSelector('.fm-group-settings[data-profile-subpage="bots"]', { timeout: 8000 });
   await page.waitForFunction(() => document.querySelectorAll('.fm-group-settings .fm-gs-bot-row').length >= 3, undefined, { timeout: 10000 });
 
   const drawer1 = await page.evaluate(() => {
-    const root = document.querySelector('#fm-chat-overlay .fm-group-settings');
+    const root = document.querySelector('.fm-group-settings[data-profile-subpage="bots"]');
     const rowOf = (id) => root.querySelector(`.fm-gs-bot-row[data-bot-id="${id}"]`);
     const b1 = rowOf('bot-1'), b2 = rowOf('bot-2'), b3 = rowOf('bot-3');
     const pick = (row) => row && ({
@@ -617,11 +663,12 @@ try {
       approve: !!row.querySelector('.fm-gs-bot-approve'),
       remove: !!row.querySelector('.fm-gs-bot-remove'),
       avatar: !!row.querySelector('.fm-gs-bot-av') && row.querySelector('.fm-gs-bot-av').childElementCount > 0,
+      addEntry: !!root.querySelector('[data-fm-gs-nav="add-bot"]'),
     });
-    return { count: root.querySelectorAll('.fm-gs-bot-row').length, b1: pick(b1), b2: pick(b2), b3: pick(b3) };
+    return { count: root.querySelectorAll('.fm-gs-bot-row').length, b1: pick(b1), b2: pick(b2), b3: pick(b3), addEntry: !!(root.querySelector('[data-fm-gs-nav="add-bot"]')) };
   });
-  check('P9a Bot 区三行（2 在册 + 1 待批），行头像为 Bot 头像（非灰占位）',
-    drawer1.count === 3 && drawer1.b1 && drawer1.b1.avatar && drawer1.b2 && drawer1.b2.avatar && drawer1.b3 && drawer1.b3.avatar,
+  check('P9a 群 Bot 页三行（2 在册 + 1 待批），行头像为 Bot 头像（非灰占位）+ 添加入口始终可见',
+    drawer1.count === 3 && drawer1.b1 && drawer1.b1.avatar && drawer1.b2 && drawer1.b2.avatar && drawer1.b3 && drawer1.b3.avatar && drawer1.addEntry,
     JSON.stringify(drawer1));
   check('P9b bot-1 档案：名「小红薯」+ 已批准 chip + 托管设备在线 + 创建者/介绍副行',
     drawer1.b1.name === '小红薯' && drawer1.b1.stateTag === '已批准' && drawer1.b1.hostOnline
@@ -629,20 +676,20 @@ try {
     JSON.stringify(drawer1.b1));
   check('P9c bot-2 托管设备离线提示（Display hint only）+ 移出键在场（owner 入口闸）',
     drawer1.b2.name === '设计搭子' && !drawer1.b2.hostOnline && drawer1.b2.hostTitle === '托管设备离线' && drawer1.b2.remove, JSON.stringify(drawer1.b2));
-  check('P9d bot-3 入群确认卡：待批 chip + 批准键 + 移出键',
+  check('P9d bot-3 入群确认卡：待批 chip + 批准键 + 拒绝键',
     drawer1.b3.name === '日程管家' && drawer1.b3.pendingTag && drawer1.b3.stateTag === '待批准' && drawer1.b3.approve && drawer1.b3.remove,
     JSON.stringify(drawer1.b3));
 
-  // 批准流：POST approve → 名册失效重取 → 抽屉重建（bot-3 翻已批准、批准键消失）
+  // 批准流：POST approve → 名册失效重取 → 群 Bot 页就地重渲染（bot-3 翻已批准、批准键消失）
   await page.click('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-3"] .fm-gs-bot-approve');
   await page.waitForFunction(() => {
     const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-3"]');
     return !!row && !row.querySelector('.fm-gs-bot-approve') && !!row.querySelector('.fm-role-tag')
       && row.querySelector('.fm-role-tag').textContent === '已批准';
   }, undefined, { timeout: 10000 });
-  check('P9e 批准流：approve POST 后抽屉重建，bot-3 翻「已批准」、批准键退役', true);
+  check('P9e 批准流：approve POST 后群 Bot 页重渲染，bot-3 翻「已批准」、批准键退役', true);
 
-  // 移出流：confirm 弹窗（#delete-box）→ DELETE → 抽屉重建（bot-2 行消失）
+  // 移出流：confirm 弹窗（#delete-box）→ DELETE → 群 Bot 页重渲染（bot-2 行消失）
   await page.click('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-2"] .fm-gs-bot-remove');
   await page.waitForSelector('#delete-box', { state: 'visible', timeout: 8000 });
   const confirmText = await page.evaluate(() => {
@@ -655,29 +702,279 @@ try {
     const root = document.querySelector('.fm-group-settings');
     return !!root && !root.querySelector('.fm-gs-bot-row[data-bot-id="bot-2"]');
   }, undefined, { timeout: 10000 });
-  check('P9g 移出流：DELETE 后抽屉重建，bot-2 行消失', true);
+  check('P9g 移出流：DELETE 后群 Bot 页重渲染，bot-2 行消失', true);
 
-  // ── P9' 404 降级（GBP-SCN-025）：旧服务端名册路由缺席 ⇒ 整区静默缺席 ──────
-  // 主宿主下 ✕ 关闭键由 CSS 收起（可见性为 0）——程序化点击同一关闭腿。
+  // 关闭面板（子页先退 → 主面板 ×）再关窗
+  await page.click('.fm-group-settings[data-profile-subpage="bots"] .profile-subpage-back-btn');
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings:not([hidden])', { timeout: 5000 });
+  await page.click('.fm-gs-modal .fm-gs-close');
+  await page.waitForFunction(() => !document.querySelector('.fm-group-settings'), undefined, { timeout: 5000 });
+
+  // ── P9' 404 降级（GBP-SCN-025）：旧服务端名册路由缺席 ⇒ 群 Bot 导航行静默缺席 ──
   await page.evaluate(() => { const b = document.querySelector('#header .fm-modal-close'); if (b) b.click(); });
   await page.waitForFunction(() => !document.getElementById('fm-chat-overlay'), undefined, { timeout: 8000 });
   await page.click('.fm-conv-row[data-conversation-id="g-2"]');
   await page.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 10000 });
   await page.waitForTimeout(400);
   await page.click('.fm-gs-open');
-  await page.waitForSelector('#fm-chat-overlay .fm-group-settings', { timeout: 8000 });
-  await page.waitForSelector('#fm-chat-overlay .fm-group-settings .fm-member-row', { timeout: 10000 });
-  await page.waitForTimeout(600); // 名册腿（404）落地窗口
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings', { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelectorAll('.fm-gs-modal .fm-gs-mem[data-user-id]').length >= 2, undefined, { timeout: 10000 });
+  await page.waitForTimeout(700); // 名册腿（404）落地窗口
   const degraded = await page.evaluate(() => {
-    const root = document.querySelector('#fm-chat-overlay .fm-group-settings');
-    const sec = root.querySelector('.fm-gs-bots');
+    const root = document.querySelector('.fm-gs-modal.fm-group-settings');
+    const nav = root ? root.querySelector('[data-fm-gs-nav="bots"]') : null;
     return {
-      secHidden: !sec || sec.hidden === true || sec.offsetParent === null,
-      noBotRows: !root.querySelector('.fm-gs-bot-row'),
+      navHidden: !nav || nav.hidden === true || nav.offsetParent === null,
+      noBotRows: !document.querySelector('.fm-gs-bot-row'),
     };
   });
-  check("P9h 名册 404 ⇒ Bot 区整区缺席（无空壳段、无报错）且 GET …/bots 确实打到 404",
-    degraded.secHidden && degraded.noBotRows && ROUTE_HITS.botsG2 >= 1, JSON.stringify({ ...degraded, hits: ROUTE_HITS.botsG2 }));
+  check("P9h 名册 404 ⇒ 群 Bot 导航行静默缺席（无空壳页、无报错）且 GET …/bots 确实打到 404",
+    degraded.navHidden && degraded.noBotRows && ROUTE_HITS.botsG2 >= 1, JSON.stringify({ ...degraded, hits: ROUTE_HITS.botsG2 }));
+
+  // ── P10 群聊配置面板（#4810 阶段 2）：主页 / 移出模式 / 群 Bot / 成员详情 /
+  //    群公告 / 添加成员 / 添加 Bot / 批准圆角 / 唯一 × / 空态与申请链路 ──────
+  await page.click('.fm-gs-modal .fm-gs-close');
+  await page.waitForFunction(() => !document.querySelector('.fm-group-settings'), undefined, { timeout: 5000 });
+  await page.evaluate(() => { const b = document.querySelector('#header .fm-modal-close'); if (b) b.click(); });
+  await page.waitForFunction(() => !document.getElementById('fm-chat-overlay'), undefined, { timeout: 8000 });
+  await page.click('.fm-conv-row[data-conversation-id="g-1"]');
+  await page.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 10000 });
+  await page.click('.fm-gs-open');
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings', { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelectorAll('.fm-gs-modal .fm-gs-mem[data-user-id]').length === 4, undefined, { timeout: 10000 });
+
+  const p10home = await page.evaluate(() => {
+    const root = document.querySelector('.fm-gs-modal.fm-group-settings');
+    const close = root.querySelector('.fm-gs-close');
+    const rect = close ? close.getBoundingClientRect() : null;
+    const box = root.getBoundingClientRect();
+    return {
+      closeCount: root.querySelectorAll('.ui-close-btn').length,
+      closeTopLeft: !!rect && (rect.left - box.left) < 130 && (rect.top - box.top) < 130 && rect.left >= box.left && rect.top >= box.top,
+      heroName: root.querySelector('.profile-hero-name') ? root.querySelector('.profile-hero-name').textContent : '',
+      badge: root.querySelector('.profile-hero-pill') ? root.querySelector('.profile-hero-pill').textContent : '',
+      titleInput: root.querySelector('.profile-inline-input') ? root.querySelector('.profile-inline-input').value : '',
+      dangerLabel: root.querySelector('.profile-danger-btn') ? root.querySelector('.profile-danger-btn').textContent : '',
+      state: root.dataset.state,
+    };
+  });
+  check('P10a 主页：唯一左上 × + 群名 hero/群聊徽标 + 群聊名称输入 + owner 危险键=解散群聊',
+    p10home.closeCount === 1 && p10home.closeTopLeft && p10home.heroName === '产品设计评审组'
+      && p10home.badge === '群聊' && p10home.titleInput === '产品设计评审组' && p10home.dangerLabel === '解散群聊'
+      && p10home.state === 'default', JSON.stringify(p10home));
+
+  await page.click('.fm-gs-modal .fm-gs-minus');
+  await page.waitForFunction(() => document.querySelector('.fm-gs-modal.fm-group-settings')?.dataset.state === 'remove', undefined, { timeout: 5000 });
+  const p10remove = await page.evaluate(() => {
+    const root = document.querySelector('.fm-gs-modal.fm-group-settings');
+    const badgeKai = root.querySelector('.fm-gs-mem[data-user-id="u-kai"] .fm-gs-rmbadge');
+    const badgeOwner = root.querySelector('.fm-gs-mem[data-user-id="me-account"] .fm-gs-rmbadge');
+    const minus = root.querySelector('.fm-gs-minus');
+    const done = root.querySelector('.fm-gs-done');
+    return {
+      state: root.dataset.state,
+      kaiBadge: badgeKai ? getComputedStyle(badgeKai).display : null,
+      ownerBadge: badgeOwner ? getComputedStyle(badgeOwner).display : null,
+      minusDisplay: minus ? getComputedStyle(minus).display : null,
+      doneDisplay: done ? getComputedStyle(done).display : null,
+    };
+  });
+  check('P10b 移出模式：data-state=remove + 可踢成员红减号徽标 + 减号钮隐/完成钮显 + 群主无徽标',
+    p10remove.state === 'remove' && p10remove.kaiBadge !== 'none' && p10remove.ownerBadge === 'none'
+      && p10remove.minusDisplay === 'none' && p10remove.doneDisplay !== 'none', JSON.stringify(p10remove));
+  await page.click('.fm-gs-modal .fm-gs-done');
+  await page.waitForFunction(() => document.querySelector('.fm-gs-modal.fm-group-settings')?.dataset.state === 'default', undefined, { timeout: 5000 });
+  const p10default = await page.evaluate(() => {
+    const root = document.querySelector('.fm-gs-modal.fm-group-settings');
+    return { minus: getComputedStyle(root.querySelector('.fm-gs-minus')).display, done: getComputedStyle(root.querySelector('.fm-gs-done')).display };
+  });
+  check('P10c 完成移出：回 data-state=default（减号钮回场 / 完成钮退场）', p10default.minus !== 'none' && p10default.done === 'none', JSON.stringify(p10default));
+
+  await page.click('.fm-gs-modal .fm-gs-mem[data-user-id="u-kai"]');
+  await page.waitForSelector('.fm-group-settings[data-profile-subpage="member-u-kai"]', { timeout: 8000 });
+  const p10mem = await page.evaluate(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="member-u-kai"]');
+    const roleNav = sub.querySelector('[data-fm-gs-nav="member-role"]');
+    return {
+      title: sub.querySelector('.profile-subpage-title-pill') ? sub.querySelector('.profile-subpage-title-pill').textContent : '',
+      name: sub.querySelector('.fm-gs-detail-name') ? sub.querySelector('.fm-gs-detail-name').textContent : '',
+      roleTag: sub.querySelector('.fm-gs-member-hero .fm-role-tag') ? sub.querySelector('.fm-gs-member-hero .fm-role-tag').textContent : '',
+      roleNav: roleNav ? roleNav.textContent.trim() : null,
+      kickBtn: sub.querySelector('.profile-danger-btn') ? sub.querySelector('.profile-danger-btn').textContent : '',
+    };
+  });
+  check('P10d 成员详情子页：Kai / 成员标签 / 设为管理员 / 移出群聊',
+    p10mem.name === 'Kai' && p10mem.roleTag === '成员' && (p10mem.roleNav || '').includes('设为管理员') && p10mem.kickBtn === '移出群聊' && p10mem.title === 'Kai', JSON.stringify(p10mem));
+  await page.click('.fm-group-settings[data-profile-subpage="member-u-kai"] .profile-subpage-back-btn');
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings:not([hidden])', { timeout: 5000 });
+
+  await page.click('.fm-gs-modal [data-fm-gs-nav="announcement"]');
+  await page.waitForSelector('.fm-group-settings[data-profile-subpage="announcement"]', { timeout: 8000 });
+  const p10desc = await page.evaluate(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="announcement"]');
+    const ta = sub.querySelector('textarea');
+    return { hasTextarea: !!ta, maxLength: ta ? ta.maxLength : null, saveFab: !!sub.querySelector('#fm-gs-save-fab') };
+  });
+  check('P10e 群公告子页：textarea 上限 64 + 桌面右下保存圆钮', p10desc.hasTextarea && p10desc.maxLength === 64 && p10desc.saveFab, JSON.stringify(p10desc));
+  await page.click('.fm-group-settings[data-profile-subpage="announcement"] .profile-subpage-back-btn');
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings:not([hidden])', { timeout: 5000 });
+
+  await page.click('.fm-gs-modal .fm-gs-add');
+  await page.waitForSelector('.fm-group-settings[data-profile-subpage="add-member"]', { timeout: 8000 });
+  const p10add = await page.evaluate(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="add-member"]');
+    return {
+      title: sub.querySelector('.profile-subpage-title-pill') ? sub.querySelector('.profile-subpage-title-pill').textContent : '',
+      send: sub.querySelector('.fm-gs-invite-send') ? sub.querySelector('.fm-gs-invite-send').textContent : '',
+      picker: !!sub.querySelector('.fm-pick-list'),
+    };
+  });
+  check('P10f 添加成员子页：标题「添加成员」+ 好友选择器 + 发出邀请键',
+    p10add.title === '添加成员' && p10add.send === '发出邀请' && p10add.picker, JSON.stringify(p10add));
+  await page.click('.fm-group-settings[data-profile-subpage="add-member"] .profile-subpage-back-btn');
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings:not([hidden])', { timeout: 5000 });
+
+  await page.click('.fm-gs-modal [data-fm-gs-nav="bots"]');
+  await page.waitForSelector('.fm-group-settings[data-profile-subpage="bots"]', { timeout: 8000 });
+  await page.click('.fm-group-settings[data-profile-subpage="bots"] [data-fm-gs-nav="add-bot"]');
+  await page.waitForSelector('.fm-group-settings[data-profile-subpage="add-bot"]', { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelectorAll('.fm-group-settings .fm-gs-bot-pick').length === 2, undefined, { timeout: 8000 });
+  await page.click('.fm-group-settings .fm-gs-bot-pick[data-fm-gs-bot-id="bot-default"]');
+  const p10pick = await page.evaluate(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="add-bot"]');
+    const input = sub.querySelector('.fm-gs-bot-display-input');
+    const apply = sub.querySelector('[data-fm-gs-nav="apply-bot"]');
+    return { inputDisabled: input.disabled, inputValue: input.value, applyDisabled: apply.disabled };
+  });
+  check('P10g 候选选中默认 Bot：群内显示名输入启用且留空（须显式填写）+ 申请键禁用',
+    p10pick.inputDisabled === false && p10pick.inputValue === '' && p10pick.applyDisabled === true, JSON.stringify(p10pick));
+
+  applyFail404 = true;
+  await page.fill('.fm-group-settings .fm-gs-bot-display-input', 'Nebula 群助手');
+  await page.waitForFunction(() => { const b = document.querySelector('.fm-group-settings [data-fm-gs-nav="apply-bot"]'); return b && b.disabled === false; }, undefined, { timeout: 5000 });
+  await page.click('.fm-group-settings [data-fm-gs-nav="apply-bot"]');
+  await page.waitForFunction(() => {
+    const t = document.querySelector('.fm-modal-toast');
+    return !!t && !t.hidden && (t.textContent || '').includes('服务端未就绪');
+  }, undefined, { timeout: 6000 });
+  const p10notready = await page.evaluate(() => ({
+    stillOnAdd: !!document.querySelector('.fm-group-settings[data-profile-subpage="add-bot"]'),
+    rowCount: document.querySelectorAll('.fm-group-settings .fm-gs-bot-row').length,
+  }));
+  check('P10h 申请 404（旧服务端）：单点提示「服务端未就绪」，不落本地待批准行、停在添加页',
+    p10notready.stillOnAdd && p10notready.rowCount === 0, JSON.stringify(p10notready));
+  applyFail404 = false;
+  await page.click('.fm-group-settings [data-fm-gs-nav="apply-bot"]');
+  await page.waitForFunction(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="bots"]');
+    return !!sub && !!sub.querySelector('.fm-gs-bot-row[data-bot-id="bot-default"]');
+  }, undefined, { timeout: 10000 });
+  const p10pending = await page.evaluate(() => {
+    const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-default"]');
+    const applyBtn = row.querySelector('.fm-gs-bot-approve');
+    const removeBtn = row.querySelector('.fm-gs-bot-remove');
+    return {
+      name: row.querySelector('.fm-member-name') ? row.querySelector('.fm-member-name').textContent : '',
+      pending: !!row.querySelector('.fm-role-tag-pending'),
+      stateTag: row.querySelector('.fm-role-tag') ? row.querySelector('.fm-role-tag').textContent : '',
+      hasApprove: !!applyBtn,
+      approveRadius: applyBtn ? getComputedStyle(applyBtn).borderRadius : null,
+      removeText: removeBtn ? removeBtn.textContent : '',
+      removeRadius: removeBtn ? getComputedStyle(removeBtn).borderRadius : null,
+      addEntry: !!document.querySelector('.fm-group-settings[data-profile-subpage="bots"] [data-fm-gs-nav="add-bot"]'),
+    };
+  });
+  const lastReq = APPLY_REQ[APPLY_REQ.length - 1] || null;
+  check('P10i 申请成功（201 pending）→ 自动回群 Bot 页显示「待批准」行 + 添加入口仍在 + 请求体符合批 1 协议',
+    p10pending.name === 'Nebula 群助手' && p10pending.pending && p10pending.stateTag === '待批准'
+      && p10pending.hasApprove && p10pending.removeText === '拒绝' && p10pending.addEntry
+      && lastReq && lastReq.gid === 'g-1'
+      && lastReq.body.botId === 'bot-default' && lastReq.body.displayName === 'Nebula 群助手',
+    JSON.stringify({ ...p10pending, lastReq }));
+  check('P10j 批准 / 拒绝按钮圆角计算值 = 10px（.fm-group-settings button 单源；作者 12-14 裁定）',
+    p10pending.approveRadius === '10px' && p10pending.removeRadius === '10px',
+    JSON.stringify({ approve: p10pending.approveRadius, remove: p10pending.removeRadius }));
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(150);
+  const darkRadius = await page.evaluate(() => {
+    const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-default"]');
+    const a = row ? row.querySelector('.fm-gs-bot-approve') : null;
+    const r = row ? row.querySelector('.fm-gs-bot-remove') : null;
+    return { approve: a ? getComputedStyle(a).borderRadius : null, remove: r ? getComputedStyle(r).borderRadius : null };
+  });
+  await page.emulateMedia({ colorScheme: 'light' });
+  check('P10k 暗色下批准 / 拒绝按钮圆角计算值仍 = 10px', darkRadius.approve === '10px' && darkRadius.remove === '10px', JSON.stringify(darkRadius));
+
+  // 空态 + 普通成员申请（g-3 普通成员 · 空名册）
+  await page.click('.fm-group-settings[data-profile-subpage="bots"] .profile-subpage-back-btn');
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings:not([hidden])', { timeout: 5000 });
+  await page.click('.fm-gs-modal .fm-gs-close');
+  await page.waitForFunction(() => !document.querySelector('.fm-group-settings'), undefined, { timeout: 5000 });
+  await page.evaluate(() => { const b = document.querySelector('#header .fm-modal-close'); if (b) b.click(); });
+  await page.waitForFunction(() => !document.getElementById('fm-chat-overlay'), undefined, { timeout: 8000 });
+  await page.click('.fm-conv-row[data-conversation-id="g-3"]');
+  await page.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 10000 });
+  await page.waitForTimeout(400);
+  await page.click('.fm-gs-open');
+  await page.waitForSelector('.fm-gs-modal.fm-group-settings', { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelectorAll('.fm-gs-modal .fm-gs-mem[data-user-id]').length === 2, undefined, { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const n = document.querySelector('.fm-gs-modal [data-fm-gs-nav="bots"]');
+    return !!n && !n.hidden && n.offsetParent !== null;
+  }, undefined, { timeout: 10000 });
+  const p10m = await page.evaluate(() => {
+    const root = document.querySelector('.fm-gs-modal.fm-group-settings');
+    const danger = root.querySelector('.profile-danger-btn') ? root.querySelector('.profile-danger-btn').textContent : '';
+    const navVal = root.querySelector('[data-fm-gs-nav="bots"] .set-nav-val');
+    return { danger, navVal: navVal ? navVal.textContent : '', members: root.querySelectorAll('.fm-gs-mem[data-user-id]').length };
+  });
+  check('P10l 普通成员主页：危险键=退出群聊 + 群 Bot 导航行可见（空名册值空）',
+    p10m.danger === '退出群聊' && p10m.navVal === '' && p10m.members === 2, JSON.stringify(p10m));
+  await page.click('.fm-gs-modal [data-fm-gs-nav="bots"]');
+  await page.waitForSelector('.fm-group-settings[data-profile-subpage="bots"]', { timeout: 8000 });
+  const p10empty = await page.evaluate(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="bots"]');
+    const add = sub.querySelector('[data-fm-gs-nav="add-bot"]');
+    const empty = sub.querySelector('.fm-gs-empty');
+    return {
+      emptyText: empty ? empty.textContent : '',
+      hasHeading: !!sub.querySelector('.set-card-title, .fm-gs-title'),
+      addVisible: !!add && add.offsetParent !== null,
+      rows: sub.querySelectorAll('.fm-gs-bot-row').length,
+    };
+  });
+  check('P10m 群 Bot 空态：说明一行「群里还没有 Bot」+ 添加入口可见、无空标题',
+    (p10empty.emptyText || '').includes('群里还没有 Bot') && !p10empty.hasHeading && p10empty.addVisible && p10empty.rows === 0,
+    JSON.stringify(p10empty));
+  await page.click('.fm-group-settings[data-profile-subpage="bots"] [data-fm-gs-nav="add-bot"]');
+  await page.waitForFunction(() => document.querySelectorAll('.fm-group-settings .fm-gs-bot-pick').length === 2, undefined, { timeout: 8000 });
+  await page.click('.fm-group-settings .fm-gs-bot-pick[data-fm-gs-bot-id="bot-own-1"]');
+  const p10own = await page.evaluate(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="add-bot"]');
+    const input = sub.querySelector('.fm-gs-bot-display-input');
+    const apply = sub.querySelector('[data-fm-gs-nav="apply-bot"]');
+    return { value: input.value, disabled: input.disabled, applyDisabled: apply.disabled };
+  });
+  check('P10n 选中自定义 Bot：群内显示名预填自身名（可改）+ 申请键可用',
+    p10own.value === '速记助手' && p10own.disabled === false && p10own.applyDisabled === false, JSON.stringify(p10own));
+  await page.click('.fm-group-settings [data-fm-gs-nav="apply-bot"]');
+  await page.waitForFunction(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="bots"]');
+    return !!sub && !!sub.querySelector('.fm-gs-bot-row[data-bot-id="bot-own-1"]');
+  }, undefined, { timeout: 10000 });
+  const p10memberPending = await page.evaluate(() => {
+    const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-own-1"]');
+    const removeBtn = row.querySelector('.fm-gs-bot-remove');
+    return {
+      name: row.querySelector('.fm-member-name') ? row.querySelector('.fm-member-name').textContent : '',
+      pending: !!row.querySelector('.fm-role-tag-pending'),
+      approve: !!row.querySelector('.fm-gs-bot-approve'),
+      remove: removeBtn ? removeBtn.textContent : '',
+    };
+  });
+  check('P10o 普通成员申请成功：待批准行「速记助手」+ 无批准键（仅群主/管理员）+ 有移出键（创建者本人）',
+    p10memberPending.name === '速记助手' && p10memberPending.pending && !p10memberPending.approve && p10memberPending.remove === '移出',
+    JSON.stringify(p10memberPending));
 
   // ── 零报错（白名单化已知噪声）────────────────────────────────────────────
   // 已知噪声（与本批代码无关，登记不判红）：

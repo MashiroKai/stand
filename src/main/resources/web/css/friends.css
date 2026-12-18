@@ -2414,16 +2414,13 @@ body.mobile-layer .fm-msg-check::after {
 .fm-gs-open:hover { color: var(--color-text); }
 .fm-gs-open svg { width: 16px; height: 16px; }
 
-/* 群设置抽屉（窗头下方、消息区上方；可滚动） */
-.fm-group-settings {
-  border-bottom: 1px solid rgb(var(--sapphire) / 0.12);
-  padding: var(--ds-space-block-y) 14px var(--ds-space-3);
-  max-height: 46vh;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-inline-gap);
-}
+/* 群聊配置面板（2026-12-18 · #4810 阶段 2）：`.fm-group-settings` 不再是窗头下方
+   的抽屉布局，而是面板作用域标记 —— 桌面主窗 / 子页面板与手机滚动面 / 子页同挂，
+   用来限定面板内按键圆角与 `[hidden]` 守卫；壳 / 间距 / 字号全部消费 Bot 资料卡与
+   profile-card 统一标准既有类（.bot-profile-* / .profile-* / .set-*）。
+   `[hidden]` 守卫：`.set-nav` / `.bot-modal` 等作者级 display 会压过 UA `[hidden]`，
+   面板内 hidden 一律以本守卫为准（旧抽屉 `.fm-gs-bots` 露出空标题的缺陷同源）。 */
+.fm-group-settings [hidden] { display: none !important; }
 .fm-gs-section { display: flex; flex-direction: column; gap: var(--ds-space-1h); }
 /* 抽屉「群信息头」规则组（`.fm-gs-head` / `-avatar` / `-meta` / `-name` / `-sub`）
    已按作者 2026-09-17 令**整组删除**：该块（组合头像 + 群名 + 成员数）在展开面板里
@@ -2511,6 +2508,13 @@ body.mobile-layer .fm-msg-check::after {
 .fm-group-settings button {
   border-radius: var(--ds-radius-button);
 }
+/* 级联例外（#4810 阶段 2）：上面一条只把**动作 / 文字键**归到 10px 档（含作者
+   2026-12-14 裁定「群 Bot 页批准按钮做成圆角」）；下列组件自带圆角档，不被压平。 */
+.fm-group-settings .set-nav { border-radius: var(--ds-radius-chip); }
+.fm-group-settings .g2-fab { border-radius: var(--fab-glass-radius, var(--ds-radius-pill)); }
+.fm-group-settings .fm-gs-done { border-radius: 50%; }
+.fm-group-settings .fm-gs-mem { border-radius: var(--ds-radius-chip); }
+.fm-group-settings .set-nav:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* ══ 建群对话框（fm-modal 骨架复用；好友多选名册）════════════════════════════
    2026-09-16 视觉重做（作者 07:46 令：「至少群聊面板很丑」）；**2026-11-06 统一
@@ -2774,45 +2778,44 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   color: var(--color-text-muted, #888);
 }
 
-/* ③ 群设置抽屉 Bot 区（friendGroups.js botSec；行模型同 .fm-member-row 族）。
-   `.fm-gs-bots[hidden]` 常驻隐藏位：名册不可用（老服务端 404）⇒ 整区静默缺席
-   （GBP-SCN-025），不渲染空壳。 */
-.fm-gs-bots { display: flex; flex-direction: column; gap: var(--ds-space-1h); }
-.fm-gs-bot-row {
-  display: flex;
+/* ③ 群聊配置面板（#4810 阶段 2；friendGroups.openGroupSettings）：群 Bot 名册行 +
+   成员网格 / 移出模式 / 成员详情 / 添加 Bot 子页。壳与卡片间距由 Bot 资料卡与
+   profile-card 统一标准既有规则承担；本段只补群聊内容件几何（v3 样张已批设计）。 */
+/* 群 Bot 名册行：DOM 同挂 `.set-row.sp-panel-row.profile-card-row`（行内距 / 行间
+   发丝线 / 字体全由 set-row 既有规则承担，分隔线内缩对齐文案列由 `.set-row +
+   .set-row::before` 基线单源提供；本类只补最小几何兜底，不新增定位规则）。 */
+.fm-gs-bot-row { gap: var(--ds-space-3); min-width: 0; }
+.fm-gs-bot-av {
+  flex: 0 0 auto;
+  display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-2);
-  padding: var(--ds-space-1h) var(--ds-space-1);
-  /* 列表行 hover 面 = --ds-radius-button 档（design-system.css 阶梯注释；此前的
-     --ds-radius-control 未定义 = ds-dead-var，行渲染退化为方角——验收终态门禁抓出）。 */
-  border-radius: var(--ds-radius-button);
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--ds-radius-pill);
+  overflow: hidden;
 }
-.fm-gs-bot-row:hover { background: var(--glass-control-bg-hover); }
-.fm-gs-bot-main {
-  flex: 1;
+.fm-gs-bot-av > svg,
+.fm-gs-bot-av > img { display: block; width: 100%; height: 100%; }
+.fm-gs-bot-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--ds-space-half); }
+.fm-gs-bot-nameline { display: flex; align-items: center; gap: var(--ds-space-2); min-width: 0; }
+/* 名字单行省略沿用既有 `.fm-member-name` 基线（本规则只改字阶 / 弹性，不新增
+   截断声明）；副行按「不截断」铁律换行增长（铁律 9）。 */
+.fm-gs-bot-nameline .fm-member-name {
+  flex: 0 1 auto;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  font-size: var(--ds-fs-body);
+  font-weight: var(--ds-fw-body);
+  color: var(--ds-text);
 }
-.fm-gs-bot-nameline {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1h);
-  min-width: 0;
-}
-.fm-gs-bot-name {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
 .fm-gs-bot-sub {
-  font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted, #888);
-  overflow: visible;
+  font-size: var(--ds-fs-hint);
+  color: var(--ds-text-muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
   white-space: normal;
-;overflow-wrap: anywhere;}
+}
+.fm-gs-bot-acts { margin-left: auto; display: inline-flex; align-items: center; gap: var(--ds-space-2); flex-shrink: 0; }
 /* 托管设备在线点（仅提示，不可点；在线 = sapphire 实心点，离线 = muted 空心） */
 .fm-gs-bot-host {
   display: inline-flex;
@@ -2833,19 +2836,114 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 .fm-gs-bot-host.is-online { color: rgb(var(--sapphire) / 0.95); }
 /* 显式重申圆角（基规则已有 50%；check-round-corners 逐条规则扫描不读规则对） */
 .fm-gs-bot-host.is-online::before { border-radius: 50%; background: rgb(var(--sapphire) / 0.95); opacity: 1; }
-/* 待批准徽标（复用 .fm-role-tag 位置档；amber 语义改用既有 muted+边框档 = 零新色） */
+/* 待批准徽标（复用 .fm-role-tag 位置档；amber 语义 = 既有 warn token，v3 样张已批） */
 .fm-role-tag-pending {
-  flex-shrink: 0;
-  font-size: var(--ds-fs-meta);
-  padding: var(--ds-space-hair) var(--ds-space-1h);
   border-radius: var(--ds-radius-badge);
-  border: 1px solid var(--glass-control-border);
-  color: var(--color-text-muted, #888);
+  background: color-mix(in srgb, var(--status-warn-icon) 12%, transparent);
+  color: var(--ds-warn-ink, var(--status-warn-icon));
 }
-/* Bot 行操作键（批准/移出）：尺寸档归一 = .fm-gs-kick 同款 12px 文字键档；
-   材质走全站 Glass Control Pattern（基类），移出键 hover 危险红与 .fm-gs-kick 同律。 */
+/* Bot 行操作键（批准 / 拒绝 / 移出）：12px 文字键档；圆角由
+   `.fm-group-settings button` 的 10px 档承担（作者 12-14 裁定：批准按钮做成圆角）。 */
 .fm-gs-bot-approve,
 .fm-gs-bot-remove { flex-shrink: 0; font-size: var(--ds-fs-hint); padding: var(--ds-space-1h) var(--ds-space-3); }
+/* 空态说明行（「群里还没有 Bot」）：muted 提示一行；添加入口在下一张卡始终可见 */
+.fm-gs-empty .set-row-label { color: var(--ds-text-muted); font-size: var(--ds-fs-hint); }
+
+/* 成员网格卡（40px 头像网格 + 添加 / 移出模式圆钮） */
+.fm-gs-members .set-group { display: block; padding: var(--ds-space-2) var(--set-row-pad-x); }
+.fm-gs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 40px);
+  gap: var(--ds-space-3) var(--ds-space-2);
+  justify-content: start;
+  align-items: start;
+}
+.fm-gs-grid-empty { grid-column: 1 / -1; }
+.fm-gs-grid .fm-empty { padding: var(--ds-space-2) 0; font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+.fm-gs-mem {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-half);
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+.fm-gs-mem-avwrap { position: relative; display: inline-flex; }
+.fm-gs-mem .fm-member-name {
+  flex: none;
+  width: 100%;
+  max-width: 56px;
+  min-width: 0;
+  font-size: var(--ds-fs-meta);
+  text-align: center;
+  color: var(--ds-text);
+}
+.fm-gs-mem .fm-role-tag { white-space: nowrap; }
+/* 移出模式红减号徽标：定位复用既有 `.activity-badge` 基线（position/top/right
+   单源，不新增定位选择器）；本规则只覆写颜色/尺寸与隐藏态。 */
+.fm-group-settings .fm-gs-rmbadge {
+  display: none;
+  width: 17px;
+  height: 17px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--ds-danger-icon, var(--color-danger));
+  color: var(--color-bg);
+  align-items: center;
+  justify-content: center;
+}
+.fm-gs-rmbadge svg { width: 10px; height: 10px; }
+[data-state="remove"] .fm-gs-mem.is-kickable .fm-gs-rmbadge { display: inline-flex; }
+[data-state="remove"] .fm-gs-minus { display: none; }
+[data-state="remove"] .fm-gs-done { display: inline-flex; }
+.fm-gs-done {
+  display: none;
+  width: var(--fab-size, 40px);
+  height: var(--fab-size, 40px);
+  border: none;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  background: var(--btn-ink-bg);
+  color: var(--btn-ink-ink);
+}
+/* 成员详情 hero 卡（居中头像 + 名字 + 身份） */
+.fm-gs-member-hero .set-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-4) var(--set-row-pad-x);
+}
+.fm-gs-detail-name { font-size: var(--ds-fs-title-lg, 17px); font-weight: var(--ds-fw-title); color: var(--ds-text); }
+/* 子页内容件（添加成员 / 群公告 / 添加 Bot） */
+.fm-gs-add-card .set-group { padding: var(--set-row-pad-y) var(--set-row-pad-x); gap: var(--ds-space-2); }
+.fm-gs-add-card .fm-pick-list { margin-top: 0; }
+.fm-gs-invite-send { align-self: flex-start; }
+.fm-gs-bot-picks { display: flex; flex-direction: column; }
+.fm-gs-bot-pick .fm-gs-bot-av { width: 28px; height: 28px; }
+.fm-gs-bot-pick.is-selected { border-radius: var(--ds-radius-chip); background: color-mix(in srgb, var(--ds-accent) 10%, transparent); }
+.fm-gs-pick-tick {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ds-accent);
+}
+.fm-gs-pick-empty { padding: var(--set-row-pad-y) var(--set-row-pad-x); font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+.fm-gs-bot-pick-card .set-group,
+.fm-gs-bot-form-card .set-group { padding: 0; }
+.fm-gs-bot-form-card .fm-gs-bot-apply { position: relative; }
+.fm-gs-desc-card .profile-subpage-field { padding: var(--ds-space-3) var(--set-row-pad-x); }
+.fm-gs-desc-input { width: 100%; min-height: 84px; resize: vertical; }
 
 /* ③' 群内问题卡（chat/groupAskCard.js）：骨架复用 .option-box/.option-q/.option-btn/
    .option-opts 全局类族（css/chat.css），本段只补群窗专有的答者/提交面。 */

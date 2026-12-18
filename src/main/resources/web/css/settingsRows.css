@@ -1231,6 +1231,13 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
   padding-bottom: 64px;
 }
 
+/* 群聊配置面板（#4810 阶段 2 · 2026-12-18）：主面板无底部悬浮操作栏（关闭单源 =
+   左上角 ×，操作均在卡内）⇒ 不预留 64px 空带；子页面板（.profile-subpage-panel）
+   仍吃上一条的 64px（右下悬浮保存钮安全带）。 */
+body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell.fm-gs-modal {
+  padding-bottom: 18px;
+}
+
 /* ×去冗余批 2026-12-14（作者令「统一只保留左上角的一个叉号」）：唯一 × 贴左上角，
    标题 flex:1 光学居中（padding-right 让位左叉）——与 .bot-profile-modal-header 同款。 */
 .profile-modal-header {

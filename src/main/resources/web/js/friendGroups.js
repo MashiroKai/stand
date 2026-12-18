@@ -45,6 +45,14 @@ import { renderBotAvatar } from './components/botIdentityPill.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { createUiButton, createUiCloseButton, createUiPanel } from './uiKit.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
+import {
+  createProfileSectionCard,
+  createProfileSettingRow,
+  createProfileNavRow,
+  createProfileDangerCard,
+  openProfileSubPage,
+} from './components/profileCardKit.js';
+import { mountCornerFabs } from './components/viewportFabs.js';
 
 // ── 九项裁定常量（唯一落点）────────────────────────────────
 // 成员上限 50（O①，root 裁定 ④「成员上限 50」）：权威闸在服务端；客户端只在
@@ -52,6 +60,8 @@ import { registerOverlayBack } from './gesture/backSwipe.js';
 const GROUP_MEMBER_CAP = 50;
 // 群名长度上限：对齐好友备注 REMARK_MAX=64 的既有口径（显示名不触文件系统）。
 const GROUP_TITLE_MAX = 64;
+// 群公告（description）长度上限：与群名 / 好友备注同 64 口径（profileFace 群介绍同值）。
+const GROUP_DESC_MAX = 64;
 
 // ── 可用性（fail-closed，主卡 G-2）─────────────────────────
 // true = 群路由在（或尚未探测）；false = 网关/服务端 404 ⇒ 群入口隐藏。
@@ -343,8 +353,8 @@ function groupMemberLabel(mem) {
  *  render points stay on one convention and this function holds no state of its own. */
 export function repaintGroupMemberLabels(rootEl) {
   if (!rootEl) return;
-  for (const nameEl of rootEl.querySelectorAll('.fm-member-row[data-user-id] .fm-member-name')) {
-    const row = /** @type {HTMLElement} */ (nameEl.closest('.fm-member-row'));
+  for (const nameEl of rootEl.querySelectorAll('.fm-member-row[data-user-id] .fm-member-name, .fm-gs-mem[data-user-id] .fm-member-name')) {
+    const row = /** @type {HTMLElement} */ (nameEl.closest('.fm-member-row, .fm-gs-mem'));
     nameEl.textContent = api.friendRemarkOf(row.dataset.userId) || row.dataset.displayName || '';
   }
 }
@@ -556,410 +566,1056 @@ export function openCreateGroupDialog() {
   createIconsIn(modal);
 }
 
-// ── 群设置抽屉（聊天窗内；renderChatModal 的群分支挂载）─────────────────
+// ── 群聊配置面板（#4810 阶段 2；2026-12-18）────────────────────────────────
+// 取代旧群设置抽屉（buildGroupSettings）与旧下拉浮层：唯一入口 = 打开本面板。
+// 壳 / 间距 / 字号 = Bot 资料卡 + profile-card 统一标准（真实产品类名 + 产品样式
+// 表；不设 data-profile-card ⇒ 仅消费同一套壳，不进登记表）。页面：
+//   · 主页 = Hero（72px 群头像 / 群名 / 群聊徽标 / 成员数）+ 信息卡（群聊名称 +
+//     群公告）+ 成员网格卡（添加 / 移出模式）+ 导航卡（群资料 / 群 Bot）+ 危险卡
+//     （owner 解散 / 其他人退出）；
+//   · 移出模式 = 同主页 data-state="remove"：可踢成员头像右上红减号徽标、减号钮隐、
+//     完成钮显（v3 样张已批设计）；
+//   · 群 Bot 子页 = 待批准 / 已批准 / 已加入行 + 始终可见的「添加 Bot」入口；空态 =
+//     说明一行 + 添加入口（无空标题）；
+//   · 成员详情 / 群公告 / 添加成员 / 添加 Bot = 同壳子页（openProfileSubPage）。
+//
+// 权限矩阵（正典 §B.1 终版；客户端只做 UX 入口闸，权威闸在服务端）：
+//  · owner = 改名 / 邀请 / 踢人（不可踢自己）/ 解散（专属）/ 设撤管理员（专属）
+//  · admin = 改名 / 邀请 / 踢人（仅普通成员）· member = 退群（无管理动作）
+//  · 退群：owner ❌（owner_cannot_leave，只给解散）；admin / member ✅
+//  · 群 Bot：成员可申请自己名下 Bot 入群；批准 / 拒绝 / 移出 = owner/admin（移出
+//    还允许创建者本人）；待批列表由服务端只对 owner/admin 下发。
+//  · 旧服务端无群 Bot 能力（名册 404）⇒ 导航「群 Bot」行静态缺席（GBP-SCN-025）。
+let activeGroupSettingsHandle = null;
+const ownPendingBotApplies = new Map(); // `${groupId}|${ownerUserId}|${botId}` → 本地待批准行
+
 /**
- * 构建群设置抽屉内容（群信息头 + 群名 + 添加成员 + 成员列表 + 角色/权限动作）。
- *
- * 权限矩阵（**正典 §B.1 终版**；O⑧ 已被作者 2026-09-16 06:23 决策卡取代、
- * 06:31 双卡更正改名为 admin ✅）：
- *  · owner = 改名 / 邀请 / 踢人（全权，不可踢自己）/ 解散（**专属**）/ 设撤管理员（**专属**）
- *  · admin = 改名 / 邀请 / 踢人（**仅普通成员**：不可踢 owner、不可踢其他 admin、不可踢自己）
- *  · member = 退群（并可见/可用 = 无管理动作）
- *  · 退群：owner ❌（`owner_cannot_leave`，只给解散）；admin / member ✅
- *  🔴 本函数只做 **UX 入口闸**（不出现 = 不撞墙）；**权威闸在服务端**
- *  （禁复制第二套判定、禁据本地猜测放宽权限闸）。
- * @param {any} conv 群会话行（kind==='group'）
- * @param {{toast: (s: string) => void, close: () => void, onChanged: () => void}} hooks
- * @returns {HTMLElement}
+ * 打开群聊配置面板。
+ * @param {any} conv 群会话行（kind === 'group'）
+ * @param {{toast?: (s: string) => void, close?: () => void, onChanged?: () => void}} [hooks]
+ * @returns {{close: () => void, host: HTMLElement} | null}
  */
-export function buildGroupSettings(conv, hooks) {
-  const root = el('div', 'fm-group-settings');
-  const toast = (s) => hooks.toast(s);
-  const changed = () => hooks.onChanged();
-  const isOwner = conv.myRole === 'owner';
-  const isAdmin = conv.myRole === 'admin';
-  const canRename = isOwner || isAdmin; // 与 canInvite 同判据（正典 §B.1 两行同值）
-  const canInvite = isOwner || isAdmin;
-  /** 踢人 UX 闸（逐目标）：owner 全权（对 owner 行不挂 = 不可踢自己）；admin 仅普通成员。 */
-  const canKick = (mem) => (isOwner ? mem.role !== 'owner' : (isAdmin ? mem.role === 'member' : false));
+export function openGroupSettings(conv, hooks = {}) {
+  const groupId = String((conv && conv.conversationId) || '');
+  if (!groupId) return null;
+  activeGroupSettingsHandle?.close?.();
+  activeGroupSettingsHandle = null;
 
-  // ── 抽屉首块 = **群名称设置**（作者 2026-09-17 令：「展开后不需要重复显示群头像、
-  // 群名和成员数量」）。原「群信息头」（`.fm-gs-head`：组合头像 + 群名 + 成员数）
-  // **整块摘除** —— 三者均已在会话窗头可见（同窗上下相邻，重复显示已判冗余）。
-  // 🔴 信息不丢：成员数仍有**独立面** = 下方成员区标题的 `.fm-gs-count`（`members.length`）；
-  // 群名仍有输入框现值 + 窗头 `.fm-modal-name`。
-  // 🔴 同批连坐（否则报错/静默脏）：`paintHeadAvatar` 定义与其成员腿调用一并摘除
-  // （见本函数末段成员拉取处）；`messages.js` 的窗头重打链只保留窗头一处落槽。
-  // 🔴 死 CSS 同批删：`friends.css` 的 `.fm-gs-head*` 规则组（含 `-avatar/-meta/-name/-sub`）。
+  const isMobile = document.body.classList.contains('mobile-layer');
+  const toast = (s) => { if (typeof hooks.toast === 'function') hooks.toast(s); };
+  const changed = () => { if (typeof hooks.onChanged === 'function') hooks.onChanged(); };
 
-  // ── 群名（owner / admin 可改；行内编辑，imeGuard 接入）
-  const titleSec = el('div', 'fm-gs-section');
-  titleSec.appendChild(el('div', 'fm-gs-title', t('messages.groupTitleLabel')));
-  const titleRow = el('div', 'fm-gs-rename');
+  const state = {
+    title: groupTitleOf(conv),
+    description: typeof conv.description === 'string' ? conv.description : '',
+    myRole: conv.myRole || 'member',
+    memberCount: Number(conv.memberCount) || 0,
+    members: [],
+    membersLoaded: false,
+    membersError: '',
+    roster: { available: false, bots: [], pendingBots: [] },
+    rosterLoaded: false,
+    selfUserId: String(conv.selfUserId || ''),
+    removeMode: false,
+  };
+
+  // 权限矩阵（正典 §B.1 终版）：客户端只做 UX 入口闸，权威闸在服务端。
+  const isOwner = () => state.myRole === 'owner';
+  const isAdmin = () => state.myRole === 'admin';
+  const canRename = () => isOwner() || isAdmin();
+  const canInvite = () => isOwner() || isAdmin();
+  const canKick = (mem) => (isOwner() ? mem.role !== 'owner' : (isAdmin() ? mem.role === 'member' : false));
+
+  let closed = false;
+  let activeSubPage = null;
+  let backHandle = null;
+  let suppressGroupsChanged = false;
+
+  const summarize = (str, max = 24) => {
+    const s = String(str || '').trim();
+    if (!s) return '';
+    return s.length > max ? `${s.slice(0, max)}…` : s;
+  };
+  const emitGroupsChanged = () => {
+    suppressGroupsChanged = true;
+    try { window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED)); }
+    finally { suppressGroupsChanged = false; }
+  };
+
+  // ── 壳（Bot 资料卡同壳：真实产品类名 + 产品样式表；不设 data-profile-card ⇒
+  //    不进 profile-card 标准登记表，只是消费同一套壳样式）────────────────────
+  const host = el('div', isMobile ? 'mobile-subpage profile-mobile-subpage' : 'bot-modal-backdrop fm-gs-backdrop');
+  if (isMobile) host.dataset.subpage = 'group-settings';
+  host.setAttribute('role', 'dialog');
+  host.setAttribute('aria-modal', 'true');
+  host.setAttribute('aria-label', state.title);
+
+  const frame = el('div', 'bot-profile-modal-frame');
+  const modal = el('div', isMobile
+    ? 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell profile-card-ap-shell fm-gs-modal fm-group-settings'
+    : 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell fm-gs-modal fm-group-settings');
+  modal.dataset.fmGsPanel = 'group-settings';
+  modal.dataset.state = 'default';
+  if (isMobile) {
+    host.appendChild(modal);
+  } else {
+    frame.appendChild(modal);
+    host.appendChild(frame);
+  }
+
+  const titleEl = el('h3', 'bot-profile-modal-title', state.title);
+  let mobileCapsule = null;
+  if (!isMobile) {
+    const header = el('div', 'bot-profile-modal-header');
+    header.appendChild(createUiCloseButton({
+      className: 'fm-gs-close',
+      ariaLabel: t('modal.close'),
+      title: t('modal.close'),
+      onClick: () => closePanel(),
+    }));
+    header.appendChild(titleEl);
+    modal.appendChild(header);
+  }
+
+  // ── Hero（群头像 72px / 群名 / 群聊徽标 / 成员数，同 Bot 资料卡）───────────
+  const hero = document.createElement('section');
+  hero.className = 'profile-hero bot-profile-hero';
+  const avatarWrap = el('div', 'profile-hero-avatar-wrap');
+  const avatarBox = el('div', 'ap-avatar-box bot-profile-avatar-box');
+  const avatarRing = el('div', 'bot-profile-avatar-ring');
+  avatarRing.appendChild(createAvatarElement({ name: state.title }, 72));
+  avatarBox.appendChild(avatarRing);
+  avatarWrap.appendChild(avatarBox);
+  hero.appendChild(avatarWrap);
+  const nameRow = el('div', 'profile-hero-name-row');
+  const heroName = el('div', 'profile-hero-name bot-profile-hero-name', state.title);
+  nameRow.appendChild(heroName);
+  nameRow.appendChild(el('span', 'profile-hero-pill', t('profile.groupBadge')));
+  hero.appendChild(nameRow);
+  const heroSub = el('div', 'profile-hero-sub', '');
+  hero.appendChild(heroSub);
+  modal.appendChild(hero);
+
+  const config = el('div', 'bot-profile-section bot-profile-config-section');
+  modal.appendChild(config);
+
+  function paintHeroSub() {
+    const n = Math.max(Number(state.memberCount) || 0, state.members.length || 0);
+    heroSub.textContent = `${t('messages.groupUntitled')} · ${t('messages.memberCount', { n })}`;
+  }
+  paintHeroSub();
+
+  // ── 信息卡：群聊名称（行内输入，owner/admin 可改）+ 群公告（子页）──────────
+  const infoCard = createProfileSectionCard('fm-gs-info-card');
   const titleInput = document.createElement('input');
-  titleInput.className = 'cfg-input fm-gs-rename-input';
+  titleInput.className = 'bot-input bot-profile-name-input profile-inline-input';
   titleInput.type = 'text';
   titleInput.maxLength = GROUP_TITLE_MAX;
-  titleInput.value = groupTitleOf(conv);
+  titleInput.value = state.title;
   titleInput.placeholder = t('contacts.createGroupName');
   titleInput.autocomplete = 'off';
-  titleInput.disabled = !canRename;
+  titleInput.setAttribute('aria-label', t('messages.groupChatName'));
+  titleInput.disabled = !canRename();
   bindImeGuard(titleInput);
+  const titleRow = createProfileSettingRow({
+    icon: 'type',
+    title: t('messages.groupChatName'),
+    ctrlEl: titleInput,
+    extraClass: 'fm-gs-title-row',
+    dataset: { fmGsField: 'title' },
+  });
+  infoCard.group.appendChild(titleRow.frag);
+
+  let titleSaving = false;
+  async function commitTitle() {
+    if (closed || titleSaving || !canRename()) return;
+    const next = titleInput.value.trim().slice(0, GROUP_TITLE_MAX);
+    if (!next) { titleInput.value = state.title; return; }
+    if (next === String(conv.title || '').trim() && next === state.title) return;
+    titleSaving = true;
+    titleInput.disabled = true;
+    try {
+      await api.renameGroup(groupId, next);
+      state.title = next;
+      conv.title = next;
+      paintTitle();
+      toast(t('messages.groupRenamed'));
+      emitGroupsChanged();
+      changed();
+    } catch (err) {
+      titleInput.value = state.title;
+      groupErrToast(err);
+    } finally {
+      titleSaving = false;
+      if (!closed) titleInput.disabled = !canRename();
+    }
+  }
   titleInput.addEventListener('keydown', (e) => {
     if (isImeComposing(e, titleInput)) return;
-    if (e.key === 'Enter') { e.preventDefault(); saveTitle(); }
+    if (e.key === 'Enter') { e.preventDefault(); titleInput.blur(); }
   });
-  titleRow.appendChild(titleInput);
-  if (canRename) {
-    const saveBtn = el('button', 'glass-control fm-gs-save', t('messages.groupTitleSave'));
-    saveBtn.addEventListener('click', saveTitle);
-    titleRow.appendChild(saveBtn);
-  }
-  titleSec.appendChild(titleRow);
-  root.appendChild(titleSec);
+  titleInput.addEventListener('blur', () => { void commitTitle(); });
 
-  // ── 群资料（件一 2026-11-02）：群介绍 + 我的群备注（微信式 Profile 面）────────
-  // 入口 = 本抽屉里一行「查看资料」（群窗 `.fm-gs-open` 与窗头群名两处既有入口都收敛到
-  // 本抽屉 ⇒ 抽屉内一行即可达）。面本体 = `profileFace.openGroupProfile`（**唯一属主**；
-  // 禁在本模块另建第二套 Profile 面 —— 另一节点的「右上三点」入口 import 的是同一个函数）。
-  //
-  // 🔴 本处用**动态 import**：`friendGroups` 已被 `messages.js` 静态引入，而
-  // `profileFace` → `messages.js`（personLabel）⇒ 静态引入会成
-  // `friendGroups → profileFace → messages → friendGroups` 环（本仓静态环闸）。
-  // 点击时才拉模块 = 零静态边、零环，且面本体仍是同一份实现（`socialSearch.js`
-  // 动态引 `contacts.js` 同族先例）。
-  const infoSec = el('div', 'fm-gs-section');
-  infoSec.appendChild(el('div', 'fm-gs-title', t('profile.groupTitle')));
-  const infoRow = el('div', 'fm-gs-rename');
-  const infoBtn = el('button', 'glass-control fm-gs-action fm-gs-profile', t('profile.open'));
-  infoBtn.addEventListener('click', () => {
-    void import('./profileFace.js')
-      .then((m) => m.openGroupProfile(conv))
-      .catch((err) => console.debug('[friendGroups] open group profile failed', err && err.message));
+  const descNav = createProfileNavRow({
+    icon: 'megaphone',
+    title: t('messages.groupAnnouncement'),
+    value: summarize(state.description),
+    onClick: () => openDescSubPage(),
+    extraClass: 'fm-gs-desc-nav',
+    dataset: { fmGsNav: 'announcement' },
   });
-  infoRow.appendChild(infoBtn);
-  infoSec.appendChild(infoRow);
-  root.appendChild(infoSec);
+  infoCard.group.appendChild(descNav.btn);
+  config.appendChild(infoCard.sec);
 
-  async function saveTitle() {
-    const next = titleInput.value.trim();
-    if (!next || next === (conv.title || '').trim()) return;
-    try {
-      await api.renameGroup(conv.conversationId, next);
-      conv.title = next;
-      toast(t('messages.groupRenamed'));
-      window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
-      changed();
-    } catch (err) { groupErrToast(err); }
+  function updateDescNav() {
+    const s = summarize(state.description);
+    descNav.valEl.textContent = s;
+    descNav.valEl.title = s;
   }
 
-  // ── 添加成员（**移到成员列表之前**，决策卡 C/D/G/H；owner/admin 可用）
-  // 入口文案 = 「添加成员」（语义 = 动作本身；候选源仍是好友，复用 buildFriendPicker
-  // 那一份，禁第二套选择面）。上限 50 只做 UX 预检（权威闸在服务端）。
-  if (canInvite) {
-    const inviteSec = el('div', 'fm-gs-section');
-    const inviteBtn = el('button', 'glass-control fm-gs-action fm-gs-addmember', t('messages.groupAddMember'));
-    let pickerHost = null;
+  function paintTitle() {
+    titleEl.textContent = state.title;
+    if (mobileCapsule) mobileCapsule.textContent = state.title;
+    host.setAttribute('aria-label', state.title);
+    heroName.textContent = state.title;
+    avatarRing.replaceChildren(createAvatarElement({ name: state.title }, 72));
+    if (document.activeElement !== titleInput) titleInput.value = state.title;
+  }
+
+  // ── 成员网格卡（40px 头像网格 + 添加 / 移出模式圆钮；v3 样张已批设计）────────
+  const membersCard = createProfileSectionCard('fm-gs-members-card');
+  membersCard.sec.classList.add('fm-gs-members');
+  const memberGrid = el('div', 'fm-gs-grid');
+  membersCard.group.appendChild(memberGrid);
+  config.appendChild(membersCard.sec);
+
+  function confirmKickMember(mem) {
+    confirmRun(t('messages.groupKick'), t('messages.confirmKick', { name: groupMemberLabel(mem) || String(mem.userId) }), async () => {
+      try {
+        await api.kickGroupMember(groupId, mem.userId);
+        toast(t('messages.groupKickedDone'));
+        emitGroupsChanged();
+        await refreshMembers();
+        changed();
+      } catch (err) { groupErrToast(err); }
+    });
+  }
+
+  function setRemoveMode(on) {
+    state.removeMode = !!on;
+    modal.dataset.state = state.removeMode ? 'remove' : 'default';
+    if (state.removeMode && !state.members.some((m) => canKick(m))) {
+      state.removeMode = false;
+      modal.dataset.state = 'default';
+    }
+  }
+
+  function renderMembers() {
+    setHtmlTree(memberGrid, '');
+    if (state.membersError) {
+      memberGrid.appendChild(el('div', 'fm-empty fm-gs-grid-empty', state.membersError));
+      return;
+    }
+    if (!state.membersLoaded) {
+      memberGrid.appendChild(el('div', 'fm-empty fm-gs-grid-empty', t('messages.loading')));
+      return;
+    }
+    if (!state.members.length) {
+      memberGrid.appendChild(el('div', 'fm-empty fm-gs-grid-empty', t('contacts.listError')));
+      return;
+    }
+    for (const mem of state.members) {
+      const kickable = canKick(mem);
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = `fm-gs-mem${kickable ? ' is-kickable' : ''}${mem.role === 'owner' ? ' is-owner' : ''}`;
+      cell.dataset.userId = String(mem.userId);
+      cell.dataset.displayName = String(mem.name || mem.userId || '');
+      cell.dataset.role = String(mem.role || 'member');
+      const avWrap = el('span', 'fm-gs-mem-avwrap');
+      avWrap.appendChild(avatarEl(mem, 40));
+      const badge = el('span', 'activity-badge fm-gs-rmbadge');
+      badge.setAttribute('aria-hidden', 'true');
+      setHtmlTree(badge, statusIcon('minus', 10));
+      avWrap.appendChild(badge);
+      cell.appendChild(avWrap);
+      cell.appendChild(el('span', 'fm-member-name', groupMemberLabel(mem)));
+      if (mem.role === 'owner') cell.appendChild(el('span', 'fm-role-tag', t('messages.roleOwner')));
+      else if (mem.role === 'admin') cell.appendChild(el('span', 'fm-role-tag', t('messages.roleAdmin')));
+      cell.addEventListener('click', () => {
+        if (state.removeMode && canKick(mem)) { confirmKickMember(mem); return; }
+        openMemberSubPage(mem);
+      });
+      memberGrid.appendChild(cell);
+    }
+    if (canInvite()) {
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'g2-fab fm-gs-add';
+      addBtn.title = t('messages.groupAddMember');
+      addBtn.setAttribute('aria-label', t('messages.groupAddMember'));
+      setHtmlTree(addBtn, statusIcon('plus', 18));
+      addBtn.addEventListener('click', () => openAddMemberSubPage());
+      memberGrid.appendChild(addBtn);
+    }
+    if (state.members.some((m) => canKick(m))) {
+      const minusBtn = document.createElement('button');
+      minusBtn.type = 'button';
+      minusBtn.className = 'g2-fab fm-gs-minus';
+      minusBtn.title = t('messages.groupMembers');
+      minusBtn.setAttribute('aria-label', t('messages.groupKick'));
+      setHtmlTree(minusBtn, statusIcon('minus', 18));
+      minusBtn.addEventListener('click', () => setRemoveMode(true));
+      memberGrid.appendChild(minusBtn);
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'fm-gs-done';
+      doneBtn.title = t('memory.done');
+      doneBtn.setAttribute('aria-label', t('memory.done'));
+      setHtmlTree(doneBtn, statusIcon('check', 18));
+      doneBtn.addEventListener('click', () => setRemoveMode(false));
+      memberGrid.appendChild(doneBtn);
+    } else if (state.removeMode) {
+      state.removeMode = false;
+    }
+    modal.dataset.state = state.removeMode ? 'remove' : 'default';
+  }
+
+  // ── 导航卡：群资料（兼容入口，面本体仍是 profileFace.openGroupProfile）/ 群 Bot ──
+  const navCard = createProfileSectionCard('fm-gs-nav-card');
+  const profileNav = createProfileNavRow({
+    icon: 'info',
+    title: t('profile.groupTitle'),
+    onClick: () => {
+      const target = conv;
+      closePanel();
+      void import('./profileFace.js')
+        .then((m) => m.openGroupProfile(target))
+        .catch((err) => console.debug('[friendGroups] open group profile failed', err && err.message));
+    },
+    extraClass: 'fm-gs-profile',
+    dataset: { fmGsNav: 'group-profile' },
+  });
+  navCard.group.appendChild(profileNav.btn);
+  const botNav = createProfileNavRow({
+    icon: 'bot',
+    title: t('messages.groupBotsTitle'),
+    onClick: () => openBotsSubPage(),
+    extraClass: 'fm-gs-bots-nav',
+    dataset: { fmGsNav: 'bots' },
+  });
+  botNav.btn.hidden = true;
+  navCard.group.appendChild(botNav.btn);
+  config.appendChild(navCard.sec);
+
+  // ── 危险卡（owner = 解散群聊；其他人 = 退出群聊；createProfileDangerCard 标准）──
+  let dangerSec = null;
+  if (isOwner()) {
+    const card = createProfileDangerCard([{
+      label: t('messages.groupDissolve'),
+      action: 'dissolve-group',
+      onClick: () => {
+        confirmRun(t('messages.groupDissolve'), t('messages.confirmDissolve'), async () => {
+          try {
+            await api.dissolveGroup(groupId);
+            closePanel();
+            if (typeof hooks.close === 'function') hooks.close();
+            emitGroupsChanged();
+            toastGlobal(t('messages.groupDisbanded'));
+          } catch (err) { groupErrToast(err); }
+        });
+      },
+    }]);
+    dangerSec = card.sec;
+  } else {
+    const card = createProfileDangerCard([{
+      label: t('messages.groupLeave'),
+      action: 'leave-group',
+      onClick: () => {
+        confirmRun(t('messages.groupLeave'), t('messages.confirmLeave'), async () => {
+          try {
+            await api.leaveGroup(groupId);
+            closePanel();
+            if (typeof hooks.close === 'function') hooks.close();
+            emitGroupsChanged();
+            toastGlobal(t('messages.groupLeft'));
+          } catch (err) { groupErrToast(err); }
+        });
+      },
+    }]);
+    dangerSec = card.sec;
+  }
+  config.appendChild(dangerSec);
+
+  // ── 子页统一入口（桌面嵌入 frame / 手机 body 新层；子页同挂 fm-group-settings ⇒
+  //    批准圆角规则与样式作用域同源）─────────────────────────────────────────
+  function openGroupSubPage(opts) {
+    openProfileSubPage({
+      id: opts.id,
+      title: opts.title,
+      isMobile,
+      subpagePrefix: 'fm-gs',
+      shellClass: 'bot-subpage-scroll bot-profile-ap-shell profile-card-ap-shell fm-group-settings',
+      subpageModalClass: 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell profile-subpage-panel fm-group-settings',
+      modal,
+      modalFrameEl: isMobile ? null : frame,
+      fabBarSelector: null,
+      saveFab: opts.saveFab || null,
+      mountBody: opts.mountBody,
+      onEnter: opts.onEnter || null,
+      onLeave: opts.onLeave || null,
+      getActive: () => activeSubPage,
+      setActive: (next) => { activeSubPage = next; },
+    });
+  }
+
+  // ── 群公告子页 ─────────────────────────────────────────────────────────────
+  function openDescSubPage() {
+    if (closed) return;
+    const input = document.createElement('textarea');
+    input.className = 'bot-input bot-textarea profile-subpage-textarea fm-gs-desc-input';
+    input.rows = 3;
+    input.maxLength = GROUP_DESC_MAX;
+    input.value = state.description;
+    input.placeholder = t('messages.groupAnnouncementPlaceholder');
+    input.setAttribute('aria-label', t('messages.groupAnnouncement'));
+    bindImeGuard(input);
+    const card = createProfileSectionCard('fm-gs-desc-card');
+    const field = el('div', 'profile-subpage-field');
+    field.appendChild(input);
+    card.group.appendChild(field);
+    let saving = false;
+    const normalized = () => input.value.trim().slice(0, GROUP_DESC_MAX);
+    const saveDesc = async () => {
+      if (saving || closed) return;
+      const next = normalized();
+      if (next === String(state.description || '').trim()) return;
+      saving = true;
+      try {
+        await api.setGroupDescription(groupId, next);
+        state.description = next;
+        conv.description = next;
+        updateDescNav();
+        toast(t('profile.saved'));
+        emitGroupsChanged();
+        changed();
+      } catch (err) { groupErrToast(err); }
+      finally { saving = false; }
+    };
+    const saveIsDisabled = () => saving || normalized() === String(state.description || '').trim();
+    openGroupSubPage({
+      id: 'announcement',
+      title: t('messages.groupAnnouncement'),
+      mountBody: (hostEl) => { hostEl.appendChild(card.sec); },
+      saveFab: isMobile ? null : { label: t('profile.save'), onClick: saveDesc, isDisabled: saveIsDisabled },
+      onEnter: (hostEl) => {
+        if (!isMobile) return null;
+        return mountCornerFabs(hostEl, {
+          br: [{
+            id: 'fm-gs-desc-save',
+            icon: 'check',
+            label: t('profile.save'),
+            title: t('profile.save'),
+            className: 'profile-subpage-save-fab ui-fab-primary',
+            onClick: () => { if (saveIsDisabled()) return; void saveDesc(); },
+          }],
+        });
+      },
+      onLeave: () => { updateDescNav(); },
+    });
+  }
+
+  // ── 添加成员子页（候选好友沿用 buildFriendPicker；上限 50 仅 UX 预检）────────
+  function openAddMemberSubPage() {
+    if (closed) return;
+    if (state.memberCount >= GROUP_MEMBER_CAP) {
+      toast(t('contacts.createGroupCap'));
+      return;
+    }
+    const picked = new Set();
     const invitedIds = new Set();
-    inviteBtn.addEventListener('click', () => {
-      if (pickerHost) { pickerHost.remove(); pickerHost = null; return; }
-      if ((conv.memberCount || 0) >= GROUP_MEMBER_CAP) {
+    const card = createProfileSectionCard('fm-gs-add-card');
+    const excludeIds = new Set(state.members.map((m) => String(m.userId)));
+    const picker = buildFriendPicker({
+      excludeIds,
+      selected: picked,
+      emptyKey: 'contacts.createGroupEmpty',
+    });
+    card.group.appendChild(picker);
+    const sendBtn = el('button', 'glass-control cfg-btn-primary fm-msg-btn fm-send-chip fm-gs-invite-send', t('messages.groupInviteSend'));
+    sendBtn.type = 'button';
+    sendBtn.addEventListener('click', async () => {
+      if (sendBtn.disabled) return;
+      const ids = [...picked];
+      if (ids.length === 0) return;
+      const currentCount = Math.max(state.memberCount, state.members.length || 0);
+      if (currentCount + ids.length > GROUP_MEMBER_CAP) {
         toast(t('contacts.createGroupCap'));
         return;
       }
-      pickerHost = el('div', 'fm-gs-picker');
-      // 选择集由本闭包持有（buildFriendPicker 直接读写同一 Set ⇒ 无 DOM 反查）。
-      const picked = new Set();
-      const picker = buildFriendPicker({
-        excludeIds: invitedIds,
-        selected: picked,
-      });
-      // ③ 发送键族统一批：本键是**发送键**，加 `fm-send-chip` 专指发送语义
-      // （`.fm-msg-btn` 是共用类名 —— 好友面板「发消息」键 `contacts.js:744` 同用，
-      // 那是动作键不是发送键，不得同染）；`cfg-btn-primary` 只为承接既有主操作墨色。
-      // 🔴 只动按钮本体与状态色，群聊布局/结构零改动。
-      const sendBtn = el('button', 'glass-control cfg-btn-primary fm-msg-btn fm-send-chip', t('messages.groupInviteSend'));
-      sendBtn.addEventListener('click', async () => {
-        if (sendBtn.disabled) return;
-        const ids = [...picked];
-        if (ids.length === 0) return;
-        if ((conv.memberCount || 0) + ids.length > GROUP_MEMBER_CAP) {
-          toast(t('contacts.createGroupCap'));
-          return;
-        }
-        sendBtn.disabled = true;
-        let failed = 0;
-        for (const uid of ids) {
+      sendBtn.disabled = true;
+      let failed = 0;
+      for (const uid of ids) {
+        try {
+          await api.inviteToGroup(groupId, uid);
+          invitedIds.add(String(uid));
+          excludeIds.add(String(uid));
+        } catch { failed++; }
+      }
+      sendBtn.disabled = false;
+      if (failed > 0) toastGlobal(t('messages.groupInviteFailed', { n: failed }), 'error');
+      else toast(t('messages.groupInvitedPending'));
+      activeSubPage?.close?.();
+      emitGroupsChanged();
+      changed();
+    });
+    card.group.appendChild(sendBtn);
+    openGroupSubPage({
+      id: 'add-member',
+      title: t('messages.groupAddMember'),
+      mountBody: (hostEl) => { hostEl.appendChild(card.sec); },
+    });
+  }
+
+  // ── 成员详情子页（头像 / 名字 / 身份；owner 设撤管理员；可踢者移出群聊）─────
+  function openMemberSubPage(mem) {
+    if (closed) return;
+    const roleLabel = mem.role === 'owner' ? t('messages.roleOwner')
+      : mem.role === 'admin' ? t('messages.roleAdmin') : t('messages.roleMember');
+    const heroCard = createProfileSectionCard('fm-gs-member-hero');
+    heroCard.group.appendChild(avatarEl(mem, 72));
+    heroCard.group.appendChild(el('span', 'fm-gs-detail-name', groupMemberLabel(mem)));
+    heroCard.group.appendChild(el('span', 'fm-role-tag', roleLabel));
+    const blocks = [heroCard.sec];
+    if (isOwner() && mem.role !== 'owner') {
+      const toAdmin = mem.role !== 'admin';
+      const roleCard = createProfileSectionCard('fm-gs-member-role-card');
+      const roleRow = createProfileNavRow({
+        icon: 'shield',
+        title: toAdmin ? t('messages.groupSetAdmin') : t('messages.groupRevokeAdmin'),
+        onClick: async () => {
+          if (roleRow.btn.disabled) return;
+          roleRow.btn.disabled = true;
           try {
-            await api.inviteToGroup(conv.conversationId, uid);
-            invitedIds.add(String(uid));
-          } catch { failed++; }
-        }
-        sendBtn.disabled = false;
-        pickerHost.remove();
-        pickerHost = null;
-        if (failed > 0) toastGlobal(t('messages.groupInviteFailed', { n: failed }), 'error');
-        else toast(t('messages.groupInvitedPending'));
+            await api.setGroupMemberRole(groupId, mem.userId, toAdmin ? 'admin' : 'member');
+            toast(toAdmin ? t('messages.groupAdminSet') : t('messages.groupAdminUnset'));
+            emitGroupsChanged();
+            await refreshMembers();
+            changed();
+            activeSubPage?.close?.();
+          } catch (err) {
+            roleRow.btn.disabled = false;
+            groupErrToast(err);
+          }
+        },
+        extraClass: 'fm-gs-member-role',
+        dataset: { fmGsNav: 'member-role' },
       });
-      pickerHost.appendChild(picker);
-      pickerHost.appendChild(sendBtn);
-      inviteSec.appendChild(pickerHost);
-      createIconsIn(pickerHost);
+      roleCard.group.appendChild(roleRow.btn);
+      blocks.push(roleCard.sec);
+    }
+    if (canKick(mem)) {
+      const danger = createProfileDangerCard([{
+        label: t('messages.groupKick'),
+        action: 'kick-member',
+        onClick: () => {
+          confirmRun(t('messages.groupKick'), t('messages.confirmKick', { name: groupMemberLabel(mem) || String(mem.userId) }), async () => {
+            try {
+              await api.kickGroupMember(groupId, mem.userId);
+              toast(t('messages.groupKickedDone'));
+              emitGroupsChanged();
+              await refreshMembers();
+              changed();
+              activeSubPage?.close?.();
+            } catch (err) { groupErrToast(err); }
+          });
+        },
+      }]);
+      blocks.push(danger.sec);
+    }
+    openGroupSubPage({
+      id: `member-${String(mem.userId)}`,
+      title: groupMemberLabel(mem) || String(mem.userId),
+      mountBody: (hostEl) => { for (const b of blocks) hostEl.appendChild(b); },
     });
-    inviteSec.appendChild(inviteBtn);
-    root.appendChild(inviteSec);
   }
 
-  // ── 成员列表（标签 = 「好友备注 > 显示名」，作者 2026-09-22 两裁 · 案 (a) 渲染层覆盖）
-  // 原口径「显示名而非好友备注（主卡 H 节）」已由该裁定**作废**：群面标签与气泡发送者名
-  // 同判据（备注优先），两处必须一致。备注解析走 `friendsApi.friendRemarkOf`（唯一取值点）
-  // —— 群成员腿是零注入原文代理，备注只能在客户端从好友快照查表（注入形态 A-2）。
-  const memberSec = el('div', 'fm-gs-section');
-  const memberHead = el('div', 'fm-gs-title-row');
-  memberHead.appendChild(el('div', 'fm-gs-title', t('messages.groupMembers')));
-  memberSec.appendChild(memberHead);
-  const memberList = el('div', 'fm-member-list');
-  memberList.appendChild(el('div', 'fm-empty', t('messages.loading')));
-  memberSec.appendChild(memberList);
-  root.appendChild(memberSec);
+  // ── 群 Bot（申请 / 批准 / 拒绝 / 移出；数据 = 批 3 既有接口 + 批 1 applyGroupBot）──
+  let botsSubHost = null;
+  let botsSubTitleEl = null;
 
-  // ── 群 Bot 名册区（批3 · 设计 §9「成员面板 Bot 区：档案 / 创建者 / 托管设备在线 /
-  // 待批 / 移出」+ 入群确认卡）。位置 = 成员区之后、退群/解散动作区之前（Bot 是群的
-  // 「在册但非人类成员」，与人类成员区相邻但不混列 —— members 接口语义保持人类成员）。
-  // 🔴 数据 = 服务端名册单点（fetchGroupBotRoster，60s 缓存）；🔴 404（旧服务端无群
-  // Bot 能力，GBP-SCN-025）⇒ 整区**不出现**（hidden 常驻）—— 不报错、不占位、不
-  // 假入口；空名册同样不出现。待批行 = **入群确认卡**（批准 / 移出两动作；pendingBots
-  // 由服务端只对 owner/admin 下发，客户端不做第二套权限判定）。
-  const botSec = el('div', 'fm-gs-section fm-gs-bots');
-  botSec.hidden = true;
-  const botHead = el('div', 'fm-gs-title-row');
-  botHead.appendChild(el('div', 'fm-gs-title', t('messages.groupBotsTitle')));
-  const botCount = el('span', 'fm-gs-count', '');
-  botHead.appendChild(botCount);
-  botSec.appendChild(botHead);
-  const botList = el('div', 'fm-member-list');
-  botSec.appendChild(botList);
-  root.appendChild(botSec);
-
-  // ── 退群 / 解散（互斥：owner 禁退群只能解散，O⑨ **现行有效**）
-  const actSec = el('div', 'fm-gs-section fm-gs-actions');
-  if (isOwner) {
-    const hint = el('div', 'fm-gs-hint', t('messages.groupOwnerNoLeave'));
-    actSec.appendChild(hint);
-    // ui-status-redesign（S10 / 盘点 #47）：字转常规色，危险语义由行首图标承载
-    // （解散=trash-2 / 退群=unplug，红 token），hover 整键转红（铁律三）。
-    const dissolveBtn = el('button', 'glass-control fm-gs-action fm-gs-danger', t('messages.groupDissolve'));
-    setHtmlTree(dissolveBtn, statusIcon('trash-2', 12, 'st-err') + escapeHtml(t('messages.groupDissolve')));
-    dissolveBtn.addEventListener('click', () => {
-      confirmRun(t('messages.groupDissolve'), t('messages.confirmDissolve'), async () => {
-        try {
-          await api.dissolveGroup(conv.conversationId);
-          hooks.close();
-          window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
-          toastGlobal(t('messages.groupDisbanded'));
-        } catch (err) { groupErrToast(err); }
-      });
-    });
-    actSec.appendChild(dissolveBtn);
-  } else {
-    const leaveBtn = el('button', 'glass-control fm-gs-action fm-gs-danger', t('messages.groupLeave'));
-    setHtmlTree(leaveBtn, statusIcon('unplug', 12, 'st-err') + escapeHtml(t('messages.groupLeave')));
-    leaveBtn.addEventListener('click', () => {
-      confirmRun(t('messages.groupLeave'), t('messages.confirmLeave'), async () => {
-        try {
-          await api.leaveGroup(conv.conversationId);
-          hooks.close();
-          window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
-          toastGlobal(t('messages.groupLeft'));
-        } catch (err) { groupErrToast(err); }
-      });
-    });
-    actSec.appendChild(leaveBtn);
+  const pendingKeyOf = (owner, botId) => `${groupId}|${String(owner || '')}|${String(botId || '')}`;
+  function rememberOwnPendingApply(row) {
+    const owner = String(row.ownerUserId || state.selfUserId || '');
+    ownPendingBotApplies.set(pendingKeyOf(owner, row.botId), row);
   }
-  root.appendChild(actSec);
+  function forgetOwnPendingApply(b) {
+    const owner = String(b.ownerUserId || state.selfUserId || '');
+    ownPendingBotApplies.delete(pendingKeyOf(owner, b.botId));
+  }
+  function visibleOwnPending() {
+    const rosterRows = [...state.roster.bots, ...state.roster.pendingBots];
+    const out = [];
+    for (const [key, row] of [...ownPendingBotApplies.entries()]) {
+      if (!key.startsWith(`${groupId}|`)) continue;
+      const owner = String(row.ownerUserId || state.selfUserId || '');
+      if (state.selfUserId && owner && owner !== state.selfUserId) continue;
+      const inRoster = rosterRows.some((r) => String(r.botId) === String(row.botId)
+        && (!r.ownerUserId || !owner || String(r.ownerUserId) === owner));
+      if (inRoster) { ownPendingBotApplies.delete(key); continue; }
+      out.push(row);
+    }
+    return out;
+  }
+  function creatorLabelOf(uid) {
+    const row = state.members.find((mem) => mem && String(mem.userId) === String(uid));
+    if (row) return groupMemberLabel(row);
+    return api.friendRemarkOf(uid) || String(uid || '');
+  }
+  function botPageCount() {
+    return state.roster.bots.length + state.roster.pendingBots.filter((b) => String(b.state) !== 'active').length + visibleOwnPending().length;
+  }
+  function botsPageTitle() {
+    const n = botPageCount();
+    return `${t('messages.groupBotsTitle')}${n ? `（${n}）` : ''}`;
+  }
+  function paintRosterNav() {
+    botNav.btn.hidden = !state.roster.available;
+    const n = botPageCount();
+    botNav.valEl.textContent = n ? String(n) : '';
+    botNav.valEl.title = n ? String(n) : '';
+  }
+  function updateBotsSubTitle() {
+    if (botsSubTitleEl) botsSubTitleEl.textContent = botsPageTitle();
+  }
 
-  // ── 设 / 撤管理员（**owner 专属**；正典 §B.2 唯一授权新路由）
-  // 幂等语义落到按钮态：成功后 changed() ⇒ 抽屉重建（pill 与按钮文案同步翻面，
-  // 不会出现第二态）；提交期间禁重复点击。错误路径一律 groupErrToast（可见）。
-  async function setRole(mem, nextRole, btn) {
+  async function approveBot(b, btn) {
     if (btn.disabled) return;
     btn.disabled = true;
     try {
-      await api.setGroupMemberRole(conv.conversationId, mem.userId, nextRole);
-      toast(nextRole === 'admin' ? t('messages.groupAdminSet') : t('messages.groupAdminUnset'));
-      window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
+      await api.approveGroupBot(groupId, b.ownerUserId, b.botId);
+      toast(t('messages.groupBotApproveDone'));
+      emitGroupsChanged();
+      await refreshRoster();
       changed();
     } catch (err) {
       btn.disabled = false;
       groupErrToast(err);
     }
   }
+  function rejectOrRemoveBot(b, pendingApproval) {
+    const title = pendingApproval ? t('messages.groupBotReject') : t('messages.groupBotRemove');
+    confirmRun(title, t('messages.confirmGroupBotRemove', { name: b.displayName }), async () => {
+      try {
+        await api.removeGroupBot(groupId, b.ownerUserId, b.botId);
+        forgetOwnPendingApply(b);
+        toast(t('messages.groupBotRemovedDone'));
+        emitGroupsChanged();
+        await refreshRoster();
+        changed();
+      } catch (err) { groupErrToast(err); }
+    });
+  }
 
-  // 成员拉取（async 填充；404/403 分态 = 群已不存在/已解散/非成员 ⇒ 提示并关抽屉）。
-  // 批3：抽屉内**唯一一次** GET members（promise 上提共享）—— 成员区与 Bot 区的
-  // 创建者名解析共用同一次取数（零新增请求、零 N+1，与 messages.hydrateGroupSenderNames
-  // 「同一次拉取的产物」同一条纪律）。
-  const membersPromise = api.getGroupMembers(conv.conversationId);
-  membersPromise.then((members) => {
-    setHtmlTree(memberList, '');
-    if (!members || members.length === 0) {
-      // 退化态（群至少含 owner 一人；空集 = 取数异常的诚实呈现，禁伪装成正常态）
-      memberList.appendChild(el('div', 'fm-empty', t('contacts.listError')));
-      return;
-    }
-    // `conv.memberCount` 的同步**必须保留**（`headCount` 面已随首块摘除，但该字段被
-    // 窗头成员数副行 `messages.js` `.fm-modal-id`、会话列表群行、以及 `+N` 口径
-    // （`groupAvatarGrid` 的 total）消费 ⇒ 仍是唯一权威读数回写点）。
-    if (conv.memberCount !== members.length) {
-      conv.memberCount = members.length;
-    }
-    // 成员数**独立显示面**（首块摘除后信息不丢的那一面）：成员区标题 + `.fm-gs-count`。
-    memberHead.appendChild(el('span', 'fm-gs-count', String(members.length)));
-    for (const mem of members) {
-      const row = el('div', 'fm-member-row');
-      // In-place repaint anchors (remark changes re-render this row without a full
-      // drawer rebuild): `data-user-id` = who, `data-display-name` = fallback label.
-      // The bubble leg carries the same pair as `data-sender-id`, so both render
-      // points are repainted from the same remark accessor and can never disagree.
-      row.dataset.userId = String(mem.userId);
-      row.dataset.displayName = String(mem.name || mem.userId || '');
-      row.appendChild(avatarEl(mem, 28));
-      row.appendChild(el('span', 'fm-member-name', groupMemberLabel(mem)));
-      if (mem.role === 'owner') row.appendChild(el('span', 'fm-role-tag', t('messages.roleOwner')));
-      else if (mem.role === 'admin') row.appendChild(el('span', 'fm-role-tag', t('messages.roleAdmin')));
-      // 设 / 撤管理员（**owner 专属**；与「移出群聊」同族位置 = 成员行操作位；
-      // 对 owner 行不挂 —— 群主角色不可变更，服务端同判据）
-      if (isOwner && mem.role !== 'owner') {
-        const toAdmin = mem.role !== 'admin';
-        const roleBtn = el('button', 'glass-control fm-gs-role', toAdmin ? t('messages.groupSetAdmin') : t('messages.groupRevokeAdmin'));
-        roleBtn.addEventListener('click', () => setRole(mem, toAdmin ? 'admin' : 'member', roleBtn));
-        row.appendChild(roleBtn);
-      }
-      // 踢人（按 canKick 逐目标判定；服务端为权威闸，客户端只做入口闸）
-      if (canKick(mem)) {
-        const kickBtn = el('button', 'glass-control fm-gs-kick', t('messages.groupKick'));
-        kickBtn.addEventListener('click', () => {
-          confirmRun(t('messages.groupKick'), t('messages.confirmKick', { name: mem.name || mem.userId }), async () => {
-            try {
-              await api.kickGroupMember(conv.conversationId, mem.userId);
-              toast(t('messages.groupKickedDone'));
-              window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
-              changed();
-            } catch (err) { groupErrToast(err); }
-          });
-        });
-        row.appendChild(kickBtn);
-      }
-      memberList.appendChild(row);
-    }
-  }).catch((err) => {
-    setHtmlTree(memberList, '');
-    const code = err && err.data && (err.data.error || err.data.code);
-    const text = errKind(err) === 'neblinkOff' && code === 'group_disbanded' ? t('messages.groupDisbanded')
-      : errKind(err) === 'auth' ? t('messages.networkError')
-      : t('messages.networkError');
-    memberList.appendChild(el('div', 'fm-empty', text));
-  });
-
-  // Bot 名册填充（批3）：成员取数与名册取数并行（创建者名要成员行兜底）；降级态
-  // （available:false）/ 空名册 ⇒ 整区保持隐藏。行装配见 botRowOf（active/approved
-  // 与 pending 两态同构，差异 = 状态 chip + 批准键）。
-  Promise.all([
-    fetchGroupBotRoster(conv.conversationId),
-    membersPromise.catch(() => []),
-  ]).then(([roster, members]) => {
-    if (!roster || !roster.available) return; // 降级（404 = 旧服务端无群 Bot 能力）
-    const bots = Array.isArray(roster.bots) ? roster.bots : [];
-    const pending = Array.isArray(roster.pendingBots) ? roster.pendingBots : [];
-    if (!bots.length && !pending.length) return; // 空名册：不占位（禁空壳段）
-    setHtmlTree(botList, '');
-    botCount.textContent = String(bots.length + pending.length);
-    botSec.hidden = false;
-    for (const b of bots) botList.appendChild(botRowOf(b, members, false));
-    for (const b of pending) botList.appendChild(botRowOf(b, members, true));
-  }).catch(() => { /* 名册装配失败 = 降级（区保持隐藏，不报错） */ });
-
-  /** Bot 名册行（批3）：头像（botId 实时解析，createBotIdentityPill 同源）+ 显示名 +
-   *  状态 chip（待批/已批准）+ 托管设备在线点 + 创建者/档案副行 + 动作键。 */
-  function botRowOf(b, members, isPending) {
-    const row = el('div', 'fm-member-row fm-gs-bot-row');
+  /** 群 Bot 行（批 3 既有类名保留：.fm-gs-bot-row / .fm-member-name / .fm-role-tag /
+   *  .fm-role-tag-pending / .fm-gs-bot-host(.is-online) / .fm-gs-bot-sub /
+   *  .fm-gs-bot-approve / .fm-gs-bot-remove / .fm-gs-bot-av）。 */
+  function botRowOf(b, source) {
+    const st = String(b.state || (source === 'bots' ? 'active' : 'pending')).toLowerCase();
+    const pendingApproval = st === 'pending' || (source === 'own' && st !== 'active');
+    const row = el('div', 'set-row sp-panel-row profile-card-row fm-gs-bot-row');
     row.dataset.botId = String(b.botId);
-    row.dataset.ownerUserId = String(b.ownerUserId);
-    row.dataset.botState = isPending ? 'pending' : String(b.state || 'active');
-    const avWrap = el('span', 'fm-gs-bot-av');
-    avWrap.appendChild(renderBotAvatar(b.botId, 28, { name: b.displayName }));
-    row.appendChild(avWrap);
-    const nameCol = el('div', 'fm-gs-bot-main');
-    const nameLine = el('div', 'fm-gs-bot-nameline');
-    nameLine.appendChild(el('span', 'fm-member-name', b.displayName));
-    if (isPending) {
-      nameLine.appendChild(el('span', 'fm-role-tag fm-role-tag-pending', t('messages.groupBotPending')));
-    } else if (String(b.state) === 'approved') {
-      nameLine.appendChild(el('span', 'fm-role-tag', t('messages.groupBotApproved')));
+    row.dataset.ownerUserId = String(b.ownerUserId || '');
+    row.dataset.botState = pendingApproval ? 'pending' : st;
+    const av = el('span', 'fm-gs-bot-av');
+    av.appendChild(renderBotAvatar(b.botId, 40, { name: b.displayName }));
+    row.appendChild(av);
+    const main = el('div', 'fm-gs-bot-main');
+    const nameline = el('div', 'fm-gs-bot-nameline');
+    nameline.appendChild(el('span', 'fm-member-name', b.displayName));
+    if (pendingApproval) {
+      nameline.appendChild(el('span', 'fm-role-tag fm-role-tag-pending', t('messages.groupBotPending')));
     }
     if (b.hostDeviceId) {
-      // 托管设备在线态 = 服务端读数（hostDeviceOnline，90s liveness）；**显示提示**，
-      // 非闸门（设计原话：Display hint only, never a gate）。
       const dot = el('span', 'fm-gs-bot-host' + (b.hostDeviceOnline ? ' is-online' : ''));
       const hostText = t(b.hostDeviceOnline ? 'messages.groupBotHostOnline' : 'messages.groupBotHostOffline');
       dot.title = hostText;
       dot.setAttribute('aria-label', hostText);
-      nameLine.appendChild(dot);
+      nameline.appendChild(dot);
     }
-    nameCol.appendChild(nameLine);
+    main.appendChild(nameline);
     const subParts = [];
-    const creator = creatorLabelOf(b.ownerUserId, members);
+    const creator = creatorLabelOf(b.ownerUserId);
     if (creator) subParts.push(t('messages.groupBotCreator', { name: creator }));
     if (b.intro) subParts.push(b.intro);
-    if (subParts.length) nameCol.appendChild(el('div', 'fm-gs-bot-sub', subParts.join(' · ')));
-    row.appendChild(nameCol);
-    // 移出（UX 入口闸：创建者本人 或 owner/admin —— 裁定 4「移除权覆盖他人创建的
-    // Bot」；**权威闸在服务端**，禁复制第二套判定）。待批行的移出 = 撤回/拒绝同键。
-    const selfId = String(conv.selfUserId || '');
-    const canRemove = isOwner || isAdmin || (!!selfId && String(b.ownerUserId) === selfId);
-    if (isPending) {
+    if (subParts.length) main.appendChild(el('div', 'fm-gs-bot-sub', subParts.join(' · ')));
+    row.appendChild(main);
+
+    const acts = el('div', 'fm-gs-bot-acts');
+    if (!pendingApproval) acts.appendChild(el('span', 'fm-role-tag', t('messages.groupBotApproved')));
+    const canApprove = pendingApproval && (isOwner() || isAdmin());
+    if (canApprove) {
       const approveBtn = el('button', 'glass-control fm-gs-role fm-gs-bot-approve', t('messages.groupBotApprove'));
-      approveBtn.addEventListener('click', async () => {
-        if (approveBtn.disabled) return;
-        approveBtn.disabled = true;
-        try {
-          await api.approveGroupBot(conv.conversationId, b.ownerUserId, b.botId);
-          toast(t('messages.groupBotApproveDone'));
-          invalidateGroupBotRoster(conv.conversationId);
-          window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
-          changed();
-        } catch (err) {
-          approveBtn.disabled = false;
-          groupErrToast(err);
-        }
-      });
-      row.appendChild(approveBtn);
+      approveBtn.type = 'button';
+      approveBtn.addEventListener('click', () => { void approveBot(b, approveBtn); });
+      acts.appendChild(approveBtn);
     }
+    const canRemove = isOwner() || isAdmin() || (!!state.selfUserId && String(b.ownerUserId) === state.selfUserId);
     if (canRemove) {
-      const removeBtn = el('button', 'glass-control fm-gs-kick fm-gs-bot-remove', t('messages.groupBotRemove'));
-      removeBtn.addEventListener('click', () => {
-        confirmRun(t('messages.groupBotRemove'), t('messages.confirmGroupBotRemove', { name: b.displayName }), async () => {
-          try {
-            await api.removeGroupBot(conv.conversationId, b.ownerUserId, b.botId);
-            toast(t('messages.groupBotRemovedDone'));
-            invalidateGroupBotRoster(conv.conversationId);
-            window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
-            changed();
-          } catch (err) { groupErrToast(err); }
-        });
-      });
-      row.appendChild(removeBtn);
+      const removeLabel = pendingApproval && (isOwner() || isAdmin())
+        ? t('messages.groupBotReject') : t('messages.groupBotRemove');
+      const removeBtn = el('button', 'glass-control fm-gs-kick fm-gs-bot-remove', removeLabel);
+      removeBtn.type = 'button';
+      removeBtn.addEventListener('click', () => rejectOrRemoveBot(b, pendingApproval));
+      acts.appendChild(removeBtn);
     }
+    if (acts.childElementCount) row.appendChild(acts);
     return row;
   }
 
-  /** 创建者显示名（群面标签口径同族：好友备注 > 成员显示名 > userId）。 */
-  function creatorLabelOf(uid, members) {
-    const row = (members || []).find((mem) => mem && String(mem.userId) === String(uid));
-    if (row) return groupMemberLabel(row);
-    return api.friendRemarkOf(uid) || String(uid || '');
+  function renderBotsInto(hostEl) {
+    setHtmlTree(hostEl, '');
+    if (!state.roster.available) {
+      hostEl.appendChild(el('div', 'fm-empty', t('messages.networkError')));
+      return;
+    }
+    const pendingRows = state.roster.pendingBots.filter((b) => String(b.state) !== 'active');
+    const activeRows = state.roster.bots;
+    const ownPending = visibleOwnPending();
+    const hasAny = pendingRows.length + activeRows.length + ownPending.length > 0;
+    const botsCard = createProfileSectionCard('fm-gs-bots-card');
+    if (!hasAny) {
+      const emptyRow = createProfileSettingRow({ title: t('messages.groupBotEmpty'), extraClass: 'fm-gs-empty' });
+      botsCard.group.appendChild(emptyRow.frag);
+    } else {
+      for (const b of pendingRows) botsCard.group.appendChild(botRowOf(b, 'pendingBots'));
+      for (const b of activeRows) botsCard.group.appendChild(botRowOf(b, 'bots'));
+      for (const b of ownPending) botsCard.group.appendChild(botRowOf(b, 'own'));
+    }
+    hostEl.appendChild(botsCard.sec);
+    // 添加入口始终可见（普通成员 / 群主 / 管理员都可申请自己名下 Bot；空态同样可见）
+    const addCard = createProfileSectionCard('fm-gs-add-bot-card');
+    const addRow = createProfileNavRow({
+      icon: 'plus',
+      title: t('messages.groupBotAdd'),
+      onClick: () => openAddBotSubPage(),
+      extraClass: 'fm-gs-bot-add',
+      dataset: { fmGsNav: 'add-bot' },
+    });
+    addCard.group.appendChild(addRow.btn);
+    hostEl.appendChild(addCard.sec);
+    createIconsIn(hostEl);
   }
 
-  createIconsIn(root);
-  return root;
+  function openBotsSubPage() {
+    if (closed) return;
+    openGroupSubPage({
+      id: 'bots',
+      title: botsPageTitle(),
+      mountBody: (hostEl) => {
+        botsSubHost = hostEl;
+        renderBotsInto(hostEl);
+      },
+      onEnter: (hostEl) => {
+        botsSubTitleEl = hostEl.querySelector('.profile-subpage-title-pill, .mobile-panel-capsule');
+        return null;
+      },
+      onLeave: () => {
+        botsSubHost = null;
+        botsSubTitleEl = null;
+      },
+    });
+  }
+
+  /** applyGroupBot 失败分态（唯一提示点：404 / 405 / 网络错 ⇒ 「服务端未就绪」）。 */
+  function handleBotApplyError(err) {
+    const status = err && err.status;
+    const code = err && err.data && (err.data.error || err.data.code);
+    if (status === undefined || status === 404 || status === 405 || errKind(err) === 'neblinkOff') {
+      toast(t('messages.groupBotServerNotReady'));
+      return;
+    }
+    if (code === 'bot_name_taken') { toast(t('messages.groupBotNameTaken')); return; }
+    if (code === 'bot_already_in_group') { toast(t('messages.groupBotAlreadyIn')); return; }
+    if (code === 'invalid_display_name') { toast(t('messages.groupBotNameRequired')); return; }
+    if (!groupErrToast(err)) toast(t('messages.networkError'));
+  }
+
+  // ── 添加 Bot 子页（候选 = 我名下 Bot；选到默认 Bot 必须显式填群内显示名）─────
+  function openAddBotSubPage() {
+    if (closed) return;
+    const selected = { bot: null };
+    const pickCard = createProfileSectionCard('fm-gs-bot-pick-card');
+    const pickList = el('div', 'fm-gs-bot-picks');
+    pickList.appendChild(el('div', 'fm-empty fm-gs-pick-empty', t('messages.loading')));
+    pickCard.group.appendChild(pickList);
+
+    const formCard = createProfileSectionCard('fm-gs-bot-form-card');
+    const nameInput = document.createElement('input');
+    nameInput.className = 'bot-input profile-inline-input fm-gs-bot-display-input';
+    nameInput.type = 'text';
+    nameInput.maxLength = 64;
+    nameInput.autocomplete = 'off';
+    nameInput.placeholder = t('messages.groupBotDisplayNamePlaceholder');
+    nameInput.setAttribute('aria-label', t('messages.groupBotDisplayName'));
+    nameInput.disabled = true;
+    bindImeGuard(nameInput);
+    const nameRow = createProfileSettingRow({
+      icon: 'type',
+      title: t('messages.groupBotDisplayName'),
+      ctrlEl: nameInput,
+      extraClass: 'fm-gs-bot-name-row',
+      dataset: { fmGsField: 'bot-display-name' },
+    });
+    formCard.group.appendChild(nameRow.frag);
+    const applyRow = createProfileNavRow({
+      icon: 'check',
+      title: t('messages.groupBotApply'),
+      onClick: () => { void submitApply(); },
+      extraClass: 'fm-gs-bot-apply',
+      dataset: { fmGsNav: 'apply-bot' },
+    });
+    applyRow.btn.type = 'button';
+    applyRow.btn.disabled = true;
+    formCard.group.appendChild(applyRow.btn);
+
+    let applying = false;
+    const syncApply = () => {
+      applyRow.btn.disabled = applying || !selected.bot || !nameInput.value.trim();
+    };
+    nameInput.addEventListener('input', syncApply);
+
+    const selectBot = (b) => {
+      selected.bot = b;
+      nameInput.disabled = false;
+      // 默认 Bot 不得继承默认名（服务端 422 invalid_display_name）⇒ 留空待显式填写；
+      // 自定义 Bot 预填自身名（可改）。
+      nameInput.value = b.isDefault ? '' : String(b.name || '').trim();
+      for (const btn of pickList.querySelectorAll('.fm-gs-bot-pick')) {
+        const on = btn.dataset.fmGsBotId === String(b.id);
+        btn.classList.toggle('is-selected', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        const tick = btn.querySelector('.fm-gs-pick-tick');
+        if (tick) tick.hidden = !on;
+      }
+      syncApply();
+      if (!nameInput.value) nameInput.focus();
+    };
+
+    async function submitApply() {
+      if (applying || closed) return;
+      const b = selected.bot;
+      const displayName = nameInput.value.trim().slice(0, 64);
+      if (!b) return;
+      if (!displayName) { nameInput.focus(); return; }
+      applying = true;
+      syncApply();
+      try {
+        const res = await api.applyGroupBot(groupId, {
+          botId: String(b.id),
+          displayName,
+          intro: (b.intro || '').trim() || undefined,
+          avatar: (b.avatar && typeof b.avatar === 'object') ? b.avatar : undefined,
+        });
+        // 回执 → 状态映射：res.bot.state（服务端 201 state='pending'）落本地待批准行；
+        // 若服务端直返 active（理论不会，activate 归引擎）则不伪造待批准行。
+        const receipt = res && res.bot && typeof res.bot === 'object' ? res.bot : null;
+        const receiptState = receipt && receipt.state ? String(receipt.state) : 'pending';
+        if (receiptState !== 'active') {
+          rememberOwnPendingApply({
+            ownerUserId: String((receipt && receipt.ownerUserId) || state.selfUserId || ''),
+            botId: String((receipt && receipt.botId) || b.id),
+            displayName: String((receipt && receipt.displayName) || displayName),
+            state: receiptState,
+            intro: String((receipt && receipt.intro) || (b.intro || '').trim() || ''),
+            avatar: (receipt && receipt.avatar) || null,
+            hostDeviceId: null,
+            hostDeviceOnline: false,
+            createdAtMs: (receipt && receipt.createdAtMs) || Date.now(),
+          });
+        }
+        toast(t('messages.groupBotApplyDone'));
+        activeSubPage?.close?.();
+        emitGroupsChanged();
+        await refreshRoster();
+        openBotsSubPage();
+        changed();
+      } catch (err) {
+        handleBotApplyError(err);
+      } finally {
+        applying = false;
+        syncApply();
+      }
+    }
+
+    openGroupSubPage({
+      id: 'add-bot',
+      title: t('messages.groupBotAdd'),
+      mountBody: (hostEl) => { hostEl.append(pickCard.sec, formCard.sec); },
+    });
+
+    void import('./botMode.js')
+      .then((m) => m.fetchBots())
+      .then((list) => {
+        if (closed || !pickList.isConnected) return;
+        const bots = (Array.isArray(list) ? list : []).filter((b) => b && b.id !== undefined && b.id !== null && String(b.id));
+        setHtmlTree(pickList, '');
+        if (!bots.length) {
+          pickList.appendChild(el('div', 'fm-empty fm-gs-pick-empty', t('messages.groupBotNoOwnBots')));
+          return;
+        }
+        for (const b of bots) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'set-nav profile-card-nav fm-gs-bot-pick';
+          btn.dataset.fmGsBotId = String(b.id);
+          btn.setAttribute('aria-pressed', 'false');
+          const av = el('span', 'fm-gs-bot-av');
+          av.appendChild(renderBotAvatar(b.id, 28, { name: b.name || '' }));
+          btn.appendChild(av);
+          btn.appendChild(el('span', 'set-nav-label', String(b.name || b.title || b.id)));
+          const tick = el('span', 'fm-gs-pick-tick');
+          tick.hidden = true;
+          setHtmlTree(tick, statusIcon('check', 16));
+          btn.appendChild(tick);
+          btn.addEventListener('click', () => selectBot(b));
+          pickList.appendChild(btn);
+        }
+        createIconsIn(pickList);
+      })
+      .catch(() => {
+        if (closed || !pickList.isConnected) return;
+        setHtmlTree(pickList, '');
+        pickList.appendChild(el('div', 'fm-empty fm-gs-pick-empty', t('contacts.listError')));
+      });
+  }
+
+  // ── 取数（并行；keep-last-known / fail-quiet；自身 emit 不触发重复取数）──────
+  let membersSeq = 0;
+  async function refreshMembers() {
+    const seq = ++membersSeq;
+    try {
+      const members = await api.getGroupMembers(groupId);
+      if (closed || seq !== membersSeq) return;
+      const list = Array.isArray(members) ? members : [];
+      state.members = list;
+      state.membersLoaded = true;
+      state.membersError = '';
+      if (members && members.selfUserId) state.selfUserId = String(members.selfUserId);
+      if (list.length && state.memberCount !== list.length) {
+        state.memberCount = list.length;
+        conv.memberCount = list.length;
+      }
+      if (state.selfUserId) conv.selfUserId = state.selfUserId;
+      paintHeroSub();
+      renderMembers();
+      paintRosterNav();
+      if (botsSubHost && botsSubHost.isConnected) { renderBotsInto(botsSubHost); updateBotsSubTitle(); }
+    } catch (err) {
+      if (closed || seq !== membersSeq) return;
+      const code = err && err.data && (err.data.error || err.data.code);
+      state.membersLoaded = true;
+      state.membersError = errKind(err) === 'neblinkOff' && code === 'group_disbanded'
+        ? t('messages.groupDisbanded') : t('messages.networkError');
+      renderMembers();
+    }
+  }
+
+  let rosterSeq = 0;
+  async function refreshRoster() {
+    const seq = ++rosterSeq;
+    invalidateGroupBotRoster(groupId);
+    const roster = await fetchGroupBotRoster(groupId);
+    if (closed || seq !== rosterSeq) return;
+    state.roster = {
+      available: !!(roster && roster.available),
+      bots: Array.isArray(roster && roster.bots) ? roster.bots : [],
+      pendingBots: Array.isArray(roster && roster.pendingBots) ? roster.pendingBots : [],
+    };
+    state.rosterLoaded = true;
+    paintRosterNav();
+    if (botsSubHost && botsSubHost.isConnected) {
+      renderBotsInto(botsSubHost);
+      updateBotsSubTitle();
+    }
+  }
+
+  let infoSeq = 0;
+  async function refreshGroupInfo() {
+    const seq = ++infoSeq;
+    try {
+      const env = await api.getGroups();
+      if (closed || seq !== infoSeq) return;
+      const row = ((env && env.groups) || []).find((g) => g && String(g.conversationId) === groupId);
+      if (!row) return;
+      const nextTitle = String(row.title || '').trim();
+      if (nextTitle && nextTitle !== state.title) {
+        state.title = nextTitle;
+        conv.title = nextTitle;
+        paintTitle();
+      }
+      const nextDesc = typeof row.description === 'string' ? row.description : '';
+      if (nextDesc && nextDesc !== state.description) {
+        state.description = nextDesc;
+        conv.description = nextDesc;
+        updateDescNav();
+      }
+      const nextRole = row.myRole || row.role || '';
+      if (nextRole && nextRole !== state.myRole) {
+        state.myRole = nextRole;
+        titleInput.disabled = !canRename();
+        renderMembers();
+      }
+      if (Number.isFinite(Number(row.memberCount)) && Number(row.memberCount) > 0 && Number(row.memberCount) !== state.memberCount) {
+        state.memberCount = Number(row.memberCount);
+        paintHeroSub();
+      }
+      if (row.selfUserId) state.selfUserId = String(row.selfUserId);
+    } catch { /* keep-last-known */ }
+  }
+
+  const onGroupsChanged = () => {
+    if (closed || suppressGroupsChanged) return;
+    void refreshGroupInfo();
+    void refreshMembers();
+    void refreshRoster();
+  };
+
+  // ── 组装挂载 / 收口 ───────────────────────────────────────────────────────
+  if (isMobile) {
+    const mobileHeader = buildPanelPageHeader({ label: state.title, onBack: () => closePanel() });
+    mobileCapsule = mobileHeader.querySelector('.mobile-panel-capsule');
+    host.replaceChildren(mobileHeader, modal);
+  }
+
+  function closePanel() {
+    if (closed) return;
+    closed = true;
+    try { activeSubPage?.close?.(); } catch { /* 子页自己的关闭腿出错不阻塞收口 */ }
+    activeSubPage = null;
+    try { backHandle?.release?.(); } catch { /* 已不在栈里 = 零动作 */ }
+    backHandle = null;
+    window.removeEventListener(EVENTS.FM_GROUPS_CHANGED, onGroupsChanged);
+    host.remove();
+    if (activeGroupSettingsHandle && activeGroupSettingsHandle.close === closePanel) activeGroupSettingsHandle = null;
+  }
+
+  host.addEventListener('click', (e) => {
+    if (isMobile || e.target !== host) return;
+    if (activeSubPage) { activeSubPage.close(); return; }
+    closePanel();
+  });
+
+  document.body.appendChild(host);
+  backHandle = registerOverlayBack('fm-group-settings', () => closePanel(), host);
+  window.addEventListener(EVENTS.FM_GROUPS_CHANGED, onGroupsChanged);
+  createIconsIn(host);
+  renderMembers();
+  void refreshMembers();
+  void refreshRoster();
+  void refreshGroupInfo();
+
+  const handle = { close: closePanel, host };
+  activeGroupSettingsHandle = handle;
+  return handle;
 }
