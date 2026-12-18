@@ -193,6 +193,9 @@ export function createMessageSelect(cfg) {
     btn.setAttribute('aria-label', label);
     setHtmlTree(btn, '<i data-lucide="check"></i>');
     row.appendChild(btn);
+    // 实心对勾图标必须真转成 SVG：此前只对动作条调 createIconsIn，漏了逐行勾选圆 ⇒
+    // 选中时圆底变蓝但内部仍是未解析的 <i> 占位，看不出对勾。
+    createIconsIn(btn);
     row.__nfCheckBtn = btn;
     attachedRows.add(row);
   };

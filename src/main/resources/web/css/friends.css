@@ -2116,10 +2116,22 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 .fm-msg-check svg { width: 12px; height: 12px; display: block; }
 /* 🔴 **D3（照案 · A 档）= sapphire 实心 + 白勾**：守「每视口至多一个彩色强调事件」
    （不引入第二处微信绿语义 ⇒ 绿仍专属发送键）。色值全部 = 既有 `--sapphire` token。 */
-.fm-msg.fm-selected .fm-msg-check {
+.fm-msg.fm-selected .fm-msg-check,
+#chat > .row.fm-selected .fm-msg-check {
   background: rgb(var(--sapphire));
   border-color: rgb(var(--sapphire));
   color: #fff;
+}
+/* 选中反馈（作者 2026-12-19 03:46 手机实拍：「首先是没有选中反馈」）：除勾选圆
+   实心对勾外，被选中的消息本体进入选中样式 —— 气泡 / 附件组加一圈 sapphire 描边
+   （现成强调 token；主会话 `.row` 与社媒 `.fm-msg` 同一条）。图片等无气泡的媒体行
+   以附件组 `.pop-group` 为描边面。 */
+.fm-msg.fm-selected [data-nf-bubble],
+.fm-msg.fm-selected > .pop-group,
+#chat > .row.fm-selected [data-nf-bubble],
+#chat > .row.fm-selected > .pop-group {
+  outline: 2px solid rgb(var(--sapphire));
+  outline-offset: 2px;
 }
 .fm-msg-check:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
