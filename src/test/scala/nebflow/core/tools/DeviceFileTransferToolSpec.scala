@@ -132,6 +132,21 @@ class DeviceFileTransferToolSpec extends CatsEffectSuite:
       tool.description.contains("status` and `cancel` never auto-background"),
       "description must document status/cancel non-backgrounding"
     )
+    assert(
+      tool.description.contains("early auto-background") &&
+        tool.description.contains("nebflow.xfer.minRateBytesPerSec") &&
+        tool.description.contains("nebflow.xfer.firstDecisionWaitMs") &&
+        tool.description.contains("rate_below_threshold") &&
+        tool.description.contains("estimated_remaining_exceeds_budget"),
+      "description must document the early auto-background rules and thresholds"
+    )
+    val timeoutDesc = props("timeout")
+      .getOrElse(fail("timeout property missing"))
+      .hcursor
+      .downField("description")
+      .as[String]
+      .getOrElse("")
+    assert(timeoutDesc.contains("early"), "timeout parameter must mention early auto-backgrounding")
   }
 
 end DeviceFileTransferToolSpec

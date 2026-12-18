@@ -7,7 +7,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.xfer.FileTransferAction
-import nebflow.shared.{Defaults, NebflowLogger, PathUtil, PeerInfo}
+import nebflow.shared.{AttachContract, Defaults, NebflowLogger, PathUtil, PeerInfo}
 
 import scala.concurrent.duration.*
 
@@ -57,7 +57,7 @@ Root-session only. Transfers are authorized PER ENDPOINT, not by remote-executio
 - Routing is direct-first (P2P), falling back to the relay only when the direct leg is unreachable; the receipt's `route.legs` reports the legs ACTUALLY used. `directOnly=true` forbids the relay leg outright — direct unreachable means the transfer fails with `ROUTE_DIRECT_ONLY_UNAVAILABLE` and zero relay bytes.
 - The receipt always carries `landedPath`: the canonical final path ON the landing machine. The peer's agent is NOT notified (pure transport) — message it explicitly yourself if collaboration is needed. Never through friend attachments; bytes never pass through the model.
 - Interrupted transfers resume by `transferId` (probe-driven; the authoritative offset is the bytes already on disk). `status` reads progress; `cancel` stops between chunks; already-transferred bytes are reported honestly.
-- Foreground wait budget & auto-background: `push` and `pull` wait up to `timeout` (ms) if provided, otherwise the configured foreground wait budget (`bashForegroundWaitBudgetMs`, default 300s). If a transfer is still running when the budget elapses, it automatically moves to the background (NOT cancelled) and immediately returns a background receipt with `jobId`, `transferId`, `bytesTransferred`, `totalBytes`, `percent`, and `status`/`cancel` usage; the transfer continues and sends a background task notification upon completion or failure. `status` and `cancel` never auto-background.
+- Foreground wait budget & early auto-background: `push` and `pull` wait up to `timeout` (ms) if provided, otherwise the configured foreground wait budget (`bashForegroundWaitBudgetMs`, default 300s = 5 min). Large/slow transfers do NOT sit out the whole budget: as soon as the first chunk's measured rate is known — or after the first-decision window, `nebflow.xfer.firstDecisionWaitMs` (default 20s, clamped to the wait budget) — the tool estimates the remaining time as (totalBytes − bytesTransferred) ÷ measured rate. If the estimated remaining time exceeds the wait budget, OR the measured rate is below `nebflow.xfer.minRateBytesPerSec` (default 1,000,000 B/s = 1 MB/s), OR no chunk was acknowledged within the first-decision window (sustained rate at most one 4 MiB chunk per window ≈ 210 KB/s < 1 MB/s), the transfer immediately moves to the background (NOT cancelled) and returns a background receipt with `jobId`, `transferId`, `bytesTransferred`, `totalBytes`, `percent`, `backgroundReason` (`rate_below_threshold` | `estimated_remaining_exceeds_budget` | `wait_budget_elapsed`), `measuredRateBytesPerSec`, `estimatedRemainingMs`, `foregroundWaitBudgetMs`, `minRateBytesPerSec`, and `status`/`cancel` usage. Small files on fast links that finish within the budget stay in the foreground exactly as before; a transfer still running when the budget elapses also auto-backgrounds (`wait_budget_elapsed`). Either way the transfer keeps running in the background and sends a background task notification upon completion or failure. `status` and `cancel` never auto-background.
 
 ## Parameters
 - op (string, required): `push` | `pull` | `status` | `cancel`.
@@ -117,7 +117,7 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
         ),
         "timeout" -> Json.obj(
           "type" -> "integer".asJson,
-          "description" -> "Optional foreground wait timeout in milliseconds before auto-backgrounding (push/pull only; defaults to the configured foregroundWaitBudgetMs, 300000 ms).".asJson
+          "description" -> "Optional foreground wait budget in milliseconds before auto-backgrounding (push/pull only; defaults to the configured foregroundWaitBudgetMs, 300000 ms). Even within this budget, a transfer auto-backgrounds early once the first measured rate shows the estimated remaining time exceeds the budget or the rate is below 1 MB/s (see description).".asJson
         )
       ),
       "required" -> List("op").asJson
@@ -321,6 +321,94 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
   private def joinResult[A](fiber: Fiber[IO, Throwable, A]): IO[A] =
     fiber.join.flatMap(unwrapOutcome)
 
+  /** 提前转后台判定：原因、实测速率（B/s）、预估剩余时长（ms；未知 = None）。 */
+  private[tools] final case class EarlyBackgroundDecision(
+    reason: String,
+    measuredRateBytesPerSec: Double,
+    estimatedRemainingMs: Option[Long]
+  )
+
+  /** 提前转后台判定的三种原因（回执 `backgroundReason` 取值）。 */
+  private[tools] val BackgroundReasonBudget = "wait_budget_elapsed"
+  private[tools] val BackgroundReasonRate = "rate_below_threshold"
+  private[tools] val BackgroundReasonEstimate = "estimated_remaining_exceeds_budget"
+
+  /**
+   * 提前转后台判定（2026-12-18；出处：文档库 `设备间文件传输慢与更新包分发路径__20261218_200623.md` §4）。
+   * 纯函数：给定实时进度、实测速率、前台等待预算与速率阈值，返回 `Some(判定)` = 立刻转后台，
+   * `None` = 预算内继续前台。规则（任一命中即转）：
+   *   1. 实测速率 < `minRateBytesPerSec`（缺省 1 MB/s）；
+   *   2. 预估剩余时长 =（totalBytes − bytesTransferred）÷ 速率 > `waitBudgetMs`（严格大于；
+   *      相等算预算内）。
+   * 已无剩余字节（remaining ≤ 0）不判定（让完成回执走前台）。
+   */
+  private[tools] def earlyBackgroundDecision(
+    bytesTransferred: Long,
+    totalBytes: Long,
+    measuredRateBytesPerSec: Double,
+    waitBudgetMs: Long,
+    minRateBytesPerSec: Long
+  ): Option[EarlyBackgroundDecision] =
+    val remaining = totalBytes - bytesTransferred
+    if totalBytes > 0L && remaining <= 0L then None
+    else
+      val rate =
+        if !measuredRateBytesPerSec.isNaN && !measuredRateBytesPerSec.isInfinite && measuredRateBytesPerSec > 0.0 then
+          measuredRateBytesPerSec
+        else 0.0
+      val estimate =
+        if totalBytes > 0L && rate > 0.0 && remaining > 0L then
+          Some(math.ceil(remaining.toDouble / rate * 1000.0).toLong)
+        else None
+      if rate < minRateBytesPerSec.toDouble then Some(EarlyBackgroundDecision(BackgroundReasonRate, rate, estimate))
+      else if estimate.exists(_ > waitBudgetMs) then
+        Some(EarlyBackgroundDecision(BackgroundReasonEstimate, rate, estimate))
+      else None
+  end earlyBackgroundDecision
+
+  /**
+   * 首判观察器：采样 `BatchTracker` 进度直到得到首个判定或首判窗口到期。
+   *   - 实测速率 = 本调用开始以来已确认的字节（扣掉续传基线 `resumedBaselineBytes`）÷ 已耗时；
+   *     首个块回执到达后的下一个采样即出判定（"首块速率出来后立刻预估"）；
+   *   - 到 `firstDecisionWaitMs` 仍无任何块确认：持续速率至多一块/窗口（首块 ≤ 4 MiB），
+   *     若该上限已低于阈值（缺省 4 MiB ÷ 20 s ≈ 210 KB/s < 1 MB/s）则立刻按低速率转后台；
+   *   - 返回 `None` 表示首判通过（预算内可望完成），交由等待预算兜底或完成收口。
+   */
+  private def earlyDecisionWatch(
+    tracker: DeviceXferService.BatchTracker,
+    waitBudgetMs: Long,
+    startedAtMs: Long,
+    minRateBytesPerSec: Long
+  ): IO[Option[EarlyBackgroundDecision]] =
+    val firstDecisionWaitMs =
+      math.max(1L, math.min(waitBudgetMs, Defaults.XferEarlyBackgroundFirstDecisionWaitMs))
+    val sampleIntervalMs =
+      math.max(1L, math.min(Defaults.XferEarlyBackgroundSampleIntervalMs, firstDecisionWaitMs))
+    def loop(prevMoved: Long): IO[Option[EarlyBackgroundDecision]] =
+      IO.sleep(sampleIntervalMs.millis) *> IO(System.currentTimeMillis()).flatMap { now =>
+        val progress = tracker.snapshot()
+        val baseline = tracker.resumedBaselineBytes()
+        val bytes = progress.map(_.bytesTransferred).sum
+        val total = progress.map(_.totalBytes).sum
+        val moved = (bytes - baseline).max(0L)
+        val elapsedSec = (now - startedAtMs).max(1L).toDouble / 1000.0
+        if total > 0L && moved > prevMoved then
+          val rate = moved.toDouble / elapsedSec
+          IO.pure(earlyBackgroundDecision(bytes, total, rate, waitBudgetMs, minRateBytesPerSec))
+        else if now - startedAtMs >= firstDecisionWaitMs then
+          if progress.isEmpty then IO.pure(None)
+          else if moved > 0L then
+            val rate = moved.toDouble / elapsedSec
+            IO.pure(earlyBackgroundDecision(bytes, total, rate, waitBudgetMs, minRateBytesPerSec))
+          else
+            val ceilingRate = AttachContract.ChunkSize.toDouble / elapsedSec
+            if ceilingRate < minRateBytesPerSec.toDouble then
+              IO.pure(Some(EarlyBackgroundDecision(BackgroundReasonRate, 0.0, None)))
+            else IO.pure(None)
+        else loop(moved)
+      }
+    loop(0L)
+
   private def executeWithBudget(
     op: String,
     peer: PeerInfo,
@@ -331,11 +419,19 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
     transferIo: IO[Either[String, Json]]
   ): IO[Either[ToolError, String]] =
     for
+      startedAtMs <- IO(System.currentTimeMillis())
+      minRate = math.max(0L, Defaults.XferEarlyBackgroundMinRateBytesPerSec)
       execFiber <- transferIo.attempt.start
-      raced <- IO.racePair(joinResult(execFiber), IO.sleep(waitBudgetMs.millis))
+      gateFiber <- earlyDecisionWatch(tracker, waitBudgetMs, startedAtMs, minRate).flatMap {
+        case Some(decision) => IO.pure(Some(decision))
+        case None =>
+          val elapsed = (System.currentTimeMillis() - startedAtMs).max(0L)
+          IO.sleep((waitBudgetMs - elapsed).max(1L).millis).as(None: Option[EarlyBackgroundDecision])
+      }.start
+      raced <- IO.racePair(joinResult(execFiber), joinResult(gateFiber))
       result <- raced match
-        case Left((winOutcome, budgetFiber)) =>
-          budgetFiber.cancel *> unwrapOutcome(winOutcome).map {
+        case Left((winOutcome, gf)) =>
+          gf.cancel *> unwrapOutcome(winOutcome).map {
             case Right(Right(json)) => Right(json.noSpaces)
             case Right(Left(err)) =>
               val dir = if op == "push" then "to" else "from"
@@ -349,15 +445,31 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
                 )
               )
           }
-        case Right(_) =>
-          autoBackgroundTransfer(op, peer, directOnly, waitBudgetMs, ctx, tracker, execFiber)
+        case Right((_, gateOutcome)) =>
+          unwrapOutcome(gateOutcome).flatMap { earlyDecision =>
+            autoBackgroundTransfer(
+              op = op,
+              peer = peer,
+              directOnly = directOnly,
+              waitBudgetMs = waitBudgetMs,
+              waitedMs = (System.currentTimeMillis() - startedAtMs).max(0L),
+              minRateBytesPerSec = minRate,
+              earlyDecision = earlyDecision,
+              ctx = ctx,
+              tracker = tracker,
+              execFiber = execFiber
+            )
+          }
     yield result
 
   private def autoBackgroundTransfer(
     op: String,
     peer: PeerInfo,
     directOnly: Boolean,
+    waitBudgetMs: Long,
     waitedMs: Long,
+    minRateBytesPerSec: Long,
+    earlyDecision: Option[EarlyBackgroundDecision],
     ctx: ToolContext,
     tracker: DeviceXferService.BatchTracker,
     execFiber: Fiber[IO, Throwable, Either[Throwable, Either[String, Json]]]
@@ -444,6 +556,9 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
         directOnly = directOnly,
         jobId = jobId,
         waitedMs = waitedMs,
+        waitBudgetMs = waitBudgetMs,
+        minRateBytesPerSec = minRateBytesPerSec,
+        earlyDecision = earlyDecision,
         primaryTid = primaryTid,
         bytesTransferred = bytesTransferred,
         totalBytes = totalBytes,
@@ -452,12 +567,19 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
       ).noSpaces
     )
 
+  private def formatRateBps(bytesPerSec: Double): String =
+    if bytesPerSec >= 1_000_000.0 then f"${bytesPerSec / 1_000_000.0}%.2f MB/s"
+    else f"${bytesPerSec / 1000.0}%.1f KB/s"
+
   private def autoBackgroundReceipt(
     op: String,
     peer: PeerInfo,
     directOnly: Boolean,
     jobId: String,
     waitedMs: Long,
+    waitBudgetMs: Long,
+    minRateBytesPerSec: Long,
+    earlyDecision: Option[EarlyBackgroundDecision],
     primaryTid: String,
     bytesTransferred: Long,
     totalBytes: Long,
@@ -469,10 +591,28 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
     val progressLine =
       if totalBytes > 0L then s"$bytesTransferred/$totalBytes bytes ($pctStr)"
       else s"$bytesTransferred bytes"
+    val (reason, reasonLabel, rateOpt, estimateOpt) = earlyDecision match
+      case Some(d) if d.reason == BackgroundReasonRate =>
+        (
+          BackgroundReasonRate,
+          s"measured rate ${formatRateBps(d.measuredRateBytesPerSec)} is below the ${formatRateBps(minRateBytesPerSec.toDouble)} threshold",
+          Some(d.measuredRateBytesPerSec),
+          d.estimatedRemainingMs
+        )
+      case Some(d) if d.reason == BackgroundReasonEstimate =>
+        val estStr = d.estimatedRemainingMs.map(ms => s"${ms / 1000}s").getOrElse("unknown")
+        (
+          BackgroundReasonEstimate,
+          s"estimated remaining time ${estStr} exceeds the foreground wait budget (${waitBudgetMs / 1000}s at ${formatRateBps(d.measuredRateBytesPerSec)})",
+          Some(d.measuredRateBytesPerSec),
+          d.estimatedRemainingMs
+        )
+      case _ =>
+        (BackgroundReasonBudget, s"wait budget reached (${waitBudgetMs / 1000}s)", None, None)
     val receiptText =
       s"[Background job started] Job ID: $jobId\n" +
         s"Transfer ID: $tidHint ($progressLine)\n" +
-        s"Auto-backgrounded after ${waitedMs / 1000}s in the foreground (wait budget reached — the transfer was NOT cancelled). " +
+        s"Auto-backgrounded after ${waitedMs / 1000}s in the foreground ($reasonLabel — the transfer was NOT cancelled). " +
         "It keeps running in the background and you will be automatically notified when it finishes — continue with other work or finish your turn. " +
         s"""Query progress with DeviceFileTransfer(op: "status", transferId: "$tidHint"), or cancel with DeviceFileTransfer(op: "cancel", transferId: "$tidHint")."""
     Json.obj(
@@ -480,6 +620,11 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
       "status" -> "backgrounded".asJson,
       "jobId" -> jobId.asJson,
       "waitedMs" -> waitedMs.asJson,
+      "backgroundReason" -> reason.asJson,
+      "measuredRateBytesPerSec" -> rateOpt.map(r => math.round(r).asJson).getOrElse(Json.Null),
+      "estimatedRemainingMs" -> estimateOpt.map(_.asJson).getOrElse(Json.Null),
+      "foregroundWaitBudgetMs" -> waitBudgetMs.asJson,
+      "minRateBytesPerSec" -> minRateBytesPerSec.asJson,
       "device" -> peer.deviceName.asJson,
       "deviceId" -> peer.deviceId.asJson,
       "directOnly" -> directOnly.asJson,

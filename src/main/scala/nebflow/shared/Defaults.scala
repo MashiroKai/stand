@@ -443,6 +443,30 @@ object Defaults:
   def ForegroundWaitBudgetMs: Long =
     sys.props.getOrElse("nebflow.bash.foregroundWaitBudgetMs", "300000").toLong
 
+  /**
+   * DeviceFileTransfer 提前转后台阈值（2026-12-18，作者选定「排入（推荐）」；
+   * 出处：文档库 `设备间文件传输慢与更新包分发路径__20261218_200623.md` §4）。
+   * 首块实测速率出来后立即按剩余字节预估：剩余时长 > 前台等待预算，或实测速率
+   * 低于本阈值，就立刻转后台（不再等满预算）。缺省 1 MB/s = 1_000_000 B/s
+   * （十进制，与文档同口径；可在 256 KB/s–1 MB/s 间由 system prop 覆盖）。
+   * 每次调用现读（kill-switch 先例，同 ForegroundWaitBudgetMs）。
+   */
+  def XferEarlyBackgroundMinRateBytesPerSec: Long =
+    sys.props.getOrElse("nebflow.xfer.minRateBytesPerSec", "1000000").toLong
+
+  /**
+   * DeviceFileTransfer 首判等待上限 ms：首块回执到达（有实测速率）或到达本窗口即做
+   * 首次转后台判定。缺省 20 s（文档要求压到 15–30 s 以内），实际取
+   * min(前台等待预算, 本值)；每次调用现读。超过本窗口仍无任何块确认 ⇒ 持续速率至多
+   * 一块/窗口（4 MiB ÷ 20 s ≈ 210 KB/s < 1 MB/s）⇒ 立刻转后台。
+   */
+  def XferEarlyBackgroundFirstDecisionWaitMs: Long =
+    sys.props.getOrElse("nebflow.xfer.firstDecisionWaitMs", "20000").toLong
+
+  /** DeviceFileTransfer 首判进度采样间隔 ms（缺省 250 ms；每次调用现读）。 */
+  def XferEarlyBackgroundSampleIntervalMs: Long =
+    sys.props.getOrElse("nebflow.xfer.sampleIntervalMs", "250").toLong
+
   /** Curl tool max timeout in seconds. */
   val CurlMaxTimeoutSec: Int = 120
 
