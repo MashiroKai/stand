@@ -2919,12 +2919,11 @@ body:not(.mobile-layer) #header.bot-frameless-header {
   align-items: start;
   gap: 12px;
   padding: 0;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   pointer-events: none;
+}
+/* #header 材质层重排（#5422）：Bot/Temp 无框窗头保持无材质 —— 材质伪元素不生成。 */
+body:not(.mobile-layer) #header.bot-frameless-header::before {
+  content: none;
 }
 
 body:not(.mobile-layer) #main:not(.fm-social-main) #header.bot-frameless-header .header-left {

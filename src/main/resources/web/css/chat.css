@@ -128,6 +128,16 @@
   right: 0;
   z-index: 30;
 }
+/* #header 材质层几何（#5422）：材质与模糊在 css/glass.css 的 `#header::before`
+   块；本处只给落位 —— 覆盖 #header 边框盒（1px 透明描边外扩同值），负 z-index 压在
+   本体子件之下但仍在 #header 栈上下文内，pointer-events:none 不拦顶栏按钮。 */
+#header::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--nf-head-border-w) * -1);
+  z-index: -1;
+  pointer-events: none;
+}
 #header .header-left { flex: 0 0 auto; display: flex; align-items: center; gap: var(--ds-space-1h); }
 #header .header-brand { color: var(--color-frame-text-bright); font-weight: 600; font-size: var(--ds-fs-title); }
 /* #header is position:absolute (already a containing block), so .header-center
@@ -2802,7 +2812,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   /* Header 底缘零边界批（合并裁定：#header 豁免 --frost-shadow，见上方亮档
      注释——frost 暗档外投影 .20/.35 = 穿顶气泡上的深色边界带本体，退役）：
      只留顶缘 inset 高光，随 frost 暗档同值。 */
-  #header {
+  #header::before {
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
   }

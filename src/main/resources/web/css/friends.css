@@ -3148,12 +3148,12 @@ body:not(.mobile-layer) #main.fm-social-main #header {
   align-items: start;
   gap: 12px;
   padding: 0;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   pointer-events: none;
+}
+/* #header 材质层重排（#5422）：社交会话窗头保持无材质（原先在 #header 本体上
+   清底的声明随材质一起迁走）—— 直接不生成材质伪元素。 */
+body:not(.mobile-layer) #main.fm-social-main #header::before {
+  content: none;
 }
 body:not(.mobile-layer) #main.fm-social-main #header .header-left {
   justify-self: start;

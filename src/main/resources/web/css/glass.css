@@ -136,8 +136,10 @@
 .header-dropdown-menu,
 /* 顶部悬浮头两面成对入册（contact-panel-unify 收编批 2026-11-06）：材质在本文件
    上方的「顶部悬浮头」共享声明里成套给出（玻璃底/描边/内高光/零下边缘），此处
-   成对登记保证**任何一面被单独摘掉时账本立刻可见**，并为 G7b 的 T1/T22 提供成员面。 */
-#header,
+   成对登记保证**任何一面被单独摘掉时账本立刻可见**，并为 G7b 的 T1/T22 提供成员面。
+   #5422：`#header` 的模糊层挪到 `#header::before`（伪元素不是后代的祖先，见上方
+   顶部悬浮头块的材质层重排注）⇒ 成员登记改为伪元素，本体不再挂 backdrop-filter。 */
+#header::before,
 .fm-modal-header,
 #bg-dropdown,
 .notif-item,
@@ -479,8 +481,9 @@ html[data-theme="light"] {
    css/stand-tokens.css、css/glass.css（本块）。
    🔴 零下边缘：底缘**不画任何东西** —— 无 border-bottom（1px 透明化只保盒尺寸，
    布局零移）、无外投影、无洗色遮罩带。内容（消息）从窗头下方穿过，靠玻璃底 +
-   强模糊把穿过的内容洗成颜色而不是字形（= 唯一毛玻璃标准「透色不透内容」）。 */
-#header,
+   强模糊把穿过的内容洗成颜色而不是字形（= 唯一毛玻璃标准「透色不透内容」）。
+   🔴 #5422 材质层重排：`#header` 的材质层（底/描边/内高光/模糊）挪到
+   `#header::before`（见下块）；`.fm-modal-header` 材质仍在本块本体上。 */
 .fm-modal-header {
   background: var(--nf-head-bg);
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
@@ -492,6 +495,27 @@ html[data-theme="light"] {
   padding: var(--nf-head-pad-y) var(--nf-head-pad-x);
   box-sizing: border-box;
   color: var(--color-frame-text-bright);
+}
+/* #header 材质层重排（#5422，glass-spec §9「材质层重排律」）：`#header` 本体挂
+   backdrop-filter 会把本体变成 backdrop root，切断内嵌 `.header-actions-pill` /
+   `.bot-topbar-pill` 的玻璃采样（check-glass-runtime R2）。把材质（玻璃底/描边/
+   内高光/模糊）挪到 `#header::before`（伪元素不是任何后代的祖先），本体只留
+   同尺寸占位（1px 透明描边保盒高，内距/圆角/字色逐值不动）；`.fm-modal-header`
+   不在本次范围，材质声明仍留在上块本体。 */
+#header {
+  border: var(--nf-head-border-w) solid transparent;
+  border-bottom-color: transparent;
+  border-radius: var(--nf-head-radius);
+  padding: var(--nf-head-pad-y) var(--nf-head-pad-x);
+  box-sizing: border-box;
+  color: var(--color-frame-text-bright);
+}
+#header::before {
+  background: var(--nf-head-bg);
+  border: var(--nf-head-border-w) solid var(--nf-glass-border-color);
+  border-bottom-color: transparent;
+  box-shadow: var(--nf-head-shadow);
+  border-radius: inherit;
 }
 
 /* 主会话输入框（基准件 C 原配方回归 = v2 改皮撤销，设计稿 D10；几何/状态
@@ -1490,6 +1514,7 @@ body.mobile-layer #g2-edge-fade {
   :root #activity-bar,
   :root #sidebar,
   :root #header,
+  :root #header::before,
   :root #todo-island.tfl-card,
   :root #canvas-panel,
   :root .canvas-header,
@@ -1579,6 +1604,7 @@ html.no-backdrop .nebflow-toast,
 html.no-backdrop #activity-bar,
 html.no-backdrop #sidebar,
 html.no-backdrop #header,
+html.no-backdrop #header::before,
 html.no-backdrop #todo-island.tfl-card,
 html.no-backdrop #canvas-panel,
 html.no-backdrop .canvas-header,
