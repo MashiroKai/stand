@@ -48,7 +48,7 @@ object ContextRefresher:
   private val logger = nebflow.shared.NebflowLogger.forName("stand.agent")
 
   /** E.2 长度护栏：>16KB（16*1024 字节）截断 + 尾注（提示词膨胀防护）。 */
-  val AgentsMdMaxBytes: Int = 16 * 1024
+  val AgentsMdMaxBytes: Int = AgentsMd.MaxBytes
 
   /**
    * E.2 接收面 gating：注入对象 = project 分发器 + 全部 node 会话；Nebula 与
@@ -90,28 +90,7 @@ object ContextRefresher:
    * 字符串）→ None，不中断 turn。
    */
   def resolveAgentsMd(projectRoot: Option[String]): IO[Option[String]] =
-    projectRoot.filter(_.trim.nonEmpty) match
-      case None => IO.pure(None)
-      case Some(root) =>
-        IO.blocking {
-          scala.util.Try(os.Path(root)).toOption.flatMap { base =>
-            val legacy = base / ".nebflow" / "Agent.md"
-            if os.exists(legacy) then
-              logger.warnSync(
-                s"[agents-md] '$legacy' still present (migration runs at ProjectStore.load) — reading workspace-root AGENTS.md"
-              )
-            val p = base / "AGENTS.md"
-            if os.exists(p) then
-              val bytes = java.nio.file.Files.readAllBytes(p.toNIO)
-              val text =
-                if bytes.length > AgentsMdMaxBytes then
-                  new String(bytes, 0, AgentsMdMaxBytes, java.nio.charset.StandardCharsets.UTF_8) +
-                    "\n\n[AGENTS.md truncated]"
-                else new String(bytes, java.nio.charset.StandardCharsets.UTF_8)
-              Option(text.trim).filter(_.nonEmpty)
-            else None
-          }
-        }
+    IO.blocking(AgentsMd.resolve(projectRoot))
 
   /**
    * Always returns the projects directory: ~/.nebflow/projects/<folderName>/

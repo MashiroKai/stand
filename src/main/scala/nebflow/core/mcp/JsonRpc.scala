@@ -34,5 +34,9 @@ case class JsonRpcNotification(
 case class McpTool(
   name: String,
   description: Option[String] = None,
-  inputSchema: JsonObject = JsonObject.empty
+  inputSchema: JsonObject = JsonObject.empty,
+  /** MCP 工具注解 `annotations.readOnlyHint`（缺省 false = 不确定/非只读）。 */
+  readOnlyHint: Boolean = false,
+  /** MCP 工具注解 `annotations.destructiveHint`（true = 写类/破坏性）。 */
+  destructiveHint: Boolean = false
 )
