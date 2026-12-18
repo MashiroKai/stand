@@ -61,14 +61,39 @@ object NfFileRoutes:
    * render: HTTP 403」，宿主日志 grep 零命中即此缺口）。本 logger 名下
    * （`nebflow.nf-file`）对每个 403 写一行可 grep 的 `nf-file denied:`
    * （reason/status/path/remote 四键，ticket 本体永不落日志——T2 凭据纪律）。
-   * 401（缺票参数）**刻意不记**：它是铸票面降级（F2/F5）的设计信号，量大的
-   * 会话级噪音，无诊断价值。
+   * 401（缺票参数）原刻意不记；#5235 L 批改为留一行 INFO（缺票诊断：path 原文 /
+   * device / remote，凭据类路径脱敏）——与判据拒 403 的 WARN 分档。
    */
   private val logger = nebflow.shared.NebflowLogger.forName("stand.nf-file")
 
   /** 单行可 grep 的判据拒日志（spec NfFileDenyLogSpec 按本形状钉死）。 */
   private[gateway] def denyLogLine(status: Int, reason: String, path: String, remote: String): String =
     s"nf-file denied: status=$status reason=$reason path=$path remote=$remote"
+
+  /** 日志里的路径形状：凭据类路径永不落原文（同 ExternalOpenRoutes.denyLogLine 惯例）。 */
+  private[gateway] def logSafePath(path: String, reason: String = ""): String =
+    if reason.startsWith("credential") then "<redacted>"
+    else
+      val norm = path.replace('\\', '/')
+      val segs = norm.split('/').filter(_.nonEmpty).toList
+      val base = segs.lastOption.getOrElse("")
+      val externalHit = NfExternalCredentialEntries.exists(e =>
+        norm == e || norm.endsWith("/" + e) || norm.contains("/" + e + "/")
+      )
+      if externalHit ||
+        segs.exists(NfCredentialPathSegments.contains) ||
+        NfCredentialNamePattern.matches(base)
+      then "<redacted>"
+      else path
+
+  /** 401 缺票 INFO 行（#5235 L）：path 原文（凭据类脱敏）、device、remote。 */
+  private[gateway] def missingTicketLogLine(path: String, device: String, remote: String): String =
+    val shownDevice = if device.trim.isEmpty then "-" else device.trim
+    s"nf-file unauthorized: missing ticket path=${logSafePath(path)} device=$shownDevice remote=$remote"
+
+  /** 铸票被拒 WARN 的逐条摘要片段（#5235 L）：path + reason，凭据类路径脱敏。 */
+  private[gateway] def ticketRejectedDetail(path: String, reason: String): String =
+    s"{path=${logSafePath(path, reason)} reason=$reason}"
 
   /** 出向响应纯化 + 可见性日志：denied 出向原样，日志 fire-and-forget。 */
   private def deniedWithLog(resp: NfVerdict.Denied, path: String, req: Request[IO]): IO[Response[IO]] =
@@ -301,7 +326,12 @@ object NfFileRoutes:
           // Not the DSL `Unauthorized`: that constructor demands a
           // WWW-Authenticate challenge, and this route has no auth scheme to
           // advertise (the ticket is an opaque bearer value, not Basic/Digest).
-          IO.pure(nfText(Status.Unauthorized, "Missing 'ticket' parameter").putHeaders(cacheHeader("no-store")))
+          // #5235 L: 缺票 401 留一行 INFO（path 原文 / device / remote；凭据类路径脱敏）。
+          val remote = req.remoteAddr.map(_.toString).getOrElse("unknown")
+          val device = req.params.get("device").getOrElse("")
+          logger
+            .info(missingTicketLogLine(rawPath, device, remote))
+            .as(nfText(Status.Unauthorized, "Missing 'ticket' parameter").putHeaders(cacheHeader("no-store")))
         else
           gate.tryAcquire.flatMap {
             case false => IO.pure(nfOverloaded)
@@ -871,15 +901,42 @@ object NfFileRoutes:
                       IO.pure(Left(p, Json.obj("path" -> p.asJson, "reason" -> denied.reason.asJson)))
                   }
                 }
-                .map { results =>
+                .flatMap { results =>
                   val tickets = results.collect { case Right((p, j)) => p -> j }
                   val rejected = results.collect { case Left((_, j)) => j }
-                  Json.obj(
-                    "tickets" -> Json.obj(tickets*),
-                    "rejected" -> Json.arr(rejected*)
+                  // #5235 L: 被拒非空 ⇒ 一行 WARN（sessionId / 请求 paths 数 / tickets 数 /
+                  // 每条 rejected 的 path + reason；凭据类路径脱敏）。
+                  val rejectedDetails = rejected.map { j =>
+                    val p = j.hcursor.downField("path").as[String].getOrElse("")
+                    val r = j.hcursor.downField("reason").as[String].getOrElse("")
+                    ticketRejectedDetail(p, r)
+                  }
+                  val rejectedLog =
+                    if rejected.nonEmpty then
+                      logger.warn(
+                        s"nf-ticket rejected: sessionId=$sessionId paths=${paths.size} tickets=${tickets.size} " +
+                          s"rejected=${rejected.size} ${rejectedDetails.mkString("[", ", ", "]")}"
+                      )
+                    else IO.unit
+                  // #5235 L: 有票但 cid=null（大件/空件/不可读）的路径单独一行 INFO，
+                  // 与「被拒」分开（票已签发，仅缺内容寻址 cid）。
+                  val noCidPaths = tickets.collect {
+                    case (p, j) if j.hcursor.downField("cid").focus.exists(_.isNull) => logSafePath(p)
+                  }
+                  val noCidLog =
+                    if noCidPaths.nonEmpty then
+                      logger.info(
+                        s"nf-ticket ticket-without-cid: sessionId=$sessionId issued=${tickets.size} " +
+                          s"count=${noCidPaths.size} paths=${noCidPaths.mkString(",")}"
+                      )
+                    else IO.unit
+                  rejectedLog *> noCidLog *> Ok(
+                    Json.obj(
+                      "tickets" -> Json.obj(tickets*),
+                      "rejected" -> Json.arr(rejected*)
+                    )
                   )
                 }
-                .flatMap(Ok(_))
         }
     }
   }
