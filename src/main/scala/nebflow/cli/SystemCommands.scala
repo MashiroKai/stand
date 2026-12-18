@@ -66,7 +66,18 @@ object UpdateCommand extends CliCommand:
         "Check target channel manifest and report available version without installing or restarting",
         isFlag = true
       ),
-      CliParam("device", short = Some('d'), description = "Update a remote device (requires running gateway)"),
+      CliParam(
+        "device",
+        short = Some('d'),
+        description =
+          "Update a remote device (requires running gateway): sends a trigger only — the device reads the official manifest, downloads the jar from OSS over HTTPS, verifies sha256 + sizeBytes and stages it (never auto-applies/restarts)"
+      ),
+      CliParam(
+        "apply",
+        None,
+        "With --device: explicit second step — install the already-staged package on the remote device and restart it (default: stage only)",
+        isFlag = true
+      ),
       CliParam(
         "from",
         None,
@@ -146,8 +157,9 @@ object UpdateCommand extends CliCommand:
           else
             ctx.args.get("device") match
               case Some(deviceName) if deviceName != "true" =>
-                // Remote update — call the target device's /api/neblink/update via neblink
-                remoteUpdate(deviceName, beta)
+                // Remote update — send a trigger only (prepare); applying/restarting is the
+                // explicit second step (--apply → action=confirm).
+                remoteUpdate(deviceName, beta, apply = ctx.args.get("apply").contains("true"))
               case _ =>
                 ctx.args.get("from") match
                   case Some(jar) if jar != "true" && jar.trim.nonEmpty =>
@@ -510,22 +522,36 @@ object UpdateCommand extends CliCommand:
             )
       finally java.nio.file.Files.deleteIfExists(tmp)
 
-    /** Trigger update on a remote device via the gateway (P2P first, relay fallback). */
-    private def remoteUpdate(deviceName: String, beta: Boolean): IO[CliResult] =
+    /**
+     * 远端更新触发报载荷（`POST /api/neblink/remote-update`）。
+     * 默认 `action=prepare`：只让设备读官网清单 → 从 OSS HTTPS 下载 → 校 sha256 与
+     * sizeBytes → 落待装区；`apply=true` 才发 `action=confirm`（显式第二步装+重启）。
+     */
+    private[cli] def remoteUpdatePayload(
+      deviceName: String,
+      beta: Boolean,
+      apply: Boolean,
+      clientRequestId: String
+    ): io.circe.Json =
+      val channelWire = if beta then "beta" else "stable"
+      io.circe.Json.obj(
+        "device" -> deviceName.asJson,
+        "channel" -> channelWire.asJson,
+        "beta" -> beta.asJson,
+        "clientRequestId" -> clientRequestId.asJson,
+        "action" -> (if apply then "confirm" else "prepare").asJson
+      )
+
+    /** Trigger update on a remote device via the gateway (P2P first; prepare never falls back to relay). */
+    private def remoteUpdate(deviceName: String, beta: Boolean, apply: Boolean = false): IO[CliResult] =
       GatewayClient.create.flatMap {
         case None =>
           IO.pure(
             CliResult.Error("Gateway not running. Start with 'stand start' (local gateway needed for neblink status)")
           )
         case Some(client) =>
-          val channelWire = if beta then "beta" else "stable"
           val clientRequestId = java.util.UUID.randomUUID().toString
-          val payload = io.circe.Json.obj(
-            "device" -> deviceName.asJson,
-            "channel" -> channelWire.asJson,
-            "beta" -> beta.asJson,
-            "clientRequestId" -> clientRequestId.asJson
-          )
+          val payload = remoteUpdatePayload(deviceName, beta, apply, clientRequestId)
           client
             .post("/api/neblink/remote-update", payload)
             .flatMap { resp =>
