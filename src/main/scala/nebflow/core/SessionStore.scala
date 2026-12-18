@@ -3022,19 +3022,40 @@ class SessionStore(
       }
 
   /**
-   * Write messages to disk only (no cache change). Reads current cache via the
-   * provided list so callers control what gets persisted.
+   * Rebuild the `.ui.idx` sidecar for a freshly written `.ui.json` (2026-12-18
+   * recovered-session-open-perf): the write paths used to DELETE the sidecar so
+   * every reopen of an actively written (and possibly huge, 358/682MB) session
+   * had to byte-scan the whole file before it could page the tail. We already
+   * have each message's serialized bytes at write time, so recompute the ranges
+   * right after the durable write and keep the sidecar valid (size+mtime are
+   * read back from the file we just wrote).
    */
-  private def removeUiIdxQuietly(id: String): IO[Unit] =
+  private def writeUiSidecarForParts(id: String, parts: Vector[String]): IO[Unit] =
     IO.blocking {
-      val idx = uiIdxFile(id)
-      if os.exists(idx) then os.remove(idx)
+      val f = uiFile(id).toNIO
+      val idxPath = uiIdxFile(id).toNIO
+      val attrs =
+        java.nio.file.Files.readAttributes(f, classOf[java.nio.file.attribute.BasicFileAttributes])
+      val n = parts.size
+      val starts = new Array[Long](n)
+      val ends = new Array[Long](n)
+      var pos = 1L // leading '['
+      var i = 0
+      while i < n do
+        if i > 0 then pos += 1L // ','
+        starts(i) = pos
+        pos += parts(i).getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong
+        ends(i) = pos
+        i += 1
+      writeUiSidecarBestEffort(idxPath, attrs.size(), attrs.lastModifiedTime().toMillis(), starts, ends, n)
     }.handleErrorWith(_ => IO.unit)
 
   private def writeUiMessagesToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
     // db 接线第一阶（C8）：单点写穿影子（saveUiMessages 直写路与 scheduleFlush
     // debounce 路都过这里）。消费裁剪前入队的增量帧 ⇒ 真正 append-only；db 故障 WARN 不拦主写。
-    AtomicJson.writeDurable(uiFile(id), msgs.asJson.noSpaces) *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    val parts = msgs.iterator.map(_.asJson.noSpaces).toVector
+    val body = "[" + parts.mkString(",") + "]"
+    AtomicJson.writeDurable(uiFile(id), body) *> writeUiSidecarForParts(id, parts) *> shadowUiAppend(id)
 
   /**
    * Streaming equivalent of [[writeUiMessagesToDisk]] for the startup shrink pass
@@ -3044,16 +3065,19 @@ class SessionStore(
    * bookkeeping match the normal write path.
    */
   private def writeUiMessagesStreamingToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
+    val parts = Vector.newBuilder[String]
     AtomicJson.writeStreamingDurable(uiFile(id)) { w =>
       w.write("[")
       var first = true
       msgs.foreach { m =>
         if !first then w.write(",")
         first = false
-        w.write(m.asJson.noSpaces)
+        val s = m.asJson.noSpaces
+        parts += s
+        w.write(s)
       }
       w.write("]")
-    } *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    }.flatMap(_ => writeUiSidecarForParts(id, parts.result())) *> shadowUiAppend(id)
 
   /**
    * Eager cache update + immediate disk write. Used by paths that need the
