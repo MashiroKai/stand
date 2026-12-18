@@ -19,9 +19,11 @@ import scala.concurrent.duration.*
 
 /**
  * 空壳通知回归测试（message-truncation-report.md 方案 A ＋ 四修① 2026-10-07 更订
- * ＋ P5 静默完成治理第二波更新）：
+ * ＋ P5 静默完成治理第二波更新 ＋ 1853e92fe「空烧触顶转人工」）：
  *
- *  - 空白且无工具调用的末轮经过重试预算后明确失败；历史轮次的工具调用不豁免末轮。
+ *  - 空白且无工具调用的末轮经过重试预算后交人工：delegate 轨就地冻结（`frozen` 回执，
+ *    `trigger=empty-burn-exhausted` / `errorType=empty-burn`），不再自动判 failed；
+ *    历史轮次的工具调用不豁免末轮。
  *  - 正常文本尾 → `"描述":\n<text>` 形态（原契约不变）。
  */
 class EmptyShellNotifySpec extends CatsEffectSuite:
@@ -90,13 +92,13 @@ class EmptyShellNotifySpec extends CatsEffectSuite:
 
   /**
    * Run one Completed round-trip: child replies Completed(messages) to the
-   * supervisor; returns the payload the spy parent captured.
+   * supervisor; returns (the terminal receipt payload, all receipt event types).
    */
   private def runCompletedPayload(
     testName: String,
     messages: List[Message],
     eventType: String = "completed"
-  ): String =
+  ): (String, List[String]) =
     val system = ActorSystem(s"empty-shell-$testName")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
@@ -170,7 +172,10 @@ class EmptyShellNotifySpec extends CatsEffectSuite:
             )
         )
         events <- SessionMailbox.scanPending(s"$testName-parent-session")
-      yield events.find(_.event.eventType == eventType).get.event.payload
+      yield (
+        events.find(_.event.eventType == eventType).get.event.payload,
+        events.map(_.event.eventType)
+      )
 
       program.unsafeRunSync()
     finally
@@ -184,7 +189,7 @@ class EmptyShellNotifySpec extends CatsEffectSuite:
   end runCompletedPayload
 
   test(
-    "whitespace-only final turn exhausts retries and delivers explicit failure"
+    "whitespace-only final turn exhausts retries and freezes the delegate (never completes)"
   ) {
     // Last assistant message: thinking block + whitespace-only text ("\n\n")
     val messages = List(
@@ -194,8 +199,18 @@ class EmptyShellNotifySpec extends CatsEffectSuite:
         Right(List(ContentBlock.Thinking("analysis..."), ContentBlock.Text("\n\n")))
       )
     )
-    val payload = runCompletedPayload("ws", messages, "failed")
-    assert(payload.contains("empty-final-turn"), s"explicit empty-turn failure required: $payload")
+    // 1853e92fe（P4-4 A5 · 作者裁定 O-4）：空烧触顶不再自动判 failed —— delegate 轨
+    // 就地冻结（frozen 回执，Work: 现场保留、唤醒可续），诊断挂在回执正文。
+    val (payload, eventTypes) = runCompletedPayload("ws", messages, "frozen")
+    assert(
+      payload.contains("trigger=empty-burn-exhausted"),
+      s"frozen receipt must carry the empty-burn trigger: $payload"
+    )
+    assert(payload.contains("errorType=empty-burn"), s"frozen receipt must carry errorType=empty-burn: $payload")
+    assert(
+      !eventTypes.contains("completed"),
+      s"empty burn must never be settled as completed: $eventTypes"
+    )
     assert(
       !payload.contains("[delegate-judge] verdict: blocked"),
       "blocked 判词已按 #566 退役 —— delegate 面不得再产出 blocked 终态"
@@ -203,7 +218,7 @@ class EmptyShellNotifySpec extends CatsEffectSuite:
   }
 
   test(
-    "prior tool use does not exempt a whitespace-only final turn from failure"
+    "prior tool use does not exempt a whitespace-only final turn from empty-burn freeze"
   ) {
     val messages = List(
       Message(MessageRole.User, Left("do the thing")),
@@ -214,8 +229,12 @@ class EmptyShellNotifySpec extends CatsEffectSuite:
         Right(List(ContentBlock.Thinking("analysis..."), ContentBlock.Text("\n\n")))
       )
     )
-    val payload = runCompletedPayload("ws2", messages, "failed")
-    assert(payload.contains("empty-final-turn"), s"prior tool use must not mask an empty final turn: $payload")
+    val (payload, eventTypes) = runCompletedPayload("ws2", messages, "frozen")
+    assert(
+      payload.contains("trigger=empty-burn-exhausted") && payload.contains("errorType=empty-burn"),
+      s"prior tool use must not mask an empty final turn: $payload"
+    )
+    assert(!eventTypes.contains("completed"), s"empty burn must never be settled as completed: $eventTypes")
   }
 
   test("normal text tail still produces '\"desc\":\\n<text>' form") {
@@ -223,7 +242,7 @@ class EmptyShellNotifySpec extends CatsEffectSuite:
       Message(MessageRole.User, Left("do the thing")),
       Message(MessageRole.Assistant, Left("done, result is 42"))
     )
-    val payload = runCompletedPayload("ok", messages)
+    val (payload, _) = runCompletedPayload("ok", messages)
     assert(payload.contains("done, result is 42"), s"normal text must survive, got: ${payload.take(80)}")
     assert(!payload.contains("(no text output)"), "normal text must not hit the no-output branch")
   }
