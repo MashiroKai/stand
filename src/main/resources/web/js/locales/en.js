@@ -2222,6 +2222,8 @@ export default {
   'chat.compacted': 'Context compacted: {before} → {after} messages{detail}',
   'chat.compactFailed': 'Context compaction failed (attempt {attempt}/{maxAttempts})',
   'chat.configUpdateFailed': 'Config update failed',
+  // #5431 提交 F：empty-turn notice localized client-side (engine maxTokens frame carries code; English message fallback).
+  'chat.emptyTurnNotice': 'The model ended this turn without any visible reply (no text and no tool call).',
 
   // === Thinking phrases (cosmic theme, light and casual) ===
   'think.0': 'Counted some stars for {d}',

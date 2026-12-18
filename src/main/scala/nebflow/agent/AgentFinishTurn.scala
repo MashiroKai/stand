@@ -164,6 +164,14 @@ private[agent] object AgentFinishTurn:
       // （作者裁定 2026-12-15 14:35：空烧轮不得提前结算、不得丢 completionTargets）。
       // root / bot / temp / ask 走下方逐字未动的旧分支（结束回合等唤醒）。
       handleExecutorTextEnding(agentDef, resources, depth, parentRef, state, replyTo, result)
+    else if PiLoopWiring.isThinkingOnlyOutputLimit(result) then
+      // #5431（思考空烧）：正文空 + 无工具调用 + 输出上限（max_tokens/length）不再按
+      // 「thinking 非空即 text-finish」自然收尾。
+      // 提交 B：每轮最多自动续跑一次（追加「直接给正文、不要再展开思考」指令后重发）；
+      // 续跑仍空烧（或本轮已续跑过）则走 handleEmptyResponse 的既有 isMaxTokens 链
+      // （记 max-tokens、推 maxTokens 可见提示、以 MaxTokensStubText 收尾）。
+      // 注意：pendingCompaction 与 askMode 的既有分支在此之上先行拦截，不改变其语义。
+      handleThinkingBurnOutputLimit(agentDef, resources, depth, parentRef, state, replyTo, result)
     else if result.text.nonEmpty || result.thinking.nonEmpty then
       // Mail check: team members must call Mail before finishing.
       // After MaxMailReminders retries, give up and finishTurn (avoid infinite loop).
@@ -203,6 +211,56 @@ private[agent] object AgentFinishTurn:
     else handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
     end if
   end handleLlmCompleteBranchWithFace
+
+  /**
+   * #5431 提交 B：纯思考空烧到输出上限的一次性自动续跑。
+   *   - 本轮尚未续跑 ⇒ 追加「直接给正文、不要再展开思考」的续跑指令并重新请求（最多一次）；
+   *   - 本轮已续跑过 ⇒ 交 handleEmptyResponse 的 isMaxTokens 链收尾并给可见提示。
+   * 每轮最多一次，不许形成循环（计数在回合收尾经 ExecutionContext.idle 归零）。
+   */
+  private def handleThinkingBurnOutputLimit(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val isProtectedExecution = state.sessionId.exists(resources.protectedExecutions.contains)
+    if !isProtectedExecution && state.thinkingBurnRetries < 1 then
+      val retryState = state
+        .withThinkingBurnRetries(state.thinkingBurnRetries + 1)
+        .withMessages(
+          state.messages ++ List(
+            Message(
+              MessageRole.Assistant,
+              assistantContentOf(result.thinking, result.thinkingSignature, result.text)
+            ),
+            Message(MessageRole.User, Left(Defaults.ThinkingBurnContinueReminder))
+          )
+        )
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "thinking-burn-continue",
+        s"attempt=${state.thinkingBurnRetries + 1}/1 stopReason=${result.stopReason.getOrElse("")} " +
+          s"thinking=${result.thinking.map(_.length).getOrElse(0)} msgs=${state.messages.size}"
+      )
+      pipeLlmCall(agentDef, resources, depth, parentRef, retryState, replyTo)
+    else
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "thinking-burn-continue-exhausted",
+        s"stopReason=${result.stopReason.getOrElse("")} thinking=${result.thinking.map(_.length).getOrElse(0)}"
+      )
+      handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
+  end handleThinkingBurnOutputLimit
 
   // ============================================================
   // Executor turn boundary + Finish
@@ -524,6 +582,26 @@ private[agent] object AgentFinishTurn:
         s"model=${model.getOrElse("-")} thinking=${thinking.map(_.length).getOrElse(0)} msgs=${state.messages.size}"
       )
     val isSubagent = parentRef.isDefined
+    // #5431（提交 C）：空轮可见反馈——任何原因走到这里且正文为空（无工具调用的轮次收尾）
+    // 都不许静默：复用既有 maxTokens 提示卡通道（同一 .row.error 卡与 clearBusyFor），
+    // 附带具体文案；子代理会话走监督者空轮判据，不发用户面帧。
+    val emptyTurnNoticeIO =
+      if text.isEmpty && !isSubagent then
+        state.sessionId.fold(IO.unit) { sid =>
+          ctx.forkTurn(
+            state
+              .wsSend(
+                Json.obj(
+                  "type" -> "maxTokens".asJson,
+                  "sessionId" -> sid.asJson,
+                  "code" -> Defaults.EmptyTurnNoticeCode.asJson,
+                  "message" -> Defaults.EmptyTurnNoticeText.asJson
+                )
+              )
+              .handleErrorWith(_ => IO.unit)
+          )
+        }
+      else IO.unit
     val sendText = !textAlreadyStreamed && text.nonEmpty
     val assistantContent = assistantContentOf(thinking, thinkingSignature, text)
     // #3372 二次返修（2026-11-29，completion-turn-boundary 批）：本回合的**权威终稿**
@@ -594,6 +672,7 @@ private[agent] object AgentFinishTurn:
         resultRef <- ProtectedAgentExecution.installTerminal(handle, runner, envelope)
         projected <- runner.projectTerminal(resources.subAgentTaskStore, resultRef)
         _ <- IO.fromEither(projected.left.map(new IllegalStateException(_)))
+        _ <- emptyTurnNoticeIO
         _ <- compactionCleanup
         _ <- sendTextIO
         _ <- emitStreamIO(
@@ -616,6 +695,7 @@ private[agent] object AgentFinishTurn:
       end for
     else
       for
+        _ <- emptyTurnNoticeIO
         _ <- compactionCleanup
         _ <- sendTextIO
         result <- finishTurnCont(
