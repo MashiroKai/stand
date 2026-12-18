@@ -1,7 +1,7 @@
 import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
 import { sendWs, onMessage, onReconnect, onDisconnect } from './ws.js';
-import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
+import { resetChatForActiveSession, saveInputDraft, restoreInputDraft, migrateSessionDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
 import { evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
 import { EVENTS, emit } from './events.js';
@@ -3459,6 +3459,7 @@ export function returnToMainSession() {
       const prevId = state.activeSessionId;
       if (prevId) {
         saveInputDraft(prevId);
+        if (isPendingTempSessionId(prevId)) cleanupPendingTempShell(prevId);
       }
       state.activeSessionId = null;
       resetChatForActiveSession();
@@ -3484,6 +3485,7 @@ export function returnToMainSession() {
   const prevId = state.activeSessionId;
   if (prevId && prevId !== target.id) {
     saveInputDraft(prevId);
+    if (isPendingTempSessionId(prevId)) cleanupPendingTempShell(prevId);
   }
   state.activeSessionId = target.id;
   clearBotUnread(target.id);
@@ -3534,6 +3536,7 @@ export function openSessionInMainWindow(sessionMeta) {
   }
   if (prevId && prevId !== sessionMeta.id) {
     saveInputDraft(prevId);
+    if (isPendingTempSessionId(prevId)) cleanupPendingTempShell(prevId);
   }
   state.activeSessionId = sessionMeta.id;
   captureMainUnreadOnOpen(sessionMeta.id, getBotSessionUnreadCount(sessionMeta.id));
@@ -3573,15 +3576,40 @@ export function openBotSession(bot) {
 let createTempInFlight = null;
 /** @type {Map<string, Promise<string | null>>} */
 const pendingTempWaiters = new Map();
+/** @type {Map<string, { waiter: Promise<string | null>, start: () => Promise<any>, started: Promise<any> | null }>} */
+const pendingTempShells = new Map();
 
 export function isPendingTempSessionId(sid) {
   return typeof sid === 'string' && sid.startsWith('pending-temp-');
 }
 
-/** @param {string} sid @returns {Promise<string | null>} */
+/** 假壳离场且无任何输入（无草稿）⇒ 不留痕（作者 2026-12-18：点击只出假壳，没输入就当没发生）。
+ *  已开始创建（草稿/发送触发）的壳不动。 */
+function cleanupPendingTempShell(sid) {
+  if (!isPendingTempSessionId(sid)) return;
+  const shell = pendingTempShells.get(sid);
+  if (shell && shell.started) return;
+  const draft = state.sessionInputDrafts?.[sid];
+  if (draft && ((draft.text && draft.text.trim()) || (Array.isArray(draft.attachments) && draft.attachments.length > 0))) {
+    return;
+  }
+  if (Array.isArray(state.sessions)) {
+    state.sessions = state.sessions.filter((s) => !(s && s.id === sid));
+  }
+  pendingTempWaiters.delete(sid);
+  pendingTempShells.delete(sid);
+}
+
+/** 等待假壳落成真会话；若尚未开始创建（首次发送 / 首字草稿），就在这里触发创建。
+ *  @param {string} sid @returns {Promise<string | null>} */
 export function awaitPendingTempSession(sid) {
   if (!isPendingTempSessionId(sid)) return Promise.resolve(sid || null);
-  return pendingTempWaiters.get(sid) || Promise.resolve(null);
+  const shell = pendingTempShells.get(sid);
+  if (!shell) return pendingTempWaiters.get(sid) || Promise.resolve(null);
+  if (!shell.started) {
+    shell.start().catch(() => {});
+  }
+  return shell.waiter;
 }
 
 function setTempCreateFabBusy(busy) {
@@ -3596,11 +3624,20 @@ function setTempCreateFabBusy(busy) {
   }
 }
 
-/** @param {{ initialDraft?: string, name?: string, sessionKind?: string, boundTarget?: any }} [opts] */
+/** @param {{ initialDraft?: string, name?: string, sessionKind?: string, boundTarget?: any, lazy?: boolean }} [opts] */
 export function createTempSession(opts = {}) {
   if (createTempInFlight) return createTempInFlight;
 
+  const lazy = opts?.lazy === true;
   const prevId = state.activeSessionId;
+  // 重复点「发起临时会话」：当前已在假壳上 ⇒ 复用同一假壳（不再开第二个）。
+  if (isPendingTempSessionId(prevId) && pendingTempShells.has(prevId)) {
+    const activeShell = pendingTempShells.get(prevId);
+    if (lazy) return activeShell.waiter;
+    activeShell.start().catch(() => {});
+    return activeShell.started;
+  }
+
   const pendingId = `pending-temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const now = Date.now();
   const pendingName = typeof opts?.name === 'string' && opts.name.trim() ? opts.name.trim() : '新对话';
@@ -3617,7 +3654,6 @@ export function createTempSession(opts = {}) {
     _justCreated: true,
   };
 
-  setTempCreateFabBusy(true);
   rememberMainSessionIfApplicable();
   openSessionInMainWindow(pendingMeta);
 
@@ -3634,7 +3670,7 @@ export function createTempSession(opts = {}) {
   });
   pendingTempWaiters.set(pendingId, waiter);
 
-  const run = (async () => {
+  const run = () => (async () => {
     try {
       const res = await fetch('/api/sessions', {
         method: 'POST',
@@ -3657,6 +3693,8 @@ export function createTempSession(opts = {}) {
         ...(pendingBoundTarget ? { boundTarget: meta.boundTarget || pendingBoundTarget } : {}),
         _justCreated: true,
       };
+      // 草稿随假壳带过去（既有草稿存储单点迁移，pendingId ⇒ 真 id）。
+      migrateSessionDraft(pendingId, realMeta.id);
       if (Array.isArray(state.sessions)) {
         const idx = state.sessions.findIndex((s) => s && s.id === pendingId);
         if (idx >= 0) {
@@ -3726,13 +3764,31 @@ export function createTempSession(opts = {}) {
       throw err;
     } finally {
       pendingTempWaiters.delete(pendingId);
+      pendingTempShells.delete(pendingId);
       createTempInFlight = null;
       setTempCreateFabBusy(false);
     }
   })();
 
-  createTempInFlight = run;
-  return run;
+  /** @type {{ waiter: Promise<string | null>, start: () => Promise<any>, started: Promise<any> | null }} */
+  const shell = {
+    waiter,
+    started: null,
+    start: () => {
+      if (!shell.started) {
+        setTempCreateFabBusy(true);
+        shell.started = run();
+        createTempInFlight = shell.started;
+      }
+      return shell.started;
+    },
+  };
+  pendingTempShells.set(pendingId, shell);
+  if (!lazy) {
+    shell.start().catch(() => {});
+    return shell.started;
+  }
+  return shell.waiter;
 }
 
 function createArchiveBoxSvg() {
@@ -3821,7 +3877,7 @@ export function initBotFabs() {
     label: '发起临时会话',
     iconType: 'bubble',
     onClick: () => {
-      void createTempSession().catch((err) => {
+      void createTempSession({ lazy: true }).catch((err) => {
         console.warn('[botMode] createTempSession failed:', err);
       });
     },
