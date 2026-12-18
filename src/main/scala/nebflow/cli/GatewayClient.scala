@@ -225,6 +225,15 @@ object GatewayClient:
     else None
   }
 
+  /** Create a client at an explicit port (registered instance ownership, #5388). */
+  def createAt(port: Int): IO[Option[GatewayClient]] =
+    readToken.flatMap {
+      case Some(t) =>
+        val client = new GatewayClient(s"http://localhost:$port", t)
+        client.healthCheck.map(if _ then Some(client) else None)
+      case None => IO.pure(None)
+    }
+
   /** Create a client if Gateway is running and accessible */
   def create: IO[Option[GatewayClient]] =
     readToken.flatMap {

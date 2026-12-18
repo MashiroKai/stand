@@ -6,6 +6,7 @@ import io.circe.parser.*
 import io.circe.syntax.*
 import nebflow.core.{GuardPlan, RestartHelper}
 import nebflow.service.ConfigSnapshot
+import nebflow.shared.InstanceRegistration
 
 // ===== System Commands (Offline) =====
 
@@ -222,24 +223,18 @@ object UpdateCommand extends CliCommand:
       // 之后 apply-restart.ps1 的回滚腿健康门才有可信的「期望版本」可断言。
       // create=None（引擎无 token/未监听）或读数失败一律 None ⇒ 健康门退化为
       // 仅断言健康（绝不编造版本）。
-      fetchHealthVersion: IO[Option[String]] = GatewayClient.create.flatMap {
-        case None => IO.pure(None)
-        case Some(client) =>
-          client
-            .get("/api/health")
-            .attempt
-            .map {
-              case Right(json) => json.hcursor.downField("version").as[String].toOption
-              case Left(_) => None
-            }
-      },
+      // null = 未注入：按登记解析出的端口建 client 读在役版本（#5388：不得走
+      // GatewayClient.create 的 env 端口腿）。
+      fetchHealthVersion: IO[Option[String]] = null,
       // 停旧前钩子 / 起新后校验 / 停前数据副本门配置（换包收回产品能力批 · 2026-12-16）。
       settings: UpdateHooks = UpdateHooks.resolve(nebflow.shared.PathUtil.dataRoot),
       // 升级前置校验（事故修复 P0-3，2026-12-16；换包收回产品能力批扩展）：promote /
       // 注册停旧作业之前，先把已暂存的新包放进隔离 canary（独立临时 home + 临时回环
       // 端口；可选把生产数据根关键内容有界复制进去）真启动并验健康+版本+健康键+日志
       // 标记；校验不过 ⇒ 不 promote、不注册 apply 作业、旧进程持续服务。
-      doPrecheck: Option[(os.Path, Option[String], Int) => IO[Either[String, String]]] = None
+      doPrecheck: Option[(os.Path, Option[String], Int) => IO[Either[String, String]]] = None,
+      // #5388：目标实例归属解析（登记面唯一口径；spec 注入零真实探测）。
+      resolveInstance: IO[Either[String, InstanceRegistration.Resolved]] = InstanceOwnership.resolveIO()
     ): IO[CliResult] =
       val dataRootBase = nebflow.shared.PathUtil.dataRoot
       val effectiveSettings = settings.resolveBase(dataRootBase)
@@ -270,109 +265,141 @@ object UpdateCommand extends CliCommand:
                   )
                 )
               case Right(staged) =>
-                val port = nebflow.gateway.GatewayConfig.load.map(_.port.value)
-                port.flatMap { p =>
-                  val pidAlive = ProcessManager.readPid().exists(ProcessManager.isRunning)
-                  val listener = IO.blocking(SingleInstanceGuard.connectProbeAccepted(p))
-                  listener.map(accepted => pidAlive || accepted).flatMap { engineRunning =>
-                    val notStoppedNote =
-                      if engineRunning then "the running instance was NOT stopped and keeps serving"
-                      else "engine not running (nothing was stopped)"
-                    // P1-2（2026-12-16 审查）：winsort 扁平布局下候选包落位即进选用面，而
-                    // canary 预检窗口长达 4~5 分钟——期间旧实例若崩，watchdog 会拉起未
-                    // 预检的新包。precheck 前落守护暂停旗标，失败/中止路径清掉；成功后由
-                    // register/apply 脚本沿用并在 finally 清除（成功注册后**不**清）。
-                    val needPrecheckPause = layout == DetachedApply.Layout.WinsortFlat
-                    IO.blocking {
-                      val wasSet = os.exists(GuardPlan.pauseFlagPath(dataRootBase))
-                      if needPrecheckPause && !wasSet then GuardPlan.touchPauseFlag(dataRootBase)
-                      needPrecheckPause && !wasSet
-                    }.flatMap { precheckPauseTouched =>
-                      val clearPrecheckPause: IO[Unit] = IO.blocking {
-                        if precheckPauseTouched then GuardPlan.clearPauseFlag(dataRootBase)
-                      }
-                      precheckFn(os.Path(staged.stagedPath), Some(staged.version), p)
-                        .handleErrorWith(e => clearPrecheckPause *> IO.raiseError(e))
-                        .flatMap {
-                          case Left(err) =>
-                            (clearPrecheckPause *> IO.blocking(
-                              quarantineWinsortJar(layout, os.Path(staged.stagedPath))
-                            )).map { q =>
-                              CliResult.Error(
-                                s"phase2 precheck failed — $notStoppedNote; nothing promoted, no apply job registered: $err$q",
-                                1
-                              )
-                            }
-                          case Right(precheckMsg) =>
-                            val promote = IO.blocking {
-                              if layout == DetachedApply.Layout.Pointer then
-                                for
-                                  preCur <- nebflow.core.hotrestart.InstallPointer.readCurrent(installDir)
-                                  prePrev <- nebflow.core.hotrestart.InstallPointer.readPrevious(installDir)
-                                  promoted <- nebflow.core.hotrestart.InstallPointer.promote(installDir, staged.version)
-                                yield promoted
-                                  .map(_ => (preCur, prePrev): (Option[String], Option[String]))
-                                  .left
-                                  .map(_.toString)
-                              else IO.pure(Right((None, None): (Option[String], Option[String])))
-                            }.flatten
-                            promote.flatMap {
+                resolveInstance.flatMap {
+                  case Left(err) =>
+                    IO.blocking(quarantineWinsortJar(layout, os.Path(staged.stagedPath))).map { q =>
+                      CliResult.Error(
+                        s"phase2 instance resolution failed — the running instance was NOT stopped; nothing promoted: $err$q",
+                        1
+                      )
+                    }
+                  case Right(inst) =>
+                    InstanceOwnership.logWarnings(dataRootBase, inst.warnings) *> {
+                      val p = inst.port
+                      val pidAlive = inst.pid.isDefined
+                      val listener = IO.blocking(SingleInstanceGuard.connectProbeAccepted(p))
+                      listener.map(accepted => pidAlive || accepted).flatMap { engineRunning =>
+                        val notStoppedNote =
+                          if engineRunning then "the running instance was NOT stopped and keeps serving"
+                          else "engine not running (nothing was stopped)"
+                        // P1-2（2026-12-16 审查）：winsort 扁平布局下候选包落位即进选用面，而
+                        // canary 预检窗口长达 4~5 分钟——期间旧实例若崩，watchdog 会拉起未
+                        // 预检的新包。precheck 前落守护暂停旗标，失败/中止路径清掉；成功后由
+                        // register/apply 脚本沿用并在 finally 清除（成功注册后**不**清）。
+                        val needPrecheckPause = layout == DetachedApply.Layout.WinsortFlat
+                        IO.blocking {
+                          val wasSet = os.exists(GuardPlan.pauseFlagPath(dataRootBase))
+                          if needPrecheckPause && !wasSet then GuardPlan.touchPauseFlag(dataRootBase)
+                          needPrecheckPause && !wasSet
+                        }.flatMap { precheckPauseTouched =>
+                          val clearPrecheckPause: IO[Unit] = IO.blocking {
+                            if precheckPauseTouched then GuardPlan.clearPauseFlag(dataRootBase)
+                          }
+                          precheckFn(os.Path(staged.stagedPath), Some(staged.version), p)
+                            .handleErrorWith(e => clearPrecheckPause *> IO.raiseError(e))
+                            .flatMap {
                               case Left(err) =>
-                                clearPrecheckPause.as(
-                                  CliResult.Error(s"phase2 promote failed (pointer untouched): $err", 1)
-                                )
-                              case Right(pointersBefore) =>
-                                if !engineRunning then
-                                  clearPrecheckPause.as(
-                                    CliResult.text(
-                                      s"phase2 done: staged ${staged.version} promoted (pointer/winsort selection face) — engine not running, next start runs ${staged.version}\n  $precheckMsg"
-                                    )
+                                (clearPrecheckPause *> IO.blocking(
+                                  quarantineWinsortJar(layout, os.Path(staged.stagedPath))
+                                )).map { q =>
+                                  CliResult.Error(
+                                    s"phase2 precheck failed — $notStoppedNote; nothing promoted, no apply job registered: $err$q",
+                                    1
                                   )
-                                else
-                                  fetchHealthVersion.flatMap { rv =>
-                                    rollbackJarOf(installDir, layout, staged.version, pointersBefore).flatMap { rbJar =>
-                                      IO.blocking(
-                                        DetachedApply.defaultPlan(
-                                          DetachedApply.Kind.Update,
-                                          p,
-                                          Some(staged.version),
-                                          ProcessManager.readPid()
+                                }
+                              case Right(precheckMsg) =>
+                                val promote = IO.blocking {
+                                  if layout == DetachedApply.Layout.Pointer then
+                                    for
+                                      preCur <- nebflow.core.hotrestart.InstallPointer.readCurrent(installDir)
+                                      prePrev <- nebflow.core.hotrestart.InstallPointer.readPrevious(installDir)
+                                      promoted <- nebflow.core.hotrestart.InstallPointer
+                                        .promote(installDir, staged.version)
+                                    yield promoted
+                                      .map(_ => (preCur, prePrev): (Option[String], Option[String]))
+                                      .left
+                                      .map(_.toString)
+                                  else IO.pure(Right((None, None): (Option[String], Option[String])))
+                                }.flatten
+                                promote.flatMap {
+                                  case Left(err) =>
+                                    clearPrecheckPause.as(
+                                      CliResult.Error(s"phase2 promote failed (pointer untouched): $err", 1)
+                                    )
+                                  case Right(pointersBefore) =>
+                                    if !engineRunning then
+                                      clearPrecheckPause.as(
+                                        CliResult.text(
+                                          s"phase2 done: staged ${staged.version} promoted (pointer/winsort selection face) — engine not running, next start runs ${staged.version}\n  $precheckMsg"
                                         )
-                                      ).flatMap {
-                                        case Left(err) =>
-                                          clearPrecheckPause *> restoreAndFail(installDir, layout, pointersBefore, err)
-                                        case Right(plan) =>
-                                          val wired = plan.copy(
-                                            rollbackVersion = rv,
-                                            preStopHook = effectiveSettings.preStopHook,
-                                            postStartHook = effectiveSettings.postStartHook,
-                                            postStartHealthKeys = effectiveSettings.requireHealthKeys,
-                                            postStartLogMarker = effectiveSettings.requireLogMarker,
-                                            postStartLogDeadlineSec = effectiveSettings.logMarkerDeadlineSec,
-                                            rollbackJar = rbJar
-                                          )
-                                          doRegister(wired).flatMap {
-                                            case Right(msg) =>
-                                              IO.pure(
-                                                CliResult.text(
-                                                  s"phase1 staged ${staged.version} (sha256 ${staged.sha256.take(16)}…) → phase2 promoted + detached apply registered\n  $precheckMsg\n  $msg\n  on health-gate failure the previous version is restored automatically (cause lands in the log)"
-                                                )
-                                              )
-                                            case Left(err) =>
-                                              clearPrecheckPause *> restoreAndFail(
-                                                installDir,
-                                                layout,
-                                                pointersBefore,
-                                                err
-                                              )
+                                      )
+                                    else
+                                      val fetchRv: IO[Option[String]] =
+                                        if fetchHealthVersion != null then fetchHealthVersion
+                                        else
+                                          GatewayClient.createAt(p).flatMap {
+                                            case None => IO.pure(None)
+                                            case Some(client) =>
+                                              client
+                                                .get("/api/health")
+                                                .attempt
+                                                .map {
+                                                  case Right(json) =>
+                                                    json.hcursor.downField("version").as[String].toOption
+                                                  case Left(_) => None
+                                                }
                                           }
+                                      fetchRv.flatMap { rv =>
+                                        rollbackJarOf(installDir, layout, staged.version, pointersBefore).flatMap {
+                                          rbJar =>
+                                            IO.blocking(
+                                              DetachedApply.defaultPlan(
+                                                DetachedApply.Kind.Update,
+                                                p,
+                                                Some(staged.version),
+                                                inst.pid
+                                              )
+                                            ).flatMap {
+                                              case Left(err) =>
+                                                clearPrecheckPause *> restoreAndFail(
+                                                  installDir,
+                                                  layout,
+                                                  pointersBefore,
+                                                  err
+                                                )
+                                              case Right(plan) =>
+                                                val wired = plan.copy(
+                                                  rollbackVersion = rv,
+                                                  preStopHook = effectiveSettings.preStopHook,
+                                                  postStartHook = effectiveSettings.postStartHook,
+                                                  postStartHealthKeys = effectiveSettings.requireHealthKeys,
+                                                  postStartLogMarker = effectiveSettings.requireLogMarker,
+                                                  postStartLogDeadlineSec = effectiveSettings.logMarkerDeadlineSec,
+                                                  rollbackJar = rbJar
+                                                )
+                                                doRegister(wired).flatMap {
+                                                  case Right(msg) =>
+                                                    IO.pure(
+                                                      CliResult.text(
+                                                        s"phase1 staged ${staged.version} (sha256 ${staged.sha256.take(16)}…) → phase2 promoted + detached apply registered\n  $precheckMsg\n  $msg\n  on health-gate failure the previous version is restored automatically (cause lands in the log)"
+                                                      )
+                                                    )
+                                                  case Left(err) =>
+                                                    clearPrecheckPause *> restoreAndFail(
+                                                      installDir,
+                                                      layout,
+                                                      pointersBefore,
+                                                      err
+                                                    )
+                                                }
+                                            }
+                                        }
                                       }
-                                    }
-                                  }
+                                }
                             }
                         }
+                      }
                     }
-                  }
                 }
             }
       }
@@ -543,29 +570,47 @@ object UpdateCommand extends CliCommand:
       )
 
     /** Trigger update on a remote device via the gateway (P2P first; prepare never falls back to relay). */
-    private def remoteUpdate(deviceName: String, beta: Boolean, apply: Boolean = false): IO[CliResult] =
-      GatewayClient.create.flatMap {
-        case None =>
+    private[cli] def remoteUpdate(
+      deviceName: String,
+      beta: Boolean,
+      apply: Boolean = false,
+      resolveInstance: IO[Either[String, InstanceRegistration.Resolved]] = InstanceOwnership.resolveIO(),
+      openClientAt: Int => IO[Option[GatewayClient]] = GatewayClient.createAt
+    ): IO[CliResult] =
+      resolveInstance.flatMap {
+        case Left(err) =>
           IO.pure(
-            CliResult.Error("Gateway not running. Start with 'stand start' (local gateway needed for neblink status)")
+            CliResult.Error(
+              s"Gateway not running. Start with 'stand start' (local gateway needed for neblink status); instance resolution failed: $err"
+            )
           )
-        case Some(client) =>
-          val clientRequestId = java.util.UUID.randomUUID().toString
-          val payload = remoteUpdatePayload(deviceName, beta, apply, clientRequestId)
-          client
-            .post("/api/neblink/remote-update", payload)
-            .flatMap { resp =>
-              val success = resp.hcursor.downField("success").as[Boolean].getOrElse(false)
-              val msg = resp.hcursor
-                .downField("message")
-                .as[String]
-                .orElse(resp.hcursor.downField("error").as[String])
-                .getOrElse("Unknown error")
-              if success then IO.pure(CliResult.text(s"Remote update on $deviceName: $msg"))
-              else IO.pure(CliResult.Error(msg))
-            }
-            .handleErrorWith { e =>
-              IO.pure(CliResult.Error(s"Gateway request failed: ${e.getMessage}"))
+        case Right(inst) =>
+          InstanceOwnership.logWarnings(nebflow.shared.PathUtil.dataRoot, inst.warnings) *>
+            openClientAt(inst.port).flatMap {
+              case None =>
+                IO.pure(
+                  CliResult.Error(
+                    "Gateway not running. Start with 'stand start' (local gateway needed for neblink status)"
+                  )
+                )
+              case Some(client) =>
+                val clientRequestId = java.util.UUID.randomUUID().toString
+                val payload = remoteUpdatePayload(deviceName, beta, apply, clientRequestId)
+                client
+                  .post("/api/neblink/remote-update", payload)
+                  .flatMap { resp =>
+                    val success = resp.hcursor.downField("success").as[Boolean].getOrElse(false)
+                    val msg = resp.hcursor
+                      .downField("message")
+                      .as[String]
+                      .orElse(resp.hcursor.downField("error").as[String])
+                      .getOrElse("Unknown error")
+                    if success then IO.pure(CliResult.text(s"Remote update on $deviceName: $msg"))
+                    else IO.pure(CliResult.Error(msg))
+                  }
+                  .handleErrorWith { e =>
+                    IO.pure(CliResult.Error(s"Gateway request failed: ${e.getMessage}"))
+                  }
             }
       }
 
