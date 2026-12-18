@@ -761,6 +761,14 @@ object ExecutionContext:
     )
 end ExecutionContext
 
+/**
+ * 2026-12-18 自动压缩死循环修复批：一次「无进展压缩」的签名——压缩/换入完成后
+ * 估算仍高于阈值且没有实质下降。`estimatedTokens` 为当时 request-facing 估算；
+ * 触发门（maybeAutoCompact）在估算相对该值尚未实质下降（<10%）时不再自动
+ * 触发压缩，回合继续，交给既有 ContextOverflow 阶梯（有轮次上限与明确报错）。
+ */
+final case class IneffectiveCompaction(messageCount: Int, estimatedTokens: Int)
+
 case class CompactionState(
   pendingJob: Option[CompactionJob] = None,
   compactionFailures: Int = 0,
@@ -785,6 +793,18 @@ case class CompactionState(
    * succeeding clean (`belowTarget = true`) and by ResetSession.
    */
   hardGuardExhaustedEstimate: Option[Int] = None,
+  /**
+   * 上一次压缩/换入完成后估算仍高于阈值时的失效签名（2026-12-18 自动压缩死循环
+   * 修复批，见 [[IneffectiveCompaction]]）。Some 且估算尚未实质下降（≥10%） ⇒
+   * 触发门不再自动压缩同一份待处理输入，回合继续（ContextOverflow 阶梯兜底）。
+   */
+  lastIneffectiveCompaction: Option[IneffectiveCompaction] = None,
+  /**
+   * 本次 Compact 轮响应里 provider 报告的实际 inputTokens（2026-12-18 估算校准）：
+   * 仅在本 job 内有效（LlmComplete 采集、压缩完成/失败即清）。用于在
+   * `compaction-estimate` 观测行里如实记录「估算 vs 上线实际」的差异。
+   */
+  lastCompactReportedInputTokens: Option[Int] = None,
   /**
    * #5274 overflow compaction loop cap: number of complete overflow-triggered
    * compaction ladder rounds finished since the last successful normal LLM
@@ -1423,6 +1443,14 @@ extension (s: AgentState)
 
   def withLastCompactionFailureAt(ts: Long): AgentState =
     s.copy(compaction = s.compaction.copy(lastCompactionFailureAt = ts))
+
+  /** 2026-12-18 死循环修复批：记录/清除无进展压缩签名（见 [[IneffectiveCompaction]]）。 */
+  def withIneffectiveCompaction(sig: Option[IneffectiveCompaction]): AgentState =
+    s.copy(compaction = s.compaction.copy(lastIneffectiveCompaction = sig))
+
+  /** 2026-12-18 死循环修复批：记录本次 Compact 轮 provider 报告的 inputTokens（估算校准日志）。 */
+  def withLastCompactReportedInputTokens(tokens: Option[Int]): AgentState =
+    s.copy(compaction = s.compaction.copy(lastCompactReportedInputTokens = tokens))
 
   /** P0-2 hard-guard exit estimate (None clears the suppression). */
   def withHardGuardExhaustedEstimate(estimate: Option[Int]): AgentState =

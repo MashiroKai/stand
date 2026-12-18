@@ -613,6 +613,25 @@ private[agent] object AgentPingpong:
             yield SwapOutcome(landed = false, state = state.withPingpongCleared)
           case Right(_) =>
             // ③ 指针切换（与现行 CompactionComplete 换入态清理同形）
+            val preSwapEst = CompactUtils.estimateRequestTokens(state.messages)
+            val postSwapEst = CompactUtils.estimateRequestTokens(newList)
+            // 2026-12-18 死循环修复批：换入后估算仍越阈且无实质下降 ⇒ 记失效签名，
+            // 触发门（maybeAutoCompact）对同一份待处理输入不再自动 fork/压缩循环。
+            val swapIneffective =
+              if postSwapEst > state.compactThresholdTokens &&
+                !CompactUtils.compactionMadeMaterialProgress(preSwapEst, postSwapEst)
+              then
+                logAgentEvent(
+                  agentDef,
+                  depth,
+                  state.sessionId,
+                  state.sessionName,
+                  "pp-swap-no-progress",
+                  s"estBefore=$preSwapEst estAfter=$postSwapEst threshold=${state.compactThresholdTokens} " +
+                    s"msgs=${newList.size} — recorded ineffective compaction (no auto-trigger loop)"
+                )
+                Some(IneffectiveCompaction(newList.size, postSwapEst))
+              else None
             val swapped = state
               .withMessages(newList)
               .withShadowPending(None)
@@ -620,6 +639,7 @@ private[agent] object AgentPingpong:
               .withForkQueued(false)
               .withLatestUsage(None)
               .withHardGuardExhaustedEstimate(None)
+              .withIneffectiveCompaction(swapIneffective)
               .invalidateSystemStableCache
             for
               _ <- PingpongStateFile.clear(sid)

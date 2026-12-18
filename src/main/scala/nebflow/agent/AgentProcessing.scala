@@ -76,7 +76,13 @@ private[agent] object AgentProcessing:
           // normal turn again, or ResetSession / new session).
           val updatedState =
             if state.pendingCompaction.isEmpty then baseUpdatedState.withOverflowCompactionRounds(0)
-            else baseUpdatedState
+            else
+              // 2026-12-18 估算校准：采集本次 Compact 轮 provider 报告的实际 inputTokens，
+              // 供 CompactionComplete 的 `compaction-estimate` 观测行记录「估算 vs 上线」差异
+              // （provider 不报 usage 时为 None，绝不沿用旧轮值）。
+              baseUpdatedState.withLastCompactReportedInputTokens(
+                result.usage.map(_.inputTokens).filter(_ > 0)
+              )
           val isSubagent = depth > 0
           // Emit usageUpdate: use provider-reported tokens if available, otherwise
           // estimate from message history so the UI context bar always updates.
@@ -1719,14 +1725,63 @@ private[agent] object AgentProcessing:
           val compactionPending = state.pendingCompaction
           result match
             case Right(compactedMessages) =>
+              // 2026-12-18 自动压缩死循环修复批（三条不变量）：
+              //  ① 无进展循环硬闸：压缩完成后若估算仍高于阈值且没有实质下降
+              //     （<10%），先做针对性体积收缩（shrinkVolumeHog：去掉保留尾部
+              //     的超大图片 / 超大工具结果）；收缩后仍越阈则记失效签名，
+              //     下一次触发门（maybeAutoCompact）对同一份待处理输入不再自动
+              //     触发，回合继续，交给既有 ContextOverflow 阶梯（有轮次上限
+              //     与明确报错）。
+              //  ② 估算与上线一致：触发/判定统一用 request-facing 投影口径
+              //     （estimateRequestTokens），并把 provider 报告的实际 inputTokens
+              //     （若有）与估算的差异写入 compaction-estimate 观测行。
+              val thresholdNow = state.compactThresholdTokens
+              val rawBefore = TokenEstimator.estimate(state.messages)
+              val estBefore = CompactUtils.estimateRequestTokens(state.messages)
+              val estCompacted = CompactUtils.estimateRequestTokens(compactedMessages)
+              val reportedCompactInput = state.compaction.lastCompactReportedInputTokens
+              val materialDrop = CompactUtils.compactionMadeMaterialProgress(estBefore, estCompacted)
+              val noProgress = estCompacted > thresholdNow && !materialDrop
+              val shrinkOutcome =
+                if noProgress then Some(CompactUtils.shrinkVolumeHog(compactedMessages, thresholdNow)) else None
+              val finalCompacted = shrinkOutcome.map(_.messages).getOrElse(compactedMessages)
+              val rawAfter = TokenEstimator.estimate(finalCompacted)
+              val estAfter = CompactUtils.estimateRequestTokens(finalCompacted)
+              val stillOver = estAfter > thresholdNow
+              val ineffective =
+                if stillOver then Some(IneffectiveCompaction(finalCompacted.size, estAfter)) else None
+              val dropPct = if estBefore > 0 then (estBefore - estAfter) * 100 / estBefore else 0
               logAgentEvent(
                 agentDef,
                 depth,
                 state.sessionId,
                 state.sessionName,
                 "compaction-complete",
-                s"before=${state.messages.size} after=${compactedMessages.size}"
+                s"before=${state.messages.size} after=${finalCompacted.size}"
               )
+              logAgentEvent(
+                agentDef,
+                depth,
+                state.sessionId,
+                state.sessionName,
+                "compaction-estimate",
+                s"estimatedBefore=$estBefore estimatedAfter=$estAfter rawBefore=$rawBefore rawAfter=$rawAfter " +
+                  s"reportedCompactInput=${reportedCompactInput.getOrElse(0)} threshold=$thresholdNow dropPct=$dropPct " +
+                  s"materialDrop=$materialDrop stillOverThreshold=$stillOver " +
+                  s"reportedVsEstimate=${reportedCompactInput.map(r => (r - estBefore).toString).getOrElse("n/a")} " +
+                  s"effective=${ineffective.isEmpty}"
+              )
+              shrinkOutcome.foreach { so =>
+                logAgentEvent(
+                  agentDef,
+                  depth,
+                  state.sessionId,
+                  state.sessionName,
+                  "compaction-no-progress-shrink",
+                  s"before=$estBefore afterCompacted=$estCompacted afterShrink=$estAfter threshold=$thresholdNow " +
+                    s"shrunk=${so.shrunk} freedTokens=${so.freedTokens} detail=${so.detail}"
+                )
+              }
               val archiveIO = state.sessionId match
                 case Some(sid) =>
                   resources.historyArchiver.archiveCompaction(
@@ -1734,11 +1789,11 @@ private[agent] object AgentProcessing:
                     sessionName = state.sessionName,
                     agentName = agentDef.name,
                     before = state.messages,
-                    after = compactedMessages,
+                    after = finalCompacted,
                     mode = compactionPending.map(_.mode).getOrElse("full"),
                     // 尾部保真 (2026-09-07): truthful count read back from the
                     // summary label written by FullCompact.parseResponseDetailed.
-                    extra = Map("preservedRounds" -> FullCompact.preservedRoundsOf(compactedMessages).toString)
+                    extra = Map("preservedRounds" -> FullCompact.preservedRoundsOf(finalCompacted).toString)
                   )
                 case None => IO.pure(Left("no sessionId"))
               // #5110：pingpong 模式会话的完成帧带 mode=pingpong（前端 live 腿与
@@ -1747,7 +1802,7 @@ private[agent] object AgentProcessing:
               val emitCompactComplete = AgentPingpong.compactCompleteMode(agentDef, depth).flatMap { ppMode =>
                 emitStreamIO(
                   state.wsSend,
-                  AgentStreamEvent.CompactComplete(state.messages.size, compactedMessages.size, mode = ppMode),
+                  AgentStreamEvent.CompactComplete(state.messages.size, finalCompacted.size, mode = ppMode),
                   isSubagent = depth > 0,
                   state.sessionId
                 )
@@ -1777,7 +1832,7 @@ private[agent] object AgentProcessing:
                 else state.overflowCompactionRounds
               val compactedState = state
                 .withMessages(
-                  compactedMessages ++ RestartLossLedger.restatementForTail(state.sessionId, compactedMessages).toList
+                  finalCompacted ++ RestartLossLedger.restatementForTail(state.sessionId, finalCompacted).toList
                 )
                 .withPendingCompaction(None)
                 .withCompactionFailures(0)
@@ -1785,6 +1840,9 @@ private[agent] object AgentProcessing:
                 .withEmptyResponseRetries(0)
                 .withLatestUsage(None)
                 .withHardGuardExhaustedEstimate(None)
+                // 2026-12-18 死循环修复批：无进展签名 + 清本 job 的 usage 校准值。
+                .withIneffectiveCompaction(ineffective)
+                .withLastCompactReportedInputTokens(None)
                 // Cache v2: compaction shrinks history; the cached systemStable
                 // is rebuilt on the next turn (lifecycle node).
                 .invalidateSystemStableCache
@@ -1822,14 +1880,49 @@ private[agent] object AgentProcessing:
                     state.sessionId.getOrElse(""),
                     drain.drainedEvents.flatMap(_.correlationId)
                   )
-                  result <- pipeLlmCall(
-                    agentDef,
-                    resources,
-                    depth,
-                    parentRef,
-                    drainedState,
-                    compactionPending.flatMap(_.replyTo)
-                  )
+                  result <-
+                    if drain.appended.isEmpty && drain.exec.pendingUserInputs.nonEmpty then
+                      // 2026-12-18 死循环修复批（不变量②：不许饿死排队输入）：
+                      // 压缩后的续跑分支此前只 pipeLlmCall，从不转发带 replyTo 的
+                      // pendingUserInputs（现场 remainingUser=1 被永久搁置 2h40m）。
+                      // 无内联注入时把队首转回自己走 idle 全元数据路径（与 else
+                      // 分支同形），保证排队的用户输入/事件被处理。
+                      val queuedHead = drain.exec.pendingUserInputs.head
+                      logAgentEvent(
+                        agentDef,
+                        depth,
+                        state.sessionId,
+                        state.sessionName,
+                        "compact-queue-forwarded",
+                        s"queued=${queuedHead.getClass.getSimpleName} pending=${drain.exec.pendingUserInputs.size} " +
+                          s"estimated=$estAfter threshold=$thresholdNow — forwarded head to idle (preserves replyTo target)"
+                      )
+                      ctx.forkTurn(
+                        persistIfSession(resources, compactedState)
+                          .handleErrorWith(e =>
+                            NebflowLogger.forName("stand.agent").warn(s"Persist after compact failed: ${e.getMessage}")
+                          )
+                      ) *>
+                        (ctx.self ! queuedHead) *>
+                        IO.pure(
+                          idle(
+                            agentDef,
+                            resources,
+                            depth,
+                            parentRef,
+                            compactedState
+                              .copy(execution = drain.exec.copy(pendingUserInputs = drain.exec.pendingUserInputs.tail))
+                          )
+                        )
+                    else
+                      pipeLlmCall(
+                        agentDef,
+                        resources,
+                        depth,
+                        parentRef,
+                        drainedState,
+                        compactionPending.flatMap(_.replyTo)
+                      )
                 yield result
                 end for
               else
