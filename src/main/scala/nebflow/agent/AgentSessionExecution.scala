@@ -1712,6 +1712,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                               round = stateForLlm.execution.currentTurnId.toInt
                             )
                           )
+                          // Heartbeat（代理 SSE 注释行）只是 LLM 连接层活性帧，上下两层看门狗
+                          // 已消费；进入 agent 管线前剥离：不落 SSE 日志、不刷 turn 活动戳、
+                          // 不进聚合（对下游零影响，不产生空 assistant 消息）。
+                          .filterNot(_ == StreamChunk.Heartbeat)
                           // 审计 20260903 子项⑤：逐事件实时落盘——ts 取 chunk 到达时刻。
                           .evalTap(chunk => LlmLogWriter.logStreamEvent(sseEncoder, chunk))
                           // P0 阶段 3：每个流 chunk touch 活动戳——流活着 = turn 有活动 =

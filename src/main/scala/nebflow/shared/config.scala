@@ -555,14 +555,18 @@ object CollabSyncConfig:
 
 /**
  * Stream watchdog thresholds override (flow-node supervision P3, 2026-08-26):
- * llm.streamTimeouts { firstTokenSec, inactivitySec, noProgressSec } — each
- * independently optional; None → Defaults. Applied at boot (LlmInterface
+ * llm.streamTimeouts { firstTokenSec, inactivitySec, noProgressSec,
+ * firstTokenWallClockCapSec } — each independently optional; None → Defaults.
+ * `firstTokenWallClockCapSec` (2026-12-18, SSE heartbeat liveness) caps the
+ * total wall-clock wait for the first real content chunk; 0 or absent ⇒
+ * Defaults.LlmFirstTokenWallClockCapSec. Applied at boot (LlmInterface
  * .applyStreamTimeouts in GatewayMain); config changes take effect on restart.
  */
 case class StreamTimeoutsConfig(
   firstTokenSec: Option[Int] = None,
   inactivitySec: Option[Int] = None,
-  noProgressSec: Option[Int] = None
+  noProgressSec: Option[Int] = None,
+  firstTokenWallClockCapSec: Option[Int] = None
 )
 
 object StreamTimeoutsConfig:

@@ -896,6 +896,8 @@ class OpenAiAdapter(
           val data = line.drop(5).trim
           if data == "[DONE]" then IO.pure(Nil)
           else processOpenAiData(data, toolCallState, params)
+        // SSE comment line (e.g. `: keep-alive`): liveness-only heartbeat, no content.
+        else if line.startsWith(":") then IO.pure(List(StreamChunk.Heartbeat))
         else IO.pure(Nil)
       }
       .flatMap(cs => if cs.nonEmpty then Stream.emits(cs) else Stream.empty)

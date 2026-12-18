@@ -809,7 +809,14 @@ object GatewayMain extends IOApp:
               // 在 readyToBind 前撞锁失败。
               (configRef.get.flatMap { bootCfg =>
                 val st = bootCfg.llm.streamTimeouts.getOrElse(nebflow.shared.StreamTimeoutsConfig())
-                IO(LlmInterface.applyStreamTimeouts(st.firstTokenSec, st.inactivitySec, st.noProgressSec))
+                IO(
+                  LlmInterface.applyStreamTimeouts(
+                    st.firstTokenSec,
+                    st.inactivitySec,
+                    st.noProgressSec,
+                    st.firstTokenWallClockCapSec
+                  )
+                )
               } *> LlmInterface.createLlm(
                 sessionModelOverrides,
                 configRef = Some(configRef),

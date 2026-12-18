@@ -704,6 +704,8 @@ object CacheAttribution:
           state.update { case (seen, first, positive) =>
             (true, if seen then first else usage, positive.orElse(usage.filter(_.inputTokens > 0)))
           }
+        // Heartbeat is liveness-only: no usage contribution, no accounting.
+        case StreamChunk.Heartbeat => cats.effect.IO.unit
         case _ => cats.effect.IO.unit
       } ++ fs2.Stream
         .eval(state.get.flatMap { case (seen, first, positive) =>

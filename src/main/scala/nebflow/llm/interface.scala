@@ -72,6 +72,17 @@ object LlmInterface extends LlmRuntime:
   private[llm] var streamInactivityOverride: Option[(FiniteDuration, FiniteDuration)] = None
 
   /**
+   * Test hook (heartbeat liveness spec): overrides the first-token wall-clock
+   * cap (Defaults.LlmFirstTokenWallClockCapSec). Global var — specs MUST reset
+   * it to None in a finally.
+   */
+  private[llm] var firstTokenWallClockCapOverride: Option[FiniteDuration] = None
+
+  /** Resolve `llm.streamTimeouts.firstTokenWallClockCapSec`: 0/absent ⇒ default. */
+  private[llm] def resolveFirstTokenWallClockCap(sec: Option[Int]): FiniteDuration =
+    sec.filter(_ > 0).map(_.seconds).getOrElse(Defaults.LlmFirstTokenWallClockCapSec.seconds)
+
+  /**
    * 直连路由选择器（direct-connect 批 2026-11-19，作者令「把我配置的llm 都改直连」）。
    *
    * 由 [[createLlm]] 在 boot 期按 `llm.providers.*.baseUrl` 的 host 集装配
@@ -213,7 +224,8 @@ object LlmInterface extends LlmRuntime:
   def applyStreamTimeouts(
     firstTokenSec: Option[Int],
     inactivitySec: Option[Int],
-    noProgressSec: Option[Int]
+    noProgressSec: Option[Int],
+    firstTokenWallClockCapSec: Option[Int] = None
   ): Unit =
     if firstTokenSec.isDefined || inactivitySec.isDefined then
       streamInactivityOverride = Some(
@@ -223,6 +235,8 @@ object LlmInterface extends LlmRuntime:
         )
       )
     noProgressTimeoutOverride = noProgressSec.map(_.seconds)
+    firstTokenWallClockCapOverride =
+      firstTokenWallClockCapSec.map(s => resolveFirstTokenWallClockCap(Some(s)))
 
   // ── In-flight LLM request registry (shutdown abort, Task 2 2026-08-19) ──
   // Every active sendStream registers an abort signal here; a JVM shutdown
@@ -500,11 +514,24 @@ object LlmInterface extends LlmRuntime:
     // 默认恒等（裸差值 = 现状逐字节）；仅整流 no-progress 守卫调用点注入
     // `PowerStateTracker.effectiveElapsed` 扣减宿主睡眠冻结秒。每供应商 120s Transient
     // 看门狗调用点零改动（卡「明确不改」：跨睡眠快速失败 + 重试正是软着陆本体）。
-    effectiveElapsed: (Long, Long) => Long = (startMs, nowMs) => nowMs - startMs
+    effectiveElapsed: (Long, Long) => Long = (startMs, nowMs) => nowMs - startMs,
+    // SSE heartbeat liveness (2026-12-18): a heartbeat element resets the
+    // silence timer but never flips `gotFirst` (phase-1 stays the first-token
+    // window, phase-2 the inactivity window). Default: no element is a heartbeat.
+    isHeartbeat: O => Boolean = (_: O) => false,
+    // First-token wall-clock cap: heartbeats renew silence, not forever. When
+    // set, once the total wall-clock wait for a real (non-heartbeat) chunk
+    // exceeds the cap, the watchdog fails just like a first-token timeout.
+    firstTokenWallClockCap: Option[FiniteDuration] = None
   ): fs2.Pipe[IO, O, O] =
     val firstEx = new java.util.concurrent.TimeoutException(
       s"LLM stream: no response within ${firstToken.toSeconds}s"
     )
+    val wallClockEx: FiniteDuration => Throwable = cap =>
+      new java.util.concurrent.TimeoutException(
+        s"LLM stream: no response within ${firstToken.toSeconds}s " +
+          s"(first-token wall-clock cap ${cap.toSeconds}s exceeded)"
+      )
     // Phase-2 exception shape depends on the caller (flow-node supervision P1):
     //  - per-provider stream watchdog (transientPhase2=true): StreamInactivityTimeout
     //    → Transient. A mid-stream stall is upstream jitter, not a dead provider.
@@ -514,31 +541,40 @@ object LlmInterface extends LlmRuntime:
       if transientPhase2 then age => StreamInactivityTimeout(age, s"LLM stream inactive for ${subsequent.toSeconds}s")
       else _ => new java.util.concurrent.TimeoutException(s"LLM stream inactive for ${subsequent.toSeconds}s")
     in =>
-      fs2.Stream.eval(IO.ref(System.currentTimeMillis())).flatMap { lastActivity =>
-        fs2.Stream.eval(IO.ref(false)).flatMap { gotFirst =>
-          val main = in.evalTap(_ => lastActivity.set(System.currentTimeMillis()) *> gotFirst.set(true))
-          // Check interval: use the shorter timeout / 5 (min 2s, max 30s)
-          val shorterMs = math.min(firstToken.toMillis, subsequent.toMillis)
-          val checkInterval = math.max(math.min(shorterMs / 5, 30000L), 500L).millis
-          val watchdog = fs2.Stream
-            .awakeEvery[IO](checkInterval)
-            .evalMap { _ =>
-              IO(System.currentTimeMillis()).flatMap { now =>
-                lastActivity.get.flatMap { last =>
-                  gotFirst.get.flatMap { first =>
-                    val now2 = now
-                    if first then
-                      val age = effectiveElapsed(last, now2)
-                      if age > subsequent.toMillis then IO.raiseError(phase2Ex(age))
-                      else IO.unit
-                    else if effectiveElapsed(last, now2) > firstToken.toMillis then IO.raiseError(firstEx)
-                    else IO.unit
+      fs2.Stream.eval(IO(System.currentTimeMillis())).flatMap { startedAt =>
+        fs2.Stream.eval(IO.ref(startedAt)).flatMap { lastActivity =>
+          fs2.Stream.eval(IO.ref(false)).flatMap { gotFirst =>
+            val main = in.evalTap { elem =>
+              val now = System.currentTimeMillis()
+              if isHeartbeat(elem) then lastActivity.set(now)
+              else lastActivity.set(now) *> gotFirst.set(true)
+            }
+            // Check interval: use the shorter timeout / 5 (min 2s, max 30s)
+            val shorterMs = math.min(firstToken.toMillis, subsequent.toMillis)
+            val checkInterval = math.max(math.min(shorterMs / 5, 30000L), 500L).millis
+            val watchdog = fs2.Stream
+              .awakeEvery[IO](checkInterval)
+              .evalMap { _ =>
+                IO(System.currentTimeMillis()).flatMap { now =>
+                  lastActivity.get.flatMap { last =>
+                    gotFirst.get.flatMap { first =>
+                      val age = effectiveElapsed(last, now)
+                      if first then
+                        if age > subsequent.toMillis then IO.raiseError(phase2Ex(age))
+                        else IO.unit
+                      else if age > firstToken.toMillis then IO.raiseError(firstEx)
+                      else
+                        firstTokenWallClockCap match
+                          case Some(cap) if effectiveElapsed(startedAt, now) > cap.toMillis =>
+                            IO.raiseError(wallClockEx(cap))
+                          case _ => IO.unit
+                    }
                   }
                 }
               }
-            }
-            .drain
-          main.concurrently(watchdog)
+              .drain
+            main.concurrently(watchdog)
+          }
         }
       }
 
@@ -1451,7 +1487,14 @@ object LlmInterface extends LlmRuntime:
                                                     streamInactivityOverride
                                                       .map(_._2)
                                                       .getOrElse(Defaults.LlmStreamInactivitySec.seconds),
-                                                    transientPhase2 = true
+                                                    transientPhase2 = true,
+                                                    // SSE 注释行心跳：续「静默」，不置 gotFirst；
+                                                    // 首字节墙钟上限兜底「首字永不来但心跳不断」。
+                                                    isHeartbeat = (c: StreamChunk) => c == StreamChunk.Heartbeat,
+                                                    firstTokenWallClockCap = Some(
+                                                      firstTokenWallClockCapOverride
+                                                        .getOrElse(Defaults.LlmFirstTokenWallClockCapSec.seconds)
+                                                    )
                                                   )
                                                 )
                                                 .evalTap { chunk =>
@@ -1463,6 +1506,8 @@ object LlmInterface extends LlmRuntime:
                                                     case StreamChunk.ThinkingDelta(delta)
                                                         if candidate.provider.protocol == LlmProtocol.OpenAI && delta.trim.isEmpty =>
                                                       IO.unit
+                                                    // 心跳（SSE 注释行）不携带内容：不置锁、不选胜者、不 markUp。
+                                                    case StreamChunk.Heartbeat => IO.unit
                                                     case StreamChunk.TextDelta(_) | StreamChunk.ToolCallChunk(_) |
                                                         StreamChunk.ThinkingDelta(_) =>
                                                       // 修 2026-10-21 「恢复不回绿」腿②：调用成功即清除。
@@ -1911,7 +1956,13 @@ object LlmInterface extends LlmRuntime:
                             // 时间基修正（hostresume 批 2026-09-22，设计卡 §4 #5，D-3 裁定「扣睡眠
                             // 后仍 Permanent」）：宿主睡眠冻结秒经 PowerStateTracker 扣减，跨睡眠
                             // 不再误触整流硬超时。空窗集 / kill-switch ⇒ 逐字节现状。
-                            effectiveElapsed = nebflow.shared.PowerStateTracker.effectiveElapsed
+                            effectiveElapsed = nebflow.shared.PowerStateTracker.effectiveElapsed,
+                            // 心跳续静默但不置 gotFirst；墙钟上限 = no-progress 窗（保持既有
+                            // 「无真实 chunk 超窗即整流失败」上界，心跳不得无限续）。
+                            isHeartbeat = (c: StreamChunk) => c == StreamChunk.Heartbeat,
+                            firstTokenWallClockCap = Some(
+                              noProgressTimeoutOverride.getOrElse(Defaults.LlmStreamNoProgressTimeoutSec.seconds)
+                            )
                           )
                         )
                         .interruptWhen(halt.get)
