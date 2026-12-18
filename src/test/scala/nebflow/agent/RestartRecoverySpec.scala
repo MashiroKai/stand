@@ -145,7 +145,11 @@ class RestartRecoverySpec extends CatsEffectSuite:
       )
       // Turn 1 — hangs on Stream.never (no Done, no first-token)
       _ <- ref ! AgentCommand.UserInput("STUCK_TURN_TASK", None)
-      _ <- IO.sleep(500.millis)
+      // Wait until the first stream has actually been pulled: the fixture increments
+      // `counter` on its first pull before hanging on Stream.never. This replaces
+      // fixed sleeps that raced the actor scheduler (if RestartAgent cancelled the
+      // turn before the first pull, counter stayed 0 and the second call hung too).
+      _ <- waitUntil(15.seconds)(counter.get.map(_ >= 1))
       // Mail arrives mid-stuck-turn → immediate-input-queued (processing)
       _ <- ref ! AgentCommand.ImmediateInput(
         "MAIL_WHILE_STUCK",
@@ -153,8 +157,8 @@ class RestartRecoverySpec extends CatsEffectSuite:
         sender = Some("boss"),
         delivery = Some("immediate")
       )
-      _ <- IO.sleep(200.millis)
-      // Supervisor restart — the recovery under test
+      // Supervisor restart — the recovery under test. Mailbox is FIFO, so the
+      // ImmediateInput queued above is handled before this RestartAgent.
       _ <- ref ! AgentCommand.RestartAgent(RestartLevel.Soft)
       _ <- waitUntil(15.seconds)(counter.get.map(_ >= 2))
     yield ()
