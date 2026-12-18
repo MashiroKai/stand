@@ -4,7 +4,8 @@ import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.actor.InjectionAttribution
+import nebflow.actor.{AgentCommand, InjectionAttribution}
+import nebflow.core.mail.InputPayload
 import nebflow.shared.{Message, UiMessage}
 
 import scala.io.Source
@@ -79,38 +80,33 @@ class InjectionIntakeContractSpec extends FunSuite:
   private def countLiteral(hay: String, needle: String): Int =
     if needle.isEmpty then 0 else hay.sliding(needle.length).count(_ == needle)
 
-  test("② 置位侧不变量：intake 在 MailTool 面零置位点（腿① project-trigger 拆除）；node 腿家族一律裸构造、零置位"):
+  test("② 置位侧不变量：intake 在 MailTool 面零置位点（腿① project-trigger 拆除；node 腿随 #5195 节点引擎退役 ⇒ mailAttribution 零调用点）"):
     // mailmodel batch (2026-09-25): the `type` key is retired => mailAttribution's
     // first argument changed from `mailType` to eventType; leg 1 was pinned to "info".
     //
-    // 🔴 project-trigger 拆除批（2026-10-18）重写本判据：腿①（routeToProject →
-    //    分发器收件面）已整体拆除 ⇒ IntakeMail 重载在 MailTool 面恒 **0 处**
-    //    （`intake` 键本身保留 = 存量历史行渲染 + 透传面契约不变，见 ③④⑤）。
-    //    node 腿家族判据沿旧（S6=C · N1 刀3 · USTC 合并报告申报存量红 2026-10-10）：
-    //      I1  intake 置位**恒零处**（腿①拆除；新腿也不得置位——呈现判别面收口）；
-    //      I2  node 腿家族（→node 面）共用裸构造、显式零置位——裸调用 ≥1，
-    //          新 node 腿加入使裸计数增长属预期形态，不越界；
-    //      I3  不存在第三种调用形态（既非裸构造也非 IntakeMail 重载 ⇒ 实参面越界扩张）。
+    // 🔴 #5195（4b429a8a9 / c473725e2）节点引擎 / 分发器整面退役：腿①（routeToProject →
+    //    分发器收件面）与腿②（→node 面）均已拆除 ⇒ mailAttribution 在 MailTool 面**零调用点**
+    //    （定义本身保留 `intake: Option[String] = None` 默认参数 = 存量历史行渲染 + 透传面
+    //    契约不变，见 ③④⑤）。置位面因此比「裸构造 ≥1」更收紧：任何位置出现 IntakeMail
+    //    置位都算越界扩面；新增调用点必须沿用裸构造（默认 intake=None）并在评审中更新本 pin。
     val leg1Call = "mailAttribution(\"info\", ctx, Some(InjectionAttribution.IntakeMail))"
-    val bareCall = "mailAttribution(\"info\", ctx)"
-    val callPrefix = "mailAttribution(\"info\", ctx"
+    val intakeSet = "Some(InjectionAttribution.IntakeMail)"
     assertEquals(
       countLiteral(mailTool, leg1Call),
       0,
       s"`$leg1Call` 必须**零处**（腿① 随 project-trigger 拆除退役）——intake 置位面已收口，" +
         "任何 IntakeMail 重载回潮 = 越界扩面"
     )
-    assert(
-      countLiteral(mailTool, bareCall) >= 1,
-      s"`$bareCall`（默认 intake=None）至少一处 —— node 腿家族（deliverToNode / " +
-        "deliverToScopeNode / deliverToRootNodeRef…）共用裸构造；腿②③呈现口径不变：node 收件面" +
-        "标签 System（source='system'），置位缺省 ⇒ 零行为变化"
+    assertEquals(
+      countLiteral(mailTool, intakeSet),
+      0,
+      s"`$intakeSet` 在 MailTool 面必须**零处**——intake 置位面已收口（腿① 拆除 + #5195 node 腿退役）"
     )
     assertEquals(
-      countLiteral(mailTool, bareCall) + countLiteral(mailTool, leg1Call),
-      countLiteral(mailTool, callPrefix),
-      "出现第三种调用形态（既非裸构造也非 IntakeMail 重载）——mailAttribution 实参面越界扩张；" +
-        "node 腿置位必须保持显式不允许（新腿加入须沿用裸构造）"
+      countLiteral(mailTool, "mailAttribution("),
+      1,
+      "mailAttribution 只应剩定义本身（#5195 后零调用点）——新腿调用必须保持裸构造/默认 intake=None，" +
+        "并在评审中更新本 pin"
     )
     assert(
       // 2026-09-30 (mailmodel batch): the first parameter is renamed mailType -> eventType
@@ -131,26 +127,57 @@ class InjectionIntakeContractSpec extends FunSuite:
       "腿③ sendMail 被塞入 intake —— 非 project 面呈现零漂移（作者验收反向第 3 例：仍 Mail）"
     )
 
-  test("③ 透传侧：intake 随 UserInput 透传，且 `source` 与桥的计数口径逐字未动（禁动面 tripwire）"):
+  test("③ 透传侧：intake 随 UserInput → InputPayload（磁盘邮箱）透传，且与 `source` 语义分离（D-5 词表未改名）"):
+    // #5195（4b429a8a9 / c473725e2）：ProjectActor 的分发器注入/透传腿随节点引擎整面退役，
+    // 透传面改钉**仍存活**的那条链：AgentCommand.UserInput → InputPayload（磁盘邮箱载荷）
+    // → UiMessage/InjectionChannel（④）。intake 是纯呈现判别字段，source 语义不变。
     assert(
-      projectActor.contains("intake = attribution.flatMap(_.intake)"),
-      "ProjectActor 未把 attribution.intake 透传进 UserInput —— 置位侧与帧字段脱钩？"
+      !projectActor.contains("intake = attribution.flatMap(_.intake)"),
+      "ProjectActor 的分发器注入腿已随 #5195 退役 —— 不得回潮"
     )
     assert(
-      projectActor.contains("source = Some(source)"),
-      "ProjectActor 的注入源标记被改动 —— source 语义必须保持（D-5：值不改名）"
+      projectActor.contains("""val SourceTask: String = "task""""),
+      "SourceTask 取值被改动 —— source 语义必须保持（D-5：值不改名）"
     )
     assert(
-      projectActor.contains("private val DispatcherInjectedSources: Set[String] = Set(SourceTask, SourceDispatch)"),
-      "DispatcherInjectedSources 集合成员被改动 —— 本批禁动面（改它 ⇒ 桥计数漂移 ⇒ idleSince 永不置位）"
+      projectActor.contains("""val SourceDispatch: String = "dispatch""""),
+      "SourceDispatch 取值被改动 —— source 语义必须保持（D-5：值不改名）"
     )
     assert(
-      projectActor.contains("messages.count(m => m.source.exists(DispatcherInjectedSources.contains))"),
-      "桥的消费计数单点（ProjectActor:622 形态）被改动 —— 本批禁动面"
+      agentActor.contains("intake = ui.intake"),
+      "AgentActor 注入帧发射点未把 UserInput.intake 同源转发（含 safety/handoff 调用点）"
     )
+    // 行为断言：intake 经磁盘邮箱载荷往返保留；source 逐字不动（D-5）。
+    val ui = AgentCommand.UserInput(text = "t", source = Some("task"), intake = Some("mail"))
+    val payload = InputPayload.ofUser(ui)
+    val encoded = payload.asJson
+    assertEquals(
+      encoded.hcursor.downField(WireField).as[String],
+      Right("mail"),
+      "InputPayload 编码漏 intake —— 磁盘邮箱重放面会丢该字段"
+    )
+    assertEquals(
+      encoded.hcursor.downField("source").as[String],
+      Right("task"),
+      "source 语义必须保持不变（D-5：值不改名）"
+    )
+    val decoded = decode[InputPayload](encoded.noSpaces)
+    assertEquals(decoded.map(_.intake), Right(Some("mail")), "InputPayload 解码丢 intake")
+    assertEquals(decoded.map(_.source), Right(Some("task")), "InputPayload 解码改动了 source")
+    val replayed = for
+      p <- decoded.toOption
+      cmd <- InputPayload.toCommand(p)
+      u <- cmd match
+        case u: AgentCommand.UserInput => Some(u)
+        case _ => None
+    yield u
+    assertEquals(replayed.map(_.intake), Some(Some("mail")), "toCommand 重放 UserInput 时 intake 丢失")
+    assertEquals(replayed.map(_.source), Some(Some("task")), "toCommand 重放 UserInput 时 source 漂移")
+    // 负控：缺席即不落键（旧载荷字节形态逐字不变）。
+    val plain = InputPayload.ofUser(AgentCommand.UserInput(text = "t", source = Some("task"))).asJson
     assert(
-      projectActor.contains("idleSince = Some(System.currentTimeMillis())"),
-      "idleSince 置位点被改动 —— 本批禁动面（30 min 空闲窗判据）"
+      plain.hcursor.downField(WireField).failed,
+      "intake 缺席时不得落键（旧载荷字节形态与旧读法必须逐字不变）"
     )
 
   test("④ 帧字段 / 落盘字段同源：发射点 deepMerge + 编码器 + 解码器 + 前端两侧读取面"):

@@ -20,6 +20,24 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
 
   override val munitIOTimeout = 30.seconds
 
+  // Suite-level isolation: never read/write the real `~/.stand` (stand.json / agents sidecars).
+  // Without this, `modelChainRefs(None)` leaked the developer's real stand.json and
+  // executeProviderSearchFor could issue real external search calls.
+  private val originalRoot = PathUtil.dataRoot
+  private val tempRoot = os.temp.dir(prefix = "nb-search-resolver-spec-")
+
+  override def beforeAll(): Unit =
+    PathUtil.setDataRoot(tempRoot)
+    os.write.over(
+      PathUtil.configJsonWritePath(tempRoot),
+      """{"llm":{"default":{"preferred":"deepseek/v4"}}}""",
+      createFolders = true
+    )
+
+  override def afterAll(): Unit =
+    PathUtil.setDataRoot(originalRoot)
+    os.remove.all(tempRoot)
+
   // ── E2-4: resolve() table ────────────────────────────────────────────
 
   test("resolve: five-provider table (zhipu/kimi/qwen → Tier 2; deepseek/unknown → Tier 3)") {
@@ -78,7 +96,9 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
     assertEquals(SearchProviderResolver.capabilityFor("107", ""), None)
   }
 
-  test("chainHeadProviderId: preferred, else first fallback") {
+  test("chainHeadProviderId: preferred wins; else global default (llm.default)") {
+    // cac5c9936：链只读 preferred；无 agent preferred ⇒ 全局默认 llm.default.preferred
+    // （本 spec 的隔离 dataRoot 里写死 deepseek/v4，不依赖开发机真实 stand.json）。
     assertEquals(
       SearchProviderResolver.chainHeadProviderId(Some(AgentModelConfig(Some("zhipu/glm-5.3")))),
       Some("zhipu")
@@ -91,23 +111,23 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
 
   // ── #356: search-aware chain reordering ──────────────────────────────
 
-  test("searchOrderedModel: search-capable providers lead, original relative order preserved") {
-    // deepseek (no builtin search) heads the chain; qwen/kimi (capable) are
-    // fallbacks → qwen first (original order among capable), kimi second,
-    // deepseek sinks to the tail.
-    assertEquals(
-      SearchProviderResolver.searchOrderedModel(
+  test("searchOrderedModel: preferred-only chain — global default never joins as a fallback (cac5c9936)") {
+    val cfgPath = PathUtil.configJsonWritePath(tempRoot)
+    val previous = os.read(cfgPath)
+    os.write.over(cfgPath, """{"llm":{"default":{"preferred":"qwen/qwen3.8-max"}}}""")
+    try
+      // The agent's preferred ref is the WHOLE chain: a search-capable global
+      // default (qwen) must not be appended as a fallback and reorder the head.
+      assertEquals(
+        SearchProviderResolver.searchOrderedModel(Some(AgentModelConfig(Some("deepseek/v4")))),
         Some(AgentModelConfig(Some("deepseek/v4")))
-      ),
-      Some(AgentModelConfig(Some("qwen/qwen3.8-max")))
-    )
-    // capable members keep their relative order among themselves.
-    assertEquals(
-      SearchProviderResolver.searchOrderedModel(
-        Some(AgentModelConfig(Some("deepseek/v4")))
-      ),
-      Some(AgentModelConfig(Some("kimi/k3")))
-    )
+      )
+      // No agent preferred ⇒ the global default resolves to its single preferred.
+      assertEquals(
+        SearchProviderResolver.searchOrderedModel(Some(AgentModelConfig(None))),
+        Some(AgentModelConfig(Some("qwen/qwen3.8-max")))
+      )
+    finally os.write.over(cfgPath, previous)
   }
 
   test("searchOrderedModel: chain head already capable → head unchanged (zero behavior change)") {
@@ -352,34 +372,22 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
       }
   }
 
-  test("#356: deepseek-headed chain with kimi fallback → routed to kimi (builtin search), real result") {
-    // The MAIN chain head (deepseek) has no builtin search, but the reordered
-    // chain leads with kimi — the Tier 2 sub-request lands on kimi, whose
-    // structured search evidence produces a real result instead of Tier 3.
-    val kimiInfo = Json.obj(
-      "search_results" -> Json.arr(
-        Json.obj(
-          "title" -> "CZT pixel detector".asJson,
-          "url" -> "https://example.com/czt".asJson,
-          "snippet" -> "sub-pixel readout".asJson
-        )
-      )
-    )
-    val llm = new ScriptedLlm(List(LlmResponse("ans", Nil, None, meta("kimi"), Some(kimiInfo))))
+  test("#356 对照（cac5c9936 fallback 废除）：deepseek 头不因全局可搜默认而路由 ⇒ Tier 3，LLM 从未调用") {
+    // 原先 deepseek-headed + kimi fallback 会重排路由到 kimi；fallback 废除后链只读
+    // preferred，搜索结果只认链头能力。即便全局默认（llm.default）指向可搜的 kimi，
+    // 也不得被当作 fallback 追进请求链 —— Tier 3 直接返回 None，零子请求。
+    val cfgPath = PathUtil.configJsonWritePath(tempRoot)
+    val previous = os.read(cfgPath)
+    val llm = new ScriptedLlm(List(LlmResponse("ans", Nil, None, meta("kimi"), None)))
     val model = Some(AgentModelConfig(Some("deepseek/v4")))
-    SearchProviderResolver
-      .executeProviderSearchFor("CZT pixel detector sub-pixel readout", Some(llm), "s", "a", model)
-      .flatMap { result =>
-        assert(result.isDefined, "deepseek-headed chain must route to kimi and produce a real result")
-        assert(result.get.contains("provider:kimi"), result.get)
-        assert(result.get.contains("https://example.com/czt"), result.get)
-        llm.requests.get.map { reqs =>
-          assertEquals(reqs.size, 1, "one provider sub-request, on the reordered chain")
-          // The sub-request carries the REORDERED model config — LlmHandle's
-          // candidate pipeline (health/gate/fallback) then lands on kimi.
-          assertEquals(reqs.head.agentModel, Some(AgentModelConfig(Some("kimi/k3"))))
-        }
-      }
+    (IO.blocking(os.write.over(cfgPath, """{"llm":{"default":{"preferred":"kimi/k3"}}}""")) *>
+      SearchProviderResolver
+        .executeProviderSearchFor("CZT pixel detector sub-pixel readout", Some(llm), "s", "a", model)
+        .flatMap { result =>
+          assertEquals(result, None, "deepseek preferred has no builtin search — no fallback reroute")
+          llm.requests.get.map(reqs => assertEquals(reqs.size, 0, "Tier 3 directly — no provider sub-request"))
+        })
+      .guarantee(IO.blocking(os.write.over(cfgPath, previous)))
   }
 
   test("#356: only non-search providers in chain → Tier 3 directly, LLM never called") {

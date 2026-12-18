@@ -293,9 +293,9 @@ class WebSearchWiringSpec extends CatsEffectSuite:
     end try
   }
 
-  // ── 3. #356: deepseek-headed chain routes the search to a capable fallback ──
+  // ── 3. #356 re-anchor (cac5c9936 fallback retired): search reads the preferred head only ──
 
-  test("#356: deepseek chain head + kimi fallback → WebSearch routed to kimi (real result, not Tier 3)") {
+  test("#356 重锚（cac5c9936 fallback 废除）：单候选 kimi 链头直接路由到 kimi（real result, not Tier 3）") {
     val system = ActorSystem("ws-route356-test")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
@@ -323,9 +323,10 @@ class WebSearchWiringSpec extends CatsEffectSuite:
         ),
         List(sendResp)
       )
-      // The MAIN chain head is deepseek — no builtin search. The #356
-      // reordering must route the Tier 2 sub-request to kimi (fallback).
-      val mainModel = Some(AgentModelConfig(Some("deepseek/v4")))
+      // cac5c9936：fallback 废除后链只读 preferred —— 搜索能力只看链头。
+      // 旧形态（deepseek 头 + kimi fallback 重排到 kimi）已不存在；此处以单候选
+      // kimi 链头重锚同一性质：链头可搜 ⇒ Tier 2 子请求落在链头并产生真实结果。
+      val mainModel = Some(AgentModelConfig(Some("kimi/k3")))
       val program = for
         resources <- mkResources(system, tmp, llm)
         wsEvents <- IO.ref(List.empty[Json])
@@ -351,8 +352,7 @@ class WebSearchWiringSpec extends CatsEffectSuite:
 
       assertEquals(reqs.size, 2, "tool-calling turn: WebSearch call + post-tool summary")
       assertEquals(sendReqs.size, 1, "exactly one provider search sub-request — routed, not Tier 3")
-      // The sub-request carries the REORDERED model config: kimi leads, so
-      // LlmHandle's candidate pipeline lands on the search-capable provider.
+      // The sub-request carries the preferred head unchanged (no fallback reorder).
       assertEquals(
         sendReqs.head.agentModel,
         Some(AgentModelConfig(Some("kimi/k3")))
@@ -366,7 +366,7 @@ class WebSearchWiringSpec extends CatsEffectSuite:
       assert(results.head.contains("https://example.com/czt-pixel"))
       assert(
         !results.head.contains("All search engines failed"),
-        "Tier 3 degrade must NOT happen when kimi is available"
+        "Tier 3 degrade must NOT happen when the chain head is search-capable"
       )
     finally
       nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)

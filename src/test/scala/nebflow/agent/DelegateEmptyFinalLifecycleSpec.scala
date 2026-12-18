@@ -25,8 +25,9 @@ import scala.concurrent.duration.*
  *     owedCompletion until a true terminal returnToIdle, so continuation turns are not killed
  *     and true completion delivers exactly one receipt.
  *  3. Substantive thinking-only failure without continuation retries boundedly up to maxRestarts
- *     and settles as failed (never completed).
- *  4. Explicit cancellation and legitimate tool-using turns do not regress.
+ *     and freezes the delegate (frozen receipt, never completed/failed — 1853e92fe).
+ *  4. Explicit cancellation and legitimate tool-using turns do not regress (executor turns close
+ *     with the Finish tool — 547209f0e).
  */
 class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
 
@@ -358,7 +359,7 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
   // ── 4. Substantive thinking-only failure: bounded retries, never completed ──
 
   test(
-    "substantive thinking-only failure without continuation retries boundedly and settles failed (never completed)"
+    "substantive thinking-only failure without continuation retries boundedly and freezes (never completed)"
   ) {
     val streams = Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
       List.fill(5)(thinkingOnly("stuck in thinking"))
@@ -428,19 +429,30 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
     yield
       assertEquals(llmCalls, 3, "1 initial + 2 retries = 3 bounded LLM calls")
       assertEquals(mailed.size, 1)
-      assertEquals(mailed.head.event.eventType, "failed")
+      // 1853e92fe（P4-4 A5 · 作者裁定 O-4）：delegate 空烧触顶就地冻结（frozen 回执，
+      // 诊断前缀 trigger=empty-burn-exhausted / errorType=empty-burn），不再 failed。
+      assertEquals(mailed.head.event.eventType, "frozen")
+      assert(
+        mailed.head.event.payload.contains("trigger=empty-burn-exhausted"),
+        s"frozen receipt must carry the empty-burn trigger: ${mailed.head.event.payload}"
+      )
+      assert(
+        mailed.head.event.payload.contains("errorType=empty-burn"),
+        s"frozen receipt must carry errorType=empty-burn: ${mailed.head.event.payload}"
+      )
       assert(!mailed.exists(_.event.eventType == "completed"))
-      assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("failed"))
+      assert(!mailed.exists(_.event.eventType == "failed"))
+      assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("frozen"))
   }
 
   // ── 5. Legitimate tool turn & explicit cancel do not regress ──────────────
 
   test("legitimate tool turn completes with exactly one receipt and explicit cancel settles cancelled") {
-    // 5a: legitimate tool call followed by final text
+    // 5a: legitimate tool call followed by final text + the executor Finish call.
+    // 547209f0e：executor（delegate 轨）的纯文本收尾会先收到一次 executor-finish-reminder，
+    // 模型必须以 Finish 工具收尾；因此需要第 3 条流（Finish 工具调用）。
     val dir = tempRoot / "tool-ok"
-    os.makeDir.all(dir)
     val probeFile = dir / "probe.txt"
-    os.write.over(probeFile, "hello-tool")
     val toolStreams = Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
       List(
         Stream(
@@ -449,7 +461,17 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
           ),
           StreamChunk.Done(None, None)
         ),
-        textStream("TOOL-TURN-FINAL-OK")
+        textStream("TOOL-TURN-FINAL-OK"),
+        Stream(
+          StreamChunk.ToolCallChunk(
+            ToolCall(
+              "tc-finish-1",
+              "Finish",
+              JsonObject("status" -> "done".asJson, "summary" -> "TOOL-TURN-FINAL-OK".asJson)
+            )
+          ),
+          StreamChunk.Done(None, None)
+        )
       )
     )
     val toolLlm = new ScriptedLlm(toolStreams)
@@ -458,7 +480,9 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
     val workerDef = AgentDef(name = "Worker", description = "test", tools = List("Read"), systemPrompt = "")
 
     val testTool = for
-      (system, _, resources) <- setupEnv("tool-ok", toolLlm)
+      (system, runDir, resources) <- setupEnv("tool-ok", toolLlm)
+      // setupEnv 会清空并重建目录（os.remove.all）⇒ probe.txt 必须在它之后写。
+      _ <- IO.blocking(os.write.over(runDir / "probe.txt", "hello-tool"))
       _ <- resources.sessionStore.getOrCreateSession(parentSidA, "parent")
       _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSidA, childSidA))
       parentCmds <- Ref.of[IO, List[AgentCommand]](Nil)

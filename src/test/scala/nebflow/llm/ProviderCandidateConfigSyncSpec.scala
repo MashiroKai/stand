@@ -37,8 +37,12 @@ import scala.concurrent.duration.*
  *     退役——链未引用 ⇒ 候选集不含）；
  *   - R2 **重写**：守卫上浮断言原样；复活病征的落点改为配置面（原「复活后进候选集」
  *     随储备层退役）；
- *   - A1 / A3 / A4 / R3 断言原样保留（drift 基准已随本批在引擎侧从「候选 refs」改锚
+ *   - A1 / A3 / R3 断言原样保留（drift 基准已随本批在引擎侧从「候选 refs」改锚
  *     **配置面 refs**——registry.candidateReport，链深恒 1 后原判据恒 false）；
+ *   - A4 **再改**（cac5c9936：`llm.fallback` 退役、agent 模型链只读 `preferred`）：
+ *     原先 `agent.json` 的 `fallbacks` 成员不再进入链 ⇒ 不再产生 `chainRefsDropped`；
+ *     候选集仍恰为唯一可用 provider 的那一个模型。`chainRefsDropped` 的可见性仍由
+ *     「preferred 指向不存在的 provider」一臂钉住（不静默回补）。
  *   - 引擎配套：registry.candidateReport 的 drift 基准改锚配置面 refs（申报见该处注释）。
  * 原断言逐字内容见 git 历史。
  *
@@ -241,15 +245,28 @@ class ProviderCandidateConfigSyncSpec extends CatsEffectSuite:
   }
 
   // ── A4：只剩 1 个 provider ⇒ 只试那一个 ─────────────────────
-  test("A4 配置里只剩 1 个可用 provider ⇒ 候选集恰为那一个") {
+  test("A4 配置里只剩 1 个可用 provider ⇒ 候选集恰为那一个（链只读 preferred，fallbacks 不再成链）") {
     withTempRoot { root =>
       IO {
         writeConfig(root, List("zhipu" -> List("glm-5.3-flash")))
         writeNebulaChain(root, "zhipu/glm-5.3-flash", List("kimi/kimi-for-coding"))
       } *> mkRegistryFromDisk.flatMap { reg =>
-        reg.candidateReport().map { j =>
+        reg.candidateReport().flatMap { j =>
+          // cac5c9936：llm.fallback 退役 / agent 模型链 preferred-only ⇒ 盘上遗留的
+          // fallbacks 成员不进链，因此也不出现在 chainRefsDropped。
           assertEquals(reportRefs(j), List("zhipu/glm-5.3-flash"), "候选集必须恰为唯一可用 provider 的那一个模型")
-          assertEquals(strList(j, "chainRefsDropped"), List("kimi/kimi-for-coding"), "不存在的链成员必须显式标 dropped")
+          assertEquals(strList(j, "chainRefs"), List("zhipu/glm-5.3-flash"), "链只读 preferred（fallbacks 不进入链）")
+          assertEquals(strList(j, "chainRefsDropped"), Nil, "fallbacks 已退役：不在链内 ⇒ 不产生 dropped")
+          // chainRefsDropped 的可见性仍成立：preferred 指向配置里不存在的 provider ⇒ 显式点名。
+          IO(writeNebulaChain(root, "kimi/kimi-for-coding", Nil)) *>
+            reg.candidateReport().map { missing =>
+              assertEquals(
+                strList(missing, "chainRefsDropped"),
+                List("kimi/kimi-for-coding"),
+                "不存在的链成员（preferred）必须显式标 dropped"
+              )
+              assertEquals(reportRefs(missing), Nil, "链引用不可用 ⇒ 无候选（不静默回补）")
+            }
         }
       }
     }

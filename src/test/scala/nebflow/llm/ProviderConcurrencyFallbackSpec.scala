@@ -325,7 +325,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           ),
           "supervised-window-parent"
         )
-        _ <- first ! AgentCommand.Stop("test-stop", TestPermit.any())
+        // 票必须绑定真实 sessionId：BgTaskRegistry.reclaimSession 以 sessionId 验票，
+        // KillGate strict 模式下缺省 suspect "test" 会抛 SuspectMismatch 导致 Stop 不生效。
+        _ <- first ! AgentCommand.Stop("test-stop", TestPermit.any(child))
         _ <- entered.get.timeout(10.seconds)
         held <- ledger.ruleSnapshot
         _ <- gate.complete(())

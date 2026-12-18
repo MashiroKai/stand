@@ -53,14 +53,29 @@ import scala.concurrent.duration.*
 class MailModelRetiredSpec extends FunSuite:
 
   private val originalRoot = PathUtil.dataRoot
+  private val suiteRoot = os.temp.dir(prefix = "mailmodel-suite-")
+
+  override def beforeAll(): Unit = PathUtil.setDataRoot(suiteRoot)
 
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
+    os.remove.all(suiteRoot)
 
   // ── fixtures ──
 
   private def qIn(fields: (String, String)*): JsonObject =
     JsonObject.fromIterable(fields.map((k, v) => k -> Json.fromString(v)))
+
+  /**
+   * Real ImageIO-encoded PNG: 8b25e7be3 引入的图片签名/解码闸会拒掉旧 7 字节伪 PNG
+   * （0x89 'P' 'N' 'G' 1 2 3），而带 images 的 bare-kernel 用例必须在图片闸之后才
+   * 走到 kernel 墓碑面。
+   */
+  private val validPngBytes: Array[Byte] =
+    val img = new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val baos = new java.io.ByteArrayOutputStream()
+    javax.imageio.ImageIO.write(img, "png", baos)
+    baos.toByteArray
 
   private def ctx(
     dispatcher: Boolean = false,
@@ -314,7 +329,7 @@ class MailModelRetiredSpec extends FunSuite:
     val system = ActorSystem(s"mailmodel-kimg-${java.util.UUID.randomUUID().toString.take(6)}")
     try
       val img = tmp / "img-1.png"
-      os.write(img, Array[Byte](0x89.toByte, 'P'.toByte, 'N'.toByte, 'G'.toByte, 1, 2, 3))
+      os.write(img, validPngBytes)
       val resources = mkResources(system, tmp, new RecordingLlm).unsafeRunSync()
       val c = ctx(nebulaRoot = true).copy(sharedResources = Some(resources), actorSystem = Some(system))
       val input = qIn("address" -> "kernel", "message" -> "hi")
