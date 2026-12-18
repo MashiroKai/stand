@@ -2287,6 +2287,11 @@ export default {
   // #753 rate-gate breaker toast (bgRateAlert frame).
   'bg.rateAlert': 'Background task rate limit: this session created {count} background tasks within the window — circuit breaker engaged for {cooldownSec}s (wait for existing tasks to notify on completion)',
   // #752 delegate popup "what is this session doing" strip.
+  'externalOutput.title': 'Live output',
+  'externalOutput.aria': 'External executor live output',
+  'externalOutput.empty': 'Waiting for output…',
+  'externalOutput.unavailable': 'Output unavailable (no buffer)',
+  'externalOutput.lines': '{lines} lines',
   'bgws.aria': 'What this session is doing',
   'bgws.lastAction': 'Last action',
   'bgws.activityAgo': 'active {dur} ago',

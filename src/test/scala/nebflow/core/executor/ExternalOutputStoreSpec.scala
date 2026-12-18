@@ -44,6 +44,27 @@ class ExternalOutputStoreSpec extends CatsEffectSuite:
     ).unsafeRunSync()
   }
 
+  test("liveIds: reports running entries only; terminal entries leave the live set") {
+    val runningId = freshId()
+    val doneId = freshId()
+    (for
+        _ <- ExternalOutputStore.open(runningId)
+        _ <- ExternalOutputStore.open(doneId)
+        before <- ExternalOutputStore.liveIds
+        _ <- ExternalOutputStore.finalizeTask(doneId, "cancelled")
+        after <- ExternalOutputStore.liveIds
+        live <- ExternalOutputStore.isLive(runningId)
+        dead <- ExternalOutputStore.isLive(doneId)
+      yield
+        assert(before.contains(runningId))
+        assert(before.contains(doneId))
+        assert(after.contains(runningId))
+        assert(!after.contains(doneId))
+        assertEquals(live, true)
+        assertEquals(dead, false)
+    ).unsafeRunSync()
+  }
+
   test("finalize: first terminal wins (idempotent), exitCode/errorHint retained") {
     val id = freshId()
     (for

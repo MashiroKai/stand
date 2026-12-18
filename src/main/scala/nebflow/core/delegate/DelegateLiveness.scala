@@ -33,4 +33,13 @@ object DelegateLiveness:
 
   def verdictOf(agent: Option[AgentRecord], adopted: Boolean): Verdict =
     Verdict(adopted && agent.exists(a => a.status == AgentStatus.Processing || a.status == AgentStatus.WaitingForUser))
+
+  /**
+   * 统一「真活」判词：本实例 actor 活体 ∪ 外部执行器进度缓冲活体。
+   * 外部 CLI delegate 没有进程内 actor（[[nebflow.actor.ExternalAgentRecord]] 登记行
+   * ref=null、kind=External），活性唯一权威面是 [[nebflow.core.executor.ExternalOutputStore]]
+   * 的 running 条目——只问 actor 会把正在跑的外部批误判为「中断」。
+   */
+  def running(agent: Option[AgentRecord], adopted: Boolean, externalLive: Boolean): Boolean =
+    externalLive || verdictOf(agent, adopted).running
 end DelegateLiveness

@@ -537,6 +537,9 @@ When to use:
         .filter(rec => !nebflow.core.executor.ExecutorRegistry.isBuiltinId(rec.executor))
         .traverse(rec => nebflow.core.executor.ExternalOutputStore.read(rec.id, 0).map(_.map(o => (rec, o))))
         .map(_.flatten)
+      // 外部执行器的登记行（kind=External，ref=null，持久 status=Idle）不得把进度面
+      // 的 live status 盖成 Idle：同源取进度缓冲状态（与 externalRowList 同一权威面）。
+      externalStatusById = externalRows.map { case (rec, o) => rec.id -> o.status }.toMap
       taskMap = runningTasks.map(t => t.taskId -> t).toMap
       // 批次短名 + 续命血缘（AgentControl name/address 批 2026-11-05）：一趟
       // blocking 读把 registry 行的两个持久槽取齐——`name`（Delegate 工具 name 参数，
@@ -640,7 +643,8 @@ When to use:
             rec.kind.toString,
             agent,
             if rec.parentSessionId.nonEmpty then rec.parentSessionId.take(16) else "-",
-            rec.status.toString,
+            if rec.kind == AgentKind.External then externalStatusById.getOrElse(rec.sessionId, rec.status.toString)
+            else rec.status.toString,
             stuck,
             // 2026-09-10 换轴：当前工具相位（工具名 + 已持续时长）——「进程占死
             // 但 agent 侧零事件」的第一手可见性。
@@ -829,6 +833,9 @@ When to use:
   ): IO[Either[ToolError, String]] =
     val now = System.currentTimeMillis()
     registry.get(sessionId) match
+      // 外部执行器登记行（kind=External，ref=null，status=Idle）不是活性读数：status
+      // 详情转进度缓冲面（ExternalOutputStore，与 /api/delegates/:id/output 同源）。
+      case Some(rec) if rec.kind == AgentKind.External => externalStatusBody(sessionId)
       case Some(rec) =>
         (
           resources.subAgentTaskStore.findByTaskId(sessionId),

@@ -140,7 +140,8 @@ object ChainsReadFace:
     archived: Boolean = false,
     taskStatuses: Map[String, String] = Map.empty,
     taskRows: List[nebflow.shared.SubAgentTask] = Nil,
-    adoptedIds: Set[String] = Set.empty
+    adoptedIds: Set[String] = Set.empty,
+    externalLiveIds: Set[String] = Set.empty
   ): IO[Json] =
     IO.blocking(DelegateRegistry.list()).flatMap { records =>
       val continuations = continuationLinks(records, taskRows)
@@ -154,7 +155,8 @@ object ChainsReadFace:
       // （与 [[rowJson]] 的 live 读数同一单点：`adopted` ∧ Processing/WaitingForUser）；
       // 自身任务行状态只对「不在跑」的记录读一次盘（在跑的行用不着——它必然不失效）。
       val liveRunningOf: String => Boolean = id =>
-        nebflow.core.delegate.DelegateLiveness.verdictOf(registry.get(id), adoptedIds.contains(id)).running
+        nebflow.core.delegate.DelegateLiveness
+          .running(registry.get(id), adoptedIds.contains(id), externalLiveIds.contains(id))
       val staleIds: Set[String] = records
         .filterNot(rec => liveRunningOf(rec.id))
         .filter(rec => nebflow.core.delegate.DelegateStaleness.ofRecord(rec, liveRunning = false))
@@ -181,6 +183,7 @@ object ChainsReadFace:
             continuations,
             readings,
             adoptedIds,
+            externalLiveIds = externalLiveIds,
             stale = staleIds.contains(rec.id),
             chainLoss = chainLosses.get(rec.id)
           )(rec)
@@ -294,16 +297,22 @@ object ChainsReadFace:
     continuations: Map[String, String] = Map.empty,
     readings: Map[String, nebflow.core.delegate.DelegateVisibility.Reading] = Map.empty,
     adoptedIds: Set[String] = Set.empty,
+    externalLiveIds: Set[String] = Set.empty,
     stale: Boolean = false,
     chainLoss: Option[nebflow.shared.ChainLossSummary] = None
   )(rec: DelegateRegistry.Record): IO[Json] =
     IO.blocking {
       val key = ChainStore.keyFor(rec.taskId, rec.id)
       // 「真活」判定的唯一派生单点（legacy-delegate-settle 批）：持久记录 × 本实例在册
-      // 快照 → running | interrupted。零逐行 resolve；旧投影的「键缺席 ⇒ 前端兜底 running」
-      // 是本批要收口的陈旧面板根因——读面现在**总是**给显式读数。
+      // 快照 ∪ 外部执行器进度缓冲活体 → running | interrupted。零逐行 resolve；旧投影的
+      // 「键缺席 ⇒ 前端兜底 running」是本批要收口的陈旧面板根因——读面现在**总是**给显式读数。
       val live =
-        nebflow.core.delegate.DelegateLiveness.verdictOf(registry.get(rec.id), adoptedIds.contains(rec.id)).json
+        nebflow.core.delegate.DelegateLiveness
+          .Verdict(
+            nebflow.core.delegate.DelegateLiveness
+              .running(registry.get(rec.id), adoptedIds.contains(rec.id), externalLiveIds.contains(rec.id))
+          )
+          .json
       val verdict = latestVerdict(key)
       rec.asJson.asObject match
         case Some(obj) =>
@@ -378,9 +387,10 @@ object ChainsReadFace:
     project: Option[String] = None,
     childrenOf: String => IO[List[nebflow.shared.SubAgentTask]] = _ => IO.pure(Nil),
     taskRows: List[nebflow.shared.SubAgentTask] = Nil,
-    adoptedIds: Set[String] = Set.empty
+    adoptedIds: Set[String] = Set.empty,
+    externalLiveIds: Set[String] = Set.empty
   ): IO[Json] =
-    rowsJson(registry, archived, taskStatuses, taskRows, adoptedIds).flatMap { body =>
+    rowsJson(registry, archived, taskStatuses, taskRows, adoptedIds, externalLiveIds).flatMap { body =>
       val rows = body.hcursor.downField("rows").as[List[Json]].getOrElse(Nil)
       val scoped = project.fold(rows)(p => rows.filter(rowProjectOf(_).contains(p)))
       scoped.traverse(withTopology(_, childrenOf)).map(rs => Json.obj("rows" -> rs.asJson))
@@ -510,7 +520,8 @@ object ChainsReadFace:
     id: String,
     registry: Map[String, nebflow.actor.AgentRecord],
     childrenCount: Int,
-    adoptedIds: Set[String] = Set.empty
+    adoptedIds: Set[String] = Set.empty,
+    externalLive: Boolean = false
   ): IO[Option[Json]] =
     if !DelegateRegistry.validId(id) then IO.pure(None)
     else
@@ -522,15 +533,16 @@ object ChainsReadFace:
             val task = rec.taskId.flatMap(tid => TaskLedgerStore.open().findSync(tid))
             (verdict, task)
           }.map { case (verdict, task) =>
+            val running =
+              nebflow.core.delegate.DelegateLiveness
+                .running(registry.get(id), adoptedIds.contains(id), externalLive)
             Some(
               Json.obj(
                 "record" -> rec.asJson,
-                "live" -> nebflow.core.delegate.DelegateLiveness
-                  .verdictOf(registry.get(id), adoptedIds.contains(id))
-                  .json,
+                "live" -> nebflow.core.delegate.DelegateLiveness.Verdict(running).json,
                 // 面板残行清理批（2026-12-05）：详情面同一位（判据单点，零第二权威）。
                 "stale" -> nebflow.core.delegate.DelegateStaleness
-                  .ofRecord(rec, liveRunning = nebflow.core.delegate.DelegateLiveness.verdictOf(registry.get(id), adoptedIds.contains(id)).running)
+                  .ofRecord(rec, liveRunning = running)
                   .asJson,
                 "verdict" -> verdict.getOrElse(Json.Null),
                 "task" -> task.map(_.asJson).getOrElse(Json.Null),
