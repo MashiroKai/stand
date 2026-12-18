@@ -764,9 +764,10 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   font-weight: var(--conv-row-title-fw);
   line-height: var(--conv-row-title-lh);
   color: var(--conv-row-title-color);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* .bot-conv-badge 与消息列表「群/设备」标识共用 .fm-group-tag 单源（css/friends.css），
    此处不再另写背景/字色/字号/圆角覆写。 */
@@ -786,9 +787,10 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   font-weight: var(--conv-row-preview-fw);
   line-height: var(--conv-row-preview-lh);
   color: var(--conv-row-preview-color);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* Contacts Bot section add button & row profile card button */
 .fm-bot-title-row {

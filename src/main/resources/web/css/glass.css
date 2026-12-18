@@ -740,17 +740,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   box-shadow: none;
   border-radius: var(--ds-radius-pill);
 }
-/* #header 自身已是毛玻璃面（backdrop root）⇒ 内嵌胶囊再挂 backdrop-filter 既采样不到
-   背板（glass-runtime R2），无模糊引擎降级时又会成 α=.16 玻璃纸（R3）；内嵌档只留
-   透明承托，材质由 #header 本体承担。 */
-#header .header-actions-pill,
-#header .bot-topbar-pill {
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-color: transparent;
-  box-shadow: none;
-}
 @media (hover: hover) {
   #header .header-actions-pill :is(#search-btn, #temp-bg-tasks-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn):hover {
     background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
