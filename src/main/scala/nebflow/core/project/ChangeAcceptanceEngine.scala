@@ -101,7 +101,9 @@ object ChangeAcceptanceEngine:
     supersededExpired: List[String] = Nil,
     leasesReleased: Int = 0,
     skipped: List[String] = Nil,
-    evaluatedAt: String = ""
+    evaluatedAt: String = "",
+    reclaimedWorktrees: List[String] = Nil,
+    manualCleanup: List[String] = Nil
   )
 
   def normalizeFullRef(ref: String): String =
@@ -187,6 +189,107 @@ object ChangeAcceptanceEngine:
       val output = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8).trim
       if process.waitFor() == 0 then Right(output) else Left(output)
     catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+
+  // ── #5455: 自动回收安全闸与人工清单（shared by executeCleanup / closeout reclaim） ──
+
+  private val inFlightGitMarkers =
+    List("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply")
+
+  private def sameDirPath(probe: String, dir: Path): Boolean =
+    Try(Files.isSameFile(Path.of(probe), dir)).getOrElse(false)
+
+  private def inFlightGitOp(dir: Path): Option[String] =
+    git(dir, List("rev-parse", "--git-dir")).toOption.map(_.trim).filter(_.nonEmpty).flatMap { raw =>
+      val p = Path.of(raw)
+      val gd = if p.isAbsolute then p.normalize else dir.resolve(p).normalize
+      inFlightGitMarkers.find(m => Files.exists(gd.resolve(m)))
+    }
+
+  /** Pinned = explicit pin flag, approved pin_status, or an approved retain_request whose `until` is still in the future. */
+  private def isRegistryPinned(root: Path, worktreeId: String): Option[String] =
+    if worktreeId.isEmpty then None
+    else
+      readRegistryObject(root, worktreeId).flatMap { obj =>
+        val retain = obj("retain_request").flatMap(_.asObject)
+        val retainActive = retain.exists { rr =>
+          rr("approval").flatMap(_.asString).contains("approved") &&
+            rr("until").flatMap(_.asString).flatMap(parseInstantMs).exists(_ > System.currentTimeMillis())
+        }
+        val pinned =
+          obj("pin").flatMap(_.asBoolean).getOrElse(false) ||
+            obj("pin_status").flatMap(_.asString).contains("approved") ||
+            retainActive
+        if pinned then
+          Some(
+            obj("pin_reason").flatMap(_.asString).filter(_.nonEmpty)
+              .orElse(retain.flatMap(_("reason")).flatMap(_.asString).filter(_.nonEmpty))
+              .getOrElse("pinned")
+          )
+        else None
+      }
+
+  /** Append one manual-cleanup record (JSONL) under `.stand/registry/cleanup-manual.jsonl`. */
+  private def appendManualCleanup(
+    root: Path,
+    wtId: String,
+    wtPath: String,
+    branch: String,
+    reason: String,
+    source: String,
+    detail: String
+  ): Unit =
+    Try {
+      val file = root.resolve(".stand/registry/cleanup-manual.jsonl")
+      Files.createDirectories(file.getParent)
+      val entry = Json.obj(
+        "at" -> Instant.now().toString.asJson,
+        "wt" -> wtId.asJson,
+        "path" -> wtPath.asJson,
+        "branch" -> branch.asJson,
+        "reason" -> reason.asJson,
+        "source" -> source.asJson,
+        "detail" -> detail.asJson
+      )
+      Files.writeString(
+        file,
+        entry.noSpaces + "\n",
+        StandardCharsets.UTF_8,
+        StandardOpenOption.CREATE,
+        StandardOpenOption.APPEND
+      )
+    }
+    ()
+
+  /** Update an existing registry projection after a worktree/branch was reclaimed (no-op when file absent). */
+  private def markRegistryRemoved(root: Path, worktreeId: String, state: String, at: String): Unit =
+    if worktreeId.nonEmpty then
+      val regFile = root.resolve(".stand/registry").resolve(s"$worktreeId.json")
+      if Files.isRegularFile(regFile) then
+        readRegistryObject(root, worktreeId).foreach { obj =>
+          val withMerged = if obj.contains("merged_at") then obj else obj.add("merged_at", at.asJson)
+          val updated = withMerged.add("state", state.asJson).add("removed_at", at.asJson)
+          writeRegistryObject(root, worktreeId, updated)
+        }
+
+  /**
+   * Delete a source branch ONLY when its tip is already contained in targetRef, and ONLY via
+   * `git branch -d` (never `-D`, never `update-ref -d`). The branch's upstream is pointed at
+   * targetRef for the check so `-d` enforces "merged into target" even when the primary
+   * checkout is on a different branch.
+   */
+  private def deleteBranchMergedInto(root: Path, branch: String, targetRef: String): Either[String, Unit] =
+    if branch.isEmpty then Left("EMPTY_BRANCH")
+    else revParseCommit(root, s"refs/heads/$branch") match
+      case None => Right(())
+      case Some(tip) =>
+        val targetSha = revParseCommit(root, targetRef)
+        if !targetSha.exists(t => isAncestor(root, tip, t)) then
+          Left(s"NOT_MERGED: $branch (${tip.take(12)}) is not contained in $targetRef")
+        else
+          val shortTarget = shortBranchName(targetRef)
+          git(root, List("branch", s"--set-upstream-to=$shortTarget", branch))
+            .flatMap(_ => git(root, List("branch", "-d", branch)))
+            .map(_ => ())
 
   private def contentDigest(input: SubmitInput): String =
     val specRefsStr = input.specRefs
@@ -1424,7 +1527,40 @@ object ChangeAcceptanceEngine:
           case Right(outcome) => outcome
 
   /**
+   * Release the queue active slot / lease held by an expired or aborted LandIntent so it no
+   * longer occupies the queue (#5455). Requeue=true puts the change back at the head of the
+   * pending list; requeue=false only frees the slot (pending membership untouched).
+   */
+  private def releaseQueueSlotForIntent(store: ChangeQueueStore, intent: LandIntent, requeue: Boolean): Unit =
+    val target = normalizeFullRef(intent.targetRef)
+    store
+      .listQueues()
+      .filter(q => normalizeFullRef(q.targetRef) == target && q.activeChangeId.contains(intent.changeId))
+      .foreach { q0 =>
+        val _ = store.withTargetWriterLock(q0.queueKey) {
+          store.getQueue(q0.queueKey).foreach { q =>
+            if q.activeChangeId.contains(intent.changeId) then
+              val pending =
+                if requeue && !q.pendingChangeIds.contains(intent.changeId) then intent.changeId :: q.pendingChangeIds
+                else q.pendingChangeIds
+              store.saveQueue(
+                q.copy(
+                  activeChangeId = None,
+                  activeRevision = None,
+                  leaseExpiresAtMs = None,
+                  pendingChangeIds = pending
+                )
+              )
+              ()
+          }
+          Right(())
+        }
+      }
+
+  /**
    * F07: Crash recovery — reconcile pending LandIntents before dequeuing new work.
+   * #5455: Aborted (target still at expectedBaseSha) and PausedReconcile intents no longer
+   * hold the queue active slot/lease; Aborted changes stuck in Landing return to Ready.
    */
   def reconcilePendingIntents(workspace: Path): List[LandIntent] =
     val store = new ChangeQueueStore(workspace)
@@ -1463,10 +1599,24 @@ object ChangeAcceptanceEngine:
           }
           val reconciled = intent.copy(status = LandIntentStatus.Reconciled, updatedAt = Instant.now().toString)
           store.saveLandIntent(reconciled)
+          releaseQueueSlotForIntent(store, reconciled, requeue = false)
           reconciled
         case Some(sha) if sha == intent.expectedBaseSha =>
-          val aborted = intent.copy(status = LandIntentStatus.Aborted, externalObservation = Some("Target still at expectedBaseSha; safe to re-queue"), updatedAt = Instant.now().toString)
+          val now = Instant.now().toString
+          val aborted = intent.copy(status = LandIntentStatus.Aborted, externalObservation = Some("Target still at expectedBaseSha; safe to re-queue"), updatedAt = now)
           store.saveLandIntent(aborted)
+          releaseQueueSlotForIntent(store, aborted, requeue = true)
+          store.getChange(intent.changeId).filter(_.status == ChangeStatus.Landing).foreach { ch =>
+            store.saveChange(
+              ch.copy(
+                status = ChangeStatus.Ready,
+                reasonCode = "INTENT_ABORTED_REQUEUED",
+                detail = "Expired landing intent aborted (target at expectedBaseSha); re-queued",
+                updatedAt = now
+              )
+            )
+            ()
+          }
           aborted
         case Some(sha) =>
           val isAncestor = git(workspace, List("merge-base", "--is-ancestor", intent.candidateSha, sha)).isRight
@@ -1477,6 +1627,7 @@ object ChangeAcceptanceEngine:
               updatedAt = Instant.now().toString
             )
             store.saveLandIntent(obs)
+            releaseQueueSlotForIntent(store, obs, requeue = false)
             obs
           else
             val paused = intent.copy(
@@ -1485,10 +1636,12 @@ object ChangeAcceptanceEngine:
               updatedAt = Instant.now().toString
             )
             store.saveLandIntent(paused)
+            releaseQueueSlotForIntent(store, paused, requeue = false)
             paused
         case None =>
           val paused = intent.copy(status = LandIntentStatus.PausedReconcile, externalObservation = Some("Target ref missing"), updatedAt = Instant.now().toString)
           store.saveLandIntent(paused)
+          releaseQueueSlotForIntent(store, paused, requeue = false)
           paused
     }
 
@@ -1566,7 +1719,15 @@ object ChangeAcceptanceEngine:
                           report = category match
                             case "landed" => report.copy(landedManual = report.landedManual :+ cid)
                             case "superseded_newer" => report.copy(supersededByNewer = report.supersededByNewer :+ cid)
-                            case "superseded_no_commits" => report.copy(supersededNoCommits = report.supersededNoCommits :+ cid)
+                            case "superseded_no_commits" =>
+                              // #5455(iii): read-only / no-change batches reclaim their worktree at closeout.
+                              val (reclaimed, manual) =
+                                reclaimNoChangeWorktree(root, store, changeMap.values.toList, updated, current.activeChangeId, nowIso)
+                              report.copy(
+                                supersededNoCommits = report.supersededNoCommits :+ cid,
+                                reclaimedWorktrees = report.reclaimedWorktrees ++ reclaimed,
+                                manualCleanup = report.manualCleanup ++ manual
+                              )
                             case _ => report.copy(supersededExpired = report.supersededExpired :+ cid)
                     case None =>
                       keptPending = keptPending :+ cid
@@ -1579,6 +1740,94 @@ object ChangeAcceptanceEngine:
         case Right(_) => ()
     }
     report
+
+  /**
+   * #5455(iii): reclaim the worktree of a closed read-only/no-change batch (ahead<=0).
+   * Safety gates (any hit => keep both worktree and branch, append manual-cleanup record):
+   * pinned, referenced by another non-terminal change, held by the queue active lease,
+   * branch checked out elsewhere, in-flight git op, dirty, unmerged branch. Deletion uses
+   * `git worktree remove` without --force and `git branch -d` only (no -D).
+   */
+  private def reclaimNoChangeWorktree(
+    root: Path,
+    store: ChangeQueueStore,
+    allChanges: List[ChangeRequest],
+    ch: ChangeRequest,
+    activeChangeId: Option[String],
+    nowIso: String
+  ): (List[String], List[String]) =
+    val wtId = ch.worktreeId.trim
+    if wtId.isEmpty then (Nil, Nil)
+    else
+      val managedPrefix = root.resolve(".stand/worktrees").toAbsolutePath.normalize
+      val wtDir = managedPrefix.resolve(wtId).toAbsolutePath.normalize
+      if !wtDir.startsWith(managedPrefix) || !Files.isDirectory(wtDir) then (Nil, Nil)
+      else
+        val branch = ch.revisions.lastOption.map(_.sourceBranch.trim).getOrElse("")
+        val targetRef = normalizeFullRef(ch.targetRef)
+        val branchRef = if branch.nonEmpty then s"refs/heads/$branch" else ""
+        def manual(reason: String, detail: String): (List[String], List[String]) =
+          appendManualCleanup(root, wtId, wtDir.toString, branch, reason, "closeout", detail)
+          logger.warn(s"[closeout] MANUAL-CLEANUP $wtId branch=$branch reason=$reason: $detail")
+          (Nil, List(s"$wtId:$reason"))
+        val pinned = isRegistryPinned(root, wtId)
+        val inUseByOtherChange = branch.nonEmpty && allChanges.exists { other =>
+          other.changeId != ch.changeId &&
+          !isTerminalChangeStatus(other.status) &&
+          (other.worktreeId.trim == wtId || other.revisions.exists(_.sourceBranch.trim == branch))
+        }
+        val inUseByLease = activeChangeId.exists { id =>
+          id != ch.changeId && store.getChange(id).exists(_.worktreeId.trim == wtId)
+        }
+        val checkedOutElsewhere =
+          if branchRef.isEmpty then false
+          else
+            git(root, List("worktree", "list", "--porcelain")).toOption.exists { out =>
+              out.split("\\r?\\n\\r?\\n").toList.exists { block =>
+                val lines = block.linesIterator.toList
+                val wtPath = lines.find(_.startsWith("worktree ")).map(_.stripPrefix("worktree ").trim)
+                val br = lines.find(_.startsWith("branch ")).map(_.stripPrefix("branch ").trim)
+                br.contains(branchRef) && !wtPath.exists(p => sameDirPath(p, wtDir))
+              }
+            }
+        if pinned.isDefined then manual("PINNED_WORKTREE", s"Worktree pinned: ${pinned.get}")
+        else if inUseByOtherChange then manual("IN_USE_BY_OTHER_CHANGE", s"Worktree/branch $branch still referenced by another non-terminal change")
+        else if inUseByLease then manual("IN_USE_BY_ACTIVE_LEASE", "Worktree referenced by the queue's active lease holder")
+        else if checkedOutElsewhere then manual("BRANCH_CHECKED_OUT_ELSEWHERE", s"Branch $branch is checked out in another worktree")
+        else
+          inFlightGitOp(wtDir) match
+            case Some(marker) => manual("IN_FLIGHT_GIT_OP", s"Active git operation: $marker")
+            case None =>
+              git(wtDir, List("status", "--porcelain")) match
+                case Left(err) => manual("WORKTREE_STATUS_FAILED", err)
+                case Right(out) if out.nonEmpty => manual("DIRTY_WORKTREE", "Worktree has uncommitted changes")
+                case Right(_) =>
+                  val branchTipOpt = if branch.nonEmpty then revParseCommit(root, branchRef) else None
+                  val unmerged = branchTipOpt.exists(tip => !revParseCommit(root, targetRef).exists(t => isAncestor(root, tip, t)))
+                  if unmerged then
+                    manual("SOURCE_NOT_MERGED", s"Branch $branch is not contained in $targetRef")
+                  else
+                    git(root, List("worktree", "remove", wtDir.toString)) match
+                      case Left(err) => manual("WORKTREE_REMOVE_FAILED", err)
+                      case Right(_) =>
+                        val branchDelete =
+                          if branchTipOpt.isEmpty then Right(())
+                          else deleteBranchMergedInto(root, branch, targetRef)
+                        store.getBinding(ch.taskId) match
+                          case Some(_) =>
+                            releaseBinding(root, ch.taskId)
+                            ()
+                          case None => ()
+                        branchDelete match
+                          case Left(err) =>
+                            appendManualCleanup(root, wtId, wtDir.toString, branch, "BRANCH_DELETE_FAILED", "closeout", err)
+                            markRegistryRemoved(root, wtId, "closed_no_change", nowIso)
+                            logger.warn(s"[closeout] worktree $wtId removed but branch $branch kept: $err")
+                            (List(wtId), List(s"$wtId:BRANCH_DELETE_FAILED"))
+                          case Right(_) =>
+                            markRegistryRemoved(root, wtId, "closed_no_change", nowIso)
+                            logger.info(s"[closeout] reclaimed no-change worktree $wtId (branch $branch removed or absent)")
+                            (List(wtId), Nil)
 
   /** 账本索引归一（只动 .stand/change-queue/{queues,changes} 下的 JSON，不动 git）；幂等。 */
   private def normalizeRepoLedger(root: Path, store: ChangeQueueStore, report0: CloseoutReport): CloseoutReport =
@@ -1827,7 +2076,13 @@ object ChangeAcceptanceEngine:
 
   /**
    * SI-08 & F10: Idempotent step-by-step reclamation with path-reuse verification.
-   * Never uses `worktree remove --force` or `branch -D`.
+   * #5455 safety gates before any deletion:
+   *  - pinned registry (pin / approved pin_status / approved retain_request until>now) => SkippedPinned
+   *  - in-flight git op (MERGE_HEAD / rebase / cherry-pick / ...) => SkippedOccupied
+   *  - dirty worktree => SkippedDirty
+   *  - branch tip not contained in the target ref => neither worktree nor branch is touched
+   * Never uses `worktree remove --force` or `branch -D`; every skip writes
+   * `.stand/registry/cleanup-manual.jsonl` so a human can pick it up.
    */
   def executeCleanup(workspace: Path, jobId: String): Either[String, CleanupJob] =
     val store = new ChangeQueueStore(workspace)
@@ -1842,9 +2097,28 @@ object ChangeAcceptanceEngine:
           store.saveCleanupJob(rejected)
           return Right(rejected)
 
+        val targetRefOpt = store.getChange(job.changeId).map(ch => normalizeFullRef(ch.targetRef))
+          .orElse(store.getBinding(job.changeId).map(_.targetLine).filter(_.nonEmpty).map(normalizeFullRef))
+          .orElse(DeliveryMergeCoordinator.resolvePolicy(root, None).toOption.map(p => normalizeFullRef(p.integrationLine)))
+        def manualSkip(status: CleanupStatus, reason: String, detail: String): Either[String, CleanupJob] =
+          val now = Instant.now().toString
+          val skipped = job.copy(status = status, reasonCode = reason, detail = detail, updatedAt = now)
+          store.saveCleanupJob(skipped)
+          appendManualCleanup(root, job.worktreeId, wtPath.toString, job.branch, reason, "executeCleanup", detail)
+          logger.warn(s"[cleanup] MANUAL-CLEANUP ${job.worktreeId} branch=${job.branch} reason=$reason: $detail")
+          Right(skipped)
+
         var current = job
         if !current.worktreeRemoved then
           if Files.isDirectory(wtPath) then
+            isRegistryPinned(root, current.worktreeId) match
+              case Some(pinReason) =>
+                return manualSkip(CleanupStatus.SkippedPinned, "PINNED_WORKTREE", s"Worktree pinned: $pinReason")
+              case None => ()
+            inFlightGitOp(wtPath) match
+              case Some(marker) =>
+                return manualSkip(CleanupStatus.SkippedOccupied, "IN_FLIGHT_GIT_OP", s"Active git operation: $marker")
+              case None => ()
             val actualBranch = git(wtPath, List("rev-parse", "--abbrev-ref", "HEAD")).toOption
             val actualSha = git(wtPath, List("rev-parse", "HEAD")).toOption
             if !actualBranch.contains(current.branch) || !actualSha.contains(current.expectedSourceSha) then
@@ -1857,41 +2131,53 @@ object ChangeAcceptanceEngine:
               store.saveCleanupJob(rejected)
               return Right(rejected)
             if git(wtPath, List("status", "--porcelain")).toOption.exists(_.nonEmpty) then
-              val dirty = current.copy(status = CleanupStatus.SkippedDirty, reasonCode = "DIRTY_WORKTREE", detail = "Worktree dirty; skipped", updatedAt = Instant.now().toString)
-              store.saveCleanupJob(dirty)
-              return Right(dirty)
+              return manualSkip(CleanupStatus.SkippedDirty, "DIRTY_WORKTREE", "Worktree has uncommitted changes; skipped")
+            // Branch tip must already be contained in the target ref before anything is touched.
+            revParseCommit(root, s"refs/heads/${current.branch}") match
+              case Some(tip) =>
+                val mergedInto = targetRefOpt.flatMap(t => revParseCommit(root, t)).exists(t => isAncestor(root, tip, t))
+                if !mergedInto then
+                  return manualSkip(
+                    CleanupStatus.SkippedOccupied,
+                    "SOURCE_NOT_MERGED",
+                    s"Branch ${current.branch} (${tip.take(12)}) is not contained in ${targetRefOpt.getOrElse("?")}; worktree and branch kept"
+                  )
+              case None => ()
             git(root, List("worktree", "remove", wtPath.toString)) match
               case Left(err) =>
                 val failed = current.copy(status = CleanupStatus.FailedRetryable, reasonCode = "WORKTREE_REMOVE_FAILED", detail = err, updatedAt = Instant.now().toString)
                 store.saveCleanupJob(failed)
+                appendManualCleanup(root, current.worktreeId, wtPath.toString, current.branch, "WORKTREE_REMOVE_FAILED", "executeCleanup", err)
                 return Right(failed)
               case Right(_) => ()
           current = current.copy(worktreeRemoved = true, status = CleanupStatus.WorktreeRemoved, reasonCode = "WORKTREE_REMOVED", detail = "Worktree removed; pending branch delete", updatedAt = Instant.now().toString)
           store.saveCleanupJob(current)
 
         if !current.branchDeleted then
-          val deleteResult = git(root, List("branch", "-d", current.branch)) match
-            case Right(_) => Right(())
-            case Left(err) =>
-              val targetRefOpt = store.getChange(current.changeId).map(_.targetRef)
-                .orElse(store.getBinding(current.changeId).map(_.targetLine).filter(_.nonEmpty).map(normalizeFullRef))
-                .orElse(DeliveryMergeCoordinator.resolvePolicy(root, None).toOption.map(p => normalizeFullRef(p.integrationLine)))
-              val isMergedToTarget = targetRefOpt.exists { tref =>
-                git(root, List("merge-base", "--is-ancestor", current.expectedSourceSha, tref)).isRight
-              }
-              if isMergedToTarget then
-                git(root, List("update-ref", "-d", s"refs/heads/${current.branch}", current.expectedSourceSha))
-              else Left(err)
-          deleteResult match
-            case Left(err) =>
-              val failed = current.copy(status = CleanupStatus.FailedRetryable, reasonCode = "BRANCH_DELETE_FAILED", detail = err, updatedAt = Instant.now().toString)
-              store.saveCleanupJob(failed)
-              Right(failed)
-            case Right(_) =>
-              val done = current.copy(branchDeleted = true, status = CleanupStatus.BranchDeleted, reasonCode = "RECLAIMED", detail = "Worktree removed and branch safely deleted", updatedAt = Instant.now().toString)
-              store.saveCleanupJob(done)
-              store.getChange(current.changeId).foreach(ch => releaseBinding(root, ch.taskId))
-              Right(done)
+          val targetRef = targetRefOpt.getOrElse("refs/heads/feat/base")
+          if current.branch.isEmpty then
+            val done = current.copy(branchDeleted = true, status = CleanupStatus.BranchDeleted, reasonCode = "RECLAIMED", detail = "Worktree removed; no branch recorded", updatedAt = Instant.now().toString)
+            store.saveCleanupJob(done)
+            store.getChange(current.changeId).foreach(ch => releaseBinding(root, ch.taskId))
+            markRegistryRemoved(root, current.worktreeId, "merged", Instant.now().toString)
+            Right(done)
+          else
+            deleteBranchMergedInto(root, current.branch, targetRef) match
+              case Left(err) =>
+                val reason = if err.startsWith("NOT_MERGED") then "SOURCE_NOT_MERGED" else "BRANCH_DELETE_FAILED"
+                val status = if reason == "SOURCE_NOT_MERGED" then CleanupStatus.SkippedOccupied else CleanupStatus.FailedRetryable
+                val failed = current.copy(status = status, reasonCode = reason, detail = err, updatedAt = Instant.now().toString)
+                store.saveCleanupJob(failed)
+                appendManualCleanup(root, current.worktreeId, wtPath.toString, current.branch, reason, "executeCleanup", err)
+                logger.warn(s"[cleanup] MANUAL-CLEANUP ${current.worktreeId} branch=${current.branch} reason=$reason: $err")
+                Right(failed)
+              case Right(_) =>
+                val now = Instant.now().toString
+                val done = current.copy(branchDeleted = true, status = CleanupStatus.BranchDeleted, reasonCode = "RECLAIMED", detail = "Worktree removed and branch safely deleted (git branch -d)", updatedAt = now)
+                store.saveCleanupJob(done)
+                store.getChange(current.changeId).foreach(ch => releaseBinding(root, ch.taskId))
+                markRegistryRemoved(root, current.worktreeId, "merged", now)
+                Right(done)
         else Right(current)
 
   /**
