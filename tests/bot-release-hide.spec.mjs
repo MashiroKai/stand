@@ -289,13 +289,42 @@ try {
       && openKinds.includes('bot') && openKinds.includes('temp'),
     JSON.stringify({ rows: openMsgs.botConvRows, kinds: openKinds, fab: openMsgs.messagesFab }));
 
-  // E2 功能可用：临时会话 FAB → 真发 POST /api/sessions（sessionKind=temp）
-  // 现行（e6ded8a3c 后）消息页 FAB 是单键直发，不再有中间菜单项。
+  // E2 功能可用：临时会话 FAB → 懒创建假壳（不立刻 POST）→ 首次发送才落成真会话
+  // （d30685426 / b4ec361e4 既定行为：「点击只出假壳，没输入就当没发生」；
+  //  首次发送或非空草稿经 awaitPendingTempSession 触发 POST /api/sessions）。
+  // 现行（e6ded8a3c 后）消息页 FAB 是单键，不再有中间菜单项。
   await open.page.click('.bot-fab-wrap[data-bot-fab="messages"] .bot-fab-btn--bubble');
-  for (let i = 0; i < 60 && tempSessionPosts.length === 0; i++) await sleep(100);
-  ok('O4 打开态：临时会话 FAB 发出 POST /api/sessions（sessionKind=temp）',
-    tempSessionPosts.length === 1 && tempSessionPosts[0].sessionKind === 'temp',
-    JSON.stringify(tempSessionPosts));
+  await open.page.waitForFunction(async () => {
+    const st = (await import('/js/state.js')).default;
+    return typeof st.activeSessionId === 'string' && st.activeSessionId.startsWith('pending-temp-');
+  }, null, { timeout: 8000 });
+  // 懒创建：点开只出假壳，静置一小段仍不得提前 POST（否则违反既定懒创建语义）。
+  await sleep(600);
+  const shellState = await open.page.evaluate(async () => {
+    const st = (await import('/js/state.js')).default;
+    return { activeSessionId: st.activeSessionId, sessionKind: document.getElementById('main')?.dataset.sessionKind ?? null };
+  });
+  ok('O4a 打开态：临时会话 FAB 先开懒创建假壳（pending-temp-），不立刻 POST /api/sessions',
+    shellState.activeSessionId?.startsWith('pending-temp-') && shellState.sessionKind === 'temp' && tempSessionPosts.length === 0,
+    JSON.stringify({ shellState, posts: tempSessionPosts }));
+
+  // 首次发送：走真实产品路径（输入框填字 + 点发送）→ 触发懒创建 POST（sessionKind=temp），
+  // 假壳迁移为真会话 id（mock 返回 temp-new-1）。
+  await open.page.fill('#input', '第一条消息');
+  await open.page.click('#send-btn');
+  for (let i = 0; i < 80 && tempSessionPosts.length === 0; i++) await sleep(100);
+  await open.page.waitForFunction(async () => {
+    const st = (await import('/js/state.js')).default;
+    return st.activeSessionId === 'temp-new-1';
+  }, null, { timeout: 8000 });
+  const afterFirstSend = await open.page.evaluate(async () => {
+    const st = (await import('/js/state.js')).default;
+    return { activeSessionId: st.activeSessionId, sessionKind: document.getElementById('main')?.dataset.sessionKind ?? null };
+  });
+  ok('O4b 打开态：首次发送触发 POST /api/sessions（sessionKind=temp）并迁移到真会话',
+    tempSessionPosts.length === 1 && tempSessionPosts[0].sessionKind === 'temp'
+      && afterFirstSend.activeSessionId === 'temp-new-1' && afterFirstSend.sessionKind === 'temp',
+    JSON.stringify({ posts: tempSessionPosts, afterFirstSend }));
 
   // E6 功能可用：点 bot 行进 bot 会话 → 会话类型标 + 返回主会话钮回来
   await openPanel(open.page, 'contacts');
