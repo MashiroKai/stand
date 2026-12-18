@@ -3961,7 +3961,7 @@ class WebSocketRoutes(
                                       val searchPaths = projectRoot.toList ::: commonDirs ::: List(home)
                                       val localPath =
                                         if !isFrontendBlob && hash.nonEmpty && fileSize > 0 then
-                                          WebSocketRoutes.findLocalFile(name, hash, fileSize, searchPaths)
+                                          findLocalFile(name, hash, fileSize, searchPaths)
                                         else None
                                       // Fallback: macOS Spotlight (finds files in Library, Containers, etc.)
                                       val spotlightPath = localPath match
