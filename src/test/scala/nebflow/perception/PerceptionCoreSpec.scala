@@ -315,13 +315,22 @@ class PerceptionCoreSpec extends FunSuite:
     assert(name.startsWith("perception-"))
     assert(name.matches("^[a-z0-9][a-z0-9._-]{0,63}$"))
 
-    // draft file 0600
+    // draft file 0600（平台等价验收：POSIX = 权限位只有 owner rw；Windows 无
+    // POSIX 属性视图，等价面 = CredentialFileAcl.windowsTight 的 owner-only DACL
+    // 证明 + 真开可用——生产 writeDraftFile 经 restrictFile→CredentialFileAcl.restrict
+    // 落的就是这两条腿，口径与 FileModeView / SecretsStore 同源）
     val path = store.writeDraftFile("draft-1", "hello")
     assert(path.isRight)
     val p = os.Path(path.toOption.get)
     assertEquals(os.read(p), "hello")
-    val perms = Files.getPosixFilePermissions(p.toNIO)
-    assert(perms.size() == 2) // owner read+write only
+    if nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then
+      assert(
+        nebflow.core.CredentialFileAcl.windowsTight(p.toNIO),
+        "draft file must be owner-only (Windows DACL proof)"
+      )
+    else
+      val perms = Files.getPosixFilePermissions(p.toNIO)
+      assert(perms.size() == 2) // owner read+write only
 
     // audit append
     store.appendAudit(AuditLine(1L, "L0", "spec", "detail"))

@@ -27,6 +27,20 @@ import java.nio.file.Files
  */
 class AgentConvergenceSpec extends FunSuite:
 
+  // 进程级 ToolRegistry + dataRoot 隔离（全量红分诊第 3 组）：其它 suite 的
+  // syncImageGenTool() 按自己的临时 dataRoot 删除 GenerateImage 会污染本 suite 的
+  // 断言面（本 suite 判的是「BotOrchestrationTools ∩ 已注册」）；begin 在 beforeAll
+  // 切到隔离根并按装配决策对齐注册态，restore 在 afterAll 还原。
+  private var toolRegistryIsolation: nebflow.testsupport.ToolRegistryIsolation.Session = null
+
+  override def beforeAll(): Unit =
+    super.beforeAll()
+    toolRegistryIsolation = nebflow.testsupport.ToolRegistryIsolation.begin()
+
+  override def afterAll(): Unit =
+    try if toolRegistryIsolation != null then toolRegistryIsolation.restore()
+    finally super.afterAll()
+
   private object CoreProbe extends AgentCore:
 
     def toolList(defn: AgentDef): List[String] =

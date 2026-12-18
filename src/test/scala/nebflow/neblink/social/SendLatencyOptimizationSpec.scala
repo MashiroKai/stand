@@ -33,6 +33,7 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
       store.initOrRecover().unsafeRunSync()
       val pullStarted = new CountDownLatch(1)
       val releasePull = new CountDownLatch(1)
+      val pullPersisted = new CountDownLatch(1)
       val pullCalls = new AtomicInteger(0)
       val cfg = NeblinkServerConfig(url = "http://127.0.0.1:1", networkId = "n", secret = "s")
 
@@ -77,9 +78,14 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
             )
           }
 
+      // 后台拉取是 fire-and-forget（sendAsUserWithStatus 的延迟优化语义，测试主体
+      // 断言它不阻塞返回 ⇒ 产品侧不改）；但落库→派发完成后必须等它跑完再删临时根，
+      // 否则 Windows 上仍开着的 SQLite 句柄与 cleanup 竞态（文件锁）。派发缝
+      // onFriendEvent 在 persistPulledMessages 之后触发 ⇒ latch 到达时库已落完、连接已关。
       val fs = new FriendService(
         currentClient = IO.pure(Some(fakeClient)),
         config = AgentMessagingConfig(),
+        onFriendEvent = Some(_ => IO.blocking(pullPersisted.countDown())),
         historyStore = store
       )
 
@@ -100,6 +106,10 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
       assert(pullStarted.await(2, TimeUnit.SECONDS), "async pullConversation did not start")
       releasePull.countDown()
       assertEquals(pullCalls.get(), 1)
+      assert(
+        pullPersisted.await(5, TimeUnit.SECONDS),
+        "async pullConversation did not finish persisting before cleanup"
+      )
 
       val finalRows = store.listMessages("conv-fast", 0L, 50).unsafeRunSync().getOrElse(Nil)
       assertEquals(finalRows.size, 1)
