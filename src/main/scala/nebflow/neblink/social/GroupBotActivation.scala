@@ -2,9 +2,9 @@ package nebflow.neblink.social
 
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
-import io.circe.{Decoder, Encoder, Json}
 import io.circe.parser.decode
 import io.circe.syntax.*
+import io.circe.{Decoder, Encoder, Json}
 import nebflow.core.{BotGroupInfo, BotRecord, BotStore}
 import nebflow.neblink.core.FriendCodecs.{MyGroupBotRow, MyGroupBotsPage}
 import nebflow.shared.NebflowLogger
@@ -185,9 +185,11 @@ final class GroupBotActivationEngine(
   private def markFailed(key: String, base: GroupBotActivateState, reason: String): IO[GroupBotActivateState] =
     val failed = base.copy(status = GroupBotActivationEngine.StatusFailed, error = Some(reason))
     record(key, failed) *>
-      logger.warn(
-        s"group_bot_activate_failed conv=${base.conversationId} bot=${base.botId} attempts=${base.attempts} reason=$reason"
-      ).as(failed)
+      logger
+        .warn(
+          s"group_bot_activate_failed conv=${base.conversationId} bot=${base.botId} attempts=${base.attempts} reason=$reason"
+        )
+        .as(failed)
 
   /**
    * 对账拍内的自动激活：候选 = `ownerUserId == page.selfUserId` ∧ `state == "approved"` ∧
@@ -303,11 +305,12 @@ final class GroupBotActivationEngine(
       case Right(rows) =>
         selfUserIdRef.get.flatMap { selfOpt =>
           rows
-            .find(r => r.conversationId == conversationId && r.botId == botId && selfOpt.forall(_ == r.ownerUserId)) match
+            .find(r =>
+              r.conversationId == conversationId && r.botId == botId && selfOpt.forall(_ == r.ownerUserId)
+            ) match
             case None => IO.pure(Left("本地名册没有该 Bot（请等待对账刷新）"))
             case Some(r) =>
-              if GroupBotActivationEngine.isExpiredRow(r, now) then
-                IO.pure(Left("入群邀请已超过 7 天失效，请重新申请"))
+              if GroupBotActivationEngine.isExpiredRow(r, now) then IO.pure(Left("入群邀请已超过 7 天失效，请重新申请"))
               else
                 r.state match
                   case "removed" => IO.pure(Left("该 Bot 已被移出群"))
@@ -433,22 +436,18 @@ final class GroupBotSyncCycle(
       case false => IO.unit
       case true =>
         val work =
-          reconcileOnce.handleErrorWith(e =>
-            logger.warn(s"group_bot_sync_reconcile_failed: ${e.getMessage}")
-          ) *>
+          reconcileOnce.handleErrorWith(e => logger.warn(s"group_bot_sync_reconcile_failed: ${e.getMessage}")) *>
             fetchPage.flatMap {
               case Left(err) => logger.info(s"group_bot_sync_degraded reason=$err")
               case Right(page) =>
                 activation.activateApproved(page).flatMap { states =>
                   val after =
                     if states.exists(_.status == GroupBotActivationEngine.StatusActive) then
-                      reconcileOnce.handleErrorWith(e =>
-                        logger.warn(s"group_bot_sync_reconcile_failed: ${e.getMessage}")
-                      )
+                      reconcileOnce
+                        .handleErrorWith(e => logger.warn(s"group_bot_sync_reconcile_failed: ${e.getMessage}"))
                     else IO.unit
-                  after *> states.traverse_(s =>
-                    broadcast(GroupBotSyncCycle.stateChangedFrame(s)).handleErrorWith(_ => IO.unit)
-                  )
+                  after *> states
+                    .traverse_(s => broadcast(GroupBotSyncCycle.stateChangedFrame(s)).handleErrorWith(_ => IO.unit))
                 }
             }
         work.guarantee(running.set(false))

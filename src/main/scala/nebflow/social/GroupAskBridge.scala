@@ -206,7 +206,9 @@ final class GroupAskBridge(
   nowMs: () => Long = () => System.currentTimeMillis()
 ):
   private val logger = NebflowLogger.forName("stand.group-bot")
-  private val pendingRef: Ref[IO, Map[String, PendingGroupAsk]] = Ref.unsafe[IO, Map[String, PendingGroupAsk]](Map.empty)
+
+  private val pendingRef: Ref[IO, Map[String, PendingGroupAsk]] =
+    Ref.unsafe[IO, Map[String, PendingGroupAsk]](Map.empty)
 
   /** 只读探针（测试/排障）。 */
   def pending(requestId: String): IO[Option[PendingGroupAsk]] =
@@ -280,14 +282,12 @@ final class GroupAskBridge(
           pendingRef
             .modify { pendings =>
               pendings.get(requestId) match
-                case Some(p)
-                    if p.conversationId == conversationId && p.questions.exists(_.qid == questionId) =>
+                case Some(p) if p.conversationId == conversationId && p.questions.exists(_.qid == questionId) =>
                   val prev = p.answers.get(questionId)
                   val incoming =
                     GroupAskAnswer(questionId, answer, m.senderId, senderName, m.createdAt, m.id)
-                  val earlier = prev.forall(old =>
-                    (incoming.createdAtMs, incoming.messageId) < (old.createdAtMs, old.messageId)
-                  )
+                  val earlier =
+                    prev.forall(old => (incoming.createdAtMs, incoming.messageId) < (old.createdAtMs, old.messageId))
                   val updated =
                     if earlier then p.copy(answers = p.answers + (questionId -> incoming)) else p
                   val completed = updated.questions.forall(q => updated.answers.contains(q.qid))
@@ -377,9 +377,7 @@ final class GroupAskBridge(
 
   private def forwardAndAnnounce(entry: PendingGroupAsk, reason: String): IO[Unit] =
     forwardAnswer(entry.requestId, entry.rootSessionId, GroupAskBridge.answerPayload(entry))
-      .handleErrorWith(e =>
-        logger.warn(s"group_ask_forward_failed requestId=${entry.requestId}: ${e.getMessage}")
-      ) *>
+      .handleErrorWith(e => logger.warn(s"group_ask_forward_failed requestId=${entry.requestId}: ${e.getMessage}")) *>
       logger.info(
         s"group_ask_forwarded requestId=${entry.requestId} conv=${entry.conversationId} reason=$reason answered=${entry.answers.size}/${entry.questions.size}"
       ) *>

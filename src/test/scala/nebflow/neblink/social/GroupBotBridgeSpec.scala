@@ -585,7 +585,12 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       val calls = f.injected.get.unsafeRunSync()
       assertEquals(calls.size, 1, "秒级 createdAt 不得被误判为窗外")
       val content = calls.head._2
-      assert(content.contains("- u-alice · 12-18 ") || content.contains("- u-alice · 12-19 ") || content.contains("- u-alice · "), content)
+      assert(
+        content.contains("- u-alice · 12-18 ") || content.contains("- u-alice · 12-19 ") || content.contains(
+          "- u-alice · "
+        ),
+        content
+      )
       assert(!content.contains("1970-"), s"时间戳不得渲染为 1970 年（秒当毫秒的病灶）：$content")
       assert(content.contains("前文一行"), s"前文进入上下文块：$content")
     }

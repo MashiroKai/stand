@@ -77,7 +77,8 @@ class GroupBotActivationSpec extends munit.FunSuite:
       )
 
       // 第一次：服务端 409 invalid_bot_state ⇒ 回滚本地预绑定 + 可读原因 + attempts=1
-      val (states, logs1) = capturedGroupBotLogs(engine.activateApproved(MyGroupBotsPage(rows, "self-u")).unsafeRunSync())
+      val (states, logs1) =
+        capturedGroupBotLogs(engine.activateApproved(MyGroupBotsPage(rows, "self-u")).unsafeRunSync())
       assertEquals(states.size, 1)
       val failed = states.head
       assertEquals(failed.status, "failed")
@@ -163,7 +164,16 @@ class GroupBotActivationSpec extends munit.FunSuite:
         // 超过 7 天 ⇒ 本地失效，不调用
         MyGroupBotRow("conv-e", "self-u", localBot.id, "过期Bot", "approved", None, Now - 8 * Day),
         // 服务端已标 system:expired 的 removed ⇒ 不调用
-        MyGroupBotRow("conv-r", "self-u", localBot.id, "服务端过期", "removed", None, Now - 1000L, removedBy = Some("system:expired"))
+        MyGroupBotRow(
+          "conv-r",
+          "self-u",
+          localBot.id,
+          "服务端过期",
+          "removed",
+          None,
+          Now - 1000L,
+          removedBy = Some("system:expired")
+        )
       )
       val engine = new GroupBotActivationEngine(
         store,
@@ -204,7 +214,16 @@ class GroupBotActivationSpec extends munit.FunSuite:
         MyGroupBotRow("conv-a", "self-u", bApproved.id, "已批Bot", "approved", Some("dev-A"), Now - 1000L),
         MyGroupBotRow("conv-act", "self-u", bActive.id, "活跃Bot", "active", Some("dev-A"), Now - 1000L),
         MyGroupBotRow("conv-exp", "self-u", "bot-expired", "过期Bot", "approved", None, Now - 8 * Day),
-        MyGroupBotRow("conv-rm", "self-u", "bot-rm", "移除Bot", "removed", None, Now - 1000L, removedBy = Some("system:expired"))
+        MyGroupBotRow(
+          "conv-rm",
+          "self-u",
+          "bot-rm",
+          "移除Bot",
+          "removed",
+          None,
+          Now - 1000L,
+          removedBy = Some("system:expired")
+        )
       )
       store.upsertRosterGroupBots(rows).unsafeRunSync().fold(e => fail(s"seed failed: $e"), identity)
       val engine = new GroupBotActivationEngine(

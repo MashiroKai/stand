@@ -151,7 +151,10 @@ class GroupAskBridgeSpec extends FunSuite:
 
     // secret 任一题 ⇒ 整卡不进群
     assertEquals(
-      GroupAskBridge.planFromItems("req-s", List(question("q1", "随便"), Json.obj("question" -> "密码".asJson, "secret" -> true.asJson))),
+      GroupAskBridge.planFromItems(
+        "req-s",
+        List(question("q1", "随便"), Json.obj("question" -> "密码".asJson, "secret" -> true.asJson))
+      ),
       None
     )
     // 空题 / 无有效题 ⇒ None
@@ -251,7 +254,9 @@ class GroupAskBridgeSpec extends FunSuite:
 
       // 非群 Bot ⇒ 不出卡
       f.sendMode.set("ok").unsafeRunSync()
-      f.bridge.onAskUser(botInGroup(None), "sid-1", askUserEvent("req-nogroup", List(question("q1", "问")))).unsafeRunSync()
+      f.bridge
+        .onAskUser(botInGroup(None), "sid-1", askUserEvent("req-nogroup", List(question("q1", "问"))))
+        .unsafeRunSync()
       assertEquals(f.cards.get.unsafeRunSync().size, 2)
     }
   }
@@ -276,14 +281,18 @@ class GroupAskBridgeSpec extends FunSuite:
       assert(f.forwarded.get.unsafeRunSync().isEmpty, "未答完不得回灌")
 
       // 同一题的更晚/更早重发：早者仍胜（先答先得 lock）
-      f.bridge.onGroupMessages("conv-1", List(answerMsg(19L, "u-carol", "req-1", "q1", "丙".asJson, 999L))).unsafeRunSync()
+      f.bridge
+        .onGroupMessages("conv-1", List(answerMsg(19L, "u-carol", "req-1", "q1", "丙".asJson, 999L)))
+        .unsafeRunSync()
       assertEquals(
         f.bridge.pending("req-1").unsafeRunSync().get.answers("q1").senderId,
         "u-carol",
         "更早到达的记录应替换（最小 (createdAt,id) 胜）"
       )
       // 后到更晚 ⇒ 不覆盖
-      f.bridge.onGroupMessages("conv-1", List(answerMsg(22L, "u-dave", "req-1", "q1", "丁".asJson, 1005L))).unsafeRunSync()
+      f.bridge
+        .onGroupMessages("conv-1", List(answerMsg(22L, "u-dave", "req-1", "q1", "丁".asJson, 1005L)))
+        .unsafeRunSync()
       assertEquals(
         f.bridge.pending("req-1").unsafeRunSync().get.answers("q1").senderId,
         "u-carol"
@@ -331,7 +340,9 @@ class GroupAskBridgeSpec extends FunSuite:
       val textMsg = MessageSummary(2L, "u-a", "text", """{"requestId":"req-1","questionId":"q1","answer":"x"}""", 101L)
       f.bridge.onGroupMessages("conv-1", List(botMsg, textMsg)).unsafeRunSync()
       f.bridge.onGroupMessages("conv-2", List(answerMsg(3L, "u-a", "req-1", "q1", "错群".asJson, 102L))).unsafeRunSync()
-      f.bridge.onGroupMessages("conv-1", List(answerMsg(4L, "u-a", "req-1", "q-unknown", "错题".asJson, 103L))).unsafeRunSync()
+      f.bridge
+        .onGroupMessages("conv-1", List(answerMsg(4L, "u-a", "req-1", "q-unknown", "错题".asJson, 103L)))
+        .unsafeRunSync()
       f.bridge.onGroupMessages("conv-1", List(answerMsg(5L, "u-a", "req-x", "q1", "错卡".asJson, 104L))).unsafeRunSync()
       assert(f.bridge.pending("req-1").unsafeRunSync().isDefined, "待答应仍在")
       assert(f.forwarded.get.unsafeRunSync().isEmpty)
