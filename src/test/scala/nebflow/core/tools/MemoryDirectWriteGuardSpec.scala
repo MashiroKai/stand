@@ -20,11 +20,11 @@ import java.nio.file.Files
  *    预算内/非预算层 ⇒ ""；24h 同键防骚扰（同文件窗口内第二次 ⇒ ""）；
  *    resetForTest 清账后可再提醒。
  *
- * 隔离纪律：**本 spec 零写 `~/.nebflow`**——user/agent 两层用真实 home 路径字符串
- * 只做 classify/preCheck（目标文件不存在，preSize=0 ⇒ 任何投影都是净增，恰好
- * 覆盖「首写即受闸」形态；并断言 preCheck 未在盘上创建任何文件）；需要盘上实件
- * 的提醒面走 project 层（临时 workspace 下的 `.nebflow/memory.md`，classify 的
- * 判定式对任何非全局 home 的 workspace 都给 "project"）。
+ * 隔离纪律：**本 spec 零写 `~/.stand` / `~/.nebflow`**——user/agent 两层用真实 home
+ * 路径字符串只做 classify/preCheck（目标文件不存在，preSize=0 ⇒ 任何投影都是净增，
+ * 恰好覆盖「首写即受闸」形态；并断言 preCheck 未在盘上创建任何文件）；需要盘上实件
+ * 的提醒面走 project 层（临时 workspace 下的 `.stand/memory.md` 与迁移期旧位
+ * `.nebflow/memory.md`，classify 的判定式对任何非全局 home 的 workspace 都给 "project"）。
  */
 class MemoryDirectWriteGuardSpec extends FunSuite:
 
@@ -69,6 +69,62 @@ class MemoryDirectWriteGuardSpec extends FunSuite:
       Some("index"),
       "global-home Memory.md is the case-only navigation index (memory-index-layer proposal, Intent)"
     )
+
+  test("R-3: 新路径 <ws>/.stand/memory.md 走 project 分支（不被 index 分支遮蔽）"):
+    val ws = os.temp.dir(prefix = "nb-mdwg-spec-stand") / "proj-x"
+    val p = (ws / ".stand" / "memory.md").toString
+    assertEquals(MemoryDirectWriteGuard.classify(p), Some("project"))
+    // 普通项目记忆正文（非 case 白名单）在预算内必须放行：若被误判 index 会被 validateIndex 拒绝
+    assert(
+      MemoryDirectWriteGuard.preCheck(p, "项目背景：这是普通记忆正文，不是 case 行。\n").isRight,
+      "project layer must not be validated as the case-only index"
+    )
+    // 超硬顶且净增 ⇒ 仍走 project 预算闸拒绝（文案是预算码，不是 case 格式拒绝）
+    val projected = "y" * (MemoryBudget.ProjectHardBytes.toInt + 100)
+    val refused = MemoryDirectWriteGuard.preCheck(p, projected)
+    assert(refused.isLeft, "over-hard-cap project memory must be refused")
+    val msg = refused.swap.toOption.get.message
+    assert(msg.contains("MEMORYEDIT_BUDGET"), s"structured budget code: $msg")
+    assert(!msg.contains("case 格式"), s"must not take the index case-only branch: $msg")
+
+  test("R-2/R-3: 新路径 <ws>/.stand/memory.md 超软线 ⇒ 项目层提醒；旧路径 .nebflow 仍判 project"):
+    val ws = os.temp.dir(prefix = "nb-mdwg-stand-new") / "ws"
+    os.makeDir.all(ws / ".stand")
+    val p = ws / ".stand" / "memory.md"
+    assertEquals(MemoryDirectWriteGuard.classify(p.toString), Some("project"))
+    val bytes = MemoryBudget.ProjectSoftBytes + 100
+    os.write.over(p, "x" * bytes.toInt)
+    val r = MemoryDirectWriteGuard.postWriteReminder(p.toString, nowMs = Epoch + 5_000L)
+    assert(r.startsWith("<system-reminder>"), s"project reminder for new path: $r")
+    assert(r.contains(s"soft line ${MemoryBudget.ProjectSoftBytes}"), s"project soft line: $r")
+    assertEquals(
+      MemoryDirectWriteGuard.classify((ws / ".nebflow" / "memory.md").toString),
+      Some("project"),
+      "legacy .nebflow memory path stays guarded during migration"
+    )
+
+  test("R-3: 数据根索引文件走 index 分支，且与工作区项目层互不遮蔽"):
+    val savedRoot = PathUtil.dataRoot
+    val dataRoot = os.temp.dir(prefix = "nb-mdwg-index-root")
+    try
+      PathUtil.setDataRoot(dataRoot)
+      val index = dataRoot / "Memory.md"
+      assertEquals(MemoryDirectWriteGuard.classify(index.toString), Some("index"))
+      // index 分支仍执行 case-only 校验
+      assert(MemoryDirectWriteGuard.preCheck(index.toString, "- 作者偏好是蓝色\n").isLeft)
+      assert(MemoryDirectWriteGuard.preCheck(index.toString, "- 要判断偏好时 → profile-db K3\n").isRight)
+      // 大小写变体仍是全局索引
+      assertEquals(MemoryDirectWriteGuard.classify((dataRoot / "memory.md").toString), Some("index"))
+      // 同一换根下，工作区项目记忆（新旧路径）都是 project 而非 index
+      val ws = os.temp.dir(prefix = "nb-mdwg-index-ws") / "ws"
+      assertEquals(
+        MemoryDirectWriteGuard.classify((ws / ".stand" / "memory.md").toString),
+        Some("project"),
+        "<ws>/.stand/memory.md must stay project while a dataRoot is active"
+      )
+      assertEquals(MemoryDirectWriteGuard.classify((ws / ".nebflow" / "memory.md").toString), Some("project"))
+    finally PathUtil.setDataRoot(savedRoot)
+    end try
 
   test("classify: 非预算层 ⇒ None（detail 文件 / 其它 agent / 普通文件）"):
     assertEquals(

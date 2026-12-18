@@ -806,7 +806,7 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
             //
             // 附件 × 设备座位（跨设备附件批 2026-11-05，作者令「这个也要支持」）：**不再拒**
             // —— 附件先经 [[nebflow.core.delegate.RemoteAttachments]] 逐块送到**设备盘**的
-            // `<设备 workspace>/.nebflow/attachments/<id>/`（接收端自算块/整件摘要，本机
+            // `<设备 workspace>/.stand/attachments/<id>/`（接收端自算块/整件摘要，本机
             // sha256 与对端重算值逐件等值），清单里给的是**对端绝对路径**。
             for
               rootSid <- callerRootOf(ctx, resources)
@@ -912,7 +912,7 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
         // 不进此分支（resolveRequested 已折叠为 Internal）。
         //
         // 附件 × 设备执行（跨设备附件批 2026-11-05）：**不再拒** —— 附件先送到**设备盘**
-        // 的 `<origin workspace>/.nebflow/attachments/<id>/`（逐块 + 接收端自算摘要，
+        // 的 `<origin workspace>/.stand/attachments/<id>/`（逐块 + 接收端自算摘要，
         // 整批失败则 nothing is spawned），清单随 task 文本进 delegate-spawn 载荷，
         // 里面是对端绝对路径；本机路径只作溯源行。
         executorParam.map(_.trim).filter(_.nonEmpty) match

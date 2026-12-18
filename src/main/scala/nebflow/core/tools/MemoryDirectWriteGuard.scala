@@ -34,11 +34,13 @@ import scala.util.Try
  *     hygiene notice stays the per-lifecycle channel).
  *
  * Scope notes:
- *   - Only the three budgeted layers are classified (user `~/.nebflow/User.md`,
- *     agent `~/.nebflow/agents/Nebula/memory.md`, project
- *     `<workspace>/.nebflow/memory.md`). Detail files (`~/.nebflow/memory/<id>.md`)
- *     and other agents' memory files are outside the budget whitelist (same
- *     scope as the retired bookkeeping tool's targets).
+ *   - Only the three budgeted layers are classified (user `~/.stand/User.md`,
+ *     agent `~/.stand/agents/Nebula/memory.md`, project
+ *     `<workspace>/.stand/memory.md`) plus the case-only navigation index
+ *     (`<dataRoot>/Memory.md`). Legacy `.nebflow` spellings of those paths are
+ *     still recognized during the migration window (dual-read). Detail files
+ *     (`~/.stand/memory/<id>.md`) and other agents' memory files are outside
+ *     the budget whitelist (same scope as the retired bookkeeping tool's targets).
  *   - Memory.md direct Write/Edit calls validate each non-empty line as a case.
  *   - Bash command mentions are denied before execution by AgentSessionExecution;
  *     captured index snapshots are post-validated and invalid content is rolled back/audited.
@@ -130,8 +132,13 @@ object MemoryDirectWriteGuard:
   private val lastRemindedAt = new ConcurrentHashMap[String, Long]()
 
   /**
-   * Classify a path against the three budgeted memory layers.
-   * `Some("user" | "agent" | "project")` = budgeted layer; `None` = not guarded.
+   * Classify a path against the budgeted memory layers.
+   * `Some("user" | "agent" | "project")` = budgeted layer, `Some("index")` =
+   * case-only navigation index; `None` = not guarded.
+   *
+   * index 与 project 互不遮蔽：index 只认全局基下的 `Memory.md`（大小写不敏感）；
+   * project 认任意 workspace 下的 `.stand/memory.md`，迁移期旧位
+   * `.nebflow/memory.md` 同样认（全局 home 域内除外）。
    *
    * `"agent"` 层已从 `agents/<root>/memory.md` 上收到
    * 根层 `<root>/Soul.md`（与 `User.md` 同级）。**双读过渡**⇒两处都判 `"agent"`
@@ -146,11 +153,9 @@ object MemoryDirectWriteGuard:
     val rootName = nebflow.actor.MainBotIdentity.Name
     if bases.exists(b => normalized == s"$b/User.md") then Some("user")
     else if bases.exists(b => normalized == s"$b/Soul.md") then Some("agent")
-    else if bases.exists(b => normalized.equalsIgnoreCase(s"$b/Memory.md")) ||
-      normalized.toLowerCase(java.util.Locale.ROOT).endsWith("/.stand/memory.md")
-    then Some("index")
+    else if bases.exists(b => normalized.equalsIgnoreCase(s"$b/Memory.md")) then Some("index")
     else if bases.exists(b => normalized == s"$b/agents/$rootName/memory.md") then Some("agent")
-    else if normalized.endsWith("/.stand/memory.md")
+    else if (normalized.endsWith("/.stand/memory.md") || normalized.endsWith("/.nebflow/memory.md"))
       && !MemoryPaths.isUnderGlobalBase(normalized, bases)
     then Some("project")
     else None
