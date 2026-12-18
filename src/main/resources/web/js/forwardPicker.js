@@ -1,5 +1,4 @@
 import { setHtmlTree } from './dom.js';
-import { EVENTS } from './events.js';
 /**
  * WeChat-style "Select Chat" ("选择聊天") forward target picker (C-2).
  *
@@ -20,7 +19,6 @@ import { t } from './i18n.js';
 import state from './state.js';
 import * as api from './friendsApi.js';
 import { sendDeviceText } from './dropbox.js';
-import { makeReference } from './refModel.js';
 import { dispatchUserMessageFrames } from './input.js';
 import {
   getCachedBots,
@@ -215,6 +213,119 @@ function planErrorText(reason) {
   return key ? t(key) : t('forwardPicker.errorGeneric');
 }
 
+/** Uint8Array → base64（分块避免 apply 栈溢出）。 */
+function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** 无声明 mime 时按扩展名兜底。 */
+function guessMimeFromName(name) {
+  const ext = String(name || '').toLowerCase().split('.').pop();
+  /** @type {Record<string,string>} */
+  const map = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+    bmp: 'image/bmp', svg: 'image/svg+xml', mp4: 'video/mp4', mov: 'video/quicktime',
+    webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4',
+    ogg: 'audio/ogg', pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown',
+    json: 'application/json', zip: 'application/zip',
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
+/** 约定大小（base64 长度反推，仅用于未带 size 字段时的元数据）。 */
+function sizeFromBase64(data) {
+  const pad = data.endsWith('==') ? 2 : (data.endsWith('=') ? 1 : 0);
+  return Math.max(0, Math.floor((data.length * 3) / 4) - pad);
+}
+
+/**
+ * 把一条被转发的普通附件解析成 Bot wire 附件（base64）：
+ *   · 源有内联 data: 预览（本机刚发的图）⇒ 直接用；
+ *   · 社媒附件（带 id）⇒ 走应用内鉴权下载路由 `api.downloadAttachment`；
+ *   · Bot 上传足迹（带 path）⇒ 走 `/uploads/...` 同源地址取字节（persistence.attachmentImageUrl 同口径）。
+ * 取不到字节 ⇒ null（单条跳过，内容不因一个坏附件整体失败）。
+ * @param {any} att
+ * @returns {Promise<{mimeType: string, data: string, name: string, hash: string, size: number}|null>}
+ */
+async function forwardAttachmentToWire(att) {
+  if (!att || typeof att !== 'object') return null;
+  let name = String(att.name || att.filename || '').trim() || 'attachment';
+  let declaredMime = String(att.mimeType || att.mime || '').trim();
+  let size = Number(att.size) || 0;
+  let mimeType = declaredMime;
+  let data = '';
+
+  const preview = typeof att.preview === 'string' ? att.preview : '';
+  if (preview.startsWith('data:')) {
+    const comma = preview.indexOf(',');
+    if (comma < 0) return null;
+    const header = preview.slice(5, comma);
+    const payload = preview.slice(comma + 1);
+    const mimeMatch = /^([^;]+)/.exec(header);
+    if (!mimeType && mimeMatch) mimeType = mimeMatch[1];
+    if (/;base64/i.test(header)) {
+      data = payload;
+    } else {
+      try {
+        const bytes = new TextEncoder().encode(decodeURIComponent(payload));
+        data = bytesToBase64(bytes);
+        if (!size) size = bytes.length;
+      } catch { /* fall through to id/path legs */ }
+    }
+  }
+
+  if (!data) {
+    const id = (att.attachmentId !== undefined && att.attachmentId !== null && String(att.attachmentId).trim())
+      || (att.id !== undefined && att.id !== null && String(att.id).trim()) || '';
+    if (id) {
+      const { blob, filename } = await api.downloadAttachment(id);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      data = bytesToBase64(bytes);
+      if (blob.type && blob.type !== 'application/octet-stream') mimeType = mimeType || blob.type;
+      if (!size) size = bytes.length;
+      if ((!att.name || !String(att.name).trim()) && filename) name = filename;
+    } else if (typeof att.path === 'string' && att.path) {
+      const { attachmentImageUrl } = await import('./persistence.js');
+      const url = attachmentImageUrl(att.path);
+      if (url) {
+        const resp = await fetch(url, { credentials: 'same-origin' });
+        if (resp.ok) {
+          const blob = await resp.blob();
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          data = bytesToBase64(bytes);
+          if (blob.type && blob.type !== 'application/octet-stream') mimeType = mimeType || blob.type;
+          if (!size) size = bytes.length;
+        }
+      }
+    }
+  }
+
+  if (!data) return null;
+  return {
+    mimeType: mimeType || guessMimeFromName(name),
+    data,
+    name,
+    hash: '',
+    size: size || sizeFromBase64(data),
+  };
+}
+
+/** 逐条解析被转发附件；单条失败只跳过该条（不吞掉整次转发）。 */
+async function resolveForwardWireAttachments(attachments) {
+  const out = [];
+  for (const att of (Array.isArray(attachments) ? attachments : [])) {
+    try {
+      const wire = await forwardAttachmentToWire(att);
+      if (wire) out.push(wire);
+    } catch (err) {
+      try { console.warn('[forward] attachment skipped:', err && err.message ? err.message : err); } catch { /* noop */ }
+    }
+  }
+  return out;
+}
+
 /**
  * Execute a forward action by consuming `planForward()` verbatim.
  *
@@ -235,9 +346,9 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
     labels: {
       attachmentImage: t('forwardPicker.attachmentImage'),
       attachmentFile: t('forwardPicker.attachmentFile'),
+      forwardedFrom: t('forwardPicker.forwardedFrom'),
     },
     defaultPrompt: (pickerPromptEnabled && pickerDefaultPrompt) ? pickerDefaultPrompt : t('forwardPicker.defaultBotPrompt'),
-    makeReferenceFn: makeReference,
   });
   if (!plan.ok) throw new Error(planErrorText(plan.reason));
   // 随附当前项目术语表：Bot 消息拼在整理要求之后；社媒/设备拼在文稿正文之后。
@@ -257,48 +368,36 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
     const clientMessageId = (typeof dataSource.newClientMsgId === 'function')
       ? dataSource.newClientMsgId()
       : `fwd-${Date.now()}`;
-    const wireRefs = payload.refs.map((a) => ({
-      refType: a.refType,
-      id: a.id,
-      source: a.source,
-      anchor: a.anchor,
-      meta: a.meta,
-      display: a.display,
-      ...(a.content ? { content: a.content } : {}),
-    }));
     const chatEl = document.getElementById('chat');
     const chatWidth = chatEl ? Math.round(chatEl.clientWidth || 0) : 0;
-    // 录音文稿：随消息附一份 Markdown 文件（文件卡，示意 v2 画面 e 标注 17）。
-    // 走既有文件附件腿（base64 → 服务端落 uploads、UiMessage 带 path、对话里是文件卡，
-    // 刷新后仍在）；refs 里的 file 引用同时保留，供引擎侧结构化注入。
     const wireAtts = [];
+    // 录音文稿：随消息附一份 Markdown 文件（文件卡，示意 v2 画面 e 标注 17）。
     if (pickerFileCard && typeof pickerFileCard.text === 'string' && pickerFileCard.text) {
       const bytes = new TextEncoder().encode(pickerFileCard.text);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
       wireAtts.push({
         mimeType: 'text/markdown',
-        data: btoa(bin),
+        data: bytesToBase64(bytes),
         name: String(pickerFileCard.name || 'recording.md'),
         hash: '',
         size: bytes.length,
       });
     }
+    // 被转发消息的图片/文件 = 这条普通消息的普通附件（base64 走既有 wireAtt 落盘腿）。
+    const srcAtoms = await resolveForwardWireAttachments(payload.attachments);
+    wireAtts.push(...srcAtoms);
     const ok = dispatchUserMessageFrames({
       sessionId: payload.sessionId,
       content: payload.content,
       clientMessageId,
       taskRefs: [],
-      refs: wireRefs,
+      // 转发内容按普通消息注入（作者 2026-12-19）：不传引用 refs ⇒ 后端不追加
+      // 「[引用 · …]」包裹、不落 quote 快照，正文原样进入普通用户消息。
+      refs: [],
       wireAtts,
       chatWidth,
     });
     if (!ok) {
       throw new Error('WebSocket unavailable');
-    }
-    const ids = payload.refs.map((r) => r && r.source && r.source.messageId).filter(Boolean);
-    if (ids.length) {
-      window.dispatchEvent(new CustomEvent(EVENTS.FM_REFS_SENT, { detail: { messageIds: ids } }));
     }
     return;
   }
