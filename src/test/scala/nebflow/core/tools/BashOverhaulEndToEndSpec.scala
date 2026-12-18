@@ -126,15 +126,22 @@ class BashOverhaulEndToEndSpec extends CatsEffectSuite:
         started <- BashTool.call(JsonObject("command" -> "sleep 10".asJson, "run_in_background" -> true.asJson), ctx)
         receipt <- IO.fromEither(started.left.map(e => new RuntimeException(e.message)))
         id = jobIdOf(receipt)
-        before <- IO.monotonic
-        result <- BashTool.call(JsonObject("background_job_id" -> id.asJson, "timeout" -> 1.asJson), ctx)
-        after <- IO.monotonic
-        _ <- IO {
-          val text = result.fold(e => fail(e.message), identity)
-          assert((after - before) >= 1900.millis, s"wait returned too early: ${after - before}")
-          assert(text.contains("clamped to minimum 2000ms"), text)
-          assert(text.contains("[Background job running]"), text)
-        }
+        _ <- (for
+          before <- IO.monotonic
+          result <- BashTool.call(JsonObject("background_job_id" -> id.asJson, "timeout" -> 1.asJson), ctx)
+          after <- IO.monotonic
+          _ <- IO {
+            val text = result.fold(e => fail(e.message), identity)
+            assert((after - before) >= 1900.millis, s"wait returned too early: ${after - before}")
+            assert(text.contains("clamped to minimum 2000ms"), text)
+            assert(text.contains("[Background job running]"), text)
+          }
+        yield ()).guarantee(
+          // 本例不等 sleep 10 完成就销毁会话：ShellSession.kill() 只杀进程/清任务图，不注销
+          // 全局 BgTaskRegistry 行（生产走 reclaimSession 才注销）⇒ 显式注销，避免残留行
+          // 污染后续 suite 的热重启空闲判定（2026-12-18 全量实证）。
+          BgTaskRegistry.unregister(id).attempt.void
+        )
       yield ()
     }
   }
@@ -561,7 +568,11 @@ class BashOverhaulEndToEndSpec extends CatsEffectSuite:
         s"awaited=true pushes=0 ledgerRows=${ledger.size} outputStatus=${output.map(_.status).getOrElse("none")} " +
           s"callbackMs=${System.currentTimeMillis() - t0}ms"
       )
-    yield ()).guarantee(IO(system.stopAll.handleErrorWith(_ => IO.unit)).attempt.void)
+      yield ()).guarantee(
+      // 完成回调正常已注销注册行；显式兜底注销，防回调路径变化时把全局账本行漏在册。
+      BgTaskRegistry.unregister(jobId).attempt.void *>
+        IO(system.stopAll.handleErrorWith(_ => IO.unit)).attempt.void
+    )
   }
 
 end BashOverhaulEndToEndSpec
