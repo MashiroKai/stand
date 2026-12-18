@@ -2880,6 +2880,18 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   font-size: var(--ds-fs-hint);
   padding: var(--ds-space-1h) var(--ds-space-2);
 }
+/* 批4 项2（定案 2）：提前送回入口 / 同题冲突提示 / 失效只读态（零新色值，走既有 token）。 */
+.fm-group-ask.is-closed { opacity: 0.86; }
+.fm-group-ask-conflict { color: var(--color-text-muted, #888); }
+.fm-group-ask-conflict-text { min-width: 0; overflow-wrap: anywhere; }
+.fm-group-ask-status {
+  align-self: flex-end;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted, #888);
+}
+.fm-group-ask-early { display: flex; justify-content: flex-end; }
+.fm-group-ask-early-send { font-size: var(--ds-fs-hint); padding: var(--ds-space-1h) var(--ds-space-3); }
+.fm-group-ask-early-send:disabled { opacity: 0.5; cursor: default; }
 
 /* ══════════════════════════════════════════════════════════════════════════
    设备会话统一批 MVP-1（2026-09-15）：联系人面板设备段 + 设备会话行 + 设备文件卡

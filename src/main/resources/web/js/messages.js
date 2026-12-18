@@ -6207,6 +6207,45 @@ function syncDayLines(flow) {
  *  行答一到即覆盖/清除）。convId -> Map(questionId -> {answer, senderId:'me', at})。 */
 const localAskAnswers = new Map();
 
+/** 批4 项2（定案 2）：同题冲突（409 `already_answered`）的既有答者。
+ *  convId -> Map(requestId -> Map(questionId -> {questionId, senderId}))。 */
+const localAskConflicts = new Map();
+
+/** 批4 项2：群卡失效/已送回态（`groupAskClosed` 服务端推帧 / 提前送回成功）。
+ *  `${convId}|${requestId}` -> reason（answered / early / interrupted / closed…）。 */
+const groupAskClosedState = new Map();
+
+/** 批4 项2：「提前送回」在途请求。`${convId}|${requestId}` -> resolve(boolean)
+ *  （等 `groupAskEarlySendResult` 帧；断线/发送失败直接 resolve(false)）。 */
+const pendingGroupAskEarly = new Map();
+
+function groupAskClosedKey(convId, requestId) {
+  return `${String(convId || '')}|${String(requestId || '')}`;
+}
+
+/** 该 requestId 的未答冲突表（已答位上的旧冲突自动退役）。无冲突 ⇒ null。 */
+function groupAskConflictsOf(convId, requestId, answerMap) {
+  const byReq = localAskConflicts.get(String(convId || ''));
+  const inner = byReq && byReq.get(String(requestId || ''));
+  if (!inner || !inner.size) return null;
+  for (const qid of [...inner.keys()]) {
+    if (answerMap && answerMap.has(qid)) inner.delete(qid);
+  }
+  if (!inner.size) {
+    byReq.delete(String(requestId || ''));
+    return null;
+  }
+  return new Map(inner);
+}
+
+/** 卡级展示态（失效/冲突）—— 签名与装配共用同一份判据。 */
+function groupAskStateOf(convId, requestId, answerMap) {
+  return {
+    closedReason: groupAskClosedState.get(groupAskClosedKey(convId, requestId)) || '',
+    conflicts: groupAskConflictsOf(convId, requestId, answerMap),
+  };
+}
+
 /** 聚合读点（唯一消费入口）：行答（先答先得展示口径）+ 我方本地暂挂（行未到的
  *  乐观腿）。行答已覆盖的题 ⇒ 暂挂退役（真源覆盖，禁双源并存）。 */
 function collectGroupAskAnswersMerged(convId, requestId) {
@@ -6224,7 +6263,8 @@ function collectGroupAskAnswersMerged(convId, requestId) {
 function groupAskSigOf(m, conv) {
   const parsed = parseGroupAskBody(m);
   if (!parsed) return '';
-  return groupAskSig(parsed, collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId));
+  const answers = collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId);
+  return groupAskSig(parsed, answers, groupAskStateOf(conv.conversationId, parsed.requestId, answers));
 }
 
 function isGroupAskAnswerRow(m, conv) {
@@ -6244,11 +6284,15 @@ function groupAskViewOf(m, conv) {
   const parsed = parseGroupAskBody(m);
   if (!parsed) return null;
   const answers = collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId);
+  const st = groupAskStateOf(conv.conversationId, parsed.requestId, answers);
   const node = buildGroupAskCard(parsed, answers, {
     onAnswer: (questionId, answer) => sendGroupAskAnswer(conv, parsed.requestId, questionId, answer),
     identityOf: (senderId) => groupAskIdentityOf(conv, senderId),
+    closedReason: st.closedReason,
+    conflicts: st.conflicts,
+    onEarlySend: () => sendGroupAskEarlySend(conv, parsed.requestId),
   });
-  return { node, sig: groupAskSig(parsed, answers) };
+  return { node, sig: groupAskSig(parsed, answers, st) };
 }
 
 /** 群内问题卡的**唯一**就地重组腿（`ask_answer` 到达 / 我方乐观翻面共用）：找到同
@@ -6315,10 +6359,83 @@ async function sendGroupAskAnswer(conv, requestId, questionId, answer) {
     return true;
   } catch (err) {
     const code = err && err.data && (err.data.error || err.data.code);
-    if (err && err.status === 409 && code === 'already_answered') modalToast(t('messages.groupAskConflict'));
-    else groupErrToast(err);
+    if (err && err.status === 409 && code === 'already_answered') {
+      // 批4 项2（定案 2）：既有答者（answeredBy）进冲突态 ⇒ 卡内该题显示冲突提示 +
+      // 既有答者 chip；toast 可判读（有答者名则点名）。答案文本以到达的 ask_answer 行为准。
+      const by = err.data && typeof err.data.answeredBy === 'string' ? err.data.answeredBy.trim() : '';
+      if (by) {
+        const convKey = String(conv.conversationId || '');
+        const reqKey = String(requestId || '');
+        const byReq = localAskConflicts.get(convKey) || new Map();
+        const inner = byReq.get(reqKey) || new Map();
+        inner.set(String(questionId), { questionId: String(questionId), senderId: by });
+        byReq.set(reqKey, inner);
+        localAskConflicts.set(convKey, byReq);
+      }
+      const who = by ? groupAskIdentityOf(conv, by) : null;
+      const name = who && who.name ? String(who.name) : '';
+      modalToast(name
+        ? t('messages.groupAskConflictBy', { name })
+        : t('messages.groupAskConflict'));
+      recomposeGroupAskCard(conv, requestId);
+    } else groupErrToast(err);
     return false;
   }
+}
+
+/** 批4 项2（定案 2 · 提前送回）：WS 帧 `groupAskEarlySend {conversationId, requestId}`
+ *  → 引擎 `GroupAskBridge.earlySend`。返回 Promise<boolean>：true = 已受理（等
+ *  `groupAskClosed` 帧落只读态）；false = 发送失败/拒送（按钮恢复可重试）。 */
+function sendGroupAskEarlySend(conv, requestId) {
+  return new Promise((resolve) => {
+    if (!conv || !requestId) { resolve(false); return; }
+    const convId = String(conv.conversationId || '');
+    const key = `${convId}|${String(requestId)}`;
+    let timer = 0;
+    const settle = (ok) => {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      if (pendingGroupAskEarly.get(key) === settle) pendingGroupAskEarly.delete(key);
+      resolve(ok === true);
+    };
+    timer = setTimeout(() => settle(false), 8000);
+    pendingGroupAskEarly.set(key, settle);
+    let sent = false;
+    try {
+      sent = sendWs({ type: 'groupAskEarlySend', conversationId: convId, requestId: String(requestId) });
+    } catch { sent = false; }
+    if (!sent) settle(false);
+  });
+}
+
+/** `groupAskClosed {conversationId, requestId, reason}` 服务端推帧：记失效态并就地重组卡。 */
+function onGroupAskClosedFrame(msg) {
+  const convId = String((msg && msg.conversationId) || '');
+  const requestId = String((msg && msg.requestId) || '');
+  if (!convId || !requestId) return;
+  const reason = (msg && typeof msg.reason === 'string' && msg.reason.trim()) || 'closed';
+  groupAskClosedState.set(groupAskClosedKey(convId, requestId), reason);
+  const conv = conversations.find((c) => c && c.conversationId === convId);
+  if (conv) recomposeGroupAskCard(conv, requestId);
+}
+
+/** `groupAskEarlySendResult {ok, reason}` 服务端推帧：失败 toast + 卡重组（按钮恢复），
+ *  并结算在途 Promise；ok=true 时先落 closed=`early`（随后 `groupAskClosed` 幂等同值）。 */
+function onGroupAskEarlySendResultFrame(msg) {
+  const convId = String((msg && msg.conversationId) || '');
+  const requestId = String((msg && msg.requestId) || '');
+  if (!convId || !requestId) return;
+  const ok = !!(msg && msg.ok === true);
+  if (ok) {
+    if (!groupAskClosedState.has(groupAskClosedKey(convId, requestId))) {
+      groupAskClosedState.set(groupAskClosedKey(convId, requestId), 'early');
+    }
+  } else {
+    modalToast(t('messages.groupAskEarlySendFailed'));
+  }
+  const conv = conversations.find((c) => c && c.conversationId === convId);
+  if (conv) recomposeGroupAskCard(conv, requestId);
+  const pending = pendingGroupAskEarly.get(groupAskClosedKey(convId, requestId));
+  if (pending) pending(ok);
 }
 
 /** 答者身份（头像 + 名字）：自己 = 本机设备档案（neblink status device 单点）；
@@ -8808,6 +8925,9 @@ export function initMessages() {
   document.addEventListener('selectionchange', syncMsgSelecting);
 
   onMessage('friend_event', onFriendEvent);
+  // 批4 项2（定案 2）：群问题卡失效/送回态与「提前送回」结果帧（服务端推帧）。
+  onMessage('groupAskClosed', onGroupAskClosedFrame);
+  onMessage('groupAskEarlySendResult', onGroupAskEarlySendResultFrame);
   onMessage('sessionList', () => {
     syncBotUnreadFromSessions(state.sessions);
     writeBotSessionsSnapshot(state.sessions);
