@@ -2829,12 +2829,15 @@ async function resolveReadingRestore(conv) {
   }
 
   // 好友 / 群：锚点可能落在本地窗口裁掉的更早一页（localStore 每会话封顶 200 条）
-  // ⇒ 复用既有 loadOlderMessages / probeOlderHistory 分页链，最多 25 轮防呆。
+  // ⇒ 复用既有 loadOlderMessages / probeOlderHistory 分页链。
+  // 2026-12-18 recovered-session-open-perf：锚点缺失（已删除/不在本地窗口）时不再
+  // 串行翻最多 25 轮页拖住开窗，最多补 2 页找不到就回落底部，首屏先可用。
+  const MAX_RESTORE_ANCHOR_ROUNDS = 2;
   let rounds = 0;
   while (readingRestoreStillCurrent(rs)) {
     if (applyPendingReadingRestore(flow, rs)) return;
     if (chatMsgs.some((m) => String(m.id) === rs.messageId)) break;
-    if (rounds >= 25) break;
+    if (rounds >= MAX_RESTORE_ANCHOR_ROUNDS) break;
     if (loadingHistory) {
       await wait(50);
       continue;
