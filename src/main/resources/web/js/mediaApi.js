@@ -143,11 +143,12 @@ function mockMediaPage({ scope, id, before, limit }) {
 function mockItem(i, scope, id) {
   const ts = 1760000000000 + i * 60000;
   const itemId = `mi_mock_${String(i).padStart(4, '0')}`;
-  const hue = (i * 37) % 360;
+  const palette = ['steelblue', 'seagreen', 'goldenrod', 'indianred', 'mediumpurple'];
+  const fill = palette[((i % palette.length) + palette.length) % palette.length];
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="220" viewBox="0 0 320 220">`
-    + `<rect width="320" height="220" fill="hsl(${hue},55%,48%)"/>`
-    + `<text x="16" y="44" fill="#fff" font-family="sans-serif" font-size="22">MOCK ${i}</text>`
-    + `<text x="16" y="76" fill="#fff" font-family="sans-serif" font-size="13">${String(scope)} / ${String(id)}</text>`
+    + `<rect width="320" height="220" fill="${fill}"/>`
+    + `<text x="16" y="44" fill="white" font-family="sans-serif" font-size="22">MOCK ${i}</text>`
+    + `<text x="16" y="76" fill="white" font-family="sans-serif" font-size="13">${String(scope)} / ${String(id)}</text>`
     + `</svg>`;
   return {
     itemId,

@@ -146,9 +146,9 @@ function mockArchiveWindow(id) {
   const baseTs = Number(id && id.ts) || Date.now();
   const targetMid = (id && id.mid) || `mock-arch-${baseTs}`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140" viewBox="0 0 240 140">`
-    + `<rect width="240" height="140" fill="hsl(215,55%,48%)"/>`
-    + `<text x="14" y="42" fill="#fff" font-family="sans-serif" font-size="18">ARCHIVE MOCK</text>`
-    + `<text x="14" y="70" fill="#fff" font-family="sans-serif" font-size="12">/api/media/{itemId}</text>`
+    + `<rect width="240" height="140" fill="steelblue"/>`
+    + `<text x="14" y="42" fill="white" font-family="sans-serif" font-size="18">ARCHIVE MOCK</text>`
+    + `<text x="14" y="70" fill="white" font-family="sans-serif" font-size="12">/api/media/{itemId}</text>`
     + `</svg>`;
   /** @type {any[]} */
   const messages = [];
