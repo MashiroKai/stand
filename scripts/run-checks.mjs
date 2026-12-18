@@ -62,6 +62,12 @@ export const CHECKS = [
   // 行为在桌面/手机、亮暗色和失焦暂停状态都验证，纳入 frontend 全量门禁。
   { name: 'delegate-banner-live-stats', profiles: ['frontend'], timeoutMs: 240_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/delegate-banner-live-stats.spec.mjs', '--workers=1'] },
+  // #5383 + #5385 前端样式回归（作者令 2026-12-18 21:50）：① uicard 单系列柱状图
+  // 数值标签各落对应柱上方、互不相交、不压轴刻度（标签是定位 div，span 会被
+  // mdSanitize 剥掉 left/top 叠在原点）；② delegate 状态卡 .nf-dc-* 与消息列表行
+  // 长标题/预览单行 nowrap + 省略号，不折行撑高。
+  { name: 'mobile-style-regressions', profiles: ['frontend'], timeoutMs: 180_000,
+    argv: [process.execPath, 'tests/mobile-style-regressions.spec.mjs'] },
   nodeCheck('floating-clearance', 'check-floating-clearance'),
   nodeCheck('floating-discovery', 'check-floating-discovery'),
   nodeCheck('mobile-floating-inventory', 'check-mobile-floating-inventory'),

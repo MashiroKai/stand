@@ -326,8 +326,11 @@ function _renderChart(n) {
     const zy = yOf(0).toFixed(2);
     svgParts.push(`<line class="nf-chart-zero" x1="0" x2="100" y1="${zy}" y2="${zy}" vector-effect="non-scaling-stroke"/>`);
   }
+  // Positioned chart marks use <div>, not <span>: sanitizeMarkdownHtml only keeps
+  // left/right/top/bottom for non-span elements (span style whitelist is color/
+  // weight/decoration), so a positioned <span> loses left/top and stacks at 0,0.
   const yTicks = scale.ticks
-    .map((t) => `<span class="nf-chart-ytick" style="top:${yOf(t).toFixed(2)}%">${_esc(_fmtTick(t, scale.digits))}</span>`)
+    .map((t) => `<div class="nf-chart-ytick" style="top:${yOf(t).toFixed(2)}%">${_esc(_fmtTick(t, scale.digits))}</div>`)
     .join('');
   const overlay = [];
   const tipFor = (si, li, v) => {
@@ -360,7 +363,7 @@ function _renderChart(n) {
         );
         if (S === 1) {
           overlay.push(
-            `<span class="nf-chart-vlabel nf-chart-s1${edgeClass(li)}${isMax ? ' nf-chart-vmax' : ''}" style="left:${(x + barW / 2).toFixed(2)}%;top:${top.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}">${_esc(_fmtValue(v, unit))}</span>`
+            `<div class="nf-chart-vlabel nf-chart-s1${edgeClass(li)}${isMax ? ' nf-chart-vmax' : ''}" style="left:${(x + barW / 2).toFixed(2)}%;top:${top.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}">${_esc(_fmtValue(v, unit))}</div>`
           );
         }
       }
@@ -376,11 +379,11 @@ function _renderChart(n) {
         const isMax = S === 1 && v === maxV;
         pts.push(`${x.toFixed(2)},${y.toFixed(2)}`);
         overlay.push(
-          `<span class="nf-chart-dot nf-chart-s${si + 1}${isMax ? ' nf-chart-dot-max' : ''}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}"></span>`
+          `<div class="nf-chart-dot nf-chart-s${si + 1}${isMax ? ' nf-chart-dot-max' : ''}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}"></div>`
         );
         if (S === 1) {
           overlay.push(
-            `<span class="nf-chart-vlabel nf-chart-s1${edgeClass(li)}${isMax ? ' nf-chart-vmax' : ''}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}">${_esc(_fmtValue(v, unit))}</span>`
+            `<div class="nf-chart-vlabel nf-chart-s1${edgeClass(li)}${isMax ? ' nf-chart-vmax' : ''}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}">${_esc(_fmtValue(v, unit))}</div>`
           );
         }
       }
