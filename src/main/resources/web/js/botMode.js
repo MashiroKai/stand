@@ -18,7 +18,7 @@ import { createPlusIcon, createTempBubbleIcon } from './components/createFab.js'
 import { createMdDocToggle } from './components/mdDocToggle.js';
 import { setHtmlTree } from './dom.js';
 import { createIconsIn, statusIcon } from './utils.js';
-import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
+import { buildPanelPageHeader, mountCornerFabs, setPanelTitleCapsuleText } from './mobile/panelHeader.js';
 import { createStandSelect, placeStandPopover } from './components/standSelect.js';
 import {
   createProfileSectionCard,
@@ -1148,7 +1148,7 @@ function openBotFormModal(opts = {}) {
     const next = nameInput.value.trim() || modalTitleText;
     heroNameEl.textContent = next;
     modalTitle.textContent = next;
-    if (capsuleEl) capsuleEl.textContent = next;
+    if (capsuleEl) setPanelTitleCapsuleText(capsuleEl, next);
   });
 
   const introInput = document.createElement('textarea');
@@ -1659,7 +1659,7 @@ export function openBotProfileModal(bot) {
     const next = nameInput.value.trim() || 'Bot';
     modalTitle.textContent = next;
     heroNameEl.textContent = next;
-    if (capsuleEl) capsuleEl.textContent = next;
+    if (capsuleEl) setPanelTitleCapsuleText(capsuleEl, next);
   });
 
   let pixelDirty = false;
@@ -2613,7 +2613,7 @@ export function openBotProfileModal(bot) {
         nameInput.value = currentBot.name || '';
         heroNameEl.textContent = currentBot.name || 'Bot';
         modalTitle.textContent = currentBot.name || 'Bot';
-        if (capsuleEl) capsuleEl.textContent = currentBot.name || 'Bot';
+        if (capsuleEl) setPanelTitleCapsuleText(capsuleEl, currentBot.name || 'Bot');
         introInput.value = currentBot.intro || '';
         introNavRow.valEl.textContent = summarizeIntro(currentBot.intro);
         introNavRow.valEl.title = introNavRow.valEl.textContent;

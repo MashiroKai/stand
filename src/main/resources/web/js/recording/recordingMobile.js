@@ -33,6 +33,7 @@ import { buildFieldShell } from '../socialSearchCore.js';
 import { setSearchValue } from '../searchFieldGuard.js';
 import { toggleHTML, setToggleState } from '../toggle.js';
 import { createStandSelect } from '../components/standSelect.js';
+import { setPanelTitleCapsuleHtml } from '../mobile/panelHeader.js';
 import {
   captureElapsedS, startCapture, stopCapture, cancelCapture, isCapturing, titleStamp,
 } from './recordingCapture.js';
@@ -1264,13 +1265,26 @@ export function buildRecordingDetailFace(body, ctx) {
   };
 }
 
+/**
+ * 标题胶囊词元 HTML（内层文本盒由 panelHeader.setPanelTitleCapsuleHtml 单源构造）：
+ * 文案按空格切成 `.rm-cap-tok` 词元（inline-block，换行只落在空格上）—— 日期时间
+ * 「2026-12-19」不会被拆到两行；textContent 与 label 逐字相同（空格由 join(' ') 还原）。
+ * @param {string} label
+ * @returns {string}
+ */
+function titleCapsuleTokensHtml(label) {
+  return label.split(' ').map((tok) => `<span class="rm-cap-tok">${escapeHtml(tok)}</span>`).join(' ');
+}
+
 function paintDetailChrome() {
   if (!detailHost) return;
   const d = detail.data || detail.summary || {};
   const title = String(d.title || t('recording.doc.title'));
   const dur = Number(d.durationS) || 0;
   const label = dur > 0 ? `${title} · ${formatClock(dur)}` : title;
-  if (detailHost.capsule && detailHost.capsule.textContent !== label) detailHost.capsule.textContent = label;
+  if (detailHost.capsule && detailHost.capsule.textContent !== label) {
+    setPanelTitleCapsuleHtml(detailHost.capsule, titleCapsuleTokensHtml(label));
+  }
 
   const data = detail.data;
   const st = recordStatusView(data || {});

@@ -3,6 +3,16 @@
   "generatedAt": "2026-11-18",
   "static": [
     {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mobile-panel-capsule > .mobile-panel-capsule-text",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 946,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .mobile-panel-capsule > .mobile-panel-capsule-text",
+      "severity": "exempt",
+      "reason": "2026-12-19 两行封顶批：作者令 2026-12-19 00:47 逐字「UI 问题：顶部的胶囊应该强制限制为两行，不能像现在这样无限变大，目前它已经遮挡到下面的内容了。」（手机录音文稿详情页实拍：标题胶囊折三行、盖住下方状态行）。裁断=无限变高的唯一解：文本盒 -webkit-line-clamp: 2 + 省略号；全名通道 = 胶囊 DOM 文本（未裁）/ 列表行与导出文件名同标题；胶囊盒高恒 ≤ 48px 档（2 × 1.25 × 14px + 内距 8 = 43 ≤ 48）⇒ 底缘 64 恒在页面体首件让位 72 之下，零遮挡",
+      "owner": "rec-title-capsule-clamp-20261219"
+    },
+    {
       "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-title .t-name",
       "file": "src/main/resources/web/css/split.css",
       "line": 1546,
