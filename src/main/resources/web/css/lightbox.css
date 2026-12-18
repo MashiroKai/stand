@@ -552,7 +552,7 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   color: var(--color-text);
   box-shadow: 0 24px 64px rgb(0 0 0 / 0.32);
 }
-.nf-archive-banner {
+.nf-archive-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -562,7 +562,7 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
   font-size: var(--ds-fs-meta);
 }
-.nf-archive-banner-text {
+.nf-archive-head-text {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -662,7 +662,7 @@ body.mobile-layer .nf-archive-panel {
   border-radius: 0;
   border: none;
 }
-body.mobile-layer .nf-archive-banner {
+body.mobile-layer .nf-archive-head {
   padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
 }
 body.mobile-layer .nf-archive-close { height: 36px; padding: 0 14px; }

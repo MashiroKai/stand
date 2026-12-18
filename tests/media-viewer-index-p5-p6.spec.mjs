@@ -501,7 +501,7 @@ test('P6: 定位到消息三路（DOM → 保留窗未命中 → 只读归档窗
     return {
       res,
       overlay: !!ov,
-      banner: ov ? (ov.querySelector('.nf-archive-banner-text') || {}).textContent : '',
+      banner: ov ? (ov.querySelector('.nf-archive-head-text') || {}).textContent : '',
       closeText: ov ? (ov.querySelector('.nf-archive-close') || {}).textContent : '',
       rows: ov ? ov.querySelectorAll('.nf-archive-row').length : 0,
       targetMid: target ? target.getAttribute('data-mid') : '',

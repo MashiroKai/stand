@@ -276,9 +276,9 @@ export function openArchiveWindow(opts) {
   panel.className = 'nf-archive-panel';
 
   const banner = document.createElement('div');
-  banner.className = 'nf-archive-banner';
+  banner.className = 'nf-archive-head';
   const bannerText = document.createElement('span');
-  bannerText.className = 'nf-archive-banner-text';
+  bannerText.className = 'nf-archive-head-text';
   bannerText.textContent = t('media.archiveBanner');
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
