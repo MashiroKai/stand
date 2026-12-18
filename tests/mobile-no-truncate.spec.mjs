@@ -380,24 +380,34 @@ for (const [width, height] of VIEWPORTS) {
         if (c.whiteSpace !== 'nowrap') failures.push(`O5 中签 label 应保持单行 nowrap（927c9bee7）: ${c.whiteSpace}`);
         if (c.sw > c.cw + 1 && c.textOverflow !== 'ellipsis') failures.push(`O5 胶囊横向裁切但无省略号 sw=${c.sw} cw=${c.cw} textOverflow=${c.textOverflow}`);
       }
-      // 负控：pane 容器安全区让位垫（15b9271ef 起由 iframe body 迁到 pane 的
-      // .canvas-viewer-safe-bottom padding-bottom）清零 ⇒ 末段必落入工具条带
-      // （证明闸对安全区机制敏感），随后复原。
+      // 负控：底部净空机制清零 ⇒ 末段必落入工具条带（证明闸对安全区机制敏感），
+      // 随后复原。2026-12-18 作者令回滚后（html.js:614-617），pane 不再挂
+      // canvas-viewer-safe-bottom，净空内收进 iframe 文档 body（htmlSafeAreaCSS
+      // 写 html body{padding-bottom:…;scroll-padding-bottom:…!important}）——
+      // 负控必须清零真正承载净空的那一层（body padding-bottom），清 pane 的
+      // padding 恒为 no-op（pane 已无该垫）。保留负控强度：清空后必须翻红。
       const neg = await page.evaluate((bandSnippet) => {
         const iframe = document.querySelector('iframe[data-nf-canvas-html]');
         const pane = document.querySelector('.mf-cv-host .canvas-tab-pane');
         const fd = iframe.contentDocument;
-        const before = pane.style.paddingBottom;
-        pane.style.setProperty('padding-bottom', '0px', 'important');
+        const body = fd.body;
+        const beforePad = body.style.getPropertyValue('padding-bottom');
+        const beforeScrollPad = body.style.getPropertyValue('scroll-padding-bottom');
+        const framePadBefore = getComputedStyle(body).paddingBottom;
+        body.style.setProperty('padding-bottom', '0px', 'important');
+        body.style.setProperty('scroll-padding-bottom', '0px', 'important');
+        const framePadZero = getComputedStyle(body).paddingBottom;
         const sc = fd.scrollingElement || fd.documentElement;
         sc.scrollTop = sc.scrollHeight;
         const band = eval(bandSnippet);
         const ir = iframe.getBoundingClientRect();
         const mr = fd.getElementById('end-marker').getBoundingClientRect();
         const markerBottom = ir.top + mr.bottom;
-        if (before) pane.style.paddingBottom = before;
-        else pane.style.removeProperty('padding-bottom');
-        return { bandTop: band, iframeBottom: ir.bottom, markerBottom };
+        if (beforePad) body.style.setProperty('padding-bottom', beforePad, 'important');
+        else body.style.removeProperty('padding-bottom');
+        if (beforeScrollPad) body.style.setProperty('scroll-padding-bottom', beforeScrollPad, 'important');
+        else body.style.removeProperty('scroll-padding-bottom');
+        return { bandTop: band, iframeBottom: ir.bottom, markerBottom, framePadBefore, framePadZero, framePadRestored: getComputedStyle(body).paddingBottom };
       }, BAND_SNIPPET);
       readings.faces.htmlNegative = neg;
       if (!(neg.markerBottom > neg.bandTop)) failures.push(`O4 负控未翻红（清零后末段 ${r2(neg.markerBottom)} ≤ 带顶 ${neg.bandTop}）`);
