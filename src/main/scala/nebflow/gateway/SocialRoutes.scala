@@ -745,7 +745,9 @@ private[gateway] object SocialRoutes:
                       conversationId
                     ) match
                       case nebflow.neblink.social.LocalMediaStatus.Available(_) =>
-                        att.copy(state = "mirrored")
+                        // 线上 state 词表只有 uploading/ready/expired（AttachmentSummary 契约）；
+                        // 本地镜像有字节 = 可下载的就绪态，写 "mirrored" 会让前端 attStateOf 落 unreadable。
+                        att.copy(state = "ready")
                       case nebflow.neblink.social.LocalMediaStatus.Missing(reason) =>
                         att.copy(state = s"placeholder:$reason")
                   })
