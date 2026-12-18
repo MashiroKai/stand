@@ -40,9 +40,10 @@ import scala.concurrent.duration.*
  *   - **A3** same-machine note = absolute path + byte size + sha256, ZERO bytes moved - face (5)
  *     (end-to-end: the note really reaches the recipient session, read from the real LLM request body);
  *   - **A4** `images` face untouched (<=5 / 10 MiB) - face (1) (pinned reading by reading);
- *   - **B6** `node:` + `images` => explicit refusal (cures the silent
- *     "load/base64 then never use" drop; the `project:` leg is demolished outright
- *     — project-trigger demolition batch, refused before the vision gate) - face (4).
+ *   - **B6** `node:` + `images` => explicit refusal (cures the silent "load/base64 then
+ *     never use" drop; #5195 node-engine retirement now refuses any `node:` address before
+ *     delivery — the `project:` leg was demolished outright earlier, refused before the
+ *     picture gate) - face (4).
  *
  * Every assertion reads ONLY the model-visible face or observable behaviour (description
  * text, schema, `call`'s `Either`, the real LLM request body) - no implementation-detail
@@ -54,9 +55,13 @@ import scala.concurrent.duration.*
 class MailAttachSpec extends FunSuite:
 
   private val originalRoot = PathUtil.dataRoot
+  private val suiteRoot = os.temp.dir(prefix = "mailattach-suite-")
+
+  override def beforeAll(): Unit = PathUtil.setDataRoot(suiteRoot)
 
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
+    os.remove.all(suiteRoot)
 
   // ============================================================
   // 夹具
@@ -279,14 +284,21 @@ class MailAttachSpec extends FunSuite:
 
   /**
    * `address` 腿的 `images` 走 G3 共用管线（先 `resolveImages` 落盘校验，再路由）⇒
-   * 要真的走到「同机腿拒绝」，图件必须**真实存在**（虚构路径会先被 G3 的存在性判拦下）。
+   * 要真的走到路由判定，图件必须**真实存在**且通过 8b25e7be3 引入的图片签名/解码闸
+   * （旧的 7 字节伪 PNG 会被直接拒在图片闸，到不了路由面）。
    */
+  private val validPngBytes: Array[Byte] =
+    val img = new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val baos = new java.io.ByteArrayOutputStream()
+    javax.imageio.ImageIO.write(img, "png", baos)
+    baos.toByteArray
+
   private def realImage(tmp: os.Path): os.Path =
     val p = tmp / "img-1.png"
-    os.write(p, Array[Byte](0x89.toByte, 'P'.toByte, 'N'.toByte, 'G'.toByte, 1, 2, 3))
+    os.write(p, validPngBytes)
     p
 
-  test("④ B6：`node:` + images ⇒ 显式拒绝（判据先于「无项目上下文」）"):
+  test("④ B6：#5195 节点引擎退役 ⇒ `node:` + images 也显式拒绝（不静默丢，判据先于「无项目上下文」）"):
     val tmp = os.temp.dir(prefix = "mailattach-b6a")
     val img = realImage(tmp)
     val system = ActorSystem(s"mailattach-b6a-${java.util.UUID.randomUUID().toString.take(6)}")
@@ -295,9 +307,11 @@ class MailAttachSpec extends FunSuite:
         withArr(qIn("message" -> "hi"), "images", img.toString).add("address", Json.fromString("node:n-9")),
         ctx(dispatcher = true).copy(actorSystem = Some(system))
       )
-      assert(msg.contains(MailTool.ErrVisionUnsupportedLeg), s"必须带显式拒码: $msg")
-      assert(!msg.contains("no project context"), s"拒绝必须发生在路由判定之前: $msg")
-      assert(msg.contains("attachments"), s"必须指明可用的替代路径: $msg")
+      assert(!msg.contains("no recognised image signature"), s"夹具必须通过图片签名闸（否则判据无效）: $msg")
+      assert(msg.contains("chain nodes are retired"), s"node 腿必须显式拒绝（节点引擎退役）: $msg")
+      assert(msg.contains("delegate:<id>"), s"必须指路存活地址 delegate:<id>: $msg")
+      assert(msg.contains("Nebula"), s"必须指路存活地址 Nebula: $msg")
+      assert(!msg.contains("no project context"), s"拒绝必须发生在旧路由判定之前: $msg")
     finally os.remove.all(tmp)
 
   test("④ 拆除：`project:` + images ⇒ 腿拒绝先于 vision 闸（MAIL_PROJECT_TRIGGER_UNSUPPORTED）"):
@@ -317,14 +331,17 @@ class MailAttachSpec extends FunSuite:
       assert(msg.contains("Delegate"), s"必须指路派发面唯一入口: $msg")
     finally os.remove.all(tmp)
 
-  test("④ B6 对照：同两条腿**不带** images ⇒ node 判定逐字保留；project 腿 = 拆除拒绝"):
+  test("④ B6 对照：同两条腿**不带** images ⇒ node 腿 = 节点引擎退役拒绝；project 腿 = 拆除拒绝"):
     val system = ActorSystem(s"mailattach-b6c-${java.util.UUID.randomUUID().toString.take(6)}")
     val node = callErr(
       qIn("address" -> "node:n-9", "message" -> "hi"),
       ctx(dispatcher = true).copy(actorSystem = Some(system))
     )
     assert(!node.contains(MailTool.ErrVisionUnsupportedLeg), s"无 images 不得命中本闸: $node")
-    assert(node.contains("no project context"), s"既有判定须逐字保留: $node")
+    assert(
+      node.contains("chain nodes are retired") && node.contains("delegate:<id>") && node.contains("Nebula"),
+      s"node 腿 = 节点引擎退役后的显式拒绝（指路 delegate:<id> / Nebula）: $node"
+    )
     val proj = callErr(
       qIn("address" -> "project:any", "message" -> "hi"),
       // project-trigger 拆除批：零触发面——拒绝与挂载状态无关。
