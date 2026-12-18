@@ -108,6 +108,12 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual(env["EMAIL_AUTH_CODE"], "${secret:email-auth-code}")
         self.assertEqual(env["EMAIL_CARD_TIMEOUT_SEC"], "600")
         self.assertEqual(env["EMAIL_ATTACH_DIR"], "${PLUGIN_DATA}/attachments")
+        # 显式服务器覆盖项：默认空串＝未覆盖，只放服务器参数，不放地址/授权码
+        for key in (
+            "EMAIL_IMAP_HOST", "EMAIL_IMAP_PORT", "EMAIL_IMAP_IMPLICIT_TLS",
+            "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORT", "EMAIL_SMTP_IMPLICIT_TLS",
+        ):
+            self.assertEqual(env.get(key), "", f"覆盖项 {key} 应为空串占位")
         # 不声明受保留的 PLUGIN_ROOT / PLUGIN_DATA 键，也不写任何字面凭据
         self.assertNotIn("PLUGIN_ROOT", env)
         self.assertNotIn("PLUGIN_DATA", env)
@@ -141,6 +147,10 @@ class PackageContractTests(unittest.TestCase):
             "将来由宿主的自动任务", "不注册任何后台定时器", "EMAIL_ADDRESS", "EMAIL_AUTH_CODE",
             "来信提醒", "宿主按 events 声明预置的事件任务", "插件不存水位、不定时",
             "{uids, max_uid, uidvalidity}", "mail-arrival", "minIntervalSec",
+            "smtp.ustc.edu.cn", "ustc.edu.cn", "mail.ustc.edu.cn",
+            "该邮箱域没有预设，请在插件配置里填 IMAP / SMTP 服务器",
+            "EMAIL_IMAP_HOST", "EMAIL_IMAP_PORT", "EMAIL_IMAP_IMPLICIT_TLS",
+            "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORT", "EMAIL_SMTP_IMPLICIT_TLS",
             "500kb", "5 MB", "10 MB", "600",
         ):
             if token == "500kb":
@@ -158,6 +168,8 @@ class PackageContractTests(unittest.TestCase):
         for token in (
             "list_emails", "search_emails", "read_email", "send_email", "check_new_emails",
             "不自动重试", "uidvalidity", "插件不存水位、不定时",
+            "smtp.ustc.edu.cn", "该邮箱域没有预设，请在插件配置里填 IMAP / SMTP 服务器",
+            "EMAIL_IMAP_IMPLICIT_TLS", "EMAIL_SMTP_IMPLICIT_TLS",
         ):
             self.assertIn(token, self.skill_md)
         self.assertNotRegex(self.skill_md, r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")

@@ -29,9 +29,22 @@ email 是**邮件 Bot 插件首版（E0–E3）**：一个 `type: "bot"` 插件�
   - `email-auth-code` → 环境变量 `EMAIL_AUTH_CODE`（授权码 / 应用专用密码）。
   `mcp.json` 里只写 `${secret:email-address}` / `${secret:email-auth-code}` 指针；缺任一个时引擎在
   `acquire` 阶段 fail-closed 报 `PLUGIN_MCP_START_FAILED`，服务端自身在缺环境变量时也直接退出（exit 2）。
-- 服务端按邮箱域名自动选 IMAP / SMTP 预设（QQ / 163 / 126 / Gmail / Outlook / iCloud / 新浪 / 搜狐 / yeah / 阿里），
-  识别不到的域回落到 `imap.<domain>:993` / `smtp.<domain>:465`；可用可选环境变量覆盖：
-  `EMAIL_IMAP_HOST` / `EMAIL_IMAP_PORT` / `EMAIL_SMTP_HOST` / `EMAIL_SMTP_PORT` / `EMAIL_SMTP_IMPLICIT_TLS`。
+- 服务端按邮箱域名自动选 IMAP / SMTP 预设（QQ / foxmail / 163 / 126 / Gmail / Outlook / iCloud /
+  新浪 / 搜狐 / yeah / 阿里 / 中科大邮箱）。预设匹配规则：**先按完整域匹配**（`ustc.edu.cn` 与
+  `mail.ustc.edu.cn` 两条都已登记）；未命中时**逐层去掉 `mail.` / `stu.` / `student.` / `email.` /
+  `webmail.` 前缀后按基域再匹配一次**（例：`…@mail.ustc.edu.cn` → `ustc.edu.cn`，
+  `…@stu.ustc.edu.cn` → `ustc.edu.cn`）。
+- 中科大邮箱预设（2026-12-18 实测，MX 主机同时提供 IMAP 与 SMTP）：IMAP `smtp.ustc.edu.cn:993`
+  隐式 TLS、SMTP `smtp.ustc.edu.cn:465` 隐式 TLS；**不是** `imap.ustc.edu.cn`。
+- **未知域的可操作出路（显式覆盖项）**：插件配置（`mcp.json` 的 `env`，默认空串＝未覆盖）里可填
+  服务器参数——`EMAIL_IMAP_HOST` / `EMAIL_IMAP_PORT` / `EMAIL_IMAP_IMPLICIT_TLS`（`true`/`false`，
+  缺省按端口：993 隐式 TLS、143 STARTTLS）/ `EMAIL_SMTP_HOST` / `EMAIL_SMTP_PORT` /
+  `EMAIL_SMTP_IMPLICIT_TLS`（缺省按端口：465 隐式 TLS、587 STARTTLS）。**有覆盖就用覆盖**（覆盖优先于预设）；
+  覆盖项只放服务器参数，**不放邮箱地址与授权码**（凭据只走 `EMAIL_ADDRESS` / `EMAIL_AUTH_CODE` 的
+  secrets 指针）。既无预设又无覆盖时，连接类工具不出原始异常，统一回一句可操作文本：
+  「该邮箱域没有预设，请在插件配置里填 IMAP / SMTP 服务器」。
+- 覆盖项在插件进程启动（`acquire`）时与 `${secret:…}` 指针一并读取并定死；改覆盖项或换授权码后需重绑 Bot
+  或重启引擎 / 会话重新 `acquire`（同「密钥轮换」口径）。
 - 解释器：`mcp.json` 统一写 `command: "python3"`、`args: ["${PLUGIN_ROOT}/email_mcp_server.py"]`
   （`PluginMcpManager` 只展开 args / env / cwd，不展开 command）。若某台机器只有 `python` 命令，
   把 `mcp.json` 的 `command` 改为本机可用的解释器名（或把 `python3` 加进 `PATH`）——只改这一行。
@@ -75,8 +88,8 @@ email 是**邮件 Bot 插件首版（E0–E3）**：一个 `type: "bot"` 插件�
 
 - 服务端只从环境变量 `EMAIL_ADDRESS` / `EMAIL_AUTH_CODE` 读凭据；工具返回、错误文本、确认卡字段、
   日志都不含授权码；日志里的地址掩码为 `a***@<domain>`。
-- 传输只用 TLS：IMAP 用 `IMAP4_SSL`（993，隐式 TLS），SMTP 用 `SMTP_SSL`（465）或 STARTTLS（587），
-  证书校验开启（`ssl.create_default_context()`），不提供关闭开关。
+- 传输只用 TLS：IMAP 用 `IMAP4_SSL`（993，隐式 TLS）或 STARTTLS（143），SMTP 用 `SMTP_SSL`（465）
+  或 STARTTLS（587），证书校验开启（`ssl.create_default_context()`），不提供关闭开关。
 
 ## 来信提醒 = 宿主按 events 声明预置的事件任务；插件不存水位、不定时
 

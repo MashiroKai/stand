@@ -48,6 +48,16 @@ description: 邮件插件用法纪律——读信三件（列表 / 搜索 / 单�
   到点调它并自己保存水位（插件不存水位、不定时）。Bot 自己**不要**反复轮询它；
   本插件没有任何后台定时器、轮询或 IDLE。
 
+## 邮箱服务器与未知域
+
+- 服务器预设按邮箱域自动选（含中科大邮箱 `ustc.edu.cn` / `mail.ustc.edu.cn` → IMAP 与 SMTP 都是
+  `smtp.ustc.edu.cn`，993 / 465 隐式 TLS）；未命中完整域时逐层去掉 `mail.` / `stu.` / `student.` /
+  `email.` / `webmail.` 前缀按基域再匹配一次。
+- 未知域靠插件配置覆盖：`EMAIL_IMAP_HOST` / `EMAIL_IMAP_PORT` / `EMAIL_IMAP_IMPLICIT_TLS`、
+  `EMAIL_SMTP_HOST` / `EMAIL_SMTP_PORT` / `EMAIL_SMTP_IMPLICIT_TLS`（只放服务器参数，不放凭据）。
+- 既无预设又无覆盖时工具错误会回一句「该邮箱域没有预设，请在插件配置里填 IMAP / SMTP 服务器」，
+  照它提示作者补配置即可，不要臆造主机名。
+
 ## 凭据与安全口径
 
 - 凭据由引擎经 secrets store 指针注入到环境变量，**任何回复里都不要索要、复述或写入授权码**。

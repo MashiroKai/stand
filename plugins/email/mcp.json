@@ -9,7 +9,13 @@
         "EMAIL_ADDRESS": "${secret:email-address}",
         "EMAIL_AUTH_CODE": "${secret:email-auth-code}",
         "EMAIL_CARD_TIMEOUT_SEC": "600",
-        "EMAIL_ATTACH_DIR": "${PLUGIN_DATA}/attachments"
+        "EMAIL_ATTACH_DIR": "${PLUGIN_DATA}/attachments",
+        "EMAIL_IMAP_HOST": "",
+        "EMAIL_IMAP_PORT": "",
+        "EMAIL_IMAP_IMPLICIT_TLS": "",
+        "EMAIL_SMTP_HOST": "",
+        "EMAIL_SMTP_PORT": "",
+        "EMAIL_SMTP_IMPLICIT_TLS": ""
       },
       "timeoutMs": 120000
     }

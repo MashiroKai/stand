@@ -1065,8 +1065,11 @@ class CredentialAndTransportTests(MailTestCase):
             "EMAIL_CARD_TIMEOUT_SEC": "999999",
         }
         config2 = srv.EmailConfig.from_env(env2)
-        self.assertEqual(config2.imap_host, "imap.unknown-provider.test")
-        self.assertEqual(config2.smtp_host, "smtp.unknown-provider.test")
+        # 未知域不再回落猜测的 imap.<域> / smtp.<域>，留空等显式覆盖或可操作错误
+        self.assertEqual(config2.imap_host, "")
+        self.assertEqual(config2.smtp_host, "")
+        self.assertFalse(config2.imap_configured())
+        self.assertFalse(config2.smtp_configured())
         self.assertEqual(config2.card_timeout_sec, 604800)
         self.assertEqual(config2.attach_dir, os.path.join(str(Path(self._tmpdir.name)), "attachments"))
 
@@ -1074,6 +1077,117 @@ class CredentialAndTransportTests(MailTestCase):
             srv.EmailConfig.from_env({"EMAIL_ADDRESS": "user@qq.com"})
         with self.assertRaises(srv.ConfigError):
             srv.EmailConfig.from_env({"EMAIL_AUTH_CODE": "fake"})
+
+    def _cfg(self, address, **extra):
+        env = {
+            "EMAIL_ADDRESS": address,
+            "EMAIL_AUTH_CODE": "fake-code",
+            "EMAIL_ATTACH_DIR": str(self.attach_dir),
+        }
+        env.update(extra)
+        return srv.EmailConfig.from_env(env)
+
+    def test_ustc_presets_and_mail_prefix_fallback(self):
+        # 两条中科大预设：IMAP 与 SMTP 都是 smtp.ustc.edu.cn（smtp.ustc.edu.cn:993 / :465 隐式 TLS）
+        for domain in ("ustc.edu.cn", "mail.ustc.edu.cn"):
+            self.assertIn(domain, srv.MAILBOX_PRESETS)
+            preset = srv.MAILBOX_PRESETS[domain]
+            self.assertEqual(preset[0], "中科大邮箱")
+            self.assertEqual(preset[1], "smtp.ustc.edu.cn")
+            self.assertEqual(preset[2], 993)
+            self.assertEqual(preset[3], "smtp.ustc.edu.cn")
+            self.assertEqual(preset[4], 465)
+            self.assertTrue(preset[5])
+            self.assertNotIn("imap.ustc.edu.cn", preset[1])
+        # 完整域命中与 mail./stu./student./email./webmail. 前缀域回落基域都命中
+        for address in (
+            "user@ustc.edu.cn", "user@mail.ustc.edu.cn", "user@stu.ustc.edu.cn",
+            "user@student.ustc.edu.cn", "user@email.ustc.edu.cn", "user@webmail.ustc.edu.cn",
+        ):
+            config = self._cfg(address)
+            self.assertEqual(config.imap_host, "smtp.ustc.edu.cn", address)
+            self.assertEqual(config.imap_port, 993, address)
+            self.assertTrue(config.imap_implicit_tls, address)
+            self.assertEqual(config.smtp_host, "smtp.ustc.edu.cn", address)
+            self.assertEqual(config.smtp_port, 465, address)
+            self.assertTrue(config.smtp_implicit_tls, address)
+        # 其它服务商的 mail. / webmail. 前缀域同样回落基域
+        qq = self._cfg("user@mail.qq.com")
+        self.assertEqual(
+            (qq.imap_host, qq.imap_port, qq.smtp_host, qq.smtp_port),
+            ("imap.qq.com", 993, "smtp.qq.com", 465),
+        )
+        gmail = self._cfg("user@webmail.gmail.com")
+        self.assertEqual((gmail.imap_host, gmail.smtp_host), ("imap.gmail.com", "smtp.gmail.com"))
+        self.assertEqual(srv.resolve_mailbox_preset("mail.ustc.edu.cn")[1], "smtp.ustc.edu.cn")
+        self.assertIsNone(srv.resolve_mailbox_preset("unknown-provider.test"))
+        self.assertIsNone(srv.resolve_mailbox_preset("mail.unknown-provider.test"))
+
+    def test_overrides_take_precedence_for_preset_and_unknown_domain(self):
+        # 覆盖优先于预设
+        config = self._cfg(
+            "user@qq.com",
+            EMAIL_IMAP_HOST="imap.override.test", EMAIL_IMAP_PORT="1993",
+            EMAIL_SMTP_HOST="smtp.override.test", EMAIL_SMTP_PORT="587",
+        )
+        self.assertEqual((config.imap_host, config.imap_port), ("imap.override.test", 1993))
+        self.assertEqual((config.smtp_host, config.smtp_port), ("smtp.override.test", 587))
+        self.assertTrue(config.imap_implicit_tls)
+        self.assertFalse(config.smtp_implicit_tls)  # 587 → STARTTLS
+        # 未知域 + 显式覆盖全量参数（含 TLS 方式）即可用
+        config2 = self._cfg(
+            "user@unknown-provider.test",
+            EMAIL_IMAP_HOST="mail.unknown.test", EMAIL_IMAP_PORT="993", EMAIL_IMAP_IMPLICIT_TLS="false",
+            EMAIL_SMTP_HOST="send.unknown.test", EMAIL_SMTP_PORT="465", EMAIL_SMTP_IMPLICIT_TLS="0",
+        )
+        self.assertEqual((config2.imap_host, config2.imap_port), ("mail.unknown.test", 993))
+        self.assertEqual((config2.smtp_host, config2.smtp_port), ("send.unknown.test", 465))
+        self.assertFalse(config2.imap_implicit_tls)
+        self.assertFalse(config2.smtp_implicit_tls)
+        # 143 → IMAP STARTTLS（未显式给 TLS 开关时）
+        config3 = self._cfg(
+            "user@unknown-provider.test",
+            EMAIL_IMAP_HOST="mail.unknown.test", EMAIL_IMAP_PORT="143",
+        )
+        self.assertFalse(config3.imap_implicit_tls)
+        self.assertTrue(config3.imap_configured())
+        self.assertFalse(config3.smtp_configured())  # 只覆盖了 IMAP 半边
+
+    def test_unknown_domain_without_preset_or_override_is_actionable_error(self):
+        config = self._cfg("user@unknown-provider.test")
+        attempts = []
+
+        def imap_connector(host, port):
+            attempts.append("imap")
+            return self.fail("unknown domain should not attempt IMAP connect")
+
+        def smtp_connector(host, port, implicit_tls):
+            attempts.append("smtp")
+            return self.fail("unknown domain should not attempt SMTP connect")
+
+        service = srv.EmailService(config, imap_connector=imap_connector, smtp_connector=smtp_connector)
+        cases = (
+            ("list_emails", {}),
+            ("search_emails", {"query": "hello"}),
+            ("read_email", {"uid": 1}),
+            ("check_new_emails", {"since_uid": 0}),
+            ("send_email", {"to": ["bob@example.test"], "subject": "S", "body": "B"}),
+        )
+        for tool_name, args in cases:
+            result = call_tool(service, tool_name, args)
+            self.assertTrue(is_error(result), f"{tool_name} 应返回可操作错误")
+            text = result_text(result)
+            self.assertIn("该邮箱域没有预设，请在插件配置里填 IMAP / SMTP 服务器", text, tool_name)
+            self.assertIn("EMAIL_IMAP_HOST", text, tool_name)
+            self.assertNotIn("unknown-provider.test", text, f"{tool_name} 不应透出域或原始异常")
+            self.assertNotIn("Traceback", text)
+        self.assertEqual(attempts, [])
+        # 已出卡后的确认阶段同样守住（直接调用底层发送）
+        with self.assertRaises(srv.EmailToolError) as ctx:
+            service._smtp_send({
+                "to": ["bob@example.test"], "cc": [], "subject": "S", "body": "B", "attachments": [],
+            })
+        self.assertIn("该邮箱域没有预设，请在插件配置里填 IMAP / SMTP 服务器", ctx.exception.message)
 
     def test_default_imap_connector_uses_tls_with_verification(self):
         captured = {}
@@ -1094,6 +1208,29 @@ class CredentialAndTransportTests(MailTestCase):
         self.assertEqual(result, "imap-sentinel")
         self.assertEqual(captured["port"], 993)
         ctx = captured["ssl_context"]
+        self.assertIsInstance(ctx, ssl.SSLContext)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+
+    def test_default_imap_connector_starttls_uses_verifying_context(self):
+        captured = {}
+
+        class FakePlainImap:
+            def __init__(self, host, port, timeout=None):
+                captured["init"] = (host, port, timeout)
+
+            def starttls(self, ssl_context=None):
+                captured["ctx"] = ssl_context
+
+        original = imaplib.IMAP4
+        imaplib.IMAP4 = FakePlainImap
+        try:
+            result = srv.default_imap_connector("imap.example.test", 143, False)
+        finally:
+            imaplib.IMAP4 = original
+        self.assertIsInstance(result, FakePlainImap)
+        self.assertEqual(captured["init"][1], 143)
+        ctx = captured["ctx"]
         self.assertIsInstance(ctx, ssl.SSLContext)
         self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(ctx.check_hostname)

@@ -3,7 +3,7 @@
   "name": "email",
   "version": "1.0.0",
   "type": "bot",
-  "description": "邮件 Bot 插件首版（E0–E3 + E5a 来信提醒声明）：stdio MCP 服务端提供五件工具——list_emails / search_emails / read_email 非交互读信（调用时即时连 IMAP、无后台轮询、60 秒调用侧缓存），send_email 交互性发信（必出 stand.mcp.card/v1 的 structured_confirm 确认卡，作者点确认后才连 SMTP、取消或超时不发送、失败不自动重试），check_new_emails 来信提醒检测（入参 since_uid，返回 {uids, max_uid, uidvalidity}，不取正文；将来由宿主按 events 声明预置的事件触发型任务调用）。清单含 events / taskTemplate（id=mail-arrival，minIntervalSec=60）。通用 IMAP / SMTP，首版单账户；凭据只走 secrets store 指针，只用 TLS；插件不存水位、不定时。不适用于多账户、验证码窗口、后台轮询与内置邮件感知链路。",
+  "description": "邮件 Bot 插件首版（E0–E3 + E5a 来信提醒声明）：stdio MCP 服务端提供五件工具——list_emails / search_emails / read_email 非交互读信（调用时即时连 IMAP、无后台轮询、60 秒调用侧缓存），send_email 交互性发信（必出 stand.mcp.card/v1 的 structured_confirm 确认卡，作者点确认后才连 SMTP、取消或超时不发送、失败不自动重试），check_new_emails 来信提醒检测（入参 since_uid，返回 {uids, max_uid, uidvalidity}，不取正文；将来由宿主按 events 声明预置的事件触发型任务调用）。清单含 events / taskTemplate（id=mail-arrival，minIntervalSec=60）。邮箱域预设（含中科大邮箱 ustc.edu.cn / mail.ustc.edu.cn，支持 mail. 等前缀域回落基域）加显式服务器覆盖项（EMAIL_IMAP_* / EMAIL_SMTP_*），未知域回可操作提示。通用 IMAP / SMTP，首版单账户；凭据只走 secrets store 指针，只用 TLS；插件不存水位、不定时。不适用于多账户、验证码窗口、后台轮询与内置邮件感知链路。",
   "useWhen": "需要读取或搜索邮箱、读单封邮件正文、在用户确认卡片后发送邮件，或为将来的来信提醒自动任务检查新信 uid 时使用。",
   "keywords": ["email", "mail", "imap", "smtp", "邮件", "Bot"],
   "author": {

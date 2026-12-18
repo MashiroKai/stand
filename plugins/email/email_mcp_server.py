@@ -104,7 +104,40 @@ MAILBOX_PRESETS = {
     "sohu.com": ("搜狐邮箱", "imap.sohu.com", 993, "smtp.sohu.com", 465, True),
     "yeah.net": ("网易 yes", "imap.yeah.net", 993, "smtp.yeah.net", 465, True),
     "aliyun.com": ("阿里邮箱", "imap.aliyun.com", 993, "smtp.aliyun.com", 465, True),
+    # 中科大邮箱：实测（2026-12-18）IMAP 在 smtp.ustc.edu.cn:993（隐式 TLS）、
+    # SMTP 在 smtp.ustc.edu.cn:465（隐式 TLS）——MX 主机同时提供 IMAP 与 SMTP，
+    # 不要写成 imap.ustc.edu.cn。mail.ustc.edu.cn 与基域 ustc.edu.cn 都登记。
+    "ustc.edu.cn": ("中科大邮箱", "smtp.ustc.edu.cn", 993, "smtp.ustc.edu.cn", 465, True),
+    "mail.ustc.edu.cn": ("中科大邮箱", "smtp.ustc.edu.cn", 993, "smtp.ustc.edu.cn", 465, True),
 }
+
+# 「mail. / stu. / student. / email. / webmail.」这类前缀域回落到基域再匹配一次。
+MAILBOX_DOMAIN_PREFIXES = ("mail.", "stu.", "student.", "email.", "webmail.")
+
+
+def resolve_mailbox_preset(domain: str):
+    """先按完整域匹配预设；未命中时逐层去掉常见前缀后按基域再匹配一次。"""
+    text = (domain or "").strip().lower().rstrip(".")
+    if not text:
+        return None
+    current = text
+    for _ in range(len(MAILBOX_DOMAIN_PREFIXES) + 1):
+        if current in MAILBOX_PRESETS:
+            return MAILBOX_PRESETS[current]
+        for prefix in MAILBOX_DOMAIN_PREFIXES:
+            if current.startswith(prefix) and len(current) > len(prefix):
+                current = current[len(prefix):]
+                break
+        else:
+            return None
+    return MAILBOX_PRESETS.get(current)
+
+
+UNKNOWN_DOMAIN_MESSAGE = (
+    "该邮箱域没有预设，请在插件配置里填 IMAP / SMTP 服务器"
+    "（EMAIL_IMAP_HOST / EMAIL_IMAP_PORT / EMAIL_IMAP_IMPLICIT_TLS / "
+    "EMAIL_SMTP_HOST / EMAIL_SMTP_PORT / EMAIL_SMTP_IMPLICIT_TLS）。"
+)
 
 
 # ── 错误与日志（凭据纪律）─────────────────────────────────────────────
@@ -168,6 +201,7 @@ class EmailConfig:
         smtp_host: str,
         smtp_port: int,
         smtp_implicit_tls: bool,
+        imap_implicit_tls: bool = True,
     ):
         self.address = address
         self.auth_code = auth_code
@@ -175,9 +209,16 @@ class EmailConfig:
         self.card_timeout_sec = card_timeout_sec
         self.imap_host = imap_host
         self.imap_port = imap_port
+        self.imap_implicit_tls = imap_implicit_tls
         self.smtp_host = smtp_host
         self.smtp_port = smtp_port
         self.smtp_implicit_tls = smtp_implicit_tls
+
+    def imap_configured(self) -> bool:
+        return bool(self.imap_host)
+
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host)
 
     @classmethod
     def from_env(cls, env=None) -> "EmailConfig":
@@ -192,22 +233,29 @@ class EmailConfig:
                 + "（应由引擎按 mcp.json 的 ${secret:...} 指针注入；请在 secrets store 写入 email-address 与 email-auth-code）"
             )
         domain = address.rsplit("@", 1)[-1].strip().lower() if "@" in address else ""
-        preset = MAILBOX_PRESETS.get(domain)
+        preset = resolve_mailbox_preset(domain)
         if preset:
-            _provider, imap_host, imap_port, smtp_host, smtp_port, implicit_tls = preset
+            _provider, p_imap_host, p_imap_port, p_smtp_host, p_smtp_port, p_smtp_implicit = preset
         else:
-            host_base = domain or "localhost.invalid"
-            imap_host, imap_port, smtp_host, smtp_port, implicit_tls = (
-                f"imap.{host_base}", 993, f"smtp.{host_base}", 465, True,
-            )
-        imap_host = (env.get("EMAIL_IMAP_HOST") or imap_host).strip()
-        smtp_host = (env.get("EMAIL_SMTP_HOST") or smtp_host).strip()
-        imap_port = _env_port(env.get("EMAIL_IMAP_PORT"), imap_port)
-        smtp_port = _env_port(env.get("EMAIL_SMTP_PORT"), smtp_port)
+            # 既无预设又无显式覆盖：不回落到猜测的 imap.<域> / smtp.<域>，
+            # 留空并在每次连服务器前回一句可操作错误（见 UNKNOWN_DOMAIN_MESSAGE）。
+            p_imap_host, p_imap_port, p_smtp_host, p_smtp_port, p_smtp_implicit = "", 993, "", 465, True
+        # 显式覆盖项与 ${secret:…} 指针在 acquire（进程启动 from_env）时一并读取并定死；
+        # 之后换值需重新 acquire（设计稿「密钥轮换」一行）。
+        imap_host = (env.get("EMAIL_IMAP_HOST") or p_imap_host).strip()
+        smtp_host = (env.get("EMAIL_SMTP_HOST") or p_smtp_host).strip()
+        imap_port = _env_port(env.get("EMAIL_IMAP_PORT"), p_imap_port)
+        smtp_port = _env_port(env.get("EMAIL_SMTP_PORT"), p_smtp_port)
+        imap_implicit = True
+        if env.get("EMAIL_IMAP_IMPLICIT_TLS") is not None:
+            imap_implicit = _parse_bool_text(env.get("EMAIL_IMAP_IMPLICIT_TLS"), imap_implicit)
+        elif imap_port == 143:
+            imap_implicit = False
+        smtp_implicit = p_smtp_implicit
         if env.get("EMAIL_SMTP_IMPLICIT_TLS") is not None:
-            implicit_tls = _parse_bool_text(env.get("EMAIL_SMTP_IMPLICIT_TLS"), implicit_tls)
+            smtp_implicit = _parse_bool_text(env.get("EMAIL_SMTP_IMPLICIT_TLS"), smtp_implicit)
         elif smtp_port == 587:
-            implicit_tls = False
+            smtp_implicit = False
         attach_dir = (env.get("EMAIL_ATTACH_DIR") or "").strip()
         if not attach_dir:
             plugin_data = (env.get("PLUGIN_DATA") or "").strip()
@@ -227,9 +275,10 @@ class EmailConfig:
             card_timeout_sec=card_timeout,
             imap_host=imap_host,
             imap_port=imap_port,
+            imap_implicit_tls=imap_implicit,
             smtp_host=smtp_host,
             smtp_port=smtp_port,
-            smtp_implicit_tls=implicit_tls,
+            smtp_implicit_tls=smtp_implicit,
         )
 
 
@@ -255,10 +304,14 @@ def _parse_bool_text(raw, fallback: bool) -> bool:
 # ── TLS 连接器（生产路径只用 TLS；测试注入与生产同形的伪连接器）─────────
 
 
-def default_imap_connector(host: str, port: int):
-    """IMAP 只用 TLS（IMAP4_SSL），证书校验开启（create_default_context）。"""
+def default_imap_connector(host: str, port: int, implicit_tls: bool = True):
+    """IMAP 只用 TLS：993 隐式 TLS（IMAP4_SSL），143 起 STARTTLS；证书校验开启。"""
     context = ssl.create_default_context()
-    return imaplib.IMAP4_SSL(host, port, ssl_context=context, timeout=CONNECT_TIMEOUT_SEC)
+    if implicit_tls:
+        return imaplib.IMAP4_SSL(host, port, ssl_context=context, timeout=CONNECT_TIMEOUT_SEC)
+    conn = imaplib.IMAP4(host, port, timeout=CONNECT_TIMEOUT_SEC)
+    conn.starttls(ssl_context=context)
+    return conn
 
 
 def default_smtp_connector(host: str, port: int, implicit_tls: bool):
@@ -633,7 +686,9 @@ class EmailService:
         if not isinstance(config, EmailConfig):
             raise TypeError("config must be an EmailConfig")
         self.config = config
-        self._imap_connector = imap_connector or default_imap_connector
+        self._imap_connector = imap_connector or (
+            lambda host, port: default_imap_connector(host, port, config.imap_implicit_tls)
+        )
         self._smtp_connector = smtp_connector
         self._clock = clock or time.monotonic
         self._cache = {}
@@ -661,6 +716,9 @@ class EmailService:
     # ── IMAP 基础 ────────────────────────────────────────────────
     @contextmanager
     def _imap(self):
+        if not self.config.imap_configured():
+            log_event("imap_connect", result="fail", code="email_servers_not_configured")
+            raise EmailToolError(UNKNOWN_DOMAIN_MESSAGE, "email_servers_not_configured")
         try:
             conn = self._imap_connector(self.config.imap_host, self.config.imap_port)
         except Exception as exc:
@@ -1141,6 +1199,9 @@ class EmailService:
 
     def send_email(self, args: dict) -> dict:
         """出 structured_confirm 确认卡；此调用本身不连接 SMTP。"""
+        if not self.config.smtp_configured():
+            log_event("send_email_card", result="fail", code="email_servers_not_configured")
+            raise EmailToolError(UNKNOWN_DOMAIN_MESSAGE, "email_servers_not_configured")
         draft = self._validate_send_args(args)
         card_id = "email-" + _secrets.token_hex(4)
         initial = draft["initial_values"]
@@ -1275,6 +1336,9 @@ class EmailService:
 
     def _smtp_send(self, draft: dict) -> str:
         """发一次：成功回 messageId；任何失败都回明确错误，不自动重试。"""
+        if not self.config.smtp_configured():
+            log_event("smtp_send", result="fail", code="email_servers_not_configured")
+            raise EmailToolError("未发送邮件：" + UNKNOWN_DOMAIN_MESSAGE, "email_servers_not_configured")
         msg, message_id = self._build_message(draft)
         recipients = list(draft["to"]) + list(draft["cc"])
         connector = self._smtp_connector or default_smtp_connector
