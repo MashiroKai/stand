@@ -238,7 +238,7 @@ reclaim in one step**.
 3. **Demote unmerged worktrees past the 7-day TTL to branch-only (超 7 天 TTL 自动清 WT 留分支).**
    When an unmerged worktree has no activity past its TTL (default 7 days, configured per-tree in
    `.stand/registry/<wt>.json`), `stand-wt.py gc --apply` reclaims only the worktree directory
-   (`git worktree remove <path>`, never `--force`) to free disk and the 10-worktree cap slot, while
+   (`git worktree remove <path>`, never `--force`) to free disk and the 20-worktree cap slot, while
    **keeping the Git branch** and updating `.stand/registry/<wt>.json` to `state: "branch_only"`
    (retaining `purpose`, `task_id`, `base_sha`, etc.). The same three safety preconditions apply
    (clean status, no open process, no in-flight git op) and `pin=true` is exempt; dirty worktrees
@@ -253,14 +253,15 @@ profile). It judges every linked worktree of `git worktree list --porcelain` aga
 primary checkout with no linked worktree passes while explicitly reporting that there was nothing to
 judge.
 
-#### Worktree branch cap (工作树分支上限 — author ruling, 18:28)
+#### Worktree branch cap (工作树分支上限 — author ruling, 18:28; raised to 20 on 2026-12-19)
 
-Author ruling, verbatim: 「除了我们这些固定的分支之外，就是在用的这个 work tree 分支不可以超过 10 个，不然就得合并」.
+Cap raised to 20 by the author on 2026-12-19: 「20吧 那么多worktree说明我们设计的自动合并删树的机制没生效 不能依靠提醒你去删」.
+Original ruling (18:28, applied with the raised limit): 「除了我们这些固定的分支之外，就是在用的这个 work tree 分支不可以超过 10 个，不然就得合并」.
 
 1. **Fixed branches are not counted.** The long-lived branches — `main`, `feat/base`, `dev/main`, `develop`,
    `release/*` — sit outside the cap. Every other local branch that has a linked worktree is an
    「在用」 worktree branch.
-2. **Cap: at most 10 in-use worktree branches.** When the count exceeds 10, each excess branch must
+2. **Cap: at most 20 in-use worktree branches.** When the count exceeds 20, each excess branch must
    either be **merged** into `feat/base` (landing, then reclaim the tree under rule 2 above) or
    **cleaned up** (tree removed and branch retired). Neither may wait indefinitely.
    A patch-equivalent branch (`git cherry feat/base <branch>` shows 0 unlanded patches) that has been

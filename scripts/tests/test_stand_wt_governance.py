@@ -70,7 +70,7 @@ class BranchGovernanceTests(unittest.TestCase):
             self.assertTrue(ghost.exists())
             self.assertFalse(registry.exists())
 
-    def test_new_registry_and_10_worktree_cap(self):
+    def test_new_registry_and_20_worktree_cap(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
             run = make_runner(self, repo)
@@ -82,8 +82,8 @@ class BranchGovernanceTests(unittest.TestCase):
             out = run('python3', TOOL, '--root', str(repo), 'new', 'missing-owners', '--purpose', 'x', expect=2)
             self.assertIn('--task, --owner, and --session are required', out)
 
-            # Create 10 in-use worktrees with required registry metadata.
-            for i in range(10):
+            # Create 20 in-use worktrees with required registry metadata.
+            for i in range(20):
                 wt_name = f'wt-{i:02d}'
                 out = run(
                     'python3', TOOL, '--root', str(repo), 'new', wt_name,
@@ -106,21 +106,21 @@ class BranchGovernanceTests(unittest.TestCase):
                 self.assertEqual(reg['state'], 'active')
                 self.assertFalse(reg['pin'])
 
-            # 10th worktree is blocked without an exception and cannot be created implicitly.
-            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-10', '--purpose', 'over cap', '--task', 'task-over', '--owner', 'test-owner', '--session', 'session-over', expect=2)
-            self.assertIn('in-use worktree cap reached (10/10)', out)
-            self.assertFalse((repo / '.stand' / 'worktrees' / 'wt-10').exists())
+            # 21st worktree is blocked without an exception and cannot be created implicitly.
+            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-20', '--purpose', 'over cap', '--task', 'task-over', '--owner', 'test-owner', '--session', 'session-over', expect=2)
+            self.assertIn('in-use worktree cap reached (20/20)', out)
+            self.assertFalse((repo / '.stand' / 'worktrees' / 'wt-20').exists())
 
             # Emergency requires explicit reason and expiry; record both without auto-pin.
-            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-10', '--purpose', 'emergency override', '--task', 'task-over', '--owner', 'test-owner', '--session', 'session-over', '--emergency', expect=2)
+            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-20', '--purpose', 'emergency override', '--task', 'task-over', '--owner', 'test-owner', '--session', 'session-over', '--emergency', expect=2)
             self.assertIn('--emergency requires --emergency-reason and --emergency-until', out)
             future = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).isoformat()
-            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-10', '--purpose', 'emergency override', '--task', 'task-over', '--owner', 'test-owner', '--session', 'session-over', '--emergency', '--emergency-reason', 'capacity spike', '--emergency-until', future)
-            self.assertIn('WARNING: bypassing in-use worktree cap (10/10)', out)
-            reg10 = json.loads((repo / '.stand' / 'registry' / 'wt-10.json').read_text(encoding='utf-8'))
-            self.assertFalse(reg10['pin'])
-            self.assertEqual(reg10['emergency_reason'], 'capacity spike')
-            self.assertEqual(reg10['session_id'], 'session-over')
+            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-20', '--purpose', 'emergency override', '--task', 'task-over', '--owner', 'test-owner', '--session', 'session-over', '--emergency', '--emergency-reason', 'capacity spike', '--emergency-until', future)
+            self.assertIn('WARNING: bypassing in-use worktree cap (20/20)', out)
+            reg20 = json.loads((repo / '.stand' / 'registry' / 'wt-20.json').read_text(encoding='utf-8'))
+            self.assertFalse(reg20['pin'])
+            self.assertEqual(reg20['emergency_reason'], 'capacity spike')
+            self.assertEqual(reg20['session_id'], 'session-over')
 
     def test_orphan_claim_and_dirty_archive_are_non_destructive(self):
         with tempfile.TemporaryDirectory() as temp:
