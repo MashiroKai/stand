@@ -7,7 +7,7 @@ import { EVENTS } from '../events.js';
 // ctrl/cmd+wheel and ⌘/ctrl key presses over the iframe reach the parent
 // through zoomBridgeScript postMessage (cross-frame events don't bubble).
 
-import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, anchorNavScript, bindLocalLinkBridge, imgClickScript } from './shared.js';
+import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, anchorNavScript, bindLocalLinkBridge, imgClickScript, readCanvasSafeAreaInsets, observeCanvasSafeArea } from './shared.js';
 import { frameFindScript } from '../fileSearch.js';
 import { makeReference } from '../reference.js';
 import { t } from '../i18n.js';
@@ -354,6 +354,27 @@ function syncPaneBackgroundFromFrame(pane, iframe) {
   pane.style.backgroundColor = bg;
 }
 
+/** 悬浮 chrome 让位 = **iframe 文档内部**的首尾滚动内边距（canvas-floating 标准）：
+ *  iframe 自身满高铺满 pane（不裁短、不留占位带），文档 body 上下各垫出悬浮
+ *  胶囊/工具条的净空并同步 scroll-padding —— 首屏首行落在钮下、末行能滚到
+ *  工具条之上，滚动途中正文从按钮下方穿过（与 Markdown 面同一语义）。
+ *  @param {HTMLElement|number} paneOrTop
+ *  @param {number} [maybeBottom]
+ *  @returns {string} */
+function htmlSafeAreaCSS(paneOrTop, maybeBottom) {
+  let top = 0;
+  let bottom = 0;
+  if (typeof paneOrTop === 'number') {
+    top = paneOrTop;
+    bottom = Number(maybeBottom) || 0;
+  } else if (paneOrTop) {
+    ({ top, bottom } = readCanvasSafeAreaInsets(paneOrTop));
+  }
+  const padTop = Math.max(12, top);
+  const padBottom = Math.max(12, bottom);
+  return `html body{padding-top:${padTop}px!important;padding-bottom:${padBottom}px!important;scroll-padding-top:${padTop}px!important;scroll-padding-bottom:${padBottom}px!important;}`;
+}
+
 function initCanvasThemeWatcher() {
   if (_canvasThemeWatcherInit) return;
   _canvasThemeWatcherInit = true;
@@ -588,10 +609,12 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
 
   // 3. Build theme CSS from parent document
   const themeCSS = buildThemeVarsCSS();
-  // Container-level safe-area clearance: pane owns top/bottom clearance so
-  // position:fixed/sticky headers, 100vh shells, and opaque-origin frames
-  // never get overlapped by floating Canvas chrome, with zero double padding.
-  pane.classList.add('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
+  // Iframe content owns scrolling, so its initial chrome clearance must scroll
+  // away inside the document, not shrink the iframe below a permanent band.
+  // 回归回滚（2026-12-18 作者令）：pane 不再挂 canvas-viewer-safe-top/bottom
+  // （那会把 iframe 裁在顶部胶囊之下 / 底部工具条之上 = 两条占位带）。
+  const initialSafeArea = readCanvasSafeAreaInsets(pane);
+  const mobileClearanceCSS = htmlSafeAreaCSS(initialSafeArea.top, initialSafeArea.bottom);
   pane.style.backgroundColor = 'var(--color-bg, var(--color-surface, transparent))';
 
   // 4. CSS overrides for graphviz SVGs: edges/labels use theme vars, not hardcoded black
@@ -638,7 +661,7 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   <\/script>`;
 
   // 6. Assemble srcdoc with base styles (transparent bg, theme-aware, scrollable)
-  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${selectionBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript()}${themePropScript}</body></html>`;
+  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style><style id="nf-mobile-clearance">${mobileClearanceCSS}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${selectionBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript()}${themePropScript}</body></html>`;
 
   const iframe = document.createElement('iframe');
   iframe.style.width = '100%';
@@ -660,8 +683,16 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
     : 'allow-scripts allow-same-origin allow-forms allow-popups');
   iframe.setAttribute('scrolling', 'auto');
   iframe.dataset.nfCanvasHtml = '1';
+  const applyFrameSafeArea = (top, bottom) => {
+    try {
+      const style = iframe.contentDocument?.getElementById('nf-mobile-clearance');
+      if (style) style.textContent = htmlSafeAreaCSS(top, bottom);
+    } catch { /* A navigated cross-origin frame owns its own layout. */ }
+  };
   iframe.addEventListener('load', () => {
     syncPaneBackgroundFromFrame(pane, iframe);
+    const { top, bottom } = readCanvasSafeAreaInsets(pane);
+    applyFrameSafeArea(top, bottom);
     try {
       pane.dispatchEvent(new CustomEvent(EVENTS.HTML_IFRAME_READY, {
         bubbles: true,
@@ -671,6 +702,8 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   });
   iframe.srcdoc = srcdoc;
   pane.appendChild(iframe);
+  /** @type {any} */ (pane)._nfStopHtmlSafeArea?.();
+  /** @type {any} */ (pane)._nfStopHtmlSafeArea = observeCanvasSafeArea(pane, ({ top, bottom }) => applyFrameSafeArea(top, bottom));
 
   // Unresolved local references reported by the Pop tool (toolfail batch): list
   // them above the frame so a broken asset is never a silent blank box. This is
@@ -872,7 +905,11 @@ export default {
     }
     slot._nfZoomDestroy = null;
     slot._nfHtmlZoom = null;
-    pane.classList.remove('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
+    if (typeof slot._nfStopHtmlSafeArea === 'function') {
+      try { slot._nfStopHtmlSafeArea(); } catch { /* 观测器已卸 */ }
+    }
+    slot._nfStopHtmlSafeArea = null;
+    slot._nfHtmlSafeArea = null;
     pane.style.backgroundColor = '';
   },
 };

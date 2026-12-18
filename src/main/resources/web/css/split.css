@@ -1,5 +1,5 @@
 /* Browser takeover & live observe: shared Canvas surface and M1 dual-entry toolbar. */
-.takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; box-sizing:border-box; padding-top:var(--cv-safe-top, 56px); }
+.takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; box-sizing:border-box; }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); border-radius:var(--ds-radius-chip); position:relative; z-index:2; }
 .takeover-viewer > .live-viewer-pills,
 .canvas-tab-pane[data-type="url"] > .live-viewer-pills {
@@ -5693,9 +5693,9 @@ a.nf-term:hover { border-bottom-color: currentColor; }
    行起笔），不是「把内容往下推"的一次性补丁：只在钮真在场（body.has-refback，
    syncRefBackButton 挂/摘）时生效，无钮即无垫。手机档同族：第二行钮 72..104 ，
    面顶垫换 --cv-head-2row 手机值（72 + 36 + 8 = 116）。 */
-body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
 body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)),
-body.mobile-layer.has-refback .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.mobile-layer.has-refback .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
 body.mobile-layer.has-refback .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--cv-head-2row, 100px);
   scroll-padding-top: var(--cv-head-2row, 100px);
@@ -6099,7 +6099,7 @@ body.card-window #canvas-panel.card-win-merging { animation: nf-card-win-out 0.1
    padding 同一把尺，语义 = 「首条内容落在按钮/胶囊正下方」。
    safe-area 注：手机页壳 .mobile-page-nohead 已统一垫 env(safe-area-inset-top)
    （dock 页），滚动面在壳内再垫一份会双计 —— 故此处不叠 safe。 */
-body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
+body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane) {
   padding-top: var(--cv-safe-top, var(--mchrome-clear, 72px));
   scroll-padding-top: var(--cv-safe-top, var(--mchrome-clear, 72px));
 }
@@ -6107,7 +6107,7 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
    桌面常态保留顶垫 —— 值同源 `--cv-safe-top`（sapphire.css 单一出生地；
    canvas-overlap-fix 批 2026-11-05 前此处写的是 `calc(--capsule-h 36 + 16)` = 52，
    比统一安全区少 4px，正是「首行贴着胶囊下沿」的档差来源，本批收档到 56）。 */
-#canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
+#canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
 #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--cv-safe-top, calc(var(--capsule-h, 36px) + 16px));
   scroll-padding-top: var(--cv-safe-top, 52px);
@@ -6175,7 +6175,7 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
    同特异性下按源码序取后者。 */
 .canvas-md-scroll,
 .canvas-txt-scroll,
-.canvas-viewer-safe-bottom,
+.canvas-viewer-safe-bottom:not(.canvas-tab-pane),
 .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-bottom: var(--canvas-bottom-clearance, 0px);
   /* 跳转类落点（引用跳转 / 查找命中 roll-into-view）也不许停在钮带底下。 */

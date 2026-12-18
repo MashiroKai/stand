@@ -189,21 +189,27 @@ const GEOM_PROBE = `(() => {
   const iframe = pane.querySelector('iframe[data-nf-canvas-html]');
   if (iframe) {
     const ir = iframe.getBoundingClientRect();
+    const pcs = getComputedStyle(pane);
     let inner = null;
     try {
       const doc = iframe.contentDocument;
-      const nav = doc && doc.getElementById('html-fixed-nav');
-      const foot = doc && doc.getElementById('html-fixed-foot');
+      const firstSec = doc && doc.getElementById('html-first-section');
+      const lastSec = doc && doc.getElementById('html-last-section');
       const bodyCs = doc && doc.body ? getComputedStyle(doc.body) : null;
       inner = {
         bodyPadTop: bodyCs ? bodyCs.paddingTop : null,
         bodyPadBottom: bodyCs ? bodyCs.paddingBottom : null,
         bodyBg: bodyCs ? bodyCs.backgroundColor : null,
-        navScreenTop: nav ? R(ir.top + nav.getBoundingClientRect().top) : null,
-        footScreenBottom: foot ? R(ir.top + foot.getBoundingClientRect().bottom) : null,
+        firstSectionTop: firstSec ? R(ir.top + firstSec.getBoundingClientRect().top) : null,
+        lastSectionBottom: lastSec ? R(ir.top + lastSec.getBoundingClientRect().bottom) : null,
       };
     } catch (_) {}
-    result.html = { iframeTop: R(ir.top), iframeBottom: R(ir.bottom), inner };
+    result.html = {
+      iframeTop: R(ir.top), iframeBottom: R(ir.bottom),
+      panePadTop: R(parseFloat(pcs.paddingTop) || 0),
+      panePadBottom: R(parseFloat(pcs.paddingBottom) || 0),
+      inner,
+    };
   }
 
   const mdScroll = pane.querySelector('.canvas-md-scroll');
@@ -235,12 +241,23 @@ const GEOM_PROBE = `(() => {
   }
 
   if (type === 'url') {
-    const kids = [...pane.children];
-    const bar = kids[0];
-    const hint = kids[kids.length - 1];
+    const body = pane.querySelector('.canvas-url-body');
+    const vp = pane.querySelector('.takeover-viewport');
+    const scroller = vp || body;
+    const sr = scroller ? scroller.getBoundingClientRect() : null;
+    const scs = scroller ? getComputedStyle(scroller) : null;
+    const firstContent = [...pane.querySelectorAll('.canvas-url-bar, .takeover-image, .canvas-url-fallback, .canvas-url-loading, .canvas-url-invalid')].find(vis);
+    const pcs = getComputedStyle(pane);
     result.url = {
-      barTop: bar ? R(bar.getBoundingClientRect().top) : null,
-      hintBottom: hint ? R(hint.getBoundingClientRect().bottom) : null,
+      panePadTop: R(parseFloat(pcs.paddingTop) || 0),
+      scrollerCls: scroller ? String(scroller.className || '') : '',
+      scrollerTop: sr ? R(sr.top) : null,
+      scrollerBottom: sr ? R(sr.bottom) : null,
+      scrollerPadTop: scs ? R(parseFloat(scs.paddingTop) || 0) : null,
+      scrollerPadBottom: scs ? R(parseFloat(scs.paddingBottom) || 0) : null,
+      firstCls: firstContent ? String(firstContent.className || '') : '',
+      firstTop: firstContent ? R(firstContent.getBoundingClientRect().top) : null,
+      firstBottom: firstContent ? R(firstContent.getBoundingClientRect().bottom) : null,
     };
   }
 
@@ -306,17 +323,38 @@ async function runSuite(modeName, width, height, colorScheme) {
     absPath: `/tmp/test-${tag}.html`,
   });
   const htmlRes = await s.page.evaluate(GEOM_PROBE);
-  writeFileSync(join(OUT, `${tag}-html.png`), await shoot(s.page, isMobile ? {} : { selector: '#canvas-panel' }));
-  record(`${tag}-html-top`, `${tag} html 顶部防遮挡（含 fixed nav）`,
-    htmlRes.ok && htmlRes.html && htmlRes.html.iframeTop >= htmlRes.topChromeBottom - 1 &&
-    (htmlRes.html.inner?.navScreenTop ?? htmlRes.html.iframeTop) >= htmlRes.topChromeBottom - 1 &&
-    htmlRes.html.inner?.bodyPadTop === '0px',
-    `iframeTop=${htmlRes.html?.iframeTop} topChromeBottom=${htmlRes.topChromeBottom} navScreenTop=${htmlRes.html?.inner?.navScreenTop} bodyPadTop=${htmlRes.html?.inner?.bodyPadTop}`);
-  record(`${tag}-html-bottom`, `${tag} html 底部防遮挡（含 fixed footer）`,
-    htmlRes.ok && htmlRes.html && htmlRes.html.iframeBottom <= htmlRes.bottomChromeTop + 1 &&
-    (htmlRes.html.inner?.footScreenBottom ?? htmlRes.html.iframeBottom) <= htmlRes.bottomChromeTop + 1 &&
-    htmlRes.html.inner?.bodyPadBottom === '0px',
-    `iframeBottom=${htmlRes.html?.iframeBottom} bottomChromeTop=${htmlRes.bottomChromeTop} footScreenBottom=${htmlRes.html?.inner?.footScreenBottom} bodyPadBottom=${htmlRes.html?.inner?.bodyPadBottom}`);
+  writeFileSync(join(OUT, `${tag}-html-top.png`), await shoot(s.page, isMobile ? {} : { selector: '#canvas-panel' }));
+  // 悬浮设计（2026-12-18 回滚 15b9271ef）：内容容器全幅铺到视口上下缘、与悬浮
+  // chrome 重叠（滚动可穿过），首/尾可达性由文档内部滚动内边距承担。
+  record(`${tag}-html-floating`, `${tag} html 内容容器全幅悬浮（不裁短、无占位带、从按钮下方穿过）`,
+    htmlRes.ok && htmlRes.html &&
+    htmlRes.html.iframeTop <= htmlRes.pane.top + 1 &&
+    htmlRes.html.iframeBottom >= htmlRes.pane.bottom - 1 &&
+    htmlRes.html.iframeTop < htmlRes.topChromeBottom - 0.5 &&
+    htmlRes.html.iframeBottom > htmlRes.bottomChromeTop + 0.5 &&
+    htmlRes.html.panePadTop === 0 && htmlRes.html.panePadBottom === 0,
+    `iframe=${htmlRes.html?.iframeTop}..${htmlRes.html?.iframeBottom} pane=${htmlRes.pane?.top}..${htmlRes.pane?.bottom} chrome=${htmlRes.topChromeBottom}..${htmlRes.bottomChromeTop} panePad=${htmlRes.html?.panePadTop}/${htmlRes.html?.panePadBottom}`);
+  record(`${tag}-html-top`, `${tag} html 初态让位（文档内 body padding-top，首块在悬浮钮之下）`,
+    htmlRes.ok && htmlRes.html &&
+    parseFloat(htmlRes.html.inner?.bodyPadTop || '0') >= 12 &&
+    htmlRes.html.inner?.firstSectionTop >= htmlRes.topChromeBottom - 1,
+    `bodyPadTop=${htmlRes.html?.inner?.bodyPadTop} firstSectionTop=${htmlRes.html?.inner?.firstSectionTop} >= topChromeBottom=${htmlRes.topChromeBottom}`);
+  await s.page.evaluate(() => {
+    const f = document.querySelector('.canvas-tab-pane.active iframe[data-nf-canvas-html]');
+    if (f && f.contentDocument) {
+      const d = f.contentDocument;
+      d.documentElement.scrollTop = d.documentElement.scrollHeight;
+      if (d.body) d.body.scrollTop = d.documentElement.scrollHeight;
+    }
+  });
+  await settle(s.page, 250);
+  const htmlBot = await s.page.evaluate(GEOM_PROBE);
+  writeFileSync(join(OUT, `${tag}-html-bottom.png`), await shoot(s.page, isMobile ? {} : { selector: '#canvas-panel' }));
+  record(`${tag}-html-bottom`, `${tag} html 末行可达（文档内 body padding-bottom，末块滚到悬浮控件之上）`,
+    htmlBot.ok && htmlBot.html &&
+    parseFloat(htmlBot.html.inner?.bodyPadBottom || '0') >= 12 &&
+    htmlBot.html.inner?.lastSectionBottom <= htmlBot.bottomChromeTop + 1,
+    `bodyPadBottom=${htmlBot.html?.inner?.bodyPadBottom} lastSectionBottom=${htmlBot.html?.inner?.lastSectionBottom} <= bottomChromeTop=${htmlBot.bottomChromeTop}`);
   record(`${tag}-html-bg`, `${tag} html 背景统一 & overflowX===0`,
     htmlRes.ok && htmlRes.overflowX === 0 && htmlRes.pane.bg === htmlRes.html?.inner?.bodyBg,
     `paneBg=${htmlRes.pane?.bg} bodyBg=${htmlRes.html?.inner?.bodyBg} overflowX=${htmlRes.overflowX}`);
@@ -376,9 +414,18 @@ async function runSuite(modeName, width, height, colorScheme) {
       url: 'https://example.com/',
     });
     const urlRes = await s.page.evaluate(GEOM_PROBE);
-    record(`${modeName}-url`, `${modeName} url 顶/底防遮挡 & overflowX===0`,
-      urlRes.url?.barTop >= urlRes.topChromeBottom - 1 && urlRes.url?.hintBottom <= urlRes.bottomChromeTop + 1 && urlRes.overflowX === 0,
-      `barTop=${urlRes.url?.barTop} >= ${urlRes.topChromeBottom}; hintBottom=${urlRes.url?.hintBottom} <= ${urlRes.bottomChromeTop}; overflowX=${urlRes.overflowX}`);
+    const urlFloatingOk = !isMobile || (
+      urlRes.url?.scrollerTop <= urlRes.pane.top + 1 &&
+      urlRes.url?.scrollerBottom >= urlRes.pane.bottom - 1 &&
+      (urlRes.url?.scrollerPadTop || 0) > 0 &&
+      (urlRes.url?.scrollerPadBottom || 0) > 0
+    );
+    record(`${modeName}-url`, `${modeName} url 内容全幅悬浮 + 降级卡/流首块顶底可达 & overflowX===0`,
+      urlFloatingOk &&
+      urlRes.url?.firstTop >= urlRes.topChromeBottom - 1 &&
+      urlRes.url?.firstBottom <= urlRes.bottomChromeTop + 1 &&
+      urlRes.overflowX === 0,
+      `scroller=${urlRes.url?.scrollerCls} [${urlRes.url?.scrollerTop}..${urlRes.url?.scrollerBottom}] pad=${urlRes.url?.scrollerPadTop}/${urlRes.url?.scrollerPadBottom} first=${urlRes.url?.firstCls} [${urlRes.url?.firstTop}..${urlRes.url?.firstBottom}] chrome=${urlRes.topChromeBottom}..${urlRes.bottomChromeTop} overflowX=${urlRes.overflowX}`);
 
     // 6. YAML (scrollable pane family)
     await openDoc(s, {

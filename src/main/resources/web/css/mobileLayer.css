@@ -2117,8 +2117,8 @@ body.mobile-layer .mf-strip-chip { pointer-events: auto; }
    放在顶栏下面」的原语义，只是顶栏变高了）。
    特异性注：split.css 的同源规则是 `#canvas-content .canvas-md-scroll.canvas-viewer-
    safe-top`（(1,2,0)），本条带 id + 类链 (1,4,0) 才压得住；别把它降成无 id 形态。 */
-body.mobile-layer #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
-body.mobile-layer .mf-canvas-page .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.mobile-layer #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
+body.mobile-layer .mf-canvas-page .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
 body.mobile-layer #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)),
 body.mobile-layer .mf-canvas-page .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
@@ -6054,9 +6054,9 @@ body.mobile-layer:has(.mf-cv-host > .canvas-tab-pane:is([data-type="browser-take
   max-width: 100%;
   overflow: hidden;
 }
-body.mobile-layer .takeover-viewer {
-  padding-top: var(--mf-strip-h, var(--mchrome-clear, 72px));
-}
+/* 2026-12-18 回滚（回归 15b9271ef）：`.takeover-viewer` 是查看器**外层 pane**，
+   不再给 pane 垫顶带——顶部初态让位由内层滚动容器 `.takeover-viewport` 的
+   `.canvas-safe-top` padding 承担（随内容滚动、内容从悬浮钮下穿过）。 */
 body.mobile-layer #canvas-content .cu-watch-root > .takeover-viewport.canvas-viewer-safe-top,
 body.mobile-layer .mf-canvas-page .cu-watch-root > .takeover-viewport.canvas-viewer-safe-top {
   padding-top: 0;
@@ -6086,15 +6086,21 @@ body.mobile-layer .mobile-page[data-page="canvas"] .takeover-image {
 /* ── Canvas `url` 页签手机端顶/底悬浮胶囊让位 + 内置浏览器流适配 ─────────── */
 body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"],
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] {
-  padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
+  padding-top: 0;
   padding-bottom: 0;
   box-sizing: border-box;
   max-width: 100%;
   overflow: hidden;
 }
-body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"] .takeover-viewer,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .takeover-viewer {
-  padding-top: 0;
+/* URL 页签的降级卡（无浏览器流 ⇒ 无 .takeover-viewer/.takeover-viewport）：
+   外层 pane 已全幅零垫，初态顶/底让位内收进 .canvas-url-body 自身的滚动内边距
+   —— 卡片落在悬浮钮之下、末边不被底部控件带盖住；滚动流（有 .takeover-viewer）
+   由 .takeover-viewport 自持内边距，不在这里双垫。 */
+body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"] .canvas-url-body:not(:has(.takeover-viewer)),
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .canvas-url-body:not(:has(.takeover-viewer)) {
+  padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
+  padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end), calc(var(--mf-row-bottom, 70px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px)));
+  overflow-y: auto;
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .takeover-text-input:not([hidden]) {
   bottom: calc(var(--mf-row-bottom) + var(--fab-size, 40px) + var(--ds-space-2));
@@ -7506,7 +7512,7 @@ body.mobile-layer .mobile-page[data-page="canvas"] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
-body.mobile-layer .mobile-page[data-page="canvas"] :is(.canvas-md-scroll, .canvas-txt-scroll, .canvas-viewer-safe-bottom, .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer))) {
+body.mobile-layer .mobile-page[data-page="canvas"] :is(.canvas-md-scroll, .canvas-txt-scroll, .canvas-viewer-safe-bottom:not(.canvas-tab-pane), .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer))) {
   bottom: 0;
   padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
   scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
