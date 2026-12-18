@@ -3,6 +3,7 @@ package nebflow.core.project
 import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
+import nebflow.shared.NebflowLogger
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, StandardCopyOption}
@@ -21,6 +22,8 @@ import scala.util.Try
  */
 object DeliveryConfigStore:
 
+  private val logger = NebflowLogger.forName("stand.delivery.config")
+
   final case class DeliveryConfig(
     version: Int,
     mode: String,
@@ -30,7 +33,9 @@ object DeliveryConfigStore:
     gateTier: String,
     acceptCheck: Option[String],
     mergeOnComplete: Boolean,
-    fileExists: Boolean
+    fileExists: Boolean,
+    policyFileMissing: Boolean = false,
+    policySearchedPaths: List[String] = Nil
   )
 
   /** 面板可写的五个字段；`acceptCheck` 的 Option[Option] = 不改 / 清空 / 设值。 */
@@ -89,10 +94,15 @@ object DeliveryConfigStore:
         dir.getParent match { case parent if parent != null => parent; case _ => ws }
     }.getOrElse(ws)
 
-  private def policyFile(workspace: Path): Path =
+  private def policyCandidates(workspace: Path): (Path, Path) =
     val root = primaryRoot(workspace)
-    val canonical = root.resolve(".stand/branch-policy.json")
-    val legacy = root.resolve(".nebflow/branch-policy.json")
+    (root.resolve(".stand/branch-policy.json"), root.resolve(".nebflow/branch-policy.json"))
+
+  private def canonicalPolicyPath(workspace: Path): Path = policyCandidates(workspace)._1
+  private def legacyPolicyPath(workspace: Path): Path = policyCandidates(workspace)._2
+
+  private def policyFile(workspace: Path): Path =
+    val (canonical, legacy) = policyCandidates(workspace)
     if Files.isRegularFile(canonical) then canonical
     else if Files.isRegularFile(legacy) then legacy
     else canonical
@@ -103,11 +113,31 @@ object DeliveryConfigStore:
   private def str(j: Json, field: String): Option[String] =
     j.hcursor.downField(field).as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
 
-  /** 读（宽容）：文件缺失 = 缺省配置（mode A / version 1 / 目标线 main）；坏 JSON = Left（人话）。 */
+  /** 读（宽容）：文件缺失 = 缺省配置（mode A / version 1 / 目标线 main），但必须可见
+    * （WARN 日志写清找过的两个路径 + 面板数据 policyFileMissing=true）；坏 JSON = Left（人话）。 */
   def read(workspace: Path): Either[String, DeliveryConfig] =
-    val file = policyFile(workspace)
+    val (canonical, legacy) = policyCandidates(workspace)
+    val searched = List(
+      canonical.toAbsolutePath.normalize.toString,
+      legacy.toAbsolutePath.normalize.toString
+    )
+    val file =
+      if Files.isRegularFile(canonical) then canonical
+      else if Files.isRegularFile(legacy) then legacy
+      else canonical
     if !Files.isRegularFile(file) then
-      Right(DeliveryConfig(1, "A", "", "main", Nil, "two-tier-format-affected-tests", None, true, fileExists = false))
+      logger.warnSync(
+        s"branch-policy.json missing: searched ${searched.head} and ${searched.last} " +
+          "— delivery config falls back to defaults (mode=A, integrationLine=main)"
+      )
+      Right(
+        DeliveryConfig(
+          1, "A", "", "main", Nil, "two-tier-format-affected-tests", None, true,
+          fileExists = false,
+          policyFileMissing = true,
+          policySearchedPaths = searched
+        )
+      )
     else
       decode[Json](Files.readString(file, StandardCharsets.UTF_8)) match
         case Left(err) => Left(s"策略文件不是合法 JSON：${err.getMessage}")
@@ -124,7 +154,9 @@ object DeliveryConfigStore:
               gateTier = str(j, "gateTier").getOrElse("two-tier-format-affected-tests"),
               acceptCheck = str(j, "acceptCheck"),
               mergeOnComplete = j.hcursor.downField("mergeOnComplete").as[Option[Boolean]].toOption.flatten.getOrElse(true),
-              fileExists = true
+              fileExists = true,
+              policyFileMissing = false,
+              policySearchedPaths = searched
             )
           )
 
@@ -191,7 +223,13 @@ object DeliveryConfigStore:
                   gateTier = str(next, "gateTier").getOrElse("two-tier-format-affected-tests"),
                   acceptCheck = str(next, "acceptCheck"),
                   mergeOnComplete = next.hcursor.downField("mergeOnComplete").as[Option[Boolean]].toOption.flatten.getOrElse(true),
-                  fileExists = true
+                  fileExists = true,
+                  policyFileMissing = false,
+                  policySearchedPaths =
+                    List(
+                      canonicalPolicyPath(workspace).toAbsolutePath.normalize.toString,
+                      legacyPolicyPath(workspace).toAbsolutePath.normalize.toString
+                    )
                 )
                 humanReason(current, nextConfig) match
                   case Some(reason) => Left(reason)
