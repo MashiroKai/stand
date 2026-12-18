@@ -594,6 +594,7 @@ private[agent] object AgentFinishTurn:
                 Json.obj(
                   "type" -> "maxTokens".asJson,
                   "sessionId" -> sid.asJson,
+                  "code" -> Defaults.EmptyTurnNoticeCode.asJson,
                   "message" -> Defaults.EmptyTurnNoticeText.asJson
                 )
               )

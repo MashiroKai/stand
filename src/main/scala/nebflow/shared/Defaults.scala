@@ -129,6 +129,7 @@ object Defaults:
    * #5431（提交 C）：空轮可见反馈文案——任何原因导致「正文与工具调用皆空」的轮次结束
    * 都不得静默；随 maxTokens 提示帧（同既有提示卡样式）发往前端。
    */
+  val EmptyTurnNoticeCode: String = "emptyTurn"
   val EmptyTurnNoticeText: String =
     "The model ended this turn without any visible reply (no text and no tool call)."
 

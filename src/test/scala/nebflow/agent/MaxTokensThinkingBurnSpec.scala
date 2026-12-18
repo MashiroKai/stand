@@ -441,9 +441,10 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
           assert(
             maxTokensFrames.exists(f =>
               f.hcursor.get[String]("sessionId").contains(sid) &&
+                f.hcursor.get[String]("code").contains(Defaults.EmptyTurnNoticeCode) &&
                 f.hcursor.get[String]("message").contains(Defaults.EmptyTurnNoticeText)
             ),
-            s"notice frame must carry sessionId=$sid and the empty-turn message: $maxTokensFrames"
+            s"notice frame must carry sessionId=$sid, code=${Defaults.EmptyTurnNoticeCode} and the empty-turn message: $maxTokensFrames"
           )
           val types = fs.flatMap(_.hcursor.get[String]("type").toOption)
           assert(types.contains("done"), s"expected done frame, got $types")

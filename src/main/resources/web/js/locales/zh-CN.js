@@ -2170,6 +2170,8 @@ export default {
   'chat.compacted': '上下文已压缩：{before} → {after} 条消息{detail}',
   'chat.compactFailed': '上下文压缩失败（第 {attempt}/{maxAttempts} 次）',
   'chat.configUpdateFailed': '配置更新失败',
+  // #5431 提交 F：空轮提示按界面语言出文案（引擎 maxTokens 帧带 code，英文 message 兜底）。
+  'chat.emptyTurnNotice': '模型本轮没有输出任何可见内容（没有正文，也没有工具调用）。',
 
   // === Thinking phrases (宇宙主题，口语轻描) ===
   'think.0': '数着星星数了 {d}',
