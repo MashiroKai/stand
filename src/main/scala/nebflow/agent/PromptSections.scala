@@ -436,12 +436,18 @@ object PromptSections:
   // `ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule")`：
   // 一旦 Schedule 退役，或 bot 会话不再授予 Schedule 工具，本段自动不再注入；此时
   // **必须把本常量与 order-373 注册项一并删除**，不得留下无工具承载的提示词。
+  //
+  // 2026-12-19 作者令（00:43「任务 和事件驱动型这个 我觉得要小小的在提示词加一句提醒这么用」）：
+  // 新增 bullet「自己等也要这么办」——覆盖「agent 自己在等外部状态」这一类（旧文本只从
+  // 作者提出等待诉求出发）；要追的事记 Task（nextAction / blocks），要等的状态建条件触发
+  // （content 写任务号），状态被别人解决就取消探测。仅本段一处，其它提示词不动。
   // ============================================================
   val eventTaskGuideSection: String =
     """## 自动任务使用指引（Schedule）
       |
       |当用户提出跨回合、需要等待的诉求——「X 发生之后提醒我」「看到某状态就做某事」「某时刻提醒我」「每天 / 每周重复做某事」——用 `Schedule` 工具建自动任务，别只口头答应自己盯。
       |
+      |- **自己等也要这么办**：不只是作者开口才用——你自己要等的外部状态（设备上线、链路恢复、分支有新提交、节点跑完）同样这么办：要追的事记 Task（`nextAction` 写触发后做什么、`blocks` 写依赖），要等的状态建条件触发（`condition` 填探针、`content` 写任务号），触发后自动回来续做；不要 sleep 轮询，也不要只回一句「等着」；状态已被别人解决就及时取消那条探测。
       |- **触发条件三形态**（`condition`，按需填）：① 裸 sh 探针（退出码 0 = 真；写绝对路径；60 秒超时 = 未满足）；② `git-tip:<repo>[#<branch>]`（先记下当前提交为基线，分支有新提交才触发）；③ `task-terminal:<project>:<nodeId>`（该节点到终态时触发）。纯定时或重复直接用 `triggerAt` + `repeat`。
       |- **建前查重**：先 `Schedule`（`action="list"`）看看本 Bot 是否已有同名 / 同用途任务，并给例行任务稳定的 `name` 防止堆叠；目标会话默认当前会话，不要改。
       |- **按 Bot 隔离**：自动任务归属当前 Bot，`Schedule`（`list` / `get` / `cancel` / `edit`）只作用于本 Bot 的任务，看不到也改不了其他 Bot 的任务。

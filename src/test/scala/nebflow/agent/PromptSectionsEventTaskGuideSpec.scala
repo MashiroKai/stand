@@ -7,6 +7,10 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
 
   private val guideMarker = "## 自动任务使用指引（Schedule）"
 
+  // 2026-12-19 新增 bullet（agent 自己在等外部状态：Task 台账 + 条件触发，不 sleep 轮询 / 不只口头说等着）。
+  private val selfWaitBullet =
+    "- **自己等也要这么办**：不只是作者开口才用——你自己要等的外部状态（设备上线、链路恢复、分支有新提交、节点跑完）同样这么办：要追的事记 Task（`nextAction` 写触发后做什么、`blocks` 写依赖），要等的状态建条件触发（`condition` 填探针、`content` 写任务号），触发后自动回来续做；不要 sleep 轮询，也不要只回一句「等着」；状态已被别人解决就及时取消那条探测。"
+
   private def withIsolatedDataRoot[A](body: => A): A =
     val prevRoot = PathUtil.dataRoot
     val tempRoot = os.pwd / "target" / "test-event-task-guide-isolation"
@@ -29,6 +33,7 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
       assert(blocks.contains("git-tip:<repo>[#<branch>]"), blocks)
       assert(blocks.contains("task-terminal:<project>:<nodeId>"), blocks)
       assert(blocks.contains("每 30 分钟复查"), blocks)
+      assert(blocks.contains(selfWaitBullet), s"self-wait bullet verbatim: $blocks")
       assert(blocks.indexOf("转交任务回报义务") < blocks.indexOf(guideMarker), "order 373 follows bot handoff (372)")
     }
 
@@ -39,6 +44,7 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
       )
       assert(!blocks.contains(guideMarker), blocks)
       assert(!blocks.contains("自动任务使用指引"), blocks)
+      assert(!blocks.contains("自己等也要这么办"), blocks)
       assert(blocks.contains("转交任务回报义务"), "bot handoff section unchanged")
     }
 
@@ -52,6 +58,7 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
       for (label, ctx) <- cases do
         val blocks = buildConditionalBlocks(ctx)
         assert(!blocks.contains(guideMarker), s"$label must not receive the guide: $blocks")
+        assert(!blocks.contains("自己等也要这么办"), s"$label must not receive the self-wait bullet: $blocks")
         val includedOrders = PromptSections.all.filter(_.shouldInclude(ctx)).map(_.order)
         assert(!includedOrders.contains(373), s"$label must not include order 373: $includedOrders")
     }
@@ -91,4 +98,5 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
           .mkString("\n\n")
         assertEquals(current, preChange, "order-373 must not alter any prompt without Schedule+bot")
         assert(!current.contains(guideMarker), current)
+        assert(!current.contains("自己等也要这么办"), current)
     }
