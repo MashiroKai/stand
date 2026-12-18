@@ -32,10 +32,13 @@ import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedDeque, Executors
  */
 final case class LagThresholds(
   /**
-   * 近 5 分钟 `portal uplink inbox full` 事件（每次等容量 strike）上限。
+   * 近 5 分钟 `inboxFull` 受影响**帧数**上限（#5379 方案 1：每帧首次遇满记一次，
+   * 不再是 25ms 退避拍计数——拍数由 `PortalRelayMetrics.uplinkBackpressure` 另记）。
    * 证据：21:26–23:41 共 1356 行 WARN / 135 分钟 ≈ 10 行/分钟；旧报警器每 2–4
    * 次 strike 才落一行（21:29 样本 episode ended after 3/4 strikes），即事件
-   * 量级 ≈ 25+/分钟 ≈ 125/5min。取 20/5min（4/分钟）为早警线，远低于事故读数。
+   * 量级 ≈ 25+/分钟 ≈ 125/5min。取 20/5min（4 帧/分钟）为早警线（口径对齐为帧后
+   * 沿用 20；2026-12-18 现场 1112 拍 ≈ 451 帧且 0 丢帧，见诊断报告
+   * `device-inbox-full-20261218/SUMMARY.md`）。
    */
   inboxFullPer5Min: Int = 20,
   /**
@@ -137,6 +140,7 @@ final class LagScorecard(
 
   // ── 事件入口（既有事件点的轻量调用） ──────────────────────────────────
 
+  /** 一帧在满收件箱上首次遇满（等待循环入口记一次；读数 = 受影响帧数，非退避拍数）。 */
   def recordInboxFull(): Unit = inboxFullCounter.record()
 
   def recordOutboundConnectTimeout(): Unit = outboundConnectTimeoutCounter.record()

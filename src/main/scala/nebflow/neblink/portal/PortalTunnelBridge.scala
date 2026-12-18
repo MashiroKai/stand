@@ -1214,9 +1214,12 @@ private[neblink] final class PortalTunnelBridge(
       while !accepted && !coalesced && !cycleDead(cycle) && !timedOut do
         if waited && nowNanos() >= deadlineNanos then timedOut = true
         else
+          // inboxFull 读数 = 受影响帧数（#5379 方案 1）：每帧**首次**遇满记一次，
+          // 退避拍数另记 PortalRelayMetrics.uplinkBackpressure（拍 ≠ 帧，一帧等
+          // 1s 约 5–6 拍，阈值 20 若按拍计数会误报）。
+          if !waited then LagScorecard.current.recordInboxFull()
           waited = true
           PortalRelayMetrics.recordUplinkBackpressure()
-          LagScorecard.current.recordInboxFull()
           LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
           cycle.alarm
             .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(item))

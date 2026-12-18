@@ -31,7 +31,8 @@ class LagScorecardSpec extends FunSuite:
     assert(line.contains("inboxFull5m=0(total=0)"), clue(line))
     assert(line.contains("reasons=[]"), clue(line))
 
-  test("inboxFull 越阈 + 5 分钟窗口滑出恢复（total 保留）"):
+  test("inboxFull（读数 = 受影响帧数，每帧首次遇满记一次）越阈 + 5 分钟窗口滑出恢复（total 保留）"):
+    assertEquals(LagThresholds().inboxFullPer5Min, 20, "阈值 20 沿用（#5379 方案 1：口径对齐为帧后不调阈值）")
     val (sc, clock) = mk()
     (1 to 20).foreach(_ => sc.recordInboxFull())
     assert(!sc.degraded, "==20 恰好不越阈（阈值 20，> 才开始告警）")

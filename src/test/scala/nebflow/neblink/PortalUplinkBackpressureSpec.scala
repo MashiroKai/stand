@@ -8,7 +8,7 @@ import munit.CatsEffectSuite
 import nebflow.neblink.core.*
 import nebflow.neblink.portal.*
 import nebflow.neblink.portal.PortalWireCodec.*
-import nebflow.shared.PathUtil
+import nebflow.shared.{LagScorecard, PathUtil}
 import org.http4s.HttpApp
 
 import java.nio.charset.StandardCharsets.UTF_8
@@ -266,6 +266,59 @@ class PortalUplinkBackpressureSpec extends CatsEffectSuite:
         _ = assertEquals(dead, Nil, "正常等待不得留下死信")
       yield ()
       end for
+    }
+
+  test("面二: inboxFull 读数 = 受影响帧数（多拍等待只记一次；coalesced 帧不计）"):
+    Dispatcher.parallel[IO].use { _ =>
+      val fake = new FakeWebSocket
+      val bridge = mkBridge(fake)
+      val rid = "00000000-0000-4000-8000-00000000000b"
+      val rid3 = "00000000-0000-4000-8000-00000000000c"
+      val before = LagScorecard.current.inboxFullTotal
+      for
+        cycle <- IO(new PortalTunnelBridge.WsCycle(rid))
+        _ = bridge.wsCycles.put(rid, cycle)
+        _ = (0 until Slots).foreach(i => cycle.uplink.offer(frame(i, rid)))
+        // 假时钟恒 0 ⇒ 永不到预算；满态下按拍退避多轮后才腾位
+        worker <- IO
+          .blocking(
+            bridge.offerUplinkAwaitCapacity(cycle, frame(0x33, rid), waitBudgetMs = 30000L, nowNanos = () => 0L)
+          )
+          .start
+        _ <- IO.sleep(220.millis)
+        beatsMidway <- IO(cycle.alarm.strikeCount)
+        _ = assert(beatsMidway >= 2L, s"expected several backoff beats while full, got $beatsMidway")
+        _ = cycle.uplink.poll()
+        done <- waitUntil(10.seconds)(worker.join.attempt.map(_.isRight))
+        _ = assert(done, "waiter must land once a slot frees")
+        afterOne <- IO(LagScorecard.current.inboxFullTotal)
+        _ = assertEquals(
+          afterOne - before,
+          1L,
+          "multi-beat wait for ONE frame must record inboxFull exactly once (beats are tracked separately)"
+        )
+        // 第二帧同样等容量再成功：再 +1 ⇒ 读数即受影响帧数
+        _ = (0 until Slots).foreach(i => cycle.uplink.offer(frame(i + 1, rid)))
+        worker2 <- IO
+          .blocking(
+            bridge.offerUplinkAwaitCapacity(cycle, frame(0x44, rid), waitBudgetMs = 30000L, nowNanos = () => 0L)
+          )
+          .start
+        _ <- IO.sleep(120.millis)
+        _ = cycle.uplink.poll()
+        done2 <- waitUntil(10.seconds)(worker2.join.attempt.map(_.isRight))
+        _ = assert(done2, "second waiter must land once a slot frees")
+        afterTwo <- IO(LagScorecard.current.inboxFullTotal)
+        _ = assertEquals(afterTwo - before, 2L, "two affected frames ⇒ two inboxFull records")
+        // 队尾同内容帧被 coalesce：不进等待回合，不计 inboxFull
+        cycle3 <- IO(new PortalTunnelBridge.WsCycle(rid3))
+        _ = bridge.wsCycles.put(rid3, cycle3)
+        _ = (0 until Slots - 1).foreach(i => cycle3.uplink.offer(frame(i, rid3)))
+        _ = cycle3.uplink.offer(frame(0x33, rid3))
+        _ = bridge.offerUplinkAwaitCapacity(cycle3, frame(0x33, rid3), waitBudgetMs = 2L, nowNanos = () => 0L)
+        afterCoalesce <- IO(LagScorecard.current.inboxFullTotal)
+        _ = assertEquals(afterCoalesce - before, 2L, "coalesced duplicate is not an affected frame")
+      yield ()
     }
 
   test("面二: 满队列时件排队等容量——pump 腾位后入队，零丢件零死信"):
