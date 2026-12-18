@@ -744,8 +744,7 @@ private[agent] object AgentCompactionHandlers:
     val isContextError = stopReason.toLowerCase.contains("context") ||
       stopReason.toLowerCase.contains("exceeded") || stopReason.toLowerCase.contains("limit") ||
       stopReason.toLowerCase.contains("too long") || stopReason.toLowerCase.contains("too_long")
-    val isMaxTokens = stopReason.equalsIgnoreCase("max_tokens") ||
-      stopReason.equalsIgnoreCase("length")
+    val isMaxTokens = PiLoopWiring.isOutputLimitStopReason(result.stopReason)
     if isContextError then
       logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "context-exceeded", s"stopReason=$stopReason")
       val overflowCapExhausted =

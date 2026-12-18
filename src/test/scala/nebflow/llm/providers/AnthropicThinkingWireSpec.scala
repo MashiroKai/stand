@@ -286,12 +286,16 @@ class AnthropicThinkingWireSpec extends CatsEffectSuite:
   }
 
   test("W14: explicit thinkingKind always wins over the family heuristic") {
-    val f = adapter().wireThinkingFragment(
-      params("glm-5.3-flash", budgetOn, Some(ResolvedThinking(ThinkingKind.Budget)))
-    )
+    val p = params("glm-5.3-flash", budgetOn, Some(ResolvedThinking(ThinkingKind.Budget)))
+    val f = adapter().wireThinkingFragment(p)
+    // #5431 提交 D：显式 Budget 类仍压倒 glm Toggle 启发式（Budget 形态带
+    // budget_tokens，而非 {type:enabled}）；其数值走 outputBudgetFor 同源算式
+    // （family cap 不够时降思考预算保正文保留量，不再原样 32000 出线）。
+    val effectiveBudget = adapter().outputBudgetFor(p)._1
+    assert(effectiveBudget <= 32000, s"effective budget must not raise the request: $effectiveBudget")
     assertEquals(
       thinkingKeyOf(f),
-      Some(Json.obj("type" -> "enabled".asJson, "budget_tokens" -> 32000.asJson)),
+      Some(Json.obj("type" -> "enabled".asJson, "budget_tokens" -> effectiveBudget.asJson)),
       "explicit kind (Budget) overrides the glm toggle heuristic"
     )
   }
