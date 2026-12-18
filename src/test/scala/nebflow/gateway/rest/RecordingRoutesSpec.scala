@@ -1,6 +1,7 @@
 package nebflow.gateway.rest
 
-import cats.effect.{IO, Ref}
+import cats.effect.{Deferred, IO, Ref}
+import cats.effect.syntax.all.*
 import cats.syntax.all.*
 import com.sun.net.httpserver.{HttpExchange, HttpHandler, HttpServer}
 import io.circe.Json
@@ -9,8 +10,17 @@ import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
 import nebflow.core.wiki.TermFixtureDb
 import nebflow.gateway.*
-import nebflow.llm.ModelCandidate
-import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig}
+import nebflow.llm.{AdapterResponse, ModelCandidate, ProviderAdapter, ProviderRegistry, SendMessageParams}
+import nebflow.shared.
+  {
+    AgentModelConfig,
+    LlmProtocol,
+    NebflowServiceConfig,
+    PathUtil,
+    ProviderConfig,
+    ServiceLlmConfig,
+    StreamChunk,
+  }
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 
@@ -18,6 +28,7 @@ import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -60,7 +71,58 @@ class RecordingRoutesSpec extends CatsEffectSuite:
     try f(server)
     finally server.stop(0)
 
-  private def makeApi(tmp: os.Path): IO[(HttpRoutes[IO], GatewaySessionStore, WsHub)] =
+  /** 「整理」腿的脚本化 small-llm 适配器：可切失败；可挂起（并发去重负控）。 */
+  private final class SummarizeAdapter extends ProviderAdapter[IO]:
+    @volatile var fail: Boolean = false
+    @volatile var reply: String = "# 纪要\n\n- 已确认"
+    @volatile var started: Option[Deferred[IO, Unit]] = None
+    @volatile var releaseGate: Option[Deferred[IO, Unit]] = None
+    val calls = new AtomicInteger(0)
+    val sent: AtomicReference[List[SendMessageParams]] = new AtomicReference(Nil)
+
+    def sendMessage(p: SendMessageParams): IO[AdapterResponse] =
+      IO {
+        calls.incrementAndGet()
+        sent.updateAndGet(ps => ps :+ p)
+        fail
+      }.flatMap { isFail =>
+        val waited = started match
+          case None => IO.unit
+          case Some(gate) => gate.complete(()).attempt.void *> releaseGate.map(_.get.void).getOrElse(IO.unit)
+        waited *> (
+          if isFail then IO.raiseError(new RuntimeException("stub llm down"))
+          else IO.pure(AdapterResponse(reply = reply, toolCalls = Nil, usage = None))
+        )
+      }
+
+    def sendMessageStream(params: SendMessageParams): fs2.Stream[IO, StreamChunk] =
+      fs2.Stream.raiseError[IO](new RuntimeException("stream face not expected in this spec"))
+
+    def lastUserText: String =
+      sent
+        .get()
+        .lastOption
+        .map(_.messages.map(_.textContent).mkString("\n"))
+        .getOrElse("")
+
+  /** small-llm 候选桩（候选解析走内核单点，适配器直接返回脚本化结果）。 */
+  private final class SummarizeRegistry(adapter: ProviderAdapter[IO]) extends ProviderRegistry(null, null):
+    override def getCandidatesForAgent(agentModel: Option[AgentModelConfig]): IO[List[ModelCandidate]] =
+      IO.pure(
+        List(
+          ModelCandidate(
+            providerId = "stub",
+            provider = ProviderConfig("https://stub.invalid", "k", LlmProtocol.Anthropic),
+            model = "stub-small"
+          )
+        )
+      )
+    override def getAdapter(providerId: String): IO[ProviderAdapter[IO]] = IO.pure(adapter)
+
+  private def makeApi(
+    tmp: os.Path,
+    providerRegistry: ProviderRegistry = null
+  ): IO[(HttpRoutes[IO], GatewaySessionStore, WsHub)] =
     RecordingPanel.reset() *>
       IO {
         val sessions = GatewaySessionStore.unsafeCreate()
@@ -78,7 +140,7 @@ class RecordingRoutesSpec extends CatsEffectSuite:
           historyArchiver = null,
           fileLockManager = null,
           sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
-          providerRegistry = null,
+          providerRegistry = providerRegistry,
           healthMonitor = null,
           actorSystem = null,
           voiceMutedRef = Ref.unsafe[IO, Boolean](false)
@@ -704,6 +766,252 @@ class RecordingRoutesSpec extends CatsEffectSuite:
       os.remove.all(tmp)
       RecordingPanel.reset().unsafeRunSync()
   }
+  test("整理：完成后生成成稿并持久化；导出写 summary.md 且原文 md 不变；失败/未完成/跨账号/匿名负控") {
+    val tmp = os.temp.dir(prefix = "rec-sum-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      withStubServer(new SeqHandler) { server =>
+        val port = server.getAddress.getPort
+        val adapter = new SummarizeAdapter
+        val registry = new SummarizeRegistry(adapter)
+        (for
+          (api, sessions, _) <- makeApi(tmp, registry)
+          acc <- sessions.create("acc-sum", GatewaySessionStore.OriginRelayMint, "test")
+          other <- sessions.create("acc-sum-other", GatewaySessionStore.OriginRelayMint, "test")
+          eng <- jsonReq(
+            api,
+            Method.POST,
+            "/recording-engines",
+            Json.obj(
+              "name" -> "自建转写服务".asJson,
+              "protocol" -> "openai".asJson,
+              "endpoint" -> s"http://127.0.0.1:$port/v1/audio/transcriptions".asJson,
+              "model" -> "moss-transcribe-diarize".asJson,
+              "apiKey" -> "sk-sum".asJson
+            ),
+            acc
+          )
+          engId = eng.hcursor.downField("engine").downField("id").as[String].toOption.get
+          _ <- jsonReq(
+            api,
+            Method.PUT,
+            "/recording-engines/roles",
+            Json.obj("defaultEngineId" -> engId.asJson),
+            acc
+          )
+          upReq = Request[IO](
+            Method.POST,
+            Uri.unsafeFromString("/uploads/single?sessionId=recordings&name=sum.wav&mimeType=audio/wav")
+          )
+            .withBodyStream(fs2.Stream.emits(AudioTranscode.silenceWav(1.0)).covary[IO])
+            .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          upResp <- api(upReq).value
+          upJson <- upResp.get.as[Json]
+          fileKey = upJson.hcursor.downField("resourceKey").as[String].toOption.get
+          imp <- jsonReq(
+            api,
+            Method.POST,
+            "/recordings/import",
+            Json.obj("path" -> fileKey.asJson, "title" -> "整理测试".asJson),
+            acc
+          )
+          recId = imp.hcursor.downField("recording").downField("id").as[String].toOption.get
+          done <- awaitCompleted(api, acc, recId)
+          before = done.hcursor.downField("recording")
+          _ = assertEquals(before.downField("summaryMarkdown").focus.map(_.isNull), Some(true))
+          _ = assertEquals(before.downField("summaryStatus").focus.map(_.isNull), Some(true))
+          segmentsBefore = before.downField("segments").as[List[Json]].toOption.get
+          audioPath = before.downField("audioPath").as[String].toOption.get
+          audioFile = tmp.toNIO.resolve("uploads").resolve(audioPath)
+          _ = assert(Files.exists(audioFile), s"audio missing: $audioPath")
+
+          // 1. 整理：成功 → 成稿落回记录（四字段）且原文分段不改写。
+          sum <- jsonReq(
+            api,
+            Method.POST,
+            s"/recordings/$recId/summarize",
+            Json.obj("prompt" -> "整理成三条".asJson),
+            acc
+          )
+          rec = sum.hcursor.downField("recording")
+          _ = assertEquals(rec.downField("summaryMarkdown").as[String], Right("# 纪要\n\n- 已确认"))
+          _ = assertEquals(rec.downField("summaryStatus").as[String], Right("ready"))
+          _ = assert(rec.downField("summaryAtMs").as[Long].toOption.exists(_ > 0L))
+          _ = assertEquals(rec.downField("summaryModel").as[String], Right("stub-small"))
+          _ = assertEquals(rec.downField("segments").as[List[Json]].toOption, Some(segmentsBefore))
+          _ = assert(adapter.lastUserText.contains("整理成三条"), adapter.lastUserText)
+          _ = assert(adapter.lastUserText.contains("碲锌镉"), adapter.lastUserText)
+          _ = assert(
+            adapter.sent.get().lastOption.flatMap(_.systemStable).exists(_.contains("会议纪要")),
+            "system prefix must carry the instruction"
+          )
+
+          // 2. 刷新读详情：成稿仍在。
+          detail <- jsonReq(api, Method.GET, s"/recordings/$recId", Json.Null, acc)
+          _ = assertEquals(
+            detail.hcursor.downField("recording").downField("summaryMarkdown").as[String],
+            Right("# 纪要\n\n- 已确认")
+          )
+
+          // 3. 导出：原文 md 与 <id>.summary.md 分写；原文 md 不掺成稿。
+          exp <- jsonReq(api, Method.POST, s"/recordings/$recId/export", Json.Null, acc)
+          _ = assertEquals(
+            exp.hcursor.downField("summaryMarkdownPath").as[String],
+            Right(s"recordings/$recId.summary.md")
+          )
+          _ = assertEquals(exp.hcursor.downField("markdownPath").as[String], Right(s"recordings/$recId.md"))
+          summaryFile = tmp.toNIO.resolve("uploads").resolve("recordings").resolve(s"$recId.summary.md")
+          mdFile = tmp.toNIO.resolve("uploads").resolve("recordings").resolve(s"$recId.md")
+          _ = assert(Files.exists(summaryFile), s"summary file missing: $summaryFile")
+          _ = assert(new String(Files.readAllBytes(summaryFile), StandardCharsets.UTF_8).contains("# 纪要"))
+          _ = assert(!new String(Files.readAllBytes(mdFile), StandardCharsets.UTF_8).contains("# 纪要"))
+
+          // 4. 失败负控：模型失败 ⇒ 502 错误信封，记录/分段/音频原样不动。
+          _ <- IO { adapter.fail = true }
+          bad <- api(
+            Request[IO](Method.POST, Uri.unsafeFromString(s"/recordings/$recId/summarize"))
+              .withEntity(Json.obj("prompt" -> "再整理".asJson))
+              .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          ).value
+          _ = assertEquals(bad.map(_.status), Some(Status.BadGateway))
+          badJson <- bad.get.as[Json]
+          _ = assertEquals(badJson.hcursor.downField("ok").as[Boolean], Right(false))
+          _ = assertEquals(badJson.hcursor.downField("code").as[String], Right("SUMMARIZE_FAILED"))
+          afterFail <- jsonReq(api, Method.GET, s"/recordings/$recId", Json.Null, acc)
+          _ = assertEquals(
+            afterFail.hcursor.downField("recording").downField("summaryMarkdown").as[String],
+            Right("# 纪要\n\n- 已确认")
+          )
+          _ = assertEquals(
+            afterFail.hcursor.downField("recording").downField("segments").as[List[Json]].toOption,
+            Some(segmentsBefore)
+          )
+          _ = assert(Files.exists(audioFile))
+          _ <- IO { adapter.fail = false }
+
+          // 5. 未完成记录 ⇒ 409 TRANSCRIPT_NOT_READY；跨账号 404；匿名 401。
+          queued = RecordingRecord.fresh("未完成", None, None, None, None, Nil, None, System.currentTimeMillis())
+          savedQ <- RecordingStore.save(queued)
+          _ <- OwnerStore
+            .forDataRoot(tmp.toNIO)
+            .createResource("recording", savedQ.id, Credential.ViaSession(acc))
+          notReady <- api(
+            Request[IO](Method.POST, Uri.unsafeFromString(s"/recordings/${savedQ.id}/summarize"))
+              .withEntity(Json.obj())
+              .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          ).value
+          _ = assertEquals(notReady.map(_.status), Some(Status.Conflict))
+          notReadyJson <- notReady.get.as[Json]
+          _ = assertEquals(notReadyJson.hcursor.downField("code").as[String], Right("TRANSCRIPT_NOT_READY"))
+          cross <- api(
+            Request[IO](Method.POST, Uri.unsafeFromString(s"/recordings/$recId/summarize"))
+              .withEntity(Json.obj())
+              .addCookie(GatewaySessionStore.CookieName, other.sessionId)
+          ).value
+          _ = assertEquals(cross.map(_.status), Some(Status.NotFound))
+          anon <- api(
+            Request[IO](Method.POST, Uri.unsafeFromString(s"/recordings/$recId/summarize"))
+              .withEntity(Json.obj())
+          ).value
+          _ = assertEquals(anon.map(_.status), Some(Status.Unauthorized))
+
+          // 6. 删除：摘要导出件一并清掉。
+          del <- jsonReq(api, Method.DELETE, s"/recordings/$recId", Json.Null, acc)
+          _ = assertEquals(del.hcursor.downField("ok").as[Boolean], Right(true))
+          _ = assertEquals(Files.exists(summaryFile), false)
+        yield ()).unsafeRunSync()
+      }
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
+
+  test("整理并发去重：在飞时第二个请求 409 SUMMARIZE_IN_PROGRESS；完成后可再次整理") {
+    val tmp = os.temp.dir(prefix = "rec-sum-inflight-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      withStubServer(new SeqHandler) { server =>
+        val port = server.getAddress.getPort
+        val adapter = new SummarizeAdapter
+        val registry = new SummarizeRegistry(adapter)
+        (for
+          (api, sessions, _) <- makeApi(tmp, registry)
+          acc <- sessions.create("acc-inflight", GatewaySessionStore.OriginRelayMint, "test")
+          eng <- jsonReq(
+            api,
+            Method.POST,
+            "/recording-engines",
+            Json.obj(
+              "name" -> "自建转写服务".asJson,
+              "protocol" -> "openai".asJson,
+              "endpoint" -> s"http://127.0.0.1:$port/v1/audio/transcriptions".asJson
+            ),
+            acc
+          )
+          engId = eng.hcursor.downField("engine").downField("id").as[String].toOption.get
+          _ <- jsonReq(
+            api,
+            Method.PUT,
+            "/recording-engines/roles",
+            Json.obj("defaultEngineId" -> engId.asJson),
+            acc
+          )
+          upReq = Request[IO](
+            Method.POST,
+            Uri.unsafeFromString("/uploads/single?sessionId=recordings&name=inflight.wav&mimeType=audio/wav")
+          )
+            .withBodyStream(fs2.Stream.emits(AudioTranscode.silenceWav(1.0)).covary[IO])
+            .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          upResp <- api(upReq).value
+          upJson <- upResp.get.as[Json]
+          fileKey = upJson.hcursor.downField("resourceKey").as[String].toOption.get
+          imp <- jsonReq(
+            api,
+            Method.POST,
+            "/recordings/import",
+            Json.obj("path" -> fileKey.asJson, "title" -> "并发整理".asJson),
+            acc
+          )
+          recId = imp.hcursor.downField("recording").downField("id").as[String].toOption.get
+          _ <- awaitCompleted(api, acc, recId)
+          started <- Deferred[IO, Unit]
+          release <- Deferred[IO, Unit]
+          _ <- IO {
+            adapter.started = Some(started)
+            adapter.releaseGate = Some(release)
+          }
+          makeReq = () =>
+            Request[IO](Method.POST, Uri.unsafeFromString(s"/recordings/$recId/summarize"))
+              .withEntity(Json.obj())
+              .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          fiber <- api(makeReq()).value.start
+          _ <- started.get.timeout(15.seconds)
+          second <- api(makeReq()).value
+          _ = assertEquals(second.map(_.status), Some(Status.Conflict))
+          secondJson <- second.get.as[Json]
+          _ = assertEquals(secondJson.hcursor.downField("code").as[String], Right("SUMMARIZE_IN_PROGRESS"))
+          _ <- release.complete(())
+          firstResp <- fiber.joinWithNever
+          firstJson <- firstResp.get.as[Json]
+          _ = assertEquals(firstJson.hcursor.downField("ok").as[Boolean], Right(true))
+          _ <- IO {
+            adapter.started = None
+            adapter.releaseGate = None
+          }
+          again <- jsonReq(api, Method.POST, s"/recordings/$recId/summarize", Json.obj(), acc)
+          _ = assertEquals(again.hcursor.downField("ok").as[Boolean], Right(true))
+          _ = assertEquals(adapter.calls.get(), 2)
+        yield ()).unsafeRunSync()
+      }
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
+
 end RecordingRoutesSpec
 
 object RecordingRoutesSpec:

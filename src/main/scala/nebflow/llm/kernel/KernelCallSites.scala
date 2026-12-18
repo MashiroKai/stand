@@ -181,6 +181,19 @@ object KernelCallSites:
       "Stable(DelegateCardDigest.Instruction) — the constant digest instruction; the delegate brief stays in the user message"
   )
 
+  /**
+   * 录音整理腿（`RecordingSummarizeLeg`；#5428 录音转写「整理」小版，small-llm 单次
+   * 调用，长文稿分段再合并）。前缀 = 整理指令常量整体入 system；整理要求与转写
+   * 文稿留在 user 消息。
+   */
+  val RecordingSummarize: Site = Site(
+    id = "recording-summarize",
+    logName = "stand.llm.recording-summarize",
+    logTag = "recording-summarize",
+    systemPrefix =
+      "Stable(RecordingSummarizeLeg.Instruction) — the constant meeting-notes instruction; the prompt and transcript stay in the user message"
+  )
+
   /** 全部登记调用点。 */
   val all: List[Site] =
     List(
@@ -194,7 +207,8 @@ object KernelCallSites:
       LoopJudge,
       KillJudge,
       RuleJudge,
-      DelegateCardDigest
+      DelegateCardDigest,
+      RecordingSummarize
     )
 
   /** 白名单缺席理由全集（K2 闸的比对基准）。 */
