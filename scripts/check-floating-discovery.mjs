@@ -98,12 +98,23 @@ function added(current, old) {
   for (const x of old) counts.set(x, (counts.get(x) || 0) + 1);
   return current.filter(x => { const n = counts.get(x) || 0; if (n) { counts.set(x, n - 1); return false; } return true; });
 }
+// 已复核定位面登记表（人工复核通过的新增定位声明；每条精确匹配「文件 + 候选串」，
+// 禁通配、禁关闸；新定位面仍须先人工评审再登记，未登记 = 红）。
+// 登记写法沿用 scripts/check-floating-clearance.mjs 的 FIXED_HOST_ALLOW 具名放行先例。
+export const REVIEWED_ADDITIONS = new Map([
+  ['src/main/resources/web/css/lightbox.css|.nf-lightbox-locate :: absolute',
+    '归属：lightbox.js 媒体查看器顶部「定位到消息」胶囊（查看器 chrome，挂在 .nf-lightbox 全屏浮层内，不占文档流/滚动内容）。理由：2026-12-18 任务 #5264 前端批 P6；桌面与手机层都需固定在查看器顶部左起第二枚（避开返回/关闭钮），不随内容滚动。'],
+  ['src/main/resources/web/css/lightbox.css|.nf-archive-overlay :: fixed',
+    '归属：chatArchiveWindow.js 只读归档窗口叠层（#nf-archive-overlay，挂 document.body 的独立模态面，不嵌 #chat）。理由：2026-12-18 任务 #5264 前端批 P6；覆盖视口并隔离原视图（#chat DOM/分页/滚动状态零触碰），关闭即卸载，内层消息列表自滚、不占页面滚动域。'],
+]);
 export function audit({ content, previous, name, kind }) {
   const extract = kind === 'css' ? cssCandidates : dynamicCandidates;
   // `previous` is one baseline text, or one per merge parent: a candidate is
   // unreviewed only when none of the reviewed copies contains it.
   const prior = (Array.isArray(previous) ? previous : [previous]).flatMap(src => extract(src));
-  return added(extract(content), prior).map(x => `${name}: unreviewed ${kind === 'css' ? 'positioned selector' : 'dynamic DOM construction'}: ${x}`);
+  return added(extract(content), prior)
+    .filter(x => !REVIEWED_ADDITIONS.has(`${name}|${x}`))
+    .map(x => `${name}: unreviewed ${kind === 'css' ? 'positioned selector' : 'dynamic DOM construction'}: ${x}`);
 }
 function run() {
   let refs;
