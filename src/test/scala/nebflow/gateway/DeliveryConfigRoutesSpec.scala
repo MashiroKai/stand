@@ -118,6 +118,8 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
         val cfg = body.hcursor.downField("config")
         assertEquals(cfg.get[String]("mode").toOption, Some("A"))
         assertEquals(cfg.get[Int]("version").toOption, Some(1))
+        assertEquals(cfg.get[Boolean]("policyFileMissing").toOption, Some(true), body.toString)
+        assert(cfg.get[List[String]]("policySearchedPaths").toOption.exists(_.size == 2), body.toString)
         val nums = body.hcursor.downField("numbers")
         assert(nums.get[Int]("branches").toOption.exists(_ >= 0), body.toString)
         assert(nums.get[Int]("worktrees").toOption.exists(_ >= 1), s"worktrees should count the repo itself: $body")

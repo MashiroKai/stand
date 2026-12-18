@@ -330,12 +330,38 @@ object FullCompact:
       val cutIdx = roundStarts(roundStarts.size - k)
       if cutIdx <= 0 then None // guardrail 1
       else
-        val capped = conversation.drop(cutIdx).map(capToolResults(_, config))
+        val capped = conversation.drop(cutIdx).map(m => capToolResults(capOversizedImages(m, config), config))
         if estimateChars(capped) <= config.preservedRoundsMaxChars then Some((capped, k))
         else None // guardrail 2
 
     (maxK to 1 by -1).flatMap(candidate).headOption.getOrElse((Nil, 0))
   end preservedTail
+
+  /**
+   * 2026-12-18 auto-compaction livelock fix: an Image payload that alone exceeds
+   * the whole preserved-tail char budget must not ride verbatim. TokenEstimator
+   * prices base64 images by their conservative transport size (rawBytes/3 tokens
+   * — a 1.4 MB screenshot ≈ 350k tokens) while the tail budget proxy used to count
+   * images as a flat 4000 chars, so the tail kept a ~350k-token image and every
+   * compaction summarized only a tiny prefix (11→10 messages, estimate unchanged
+   * → immediate re-trigger). Replace such an oversized image with a text
+   * placeholder: the surrounding user text still rides the tail and the tail
+   * budget sees the true weight.
+   */
+  private def capOversizedImages(msg: Message, config: CompactConfig): Message =
+    msg.content match
+      case Right(blocks) =>
+        val capped = blocks.map {
+          case ContentBlock.Image(data, mediaType)
+              if TokenEstimator.estimateImageTokens(data, mediaType).toLong * 4L > config.preservedRoundsMaxChars =>
+            val tokens = TokenEstimator.estimateImageTokens(data, mediaType)
+            ContentBlock.Text(
+              s"[image omitted from preserved tail after compaction: $mediaType, ${data.length} base64 chars ≈ $tokens tokens]"
+            )
+          case other => other
+        }
+        if capped == blocks then msg else msg.copy(content = Right(capped))
+      case _ => msg
 
   /** Cap each ToolResult block's content at config.preservedToolResultMaxChars. */
   private def capToolResults(msg: Message, config: CompactConfig): Message =
@@ -366,7 +392,10 @@ object FullCompact:
             case ContentBlock.ToolResult(_, content, _) => content.length
             case ContentBlock.ToolUse(_, _, input, _) => input.asJson.noSpaces.length
             case ContentBlock.Thinking(t, _) => t.length
-            case ContentBlock.Image(_, _) => 4000 // rough
+            // 2026-12-18: mirror TokenEstimator's image cost (transport bound) so
+            // the guardrail-2 budget sees a 1.4 MB base64 image as ~1.4M chars,
+            // not a flat 4000-char rough value.
+            case ContentBlock.Image(data, mt) => TokenEstimator.estimateImageTokens(data, mt) * 4
           }.sum
     }.sum
 

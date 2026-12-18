@@ -91,6 +91,19 @@ object ChangeAcceptanceEngine:
     cleanupJob: Option[CleanupJob] = None
   )
 
+  /** 队列收口对账报告（task 5336-M1）：M2 在启动与每次看门狗周期调用 reconcileQueuedChanges 后可直接记录/展示。 */
+  final case class CloseoutReport(
+    normalizedQueues: Int = 0,
+    normalizedChanges: Int = 0,
+    landedManual: List[String] = Nil,
+    supersededByNewer: List[String] = Nil,
+    supersededNoCommits: List[String] = Nil,
+    supersededExpired: List[String] = Nil,
+    leasesReleased: Int = 0,
+    skipped: List[String] = Nil,
+    evaluatedAt: String = ""
+  )
+
   def normalizeFullRef(ref: String): String =
     val trimmed = ref.trim
     if trimmed.startsWith("refs/") then trimmed else s"refs/heads/$trimmed"
@@ -101,6 +114,69 @@ object ChangeAcceptanceEngine:
 
   def queueKeyFor(repoId: String, targetRef: String): String =
     s"$repoId::${normalizeFullRef(targetRef)}"
+
+  private def pathNorm(p: Path): String =
+    p.toAbsolutePath.normalize.toString.replace('\\', '/').stripSuffix("/")
+
+  private def samePathText(a: String, b: String): Boolean =
+    val isWin = System.getProperty("os.name", "").toLowerCase.contains("win")
+    if isWin then a.equalsIgnoreCase(b) else a == b
+
+  /** 规范 repoId = 主检出规范路径（design.md:88/:385）；remote URL 只做展示元数据。 */
+  def canonicalRepoId(workspace: Path): String =
+    val root = workspace.toAbsolutePath.normalize
+    try pathNorm(root.toRealPath().normalize)
+    catch case _: Exception => pathNorm(root)
+
+  private def isRepoAlias(raw: String, root: Path): Boolean =
+    val trimmed = raw.trim
+    if trimmed.isEmpty then false
+    else if samePathText(trimmed.replace('\\', '/').stripSuffix("/"), canonicalRepoId(root)) then true
+    else if trimmed.contains("://") then
+      val origin = git(root, List("remote", "get-url", "origin")).toOption.map(_.trim).filter(_.nonEmpty)
+      origin.exists(_.equalsIgnoreCase(trimmed))
+    else
+      val pathMatches = Try(Path.of(trimmed)).toOption.exists { p =>
+        val abs = if p.isAbsolute then p.normalize else root.resolve(p).normalize
+        Try(Files.isSameFile(abs, root)).getOrElse(samePathText(pathNorm(abs), canonicalRepoId(root)))
+      }
+      pathMatches ||
+      git(root, List("remote", "get-url", "origin")).toOption.map(_.trim).exists(_.equalsIgnoreCase(trimmed))
+
+  /** 入队/建账前把同仓别名（origin URL / 非规范路径）归一为规范路径；任意非别名 repoId 原样保留。 */
+  def canonicalizeRepoId(workspace: Path, repoId: String): String =
+    val root = workspace.toAbsolutePath.normalize
+    if isRepoAlias(repoId, root) then canonicalRepoId(root) else repoId.trim
+
+  private def revParseCommit(dir: Path, ref: String): Option[String] =
+    git(dir, List("rev-parse", "--verify", s"$ref^{commit}")).toOption.map(_.trim).filter(_.nonEmpty)
+
+  private def isAncestor(dir: Path, ancestor: String, descendant: String): Boolean =
+    ancestor.nonEmpty && descendant.nonEmpty &&
+      git(dir, List("merge-base", "--is-ancestor", ancestor, descendant)).isRight
+
+  private def mergeTreeEqualsTarget(dir: Path, targetSha: String, sourceSha: String): Boolean =
+    val targetTree = git(dir, List("rev-parse", "--verify", s"$targetSha^{tree}")).toOption.map(_.trim)
+    git(dir, List("merge-tree", "--write-tree", targetSha, sourceSha)).toOption.exists { out =>
+      val tree = out.linesIterator.map(_.trim).find(_.matches("[0-9a-f]{40,64}")).getOrElse("")
+      tree.nonEmpty && targetTree.contains(tree)
+    }
+
+  private def findManualMergeSha(dir: Path, sourceSha: String, targetSha: String): Option[String] =
+    git(dir, List("log", "--ancestry-path", "--merges", "--reverse", "--format=%H", s"$sourceSha..$targetSha"))
+      .toOption
+      .map(_.linesIterator.map(_.trim).filter(_.nonEmpty).toList)
+      .flatMap(_.headOption)
+
+  private def parseInstantMs(raw: String): Option[Long] =
+    val trimmed = raw.trim
+    if trimmed.isEmpty then None
+    else
+      Try(Instant.parse(trimmed).toEpochMilli).toOption
+        .orElse(Try(java.time.OffsetDateTime.parse(trimmed).toInstant.toEpochMilli).toOption)
+
+  private def isTerminalChangeStatus(status: ChangeStatus): Boolean =
+    status == ChangeStatus.Landed || status == ChangeStatus.Cancelled || status == ChangeStatus.Superseded
 
   def isolatedCacheDir(workspace: Path, worktreeId: String): Path =
     workspace.toAbsolutePath.normalize.resolve(".stand/tmp").resolve(worktreeId).resolve("cache")
@@ -271,6 +347,11 @@ object ChangeAcceptanceEngine:
 
     val canonicalPolicy = mainRoot.resolve(".stand/branch-policy.json")
     val legacyPolicy = mainRoot.resolve(".nebflow/branch-policy.json")
+    if !Files.isRegularFile(canonicalPolicy) && !Files.isRegularFile(legacyPolicy) then
+      logger.warnSync(
+        s"branch-policy.json missing: searched ${canonicalPolicy.toAbsolutePath.normalize} and ${legacyPolicy.toAbsolutePath.normalize} " +
+          "— seat defaults to mode A (no worktree/binding)"
+      )
     val policyFile =
       if Files.isRegularFile(canonicalPolicy) then canonicalPolicy
       else if Files.isRegularFile(legacyPolicy) then legacyPolicy
@@ -297,10 +378,8 @@ object ChangeAcceptanceEngine:
           case None =>
             Left(s"BASE_LINE_NOT_FOUND: developmentLine '$baseLine' could not be resolved in $mainRoot")
           case Some(baseSha) =>
-            val repoId = git(mainRoot, List("remote", "get-url", "origin")).toOption
-              .map(_.trim)
-              .filter(_.nonEmpty)
-              .getOrElse(mainRoot.toString.replace('\\', '/'))
+            // repoId 一律主检出规范路径（design.md:88/:385）；origin URL 不再分裂队列 key。
+            val repoId = canonicalRepoId(mainRoot)
 
             store.getBinding(taskId).filter(b => b.state == "active" && b.path.nonEmpty && Files.isDirectory(Path.of(b.path))) match
               case Some(existing) =>
@@ -656,17 +735,19 @@ object ChangeAcceptanceEngine:
    */
   def submitChange(workspace: Path, input: SubmitInput): Either[String, SubmitAck] =
     val store = new ChangeQueueStore(workspace)
-    val fullTarget = normalizeFullRef(input.targetRef)
-    val qKey = queueKeyFor(input.repoId, fullTarget)
+    val normalizedRepoId = canonicalizeRepoId(workspace, input.repoId)
+    val in = if normalizedRepoId == input.repoId then input else input.copy(repoId = normalizedRepoId)
+    val fullTarget = normalizeFullRef(in.targetRef)
+    val qKey = queueKeyFor(in.repoId, fullTarget)
     val now = Instant.now().toString
-    val digest = contentDigest(input)
+    val digest = contentDigest(in)
 
-    val existingByKey = store.listChanges().find(_.revisions.exists(_.idempotencyKey == input.idempotencyKey))
+    val existingByKey = store.listChanges().find(_.revisions.exists(_.idempotencyKey == in.idempotencyKey))
     existingByKey match
       case Some(existing) =>
-        val matchedRev = existing.revisions.find(_.idempotencyKey == input.idempotencyKey).get
+        val matchedRev = existing.revisions.find(_.idempotencyKey == in.idempotencyKey).get
         val existingInput = SubmitInput(
-          existing.repoId,
+          canonicalizeRepoId(workspace, existing.repoId),
           existing.project,
           existing.taskId,
           existing.worktreeId,
@@ -685,32 +766,32 @@ object ChangeAcceptanceEngine:
         if contentDigest(existingInput) == digest then
           Right(SubmitAck(existing, idempotentReplay = true, enqueued = true))
         else
-          Left(s"IDEMPOTENCY_CONFLICT: key=${input.idempotencyKey} already used with different payload")
+          Left(s"IDEMPOTENCY_CONFLICT: key=${in.idempotencyKey} already used with different payload")
       case None =>
         val changeId = s"chg-${UUID.randomUUID().toString.take(8)}"
         val resolvedSubmittedBy =
-          if input.submittedBy.nonEmpty then input.submittedBy
-          else store.getBinding(input.taskId).map(_.delegate).filter(_.nonEmpty).getOrElse("")
+          if in.submittedBy.nonEmpty then in.submittedBy
+          else store.getBinding(in.taskId).map(_.delegate).filter(_.nonEmpty).getOrElse("")
         val rev = ChangeRevision(
           revision = 1,
-          idempotencyKey = input.idempotencyKey,
-          specId = input.specId,
-          constraints = input.constraints,
-          sourceBranch = input.sourceBranch,
-          sourceSha = input.sourceSha,
-          originDevice = input.originDevice,
+          idempotencyKey = in.idempotencyKey,
+          specId = in.specId,
+          constraints = in.constraints,
+          sourceBranch = in.sourceBranch,
+          sourceSha = in.sourceSha,
+          originDevice = in.originDevice,
           submittedAt = now,
-          note = input.note,
-          specRefs = input.specRefs,
+          note = in.note,
+          specRefs = in.specRefs,
           submittedBy = resolvedSubmittedBy
         )
         val change = ChangeRequest(
           changeId = changeId,
-          repoId = input.repoId,
+          repoId = in.repoId,
           targetRef = fullTarget,
-          taskId = input.taskId,
-          worktreeId = input.worktreeId,
-          project = input.project,
+          taskId = in.taskId,
+          worktreeId = in.worktreeId,
+          project = in.project,
           currentRevision = 1,
           revisions = List(rev),
           status = ChangeStatus.Queued,
@@ -721,7 +802,7 @@ object ChangeAcceptanceEngine:
         val queue = store.getQueue(qKey).getOrElse(
           TargetQueue(
             queueKey = qKey,
-            repoId = input.repoId,
+            repoId = in.repoId,
             targetRef = fullTarget,
             activeRound = None,
             activeChangeId = None,
@@ -753,7 +834,7 @@ object ChangeAcceptanceEngine:
     store.getChange(changeId) match
       case None => Left(s"CHANGE_NOT_FOUND: $changeId")
       case Some(existing) =>
-        if existing.status == ChangeStatus.Landed || existing.status == ChangeStatus.Cancelled then
+        if existing.status == ChangeStatus.Landed || existing.status == ChangeStatus.Cancelled || existing.status == ChangeStatus.Superseded then
           Left(s"INVALID_STATE: cannot revise ${existing.status.value} change $changeId")
         else
           val nextRev = existing.currentRevision + 1
@@ -795,6 +876,8 @@ object ChangeAcceptanceEngine:
           Left("CONFIRMING_RESULT: landing in progress; cannot falsely cancel")
         else if existing.status == ChangeStatus.Landed then
           Left("ALREADY_LANDED: cannot cancel landed change")
+        else if existing.status == ChangeStatus.Superseded then
+          Left("ALREADY_SUPERSEDED: cannot cancel superseded change")
         else
           val updated = existing.copy(
             status = ChangeStatus.Cancelled,
@@ -802,7 +885,7 @@ object ChangeAcceptanceEngine:
             detail = "Cancelled before landing",
             updatedAt = Instant.now().toString
           )
-          val qKey = queueKeyFor(existing.repoId, existing.targetRef)
+          val qKey = queueKeyFor(canonicalizeRepoId(workspace, existing.repoId), existing.targetRef)
           store.getQueue(qKey).foreach { q =>
             val nextQ = q.copy(
               pendingChangeIds = q.pendingChangeIds.filterNot(_ == changeId),
@@ -863,7 +946,8 @@ object ChangeAcceptanceEngine:
         constraints = rev.map(_.constraints).getOrElse(Nil),
         worktreePath = binding.flatMap(_.worktreePath),
         cleanupStatus = cleanupJob.map(_.status.value),
-        disabledActions = disabledReasons
+        disabledActions = disabledReasons,
+        closeout = ch.closeout
       )
     }
 
@@ -878,9 +962,10 @@ object ChangeAcceptanceEngine:
     nowMs: Long = System.currentTimeMillis()
   ): Either[String, TargetQueue] =
     val store = new ChangeQueueStore(workspace)
-    val qKey = queueKeyFor(repoId, targetRef)
+    val effectiveRepoId = canonicalizeRepoId(workspace, repoId)
+    val qKey = queueKeyFor(effectiveRepoId, targetRef)
     val queue = store.getQueue(qKey).getOrElse(
-      TargetQueue(qKey, repoId, normalizeFullRef(targetRef), None, None, None, None, Nil)
+      TargetQueue(qKey, effectiveRepoId, normalizeFullRef(targetRef), None, None, None, None, Nil)
     )
     if queue.pausedReason.isDefined then
       Left(s"QUEUE_PAUSED: ${queue.pausedReason.get}")
@@ -889,12 +974,19 @@ object ChangeAcceptanceEngine:
       if leaseActive then
         Left(s"ROUND_ACTIVE: round=${queue.activeRound.getOrElse(0L)} change=${queue.activeChangeId.get}")
       else
-        val timedOutChange = if queue.activeChangeId.isDefined && queue.leaseExpiresAtMs.exists(_ <= nowMs) then queue.activeChangeId else None
+        val leaseExpired = queue.activeChangeId.isDefined && queue.leaseExpiresAtMs.exists(_ <= nowMs)
+        val timedOutChange = if leaseExpired then queue.activeChangeId else None
         val rotatedPending = timedOutChange match
+          case Some(cid) if !queue.pendingChangeIds.contains(cid) => queue.pendingChangeIds :+ cid
           case Some(cid) => queue.pendingChangeIds.filterNot(_ == cid) :+ cid
           case None => queue.pendingChangeIds
         rotatedPending.headOption match
-          case None => Left("QUEUE_EMPTY")
+          case None =>
+            if leaseExpired then
+              // 租约 TTL 真正被消费：过期且无等待条目时释放过期槽位，不能留着陈旧 activeChangeId。
+              store.saveQueue(queue.copy(activeChangeId = None, activeRevision = None, leaseExpiresAtMs = None))
+              ()
+            Left("QUEUE_EMPTY")
           case Some(headId) =>
             store.getChange(headId) match
               case None => Left(s"CHANGE_NOT_FOUND: $headId")
@@ -1399,6 +1491,282 @@ object ChangeAcceptanceEngine:
           store.saveLandIntent(paused)
           paused
     }
+
+  /**
+   * 队列收口对账（task 5336-M1；供启动与看门狗周期调用，可重入、幂等、只读 git 不动 ref）。
+   *  1. repoId/queueKey 归一：同仓 origin URL key 与本地路径 key 合并到规范路径 key（只动账本索引文件）。
+   *  2. 过期租约释放：queue.leaseExpiresAtMs <= nowMs ⇒ 清 active 槽位（条目保留在 pending）。
+   *  3. 已合入自动收口：源提交为目标线祖先 / merge-tree 结果树等于目标线树 ⇒ 终态；
+   *     同分支已有更新提交 ⇒ superseded；否则 landed（证据记手工 merge SHA，不跑门检不补 receipt）。
+   *  4. 只读/无改动批：源分支相对目标线 ahead<=0 ⇒ superseded（可见终态，不挂排队）。
+   *  5. 超期作废：排队条目超 queueExpiryHours（默认 168h = 7d，见 BranchPolicy 注释）⇒ superseded。
+   */
+  def reconcileQueuedChanges(workspace: Path, nowMs: Long = System.currentTimeMillis()): CloseoutReport =
+    val root = workspace.toAbsolutePath.normalize
+    val store = new ChangeQueueStore(root)
+    val policy = DeliveryMergeCoordinator.resolvePolicy(root, None).toOption.getOrElse(
+      DeliveryMergeCoordinator.BranchPolicy(version = 1, integrationLine = "main", developmentLine = "main")
+    )
+    val expiryHours = math.max(0, policy.queueExpiryHours).toLong
+    val expiryMs = expiryHours * 3600_000L
+    val nowIso = Instant.now().toString
+    var report = CloseoutReport(evaluatedAt = nowIso)
+    report = normalizeRepoLedger(root, store, report)
+    val changeMap = scala.collection.mutable.Map.from(store.listChanges().map(c => c.changeId -> c))
+    val canonical = canonicalRepoId(root)
+    val queues = store
+      .listQueues()
+      .filter(q => q.repoId == canonical || isRepoAlias(q.repoId, root))
+      .sortBy(_.queueKey)
+
+    queues.foreach { q0 =>
+      store.withTargetWriterLock(q0.queueKey) {
+        store.getQueue(q0.queueKey) match
+          case None => Right(())
+          case Some(q) =>
+            var current = q
+            var dirty = false
+            var leaseReleased = false
+            val activeTerminal = q.activeChangeId.flatMap(changeMap.get).exists(ch => isTerminalChangeStatus(ch.status))
+            if activeTerminal then
+              current = current.copy(activeChangeId = None, activeRevision = None, leaseExpiresAtMs = None)
+              dirty = true
+              leaseReleased = true
+            val leaseExpired = current.activeChangeId.isDefined && current.leaseExpiresAtMs.exists(_ <= nowMs)
+            if leaseExpired then
+              val activeId = current.activeChangeId
+              val pendingWithActive = activeId match
+                case Some(id) if !current.pendingChangeIds.contains(id) => id :: current.pendingChangeIds
+                case _ => current.pendingChangeIds
+              current = current
+                .copy(activeChangeId = None, activeRevision = None, leaseExpiresAtMs = None, pendingChangeIds = pendingWithActive)
+              dirty = true
+              leaseReleased = true
+            var keptPending = List.empty[String]
+            current.pendingChangeIds.foreach { cid =>
+              changeMap.get(cid) match
+                case None =>
+                  dirty = true
+                  report = report.copy(skipped = report.skipped :+ s"missing change $cid on queue ${q.queueKey}")
+                case Some(ch) if isTerminalChangeStatus(ch.status) =>
+                  dirty = true
+                case Some(ch) if ch.status == ChangeStatus.Landing || ch.status == ChangeStatus.AwaitingApproval ||
+                    ch.status == ChangeStatus.Blocked || ch.status == ChangeStatus.NeedsRevision =>
+                  keptPending = keptPending :+ cid
+                case Some(ch) =>
+                  evaluateCloseout(root, store, changeMap.values.toList, ch, expiryMs, nowMs, nowIso) match
+                    case Some((updated, category)) =>
+                      store.saveChange(updated) match
+                        case Left(err) =>
+                          keptPending = keptPending :+ cid
+                          report = report.copy(skipped = report.skipped :+ s"save $cid failed: $err")
+                        case Right(_) =>
+                          changeMap.update(cid, updated)
+                          dirty = true
+                          report = category match
+                            case "landed" => report.copy(landedManual = report.landedManual :+ cid)
+                            case "superseded_newer" => report.copy(supersededByNewer = report.supersededByNewer :+ cid)
+                            case "superseded_no_commits" => report.copy(supersededNoCommits = report.supersededNoCommits :+ cid)
+                            case _ => report.copy(supersededExpired = report.supersededExpired :+ cid)
+                    case None =>
+                      keptPending = keptPending :+ cid
+            }
+            if dirty then store.saveQueue(current.copy(pendingChangeIds = keptPending))
+            if leaseReleased then report = report.copy(leasesReleased = report.leasesReleased + 1)
+            Right(())
+      } match
+        case Left(err) => report = report.copy(skipped = report.skipped :+ s"queue lock busy ${q0.queueKey}: $err")
+        case Right(_) => ()
+    }
+    report
+
+  /** 账本索引归一（只动 .stand/change-queue/{queues,changes} 下的 JSON，不动 git）；幂等。 */
+  private def normalizeRepoLedger(root: Path, store: ChangeQueueStore, report0: CloseoutReport): CloseoutReport =
+    var report = report0
+    val canonical = canonicalRepoId(root)
+    val byTarget = store.listQueues().groupBy(q => normalizeFullRef(q.targetRef))
+    byTarget.foreach { (targetRef, qs) =>
+      val canonicalKey = queueKeyFor(canonical, targetRef)
+      val canonicalExisting = qs.find(q => q.queueKey == canonicalKey)
+      val migrated = qs.filter(q => q.queueKey != canonicalKey && isRepoAlias(q.repoId, root))
+      val canonicalNeedsRewrite = canonicalExisting.exists(q => q.repoId != canonical || normalizeFullRef(q.targetRef) != q.targetRef)
+      if migrated.nonEmpty || canonicalNeedsRewrite then
+        val base = canonicalExisting.getOrElse(
+          TargetQueue(canonicalKey, canonical, targetRef, None, None, None, None, Nil)
+        )
+        val mergedIds = scala.collection.mutable.LinkedHashSet.empty[String]
+        base.pendingChangeIds.foreach(mergedIds += _)
+        migrated.sortBy(_.queueKey).foreach(m => m.pendingChangeIds.foreach(mergedIds += _))
+        val activeSource =
+          if base.activeChangeId.isDefined || base.leaseExpiresAtMs.isDefined then Some(base)
+          else migrated.find(m => m.activeChangeId.isDefined || m.leaseExpiresAtMs.isDefined)
+        val merged = base.copy(
+          queueKey = canonicalKey,
+          repoId = canonical,
+          targetRef = targetRef,
+          activeRound = base.activeRound.orElse(activeSource.flatMap(_.activeRound)),
+          activeChangeId = base.activeChangeId.orElse(activeSource.flatMap(_.activeChangeId)),
+          activeRevision = base.activeRevision.orElse(activeSource.flatMap(_.activeRevision)),
+          leaseExpiresAtMs = base.leaseExpiresAtMs.orElse(activeSource.flatMap(_.leaseExpiresAtMs)),
+          pendingChangeIds = mergedIds.toList,
+          consecutiveEnvFailures = base.consecutiveEnvFailures + migrated.map(_.consecutiveEnvFailures).sum,
+          pausedReason = base.pausedReason.orElse(activeSource.flatMap(_.pausedReason))
+        )
+        store.saveQueue(merged)
+        migrated.foreach(m => store.deleteQueueFile(m.queueKey))
+        report = report.copy(
+          normalizedQueues = report.normalizedQueues + migrated.size + (if canonicalNeedsRewrite then 1 else 0)
+        )
+    }
+    var changed = 0
+    store.listChanges().foreach { ch =>
+      if isRepoAlias(ch.repoId, root) && ch.repoId != canonical then
+        if store.saveChange(ch.copy(repoId = canonical)).isRight then changed += 1
+    }
+    report.copy(normalizedChanges = report.normalizedChanges + changed)
+
+  private def evaluateCloseout(
+    root: Path,
+    store: ChangeQueueStore,
+    allChanges: List[ChangeRequest],
+    ch: ChangeRequest,
+    expiryMs: Long,
+    nowMs: Long,
+    nowIso: String
+  ): Option[(ChangeRequest, String)] =
+    ch.revisions.lastOption.flatMap { rev =>
+      val targetRef = normalizeFullRef(ch.targetRef)
+      val sourceSha = rev.sourceSha.trim
+      val branch = rev.sourceBranch.trim
+      revParseCommit(root, targetRef).flatMap { targetSha =>
+        val headExists = sourceSha.nonEmpty && git(root, List("cat-file", "-e", s"$sourceSha^{commit}")).isRight
+        val branchTipOpt = if branch.nonEmpty then revParseCommit(root, s"refs/heads/$branch") else None
+        val newerSha: Option[String] =
+          branchTipOpt
+            .filter(tip => tip != sourceSha && isAncestor(root, sourceSha, tip))
+            .orElse(findSuccessorInLedger(root, allChanges, ch, branch, sourceSha))
+        val mergedAncestor = headExists && isAncestor(root, sourceSha, targetSha)
+        val treeEqual = headExists && !mergedAncestor && mergeTreeEqualsTarget(root, targetSha, sourceSha)
+        val bindingBase = store.getBinding(ch.taskId).flatMap(_.baseSha).map(_.trim).filter(_.nonEmpty)
+        val noChangeMerged = mergedAncestor && (
+          sourceSha == targetSha ||
+            (bindingBase.contains(sourceSha) && branchTipOpt.forall(_ == sourceSha))
+        )
+        def close(
+          status: ChangeStatus,
+          reason: String,
+          detail: String,
+          kind: String,
+          manualMergeSha: Option[String],
+          successorSha: Option[String],
+          category: String
+        ): (ChangeRequest, String) =
+          val evidence = ChangeCloseout(
+            kind = kind,
+            reasonCode = reason,
+            detail = detail,
+            sourceSha = sourceSha,
+            sourceBranch = branch,
+            targetRef = targetRef,
+            observedAt = nowIso,
+            targetSha = Some(targetSha),
+            manualMergeSha = manualMergeSha,
+            successorSha = successorSha
+          )
+          (
+            ch.copy(status = status, reasonCode = reason, detail = detail, closeout = Some(evidence), updatedAt = nowIso),
+            category
+          )
+
+        if newerSha.isDefined then
+          val succ = newerSha.get
+          val detail =
+            s"Source commit ${sourceSha.take(12)} on branch $branch was superseded by newer commit ${succ.take(12)}; closed without landing"
+          Some(
+            close(
+              ChangeStatus.Superseded,
+              "SUPERSEDED_BY_NEWER_COMMIT",
+              detail,
+              "superseded_by_newer_commit",
+              None,
+              Some(succ),
+              "superseded_newer"
+            )
+          )
+        else if noChangeMerged then
+          val detail =
+            s"Source branch $branch has no commits ahead of $targetRef (ahead<=0; no-op/read-only batch); closed as superseded"
+          Some(
+            close(
+              ChangeStatus.Superseded,
+              "NO_COMMITS_AHEAD",
+              detail,
+              "no_commits_ahead",
+              None,
+              None,
+              "superseded_no_commits"
+            )
+          )
+        else if mergedAncestor || treeEqual then
+          val mergeSha = if mergedAncestor then findManualMergeSha(root, sourceSha, targetSha) else None
+          val kind = if mergedAncestor then "manual_merge" else "merge_tree_equal"
+          val observed =
+            mergeSha.map(s => s"manual merge commit $s").getOrElse(s"merge-tree result tree equals target ${targetSha.take(12)} tree")
+          val detail =
+            s"Observed $sourceSha already contained in $targetRef ($observed); closed as landed without gate pass or receipt"
+          Some(close(ChangeStatus.Landed, "LANDED_MANUAL_MERGE", detail, kind, mergeSha, None, "landed"))
+        else
+          val aheadCountOpt = branchTipOpt.flatMap(tip =>
+            git(root, List("rev-list", "--count", s"$targetSha..$tip")).toOption.flatMap(_.trim.toIntOption)
+          )
+          if aheadCountOpt.exists(_ <= 0) then
+            val detail =
+              s"Source branch $branch is not ahead of $targetRef (ahead=${aheadCountOpt.getOrElse(0)}); read-only/no-change batch closed as superseded"
+            Some(
+              close(
+                ChangeStatus.Superseded,
+                "NO_COMMITS_AHEAD",
+                detail,
+                "no_commits_ahead",
+                None,
+                None,
+                "superseded_no_commits"
+              )
+            )
+          else
+            val ageBase = parseInstantMs(rev.submittedAt).orElse(parseInstantMs(ch.updatedAt))
+            if ageBase.exists(t => nowMs - t > expiryMs) then
+              val hours = expiryMs / 3600_000L
+              val detail = s"Queued entry exceeded expiry threshold ${hours}h (queueExpiryHours); closed as superseded"
+              Some(
+                close(
+                  ChangeStatus.Superseded,
+                  "QUEUE_EXPIRED",
+                  detail,
+                  "queue_expired",
+                  None,
+                  None,
+                  "superseded_expired"
+                )
+              )
+            else None
+      }
+    }
+
+  private def findSuccessorInLedger(
+    root: Path,
+    allChanges: List[ChangeRequest],
+    ch: ChangeRequest,
+    branch: String,
+    sourceSha: String
+  ): Option[String] =
+    if branch.isEmpty || sourceSha.isEmpty then None
+    else
+      allChanges
+        .filterNot(_.changeId == ch.changeId)
+        .flatMap(_.revisions.filter(_.sourceBranch.trim == branch).map(_.sourceSha.trim))
+        .filter(s => s.nonEmpty && s != sourceSha && isAncestor(root, sourceSha, s))
+        .headOption
 
   /**
    * SI-08 & F10: Dry-run cleanup plan (read-only; never deletes anything).

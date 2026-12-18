@@ -30,7 +30,12 @@ object DeliveryMergeCoordinator:
     acceptCheck: Option[String] = None,
     /** 派发座位模式（作者裁定 2026-12-14 12:24）：A = 不建树不绑定（缺省）；B = 自动绑定 /
       * 入队 / 落地 / 回收。仅派发座位解析消费；归一见 [[BranchPolicy.normalizeMode]]。 */
-    mode: String = "A"
+    mode: String = "A",
+    /** 排队条目超期可作废阈值（小时）。默认 168h = 7 天：与 design.md §6 的未合入过期 TTL
+      * （7 天）及 scripts/stand-wt.py 默认 TTL 同口径，避免陈旧队列条目无限挂起。 */
+    queueExpiryHours: Int = 168,
+    /** 目标线合并租约 TTL（分钟）。默认 30 分钟（design.md §4.3 / 已裁定 8）。 */
+    leaseTtlMinutes: Int = 30
   )
 
   object BranchPolicy:
@@ -52,7 +57,9 @@ object DeliveryMergeCoordinator:
         protectedPush <- c.downField("protectedPush").as[Option[List[String]]].map(_.getOrElse(List("*")))
         gateTier <- c.downField("gateTier").as[Option[String]].map(_.getOrElse("two-tier-format-affected-tests"))
         acceptCheck <- c.downField("acceptCheck").as[Option[String]]
-      yield BranchPolicy(version, integrationLine, developmentLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck, mode)
+        queueExpiryHours <- c.downField("queueExpiryHours").as[Option[Int]].map(_.getOrElse(168))
+        leaseTtlMinutes <- c.downField("leaseTtlMinutes").as[Option[Int]].map(_.getOrElse(30))
+      yield BranchPolicy(version, integrationLine, developmentLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck, mode, queueExpiryHours, leaseTtlMinutes)
     }
 
   final case class DeliveryAccepted(
@@ -113,6 +120,11 @@ object DeliveryMergeCoordinator:
       else canonicalPolicy
     if !Files.isRegularFile(policyFile) then
       val integration = fallbackBase.map(_.trim).filter(_.nonEmpty).getOrElse("main")
+      // 策略文件缺失必须可见（task 5336-M1）：允许退默认，但显式 WARN 并写明找过的两个路径。
+      logger.warnSync(
+        s"branch-policy.json missing: searched ${canonicalPolicy.toAbsolutePath.normalize} and ${legacyPolicy.toAbsolutePath.normalize} " +
+          s"— falling back to defaults (mode=A, integrationLine=$integration, protectedTargets=[], acceptCheck=None)"
+      )
       Right(
         BranchPolicy(
           version = 1,

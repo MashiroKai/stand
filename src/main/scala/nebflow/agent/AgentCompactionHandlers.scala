@@ -348,6 +348,8 @@ private[agent] object AgentCompactionHandlers:
       .withCompactionFailures(state.compactionFailures + 1)
       .withLastCompactionFailureAt(now)
       .withCompactionTextRetries(0)
+      // 2026-12-18 估算校准：压缩 job 失败即清本 job 的 usage 校准值（不跨 job 沿用）。
+      .withLastCompactReportedInputTokens(None)
     for
       _ <- ctx.forkTurn(
         emitStreamIO(

@@ -838,7 +838,9 @@ private[gateway] object ProjectsRoutes:
                         "protectedTargets" -> config.protectedTargets.asJson,
                         "gateTier" -> config.gateTier.asJson,
                         "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
-                        "mergeOnComplete" -> config.mergeOnComplete.asJson
+                        "mergeOnComplete" -> config.mergeOnComplete.asJson,
+                        "policyFileMissing" -> config.policyFileMissing.asJson,
+                        "policySearchedPaths" -> config.policySearchedPaths.asJson
                       ),
                       "numbers" -> numbers,
                       "branches" -> branches.asJson,
@@ -921,7 +923,9 @@ private[gateway] object ProjectsRoutes:
                                   "protectedTargets" -> config.protectedTargets.asJson,
                                   "gateTier" -> config.gateTier.asJson,
                                   "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
-                                  "mergeOnComplete" -> config.mergeOnComplete.asJson
+                                  "mergeOnComplete" -> config.mergeOnComplete.asJson,
+                                  "policyFileMissing" -> config.policyFileMissing.asJson,
+                                  "policySearchedPaths" -> config.policySearchedPaths.asJson
                                 )
                               )
                             )
