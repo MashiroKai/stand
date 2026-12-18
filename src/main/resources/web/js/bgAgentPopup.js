@@ -41,6 +41,9 @@ import { verdictToStatus } from './delegateChainStub.js';
 // #752 面板进展可见化：弹窗内「会话在做什么」条（最近动作 + 本会话后台任务行，
 // 点击行 = 输出详情卡）。挂载/卸载与 openStepPopup/closeStepPopup 成对。
 import { mountSessionWorkStrip, unmountSessionWorkStrip } from './bgAgentWorkStrip.js';
+// 外置执行器详情实时输出条（外置执行器卡片状态批 2026-12-18）：复用既有
+// GET /api/delegates/:id/output 缓冲面，挂在聊天体上方，关闭弹窗卸载。
+import { mountExternalOutputStrip, unmountExternalOutputStrip } from './externalOutputStrip.js';
 // 会话信息头批（2026-12-05 作者令「智能体对话窗口，也缺少了比如说插件，任务，等细节」）：
 // 弹窗头下的**可折叠信息头**（项目/任务/插件/产物/状态读数）。状态读数单点 = 引擎
 // DelegateCard.readingOf（经 /delegates/:id/card），本模块零推导。
@@ -1224,7 +1227,10 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
     mountBottomCapsules(popupOverlay, nodeSessionId);
     renderModelBadge();
-    if (nodeSessionId.startsWith('external-')) mountExternalModelControl(popupOverlay, nodeSessionId);
+    if (nodeSessionId.startsWith('external-')) {
+      mountExternalModelControl(popupOverlay, nodeSessionId);
+      mountExternalOutputStrip(nodeSessionId, modal, entry.container);
+    }
     mobileSheetBack(popupOverlay, closeStepPopup);
 
     const bar = buildManageBar();
@@ -1396,6 +1402,7 @@ export function closeStepPopup() {
   closeBgAgentMobileChrome(); // 手机端简化批：chrome 账本（胶囊节拍）随弹窗关闭停（幂等）
   bgMobileChromeApi = null;
   unmountSessionWorkStrip(); // #752「会话在做什么」条随弹窗关闭停拍、摘除（幂等）
+  unmountExternalOutputStrip(); // 外置执行器实时输出条：停轮询、摘除（幂等）
   unmountAgentInfoHeader(); // 会话信息头随弹窗关闭摘除（幂等；无定时器，零残影）
   unmountBgStats(); // 状态条读数：停拍 + 退订可见性/焦点监听 + 丢弃未落地帧（幂等）
   if (durableHistoryTimer) {

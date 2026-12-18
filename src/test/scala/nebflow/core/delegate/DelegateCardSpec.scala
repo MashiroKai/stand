@@ -59,6 +59,28 @@ class DelegateCardSpec extends FunSuite:
     assertEquals(r.source, DelegateCard.Source.TaskRow)
   }
 
+  test("external live buffer counts as a live running source (no in-process actor)") {
+    // 外部执行器在 agentRegistry 的登记行 ref=null/Idle ⇒ verdictOf 恒 false；活性来自
+    // ExternalOutputStore 的 running 条目（DelegateLiveness.running 统一判词）。
+    assertEquals(DelegateLiveness.verdictOf(None, adopted = false).running, false)
+    val live = DelegateLiveness.running(None, adopted = false, externalLive = true)
+    assertEquals(live, true)
+    val r = DelegateCard.readingOf(None, Some("running"), liveRunning = live, None)
+    assertEquals(r.status, DelegateCard.Status.Running)
+    assertEquals(r.source, DelegateCard.Source.AgentRegistry)
+  }
+
+  test("external task terminal rows stay terminal after the buffer stops being live") {
+    assertEquals(
+      DelegateCard.readingOf(None, Some("cancelled"), liveRunning = false, None).status,
+      DelegateCard.Status.Cancelled
+    )
+    assertEquals(
+      DelegateCard.readingOf(None, Some("failed"), liveRunning = false, None).status,
+      DelegateCard.Status.Failed
+    )
+  }
+
   test("task-row restarting without a live actor reads restarting") {
     assertEquals(
       DelegateCard.readingOf(None, Some("restarting"), liveRunning = false, None).status,
