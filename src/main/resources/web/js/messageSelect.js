@@ -47,6 +47,30 @@ let primarySelect = null;
 /** @type {null | (() => object)} 惰性装配工厂（DOM 未就绪/实例未建时按需造）。 */
 let primarySelectFactory = null;
 
+/** 当前处于多选态的控制器集合：任何「离开会话」动作统一收口用。 */
+const activeControllers = new Set();
+
+/** 结束所有在场多选态（离开会话 / 切页签 / 换会话 / 浏览器返回 / 刷新共用同一条收口）。 */
+export function exitAllMessageSelects() {
+  for (const c of [...activeControllers]) {
+    try { c.exit(); } catch { /* 单个宿主收口失败不得阻断其余 */ }
+  }
+}
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  const exitAll = () => exitAllMessageSelects();
+  // 手机层根页切换（底栏页签 / 页面栈变化）。
+  document.addEventListener('nf:mobile-nav', exitAll);
+  // Bot / 主会话切换（events.js：SESSION_CHANGE / NF_SESSION_SWITCHED）。
+  window.addEventListener('nf:session-switched', exitAll);
+  window.addEventListener('nebflow-session-change', exitAll);
+  // 浏览器返回 / 前进（手势或返回键）。
+  window.addEventListener('popstate', exitAll);
+  // 刷新 / 离开页面（含 bfcache 恢复：重新进入必须是普通态）。
+  window.addEventListener('pagehide', exitAll);
+  window.addEventListener('pageshow', (e) => { if (e && e.persisted) exitAll(); });
+}
+
 /**
  * 注册主会话多选实例（幂等：重复注册即替换）。
  * @param {object|null} sel
@@ -253,6 +277,7 @@ export function createMessageSelect(cfg) {
     enter() {
       if (active) return;
       active = true;
+      activeControllers.add(controller);
       selected.clear();
       buildBar();
       bar.hidden = false;
@@ -268,6 +293,7 @@ export function createMessageSelect(cfg) {
     exit() {
       if (!active) return;
       active = false;
+      activeControllers.delete(controller);
       selected.clear();
       if (bar) bar.hidden = true;
       const flow = typeof getFlow === 'function' ? getFlow() : null;

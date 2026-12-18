@@ -3377,6 +3377,12 @@ function renderChatModal(conv) {
   // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
   // 禁跨窗残留；文本草稿的保留腿不受影响 —— 队列本就不进草稿）。
   if (modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
+  // 换会话重渲染窗口：旧多选态必须就地结束并清空选择集（转发态与选择按会话隔离，
+  // 切换会话后重新进入是普通态）。旧窗节点即将移除，先摘勾选面/隐藏动作条。
+  if (msgSelect) {
+    exitSelection();
+    msgSelect = null;
+  }
   document.getElementById('fm-chat-overlay')?.remove();
 
   // Desktop shows the conversation in the main chat area; the mobile layer keeps the dialog shell that its page
