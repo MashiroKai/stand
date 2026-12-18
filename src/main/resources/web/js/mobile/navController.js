@@ -1560,6 +1560,24 @@ function hapticTap(ms = 8) {
   try { navigator.vibrate?.(ms); } catch { /* 无 API / 被策略拒 */ }
 }
 
+/** Canvas 按钮统一触感面（作者报障 2026-12-19 01:46「canvas 的按钮没有触感
+ *  反馈」）：此前只有小点/堆叠手势调 hapticTap，按钮点击腿全部零调用。选择器
+ *  涵盖 .canvas-button 族（ask/记事本/文档笔记/搜索/收藏/关闭/堆叠/源码/引用等
+ *  动态重建的钮，排除消息页 bot-fab-btn 族）与 Canvas 页上不带该族的按钮，外加
+ *  底 dock 看板键与桌面活动栏 Canvas 键。 */
+const CANVAS_HAPTIC_SELECTOR = [
+  '.canvas-button:not(.bot-fab-btn)',
+  '.mf-strip-chip',
+  '.mf-strip-quote',
+  '.mf-cv-filter',
+  '.mf-cv-empty-reset',
+  '.mf-stack-x',
+  '.mf-deck-x',
+  '.mf-deck-card',
+  '#canvas-toggle-btn',
+  '#mobile-dock .dock-key[data-dock="canvas"]',
+].join(', ');
+
 /** 小点手势区（作者令 2026-11-02 21:47 §二「三点区手势化……不用长按才响应」）：
  *  一上手即响应 —— 左右滑换签（快弹/位移双判据）、上滑进堆叠、下滑关标签
  *  （作者 21:54 裁定：关标签零确认）、轻触点跳签。阈值常量见上方 DOT_* 注释。 */
@@ -3406,6 +3424,14 @@ export function activateNav() {
   watchOverlayClose();
   watchCanvasEvents();
   watchChatModal();
+  // Canvas 按钮触感反馈（捕获阶段代理：按钮自身 stopPropagation 不拦触感，
+  // 且动态重建的钮零漏绑）。见 CANVAS_HAPTIC_SELECTOR 注。
+  const onCanvasHapticClick = (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (t && t.closest(CANVAS_HAPTIC_SELECTOR)) hapticTap(8);
+  };
+  document.addEventListener('click', onCanvasHapticClick, true);
+  unsubs.push(() => document.removeEventListener('click', onCanvasHapticClick, true));
   initSettingsSub({ push: pushPage });
   // 激活即收编启动恢复已建成的面板 pane（同步路径；异步路径走 watchCanvasContent）。
   for (const def of PAGES) if (def.tabId) adoptPane(def.id);
