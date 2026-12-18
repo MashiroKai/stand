@@ -4111,6 +4111,26 @@
       "severity": "exempt",
       "reason": "#5167 作者令（2026-12-17 15:11 逐字）「当主输入框中模型的名字过于长时，会把旁边权限和思考模式调整的胶囊挤到一边。这里不要这样，要设置一个最大宽度，不能影响到其他的胶囊」「给模型名设最大宽度（超出省略/截断可读）」：仅模型名这一枚可收缩到 max-width 168px，省略号只在超出上限处出现；权限/思考胶囊 flex-shrink:0 不收缩；完整模型 ref 在 title 悬停可读",
       "owner": "delegate-live-banner-20261217"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.bot-conv-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 759,
+      "rule": "text-truncation",
+      "selector": ".bot-conv-name",
+      "severity": "exempt",
+      "reason": "作者裁定 2026-12-18 19:44 裁定①：恢复 2026-12-17 消息行紧凑单行布局（回退 8e8233a7b 为过静态闸改成的 overflow:visible/white-space:normal 两行撑高）；单行内超宽给省略号，行高不再随名称长度增长；回退提交 b7a464620",
+      "owner": "revert/sidebar-messages-20261218"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.bot-conv-sub",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 783,
+      "rule": "text-truncation",
+      "selector": ".bot-conv-sub",
+      "severity": "exempt",
+      "reason": "作者裁定 2026-12-18 19:44 裁定①：恢复 2026-12-17 消息行紧凑单行布局（回退 8e8233a7b 为过静态闸改成的 overflow:visible/white-space:normal 两行撑高）；预览单行超宽给省略号，行高不再随预览长度增长；回退提交 b7a464620",
+      "owner": "revert/sidebar-messages-20261218"
     }
   ],
   "runtime": [
