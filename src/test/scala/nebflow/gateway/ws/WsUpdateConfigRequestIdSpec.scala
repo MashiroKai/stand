@@ -136,7 +136,9 @@ class WsUpdateConfigRequestIdSpec extends CatsEffectSuite:
     run.guarantee(
       system.stopAll.handleErrorWith(_ => IO.unit) *> IO.blocking {
         PathUtil.setDataRoot(original)
-        os.remove.all(root)
+        // Windows：清理临时根前先放掉进程级句柄（DelegateIndex/DbHost），并对共享冲突做
+        // 有界重试——POSIX 可删打开中的 delegates.db，Windows 会报「另一个程序正在使用」。
+        nebflow.testsupport.SpecCleanup.removeTree(root)
       }
     )
 
