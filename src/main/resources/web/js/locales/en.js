@@ -2133,7 +2133,6 @@ export default {
   'askUser.answeredElsewhere': 'Answered elsewhere (this view did not answer; closed automatically)',
   'askUser.cancelFailed': 'Cancel did not take effect ({state}); the question may already be resolved',
   'askUser.nextPending': 'Next pending ({n})',
-  'askUser.cardGone': 'The question was cancelled and removed from the pending list',
   'askUser.cardPending': 'The question card is not loaded on this page yet — it is still pending and can be answered once the connection settles',
   'askUser.pendingSyncFailed': 'Pending-question sync failed — the list may be incomplete',
   'askUser.canvasAmbiguous': 'Several questions are pending — answer on the specific card',

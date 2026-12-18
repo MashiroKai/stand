@@ -4,6 +4,7 @@ import cats.effect.{ExitCode, IO}
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 import nebflow.shared.{InstanceRegistration, PathUtil}
+import nebflow.testsupport.TestPort
 
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
@@ -183,7 +184,8 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
 
   test("req1: portFromCommandLine handles both --port N and --port=N") {
     assertEquals(InstanceRegistration.portFromCommandLine("java x --home /a --port 6139 --daemon-child"), Some(6139))
-    assertEquals(InstanceRegistration.portFromCommandLine("java x --port=6140"), Some(6140))
+    val eqPort = TestPort.free()
+    assertEquals(InstanceRegistration.portFromCommandLine(s"java x --port=$eqPort"), Some(eqPort))
     assertEquals(InstanceRegistration.portFromCommandLine("java x --port 0"), None)
   }
 
@@ -199,14 +201,15 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
     os.write.over(stagedJar, "JAR")
     val original = PathUtil.dataRoot
     var captured: Option[DetachedApply.Plan] = None
+    val port = TestPort.free()
     val warn =
-      s"WARN: ignoring inherited STAND_GATEWAY_PORT=6139 — instance registration for home $dataRoot serves port 62401 (--port); using the registered port"
+      s"WARN: ignoring inherited STAND_GATEWAY_PORT=6139 — instance registration for home $dataRoot serves port $port (--port); using the registered port"
     val resolved = InstanceRegistration.Resolved(
       machineRoot = dataRoot,
       dataRoot = dataRoot,
       pid = Some(424242L),
       pidSource = Some(".pid"),
-      port = 62401,
+      port = port,
       portSource = "--port in command line of registered pid 424242 (.pid)",
       warnings = List(warn)
     )
@@ -235,12 +238,12 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
       )
       _ = assert(outcome.isInstanceOf[CliResult.Text], outcome.toString)
       plan = captured.getOrElse(fail("doRegister never called"))
-      _ = assertEquals(plan.port, 62401, "plan port must be the registered port, not env 6139")
+      _ = assertEquals(plan.port, port, "plan port must be the registered port, not env 6139")
       _ = assertEquals(plan.oldPid, Some(424242L), "plan oldPid must be the registered pid")
       _ = assertEquals(plan.rollbackVersion, Some("2026.12.16-beta.3"))
       log = os.read(DetachedApply.logPath(dataRoot))
       _ = assert(log.contains(warn), s"warning must be appended to apply-restart.log: $log")
-      _ = assert(log.contains("6139") && log.contains("62401"), log)
+      _ = assert(log.contains("6139") && log.contains(port.toString), log)
     yield ()
     io.guarantee(IO {
       PathUtil.setDataRoot(original)
@@ -302,14 +305,15 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
     val dataRoot = root / "data"
     os.makeDir.all(dataRoot)
     val original = PathUtil.dataRoot
+    val port = TestPort.free()
     val warn =
-      s"WARN: ignoring inherited STAND_GATEWAY_PORT=6139 — instance registration for home $dataRoot serves port 62501; using the registered port"
+      s"WARN: ignoring inherited STAND_GATEWAY_PORT=6139 — instance registration for home $dataRoot serves port $port; using the registered port"
     val resolved = InstanceRegistration.Resolved(
       machineRoot = dataRoot,
       dataRoot = dataRoot,
       pid = Some(424242L),
       pidSource = Some(".pid"),
-      port = 62501,
+      port = port,
       portSource = "--port in command line of registered pid 424242 (.pid)",
       warnings = List(warn)
     )
@@ -336,7 +340,7 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
             seen += p; None
           }
       )
-      _ = assertEquals(seen.toList, List(62501, 62501), "prepare/confirm both target the registered port")
+      _ = assertEquals(seen.toList, List(port, port), "prepare/confirm both target the registered port")
       log = os.read(DetachedApply.logPath(dataRoot))
       _ = assert(log.contains(warn), log)
     yield ()
@@ -351,14 +355,15 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
     val dataRoot = root / "data"
     os.makeDir.all(dataRoot)
     val original = PathUtil.dataRoot
+    val port = TestPort.free()
     val warn =
-      s"WARN: ignoring inherited STAND_GATEWAY_PORT=6139 — instance registration for home $dataRoot serves port 62601; using the registered port"
+      s"WARN: ignoring inherited STAND_GATEWAY_PORT=6139 — instance registration for home $dataRoot serves port $port; using the registered port"
     val resolved = InstanceRegistration.Resolved(
       machineRoot = dataRoot,
       dataRoot = dataRoot,
       pid = None,
       pidSource = None,
-      port = 62601,
+      port = port,
       portSource = "config 'port' key",
       warnings = List(warn)
     )
@@ -376,7 +381,7 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
         resolveInstance = IO.pure(Right(resolved))
       )
       _ = assert(outcome.isInstanceOf[CliResult.Exit], outcome.toString)
-      _ = assertEquals(launches.toList.map(_._2), List(62601), "start leg port must be registered port")
+      _ = assertEquals(launches.toList.map(_._2), List(port), "start leg port must be registered port")
       log = os.read(DetachedApply.logPath(dataRoot))
       _ = assert(log.contains(warn), log)
     yield ()
