@@ -1055,6 +1055,9 @@ class AnthropicAdapter(
               // processAnthropicEvent's empty-event case.
               case None => processAnthropicEvent("", data, toolCallState, tokenRef, params)
             }
+          // SSE comment line (e.g. `: keep-alive`): liveness-only heartbeat, no content.
+          // Does not consume the pending eventTypeRef (keeps it for the following data line).
+          else if line.startsWith(":") then IO.pure(List(StreamChunk.Heartbeat))
           else IO.pure(Nil)
         }
         .flatMap(cs => if cs.nonEmpty then Stream.emits(cs) else Stream.empty)

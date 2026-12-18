@@ -117,6 +117,9 @@ class ChatRoutes(
             case Right(llmReq) =>
               val sseStream = handle
                 .sendStream(llmReq)
+                // Liveness-only heartbeat (SSE comment line upstream) is consumed
+                // by the LLM watchdogs; REST clients must not see it as content.
+                .filterNot(_ == StreamChunk.Heartbeat)
                 .map(toSse)
                 .handleErrorWith { err =>
                   fs2.Stream.emit(errorSse(err))

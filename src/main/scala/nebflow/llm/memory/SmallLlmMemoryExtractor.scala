@@ -72,6 +72,8 @@ object SmallLlmMemoryExtractor:
         chunks.foreach {
           case StreamChunk.TextDelta(d) => textBuf.append(d)
           case StreamChunk.ToolCallChunk(tc) => callsBuf += tc
+          // Heartbeat (SSE comment line) carries no content.
+          case StreamChunk.Heartbeat => ()
           case _ => ()
         }
         SmallLlmTurnResult(textBuf.toString, callsBuf.toList)

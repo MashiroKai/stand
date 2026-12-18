@@ -204,6 +204,14 @@ object StreamChunk:
   case class ToolArgDelta(toolName: String, delta: String) extends StreamChunk
   case class ToolCallChunk(toolCall: ToolCall) extends StreamChunk
 
+  /**
+   * SSE comment-line heartbeat (`: keep-alive` / `:`): a liveness-only frame
+   * emitted by the local proxy while the upstream is silent. Carries no
+   * content — the stream watchdog resets its silence timer on it (without
+   * flipping the first-token phase), and every downstream consumer ignores it.
+   */
+  case object Heartbeat extends StreamChunk
+
   case class Done(
     stopReason: Option[String],
     usage: Option[TokenUsage],

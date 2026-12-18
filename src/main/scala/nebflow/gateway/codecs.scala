@@ -147,5 +147,9 @@ object GatewayCodecs:
         "usage" -> usage.asJson,
         "meta" -> meta.asJson
       )
+    // Liveness-only frame (SSE comment line): never a content event; REST
+    // streaming filters it out before encoding, this case keeps the match total.
+    case StreamChunk.Heartbeat =>
+      Json.obj("type" -> "heartbeat".asJson)
   }
 end GatewayCodecs

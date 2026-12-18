@@ -387,6 +387,7 @@ object PiLoopWiring:
     def stream(req: ProviderRequest, signal: AbortSignal[IO]): IO[ProviderStream] =
       sendStream().compile.toList.map { chunks =>
         val cr = aggregate(chunks)
+        // Heartbeat（SSE 注释行活性帧）不携带内容：不出 ProviderChunk。
         val piChunks = chunks.collect {
           case StreamChunk.TextDelta(d) if d.nonEmpty => ProviderChunk(chunkJson("text", d))
           case StreamChunk.ThinkingDelta(d) if d.nonEmpty => ProviderChunk(chunkJson("thinking", d))

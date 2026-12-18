@@ -815,6 +815,8 @@ final class ProviderHealthMonitor(registry: ProviderRegistry, db: Option[DbHandl
     )
     def serving(c: StreamChunk): Boolean = c match
       case _: StreamChunk.TextDelta | _: StreamChunk.ThinkingDelta | _: StreamChunk.ToolCallChunk => true
+      // Heartbeat (SSE comment line) is not a serving event.
+      case StreamChunk.Heartbeat => false
       case _ => false
     LlmKernel
       .stream(registry, kernelCall)

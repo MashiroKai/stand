@@ -318,6 +318,17 @@ object Defaults:
   val LlmStreamInactivitySec: Int = 120
 
   /**
+   * First-token wall-clock cap (2026-12-18, kimi first-token incident):
+   * SSE comment-line heartbeats renew the watchdog's silence timer, so an
+   * upstream that never produces content while the proxy keeps writing
+   * `: keep-alive` would otherwise hold phase 1 open forever. This caps the
+   * total wall-clock time from stream start to the first real (non-heartbeat)
+   * chunk. Override via `llm.streamTimeouts.firstTokenWallClockCapSec`
+   * (0 or absent ⇒ this default).
+   */
+  val LlmFirstTokenWallClockCapSec: Int = 600
+
+  /**
    * Whole-stream no-progress watchdog (issue #31, 2026-08-20): bounds the blind
    * window BEFORE the per-provider inactivityTimeout arms. The per-provider
    * watchdog (LlmFirstTokenTimeoutSec / LlmStreamInactivitySec) only covers a

@@ -407,6 +407,9 @@ object LlmLogWriter:
           )
           List(start, delta)
 
+        // Heartbeat (SSE comment line) is liveness-only: never persisted as an SSE event.
+        case StreamChunk.Heartbeat => Nil
+
         case _ => Nil // ToolCallStart, ToolArgDelta, ThinkingSignature: covered by ToolCallChunk / Done
       end match
     end encode
