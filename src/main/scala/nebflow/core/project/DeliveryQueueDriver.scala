@@ -16,7 +16,7 @@ import java.util.UUID
 
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.duration.*
-import scala.util.Try
+import scala.util.{Failure, Success, Try}
 
 /**
  * 队列驱动（#5336-M2，openspec unified-delivery-pipeline P1/P3/P4）：
@@ -36,6 +36,19 @@ import scala.util.Try
 object DeliveryQueueDriver:
 
   private val logger = NebflowLogger.forName("stand.delivery.driver")
+
+  /**
+   * 门检硬上限：20 分钟。依据：M1 默认租约 leaseTtlMinutes=30（runOnce leaseMs 30min），门检 +
+   * 落线/清理必须落在租约内，留 10 分钟余量；上限不超过租约 30 分钟。
+   */
+  private[project] val GateTimeoutMs: Long = 20L * 60L * 1000L
+  private[project] val GateTimeoutExitCode: Int = 124
+  /** 驱动合并结果树的口令文件（放在临时目录、树外；check-delivery.py 据此显式放行清单预检）。 */
+  private[project] val DriverMergeMarkerName: String = ".stand-queue-driver-merge-result"
+  private[project] val DriverMergeMarkerText: String = "delivery-queue-driver merge-result tree"
+  /** 本仓 sbt 互斥槽约定：/d/stand-tmp/sbt-slot + owner.txt；owner.txt 闲置 >120 分钟视为遗弃锁。 */
+  private[project] val SbtSlotStaleMs: Long = 120L * 60L * 1000L
+  private[project] val SbtSlotPollMs: Long = 30L * 1000L
 
   final case class GateResolution(command: Option[String], source: String, warning: Option[String])
 
@@ -64,12 +77,15 @@ object DeliveryQueueDriver:
   object MergeCardSink:
     val none: MergeCardSink = _ => Left("CARD_SINK_UNAVAILABLE")
 
+  /** 门检结果；timedOut=true 表示超出上限被杀（退出码 [[GateTimeoutExitCode]]），与普通非零退出区分。 */
+  final case class GateResult(exit: Int, output: String, timedOut: Boolean = false)
+
   trait GateRunner:
-    def run(dir: Path, command: String): (Int, String)
+    def run(dir: Path, command: String, timeoutMs: Long): GateResult
 
   object GateRunner:
     object Shell extends GateRunner:
-      def run(dir: Path, command: String): (Int, String) = runShell(dir, command)
+      def run(dir: Path, command: String, timeoutMs: Long): GateResult = runGateWithSbtSlot(dir, command, timeoutMs)
 
   final case class PrecheckResult(
     changeId: String,
@@ -87,7 +103,7 @@ object DeliveryQueueDriver:
 
   final case class DriverNotes(processed: List[String], notes: List[String])
 
-  private final case class PrecheckOutcome(
+  private[project] final case class PrecheckOutcome(
     status: String, // ready | conflict | gate_failed | drift | git_error
     reasonCode: String,
     detail: String,
@@ -175,12 +191,177 @@ object DeliveryQueueDriver:
       if process.waitFor() == 0 then Right(output) else Left(output)
     catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
 
-  private def runShell(dir: Path, command: String): (Int, String) =
+  /** 杀掉门检进程树（Windows 上 sbt 会再拉一个 JVM；先杀后代再杀根）。 */
+  private def killProcessTree(process: Process): Unit =
+    val handle = process.toHandle
+    Try(handle.descendants().toList).toOption.foreach { kids =>
+      kids.forEach(h => { Try(h.destroyForcibly()); () })
+    }
+    Try(handle.destroyForcibly())
+    ()
+
+  private[project] def runShell(dir: Path, command: String, timeoutMs: Long): GateResult =
     val isWindows = System.getProperty("os.name", "").toLowerCase.contains("win")
     val cmd = if isWindows then Seq("cmd", "/c", command) else Seq("sh", "-c", command)
     val process = new ProcessBuilder(cmd*).directory(dir.toFile).redirectErrorStream(true).start()
-    val output = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8).trim
-    (process.waitFor(), output)
+    val buffer = new java.lang.StringBuffer()
+    val reader = new Thread(
+      () =>
+        Try {
+          val bytes = process.getInputStream.readAllBytes()
+          buffer.append(new String(bytes, StandardCharsets.UTF_8))
+          ()
+        }
+        ()
+      ,
+      "delivery-gate-output"
+    )
+    reader.setDaemon(true)
+    reader.start()
+    val finished = process.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    if finished then
+      reader.join(5000L)
+      GateResult(process.exitValue(), Try(buffer.toString).getOrElse("").trim, timedOut = false)
+    else
+      killProcessTree(process)
+      Try(process.waitFor(10L, java.util.concurrent.TimeUnit.SECONDS))
+      reader.join(2000L)
+      val out = Try(buffer.toString).getOrElse("").trim
+      val note =
+        s"[delivery-driver] GATE_TIMEOUT after ${timeoutMs}ms: killed gate process tree (descendants first, root)"
+      GateResult(GateTimeoutExitCode, (out + "\n" + note).trim, timedOut = true)
+
+  // ── sbt 互斥槽（本仓约定：/d/stand-tmp/sbt-slot + owner.txt；复用同一把锁，不改公共脚本） ──
+
+  final case class SbtSlotHandle(slotDir: Path, ownerFile: Path)
+
+  private[project] def needsSbtSlot(command: String): Boolean =
+    val lower = command.toLowerCase
+    lower.contains("sbt") || lower.contains("run-accept-gate") || lower.contains("testonly")
+
+  private[project] def sbtSlotDir(getenv: String => Option[String] = sys.env.get): Path =
+    getenv("STAND_SBT_SLOT_DIR").map(Path.of(_)).getOrElse {
+      val isWindows = System.getProperty("os.name", "").toLowerCase.contains("win")
+      if isWindows then Path.of("D:/stand-tmp/sbt-slot") else Path.of("/d/stand-tmp/sbt-slot")
+    }
+
+  /** 外层壳（复现/测试）已持槽时不再二次取锁，避免内层 sbt 自己等自己。 */
+  private[project] def sbtSlotHeldExternally(getenv: String => Option[String] = sys.env.get): Boolean =
+    getenv("STAND_SBT_SLOT_HELD").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+
+  private[project] def isForeignSbtCommand(pid: Long, commandLine: Option[String], excluded: Set[Long]): Boolean =
+    !excluded.contains(pid) && commandLine.exists { cl =>
+      val lower = cl.toLowerCase
+      lower.contains("sbt-launch") || lower.contains("xsbt.boot") || lower.contains("org.scala-sbt")
+    }
+
+  private def selfProcessFamily(): Set[Long] =
+    val cur = ProcessHandle.current()
+    val ancestors = scala.collection.mutable.Set[Long]()
+    var parent = cur.parent()
+    while parent.isPresent do
+      ancestors += parent.get().pid()
+      parent = parent.get().parent()
+    ancestors.toSet + cur.pid()
+
+  private def foreignSbtProcesses(excluded: Set[Long]): List[(Long, String)] =
+    val found = scala.collection.mutable.ListBuffer[(Long, String)]()
+    Try {
+      ProcessHandle.allProcesses().forEach { h =>
+        val cl: Option[String] = Option(h.info().commandLine().orElse(null))
+        if isForeignSbtCommand(h.pid(), cl, excluded) then found += ((h.pid(), cl.getOrElse("")))
+        ()
+      }
+    }
+    found.toList
+
+  private[project] def acquireSbtSlot(
+    slotDir: Path,
+    deadlineMs: Long,
+    label: String,
+    pollMs: Long = SbtSlotPollMs
+  ): Either[String, SbtSlotHandle] =
+    val ownerFile = slotDir.resolve("owner.txt")
+    Try(Files.createDirectories(slotDir.getParent))
+    var acquired: Option[SbtSlotHandle] = None
+    var failure: Option[String] = None
+    while acquired.isEmpty && failure.isEmpty do
+      val created =
+        try
+          Files.createDirectory(slotDir)
+          true
+        catch case _: java.nio.file.FileAlreadyExistsException => false
+      if created then
+        val stamp = Instant.now().toString
+        Try(
+          Files.writeString(ownerFile, s"branch=$label time=$stamp purpose=delivery-queue-gate\n", StandardCharsets.UTF_8)
+        ) match
+          case Success(_) => acquired = Some(SbtSlotHandle(slotDir, ownerFile))
+          case Failure(e) =>
+            Try(Files.deleteIfExists(ownerFile))
+            Try(Files.deleteIfExists(slotDir))
+            failure = Some(s"cannot write owner.txt in ${slotDir}: ${Option(e.getMessage).getOrElse(e.toString)}")
+      else
+        val now = System.currentTimeMillis()
+        val ownerMtime = Try(Files.getLastModifiedTime(ownerFile).toMillis).toOption
+        if ownerMtime.exists(m => now - m > SbtSlotStaleMs) then
+          val stamp = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HHmmss"))
+          val stale = slotDir.resolveSibling(s"${slotDir.getFileName}.stale-$stamp")
+          Try(Files.move(slotDir, stale)) match
+            case Success(_) =>
+              logger.warn(s"[delivery-driver] reclaimed stale sbt slot $slotDir (owner.txt idle >120min) -> $stale")
+            case Failure(e) =>
+              failure = Some(s"stale sbt slot $slotDir could not be reclaimed: ${Option(e.getMessage).getOrElse(e.toString)}")
+        else if now >= deadlineMs then
+          val owner = Try(Files.readString(ownerFile, StandardCharsets.UTF_8).trim).getOrElse("owner unknown")
+          failure = Some(s"timed out waiting for sbt slot $slotDir (held by: ${owner.take(200)})")
+        else
+          val waitMs = math.max(50L, math.min(pollMs, deadlineMs - now))
+          Try(Thread.sleep(waitMs))
+    acquired.toRight(failure.getOrElse("SBT_SLOT_ACQUIRE_FAILED"))
+
+  private[project] def releaseSbtSlot(handle: SbtSlotHandle): Unit =
+    Try(Files.deleteIfExists(handle.ownerFile))
+    Try(Files.deleteIfExists(handle.slotDir))
+    if Files.exists(handle.slotDir) then
+      logger.warn(s"[delivery-driver] sbt slot ${handle.slotDir} not removed after release (will be stale after 120min)")
+
+  private def awaitNoForeignSbt(deadlineMs: Long, pollMs: Long = 5000L): Either[String, Unit] =
+    val excluded = selfProcessFamily()
+    var done: Option[Either[String, Unit]] = None
+    while done.isEmpty do
+      val foreign = foreignSbtProcesses(excluded)
+      if foreign.isEmpty then done = Some(Right(()))
+      else
+        val now = System.currentTimeMillis()
+        if now >= deadlineMs then
+          done = Some(Left(s"other sbt process active without slot: ${foreign.map(f => s"pid=${f._1}").mkString(",")}"))
+        else Try(Thread.sleep(math.max(50L, math.min(pollMs, deadlineMs - now))))
+    done.get
+
+  private def runGateWithSbtSlot(dir: Path, command: String, timeoutMs: Long): GateResult =
+    val deadline = System.currentTimeMillis() + timeoutMs
+    if !needsSbtSlot(command) then runShell(dir, command, timeoutMs)
+    else if sbtSlotHeldExternally() then runShell(dir, command, timeoutMs)
+    else
+      val slotDir = sbtSlotDir()
+      val label = s"delivery-queue-gate:${dir.getFileName}"
+      acquireSbtSlot(slotDir, deadline, label) match
+        case Left(err) =>
+          GateResult(
+            GateTimeoutExitCode,
+            s"[delivery-driver] GATE_TIMEOUT waiting for sbt slot $slotDir: $err",
+            timedOut = true
+          )
+        case Right(handle) =>
+          try
+            awaitNoForeignSbt(deadline) match
+              case Left(err) =>
+                GateResult(GateTimeoutExitCode, s"[delivery-driver] GATE_TIMEOUT $err", timedOut = true)
+              case Right(_) =>
+                val remaining = math.max(1L, deadline - System.currentTimeMillis())
+                runShell(dir, command, remaining)
+          finally releaseSbtSlot(handle)
 
   private def deleteRecursive(p: Path): Unit =
     if Files.exists(p) then
@@ -197,10 +378,40 @@ object DeliveryQueueDriver:
           }
       finally stream.close()
 
-  private def removeMergeWorktree(root: Path, mergeRoot: Path, temp: Path): Unit =
-    git(root, List("worktree", "remove", "--force", mergeRoot.toString))
-    git(root, List("worktree", "prune"))
+  private def residualMergeTreesFile(root: Path): Path =
+    precheckDir(root).resolve("residual-merge-trees.jsonl")
+
+  private[project] def recordResidualMergeTree(root: Path, temp: Path, mergeRoot: Path, reason: String): Unit =
+    Try {
+      Files.createDirectories(precheckDir(root))
+      val line = io.circe.Json
+        .obj(
+          "at" -> nowIso().asJson,
+          "path" -> temp.toString.asJson,
+          "treePath" -> mergeRoot.toString.asJson,
+          "reason" -> reason.take(500).asJson
+        )
+        .noSpaces
+      Files.writeString(
+        residualMergeTreesFile(root),
+        line + "\n",
+        StandardCharsets.UTF_8,
+        StandardOpenOption.CREATE,
+        StandardOpenOption.APPEND
+      )
+    }
+    logger.warn(s"[delivery-driver] residual merge-result tree not removed: $temp (tree=$mergeRoot) reason=$reason")
+
+  private[project] def removeMergeWorktree(root: Path, mergeRoot: Path, temp: Path): Option[Path] =
+    val removeOut = git(root, List("worktree", "remove", "--force", mergeRoot.toString))
+    val pruneOut = git(root, List("worktree", "prune"))
     deleteRecursive(temp)
+    if Files.exists(mergeRoot) || Files.exists(temp) then
+      val gitErr = List(removeOut.left.toOption, pruneOut.left.toOption).flatten.mkString(" | ").take(300)
+      val reason = if gitErr.nonEmpty then gitErr else "directory still exists after cleanup (possible file lock)"
+      recordResidualMergeTree(root, temp, mergeRoot, reason)
+      Some(if Files.exists(temp) then temp else mergeRoot)
+    else None
 
   // ── precheck cache (driver-owned file, under .stand/change-queue/driver) ──
 
@@ -244,7 +455,7 @@ object DeliveryQueueDriver:
 
   // ── precheck (steps a+b: isolated merge result + gate on the merge result) ──
 
-  private def precheck(
+  private[project] def precheck(
     root: Path,
     ch: ChangeRequest,
     rev: ChangeRevision,
@@ -256,58 +467,80 @@ object DeliveryQueueDriver:
       case None => PrecheckOutcome("git_error", "TEMP_DIR_FAILED", "cannot create temporary directory")
       case Some(temp) =>
         val mergeRoot = temp.resolve("tree")
-        git(root, List("worktree", "add", "--detach", mergeRoot.toString, targetBaseSha)) match
-          case Left(err) =>
-            deleteRecursive(temp)
-            PrecheckOutcome("git_error", "WORKTREE_ADD_FAILED", err)
-          case Right(_) =>
-            git(mergeRoot, List("merge", "--no-ff", "--no-edit", rev.sourceBranch)) match
-              case Left(err) =>
-                val files = git(mergeRoot, List("diff", "--name-only", "--diff-filter=U"))
-                  .toOption
-                  .getOrElse("")
-                  .linesIterator
-                  .filter(_.trim.nonEmpty)
-                  .toList
-                git(mergeRoot, List("merge", "--abort"))
-                removeMergeWorktree(root, mergeRoot, temp)
-                PrecheckOutcome("conflict", "MERGE_CONFLICT", err, conflictFiles = files)
-              case Right(_) =>
-                val candidate = git(mergeRoot, List("rev-parse", "HEAD")).toOption.map(_.trim).filter(_.nonEmpty)
-                val targetNow = git(root, List("rev-parse", "--verify", s"${ch.targetRef}^{commit}")).toOption.map(_.trim)
-                if targetNow.exists(_ != targetBaseSha) then
+        val marker = temp.resolve(DriverMergeMarkerName)
+        val markerWritten = Try(
+          Files.writeString(
+            marker,
+            s"$DriverMergeMarkerText\nmergeRoot=tree\ntargetBaseSha=$targetBaseSha\nchangeId=${ch.changeId}\n",
+            StandardCharsets.UTF_8
+          )
+        ).isSuccess
+        if !markerWritten then
+          deleteRecursive(temp)
+          PrecheckOutcome("git_error", "TEMP_DIR_FAILED", s"cannot write merge-result marker at $marker")
+        else
+          git(root, List("worktree", "add", "--detach", mergeRoot.toString, targetBaseSha)) match
+            case Left(err) =>
+              deleteRecursive(temp)
+              PrecheckOutcome("git_error", "WORKTREE_ADD_FAILED", err)
+            case Right(_) =>
+              git(mergeRoot, List("merge", "--no-ff", "--no-edit", rev.sourceBranch)) match
+                case Left(err) =>
+                  val files = git(mergeRoot, List("diff", "--name-only", "--diff-filter=U"))
+                    .toOption
+                    .getOrElse("")
+                    .linesIterator
+                    .filter(_.trim.nonEmpty)
+                    .toList
+                  git(mergeRoot, List("merge", "--abort"))
                   removeMergeWorktree(root, mergeRoot, temp)
-                  PrecheckOutcome(
-                    "drift",
-                    "TARGET_DRIFT",
-                    s"Target ${ch.targetRef} moved from $targetBaseSha to ${targetNow.getOrElse("missing")} during precheck; candidate invalidated"
-                  )
-                else
-                  val (exit, out) = gateRunner.run(mergeRoot, gateCmd)
-                  val targetAfter = git(root, List("rev-parse", "--verify", s"${ch.targetRef}^{commit}")).toOption.map(_.trim)
-                  removeMergeWorktree(root, mergeRoot, temp)
-                  if targetAfter.exists(_ != targetBaseSha) then
+                  PrecheckOutcome("conflict", "MERGE_CONFLICT", err, conflictFiles = files)
+                case Right(_) =>
+                  val candidate = git(mergeRoot, List("rev-parse", "HEAD")).toOption.map(_.trim).filter(_.nonEmpty)
+                  val targetNow = git(root, List("rev-parse", "--verify", s"${ch.targetRef}^{commit}")).toOption.map(_.trim)
+                  if targetNow.exists(_ != targetBaseSha) then
+                    removeMergeWorktree(root, mergeRoot, temp)
                     PrecheckOutcome(
                       "drift",
                       "TARGET_DRIFT",
-                      s"Target ${ch.targetRef} moved from $targetBaseSha to ${targetAfter.getOrElse("missing")} during gate; candidate invalidated"
-                    )
-                  else if exit == 0 && candidate.isDefined then
-                    PrecheckOutcome(
-                      "ready",
-                      "GATE_GREEN",
-                      s"candidate ${candidate.get} verified on isolated merge result",
-                      candidateSha = candidate,
-                      targetBaseSha = Some(targetBaseSha)
+                      s"Target ${ch.targetRef} moved from $targetBaseSha to ${targetNow.getOrElse("missing")} during precheck; candidate invalidated"
                     )
                   else
-                    PrecheckOutcome(
-                      "gate_failed",
-                      "GATE_FAILED",
-                      s"gate exit=$exit on isolated merge result: ${out.take(600)}",
-                      candidateSha = candidate,
-                      targetBaseSha = Some(targetBaseSha)
+                    val gateRes = Try(gateRunner.run(mergeRoot, gateCmd, GateTimeoutMs)).getOrElse(
+                      GateResult(1, s"gate runner failed before/while starting: ${gateCmd.take(200)}")
                     )
+                    val targetAfter = git(root, List("rev-parse", "--verify", s"${ch.targetRef}^{commit}")).toOption.map(_.trim)
+                    removeMergeWorktree(root, mergeRoot, temp)
+                    if targetAfter.exists(_ != targetBaseSha) then
+                      PrecheckOutcome(
+                        "drift",
+                        "TARGET_DRIFT",
+                        s"Target ${ch.targetRef} moved from $targetBaseSha to ${targetAfter.getOrElse("missing")} during gate; candidate invalidated"
+                      )
+                    else if gateRes.timedOut then
+                      PrecheckOutcome(
+                        "gate_timeout",
+                        "GATE_TIMEOUT",
+                        s"gate timed out after ${GateTimeoutMs / 1000}s on isolated merge result: ${gateRes.output.take(600)}",
+                        candidateSha = candidate,
+                        targetBaseSha = Some(targetBaseSha)
+                      )
+                    else if gateRes.exit == 0 && candidate.isDefined then
+                      PrecheckOutcome(
+                        "ready",
+                        "GATE_GREEN",
+                        s"candidate ${candidate.get} verified on isolated merge result",
+                        candidateSha = candidate,
+                        targetBaseSha = Some(targetBaseSha)
+                      )
+                    else
+                      PrecheckOutcome(
+                        "gate_failed",
+                        "GATE_FAILED",
+                        s"gate exit=${gateRes.exit} on isolated merge result: ${gateRes.output.take(600)}",
+                        candidateSha = candidate,
+                        targetBaseSha = Some(targetBaseSha)
+                      )
 
   // ── attempt / lease helpers ───────────────────────────────────────────
 
@@ -562,6 +795,22 @@ object DeliveryQueueDriver:
                         releaseLease(store, queue, ch.changeId)
                         lastNote = s"MERGE_CONFLICT: ${ch.changeId}"
                         done = true
+                      case p if p.status == "gate_timeout" =>
+                        recordAttempt(
+                          store, ch, rev, round, retestB, p.candidateSha, policy.version,
+                          "failed", "GATE_TIMEOUT", p.detail
+                        )
+                        store.saveChange(
+                          ch.copy(
+                            status = ChangeStatus.NeedsRevision,
+                            reasonCode = "GATE_TIMEOUT",
+                            detail = p.detail,
+                            updatedAt = nowIso()
+                          )
+                        )
+                        releaseLease(store, queue, ch.changeId)
+                        lastNote = s"GATE_TIMEOUT: ${ch.changeId}"
+                        done = true
                       case p if p.status == "gate_failed" =>
                         recordAttempt(
                           store, ch, rev, round, retestB, p.candidateSha, policy.version,
@@ -724,6 +973,20 @@ object DeliveryQueueDriver:
                     )
                   )
                   notes += s"MERGE_CONFLICT: ${ch.changeId}"
+                case p if p.status == "gate_timeout" =>
+                  recordAttempt(
+                    store, ch, rev, queueOpt.flatMap(_.activeRound).getOrElse(0L), baseSha,
+                    p.candidateSha, policy.version, "failed", "GATE_TIMEOUT", p.detail
+                  )
+                  store.saveChange(
+                    ch.copy(
+                      status = ChangeStatus.NeedsRevision,
+                      reasonCode = "GATE_TIMEOUT",
+                      detail = p.detail,
+                      updatedAt = nowIso()
+                    )
+                  )
+                  notes += s"GATE_TIMEOUT: ${ch.changeId}"
                 case p if p.status == "gate_failed" =>
                   recordAttempt(
                     store, ch, rev, queueOpt.flatMap(_.activeRound).getOrElse(0L), baseSha,
