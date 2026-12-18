@@ -16,7 +16,9 @@ class ReaderAnnoStoreSpec extends FunSuite:
       val p = ReaderAnnoStore.storePath(root)
       assert(p.toString.startsWith(root.toString), s"root=$root p=$p")
       assertEquals(p.last, "reader-annotations.json")
-      assert(p.toString.contains("/.nebflow/"), s"expected .nebflow segment: $p")
+      // cac5c9936：ReaderAnnoStore.RelPath = ".stand/reader-annotations.json"。
+      // 分隔符归一后比较（os.Path.toString 在 Windows 用反斜杠）。
+      assert(p.toString.replace('\\', '/').contains("/.stand/"), s"expected .stand segment: $p")
   }
 
   test("saveVerdict admits kb-scale stores and refuses beyond the cap") {
