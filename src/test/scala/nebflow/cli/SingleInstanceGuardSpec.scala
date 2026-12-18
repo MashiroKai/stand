@@ -22,6 +22,10 @@ import java.util.concurrent.Executors
  */
 class SingleInstanceGuardSpec extends FunSuite:
 
+  /** 平台判据：Windows 不为「服务端先关」的 4-tuple 留下阻塞 bind 的 TIME_WAIT（POSIX 才成立）。 */
+  private val isWindows: Boolean =
+    sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
   private def freePort(): Int =
     val ss = new ServerSocket()
     ss.bind(new InetSocketAddress("127.0.0.1", 0))
@@ -167,9 +171,44 @@ class SingleInstanceGuardSpec extends FunSuite:
     finally () // nothing to close — both sockets are gone; TW expires on its own
 
   test("R1: TIME_WAIT sockets classify as draining (probeOnce Left), not ForeignOccupant"):
+    // POSIX 语义：服务端先关的连接留在内核 TIME_WAIT，阻塞 strict bind 但无活监听
+    // ⇒ probeOnce 必须报 Left(排空中)，绝不误判 ForeignOccupant。
+    assume(
+      !isWindows,
+      "Windows does not retain a bind-blocking TIME_WAIT for a server-close-first connection (POSIX-only state)"
+    )
     withTimeWaitSocket { p =>
       val r = SingleInstanceGuard.probeOnce("127.0.0.1", p)
       assert(r.isLeft, s"TIME_WAIT must classify Left(draining), got $r")
+    }
+
+  test(
+    "R1 (Windows): closed server connection leaves no bind-blocking TIME_WAIT — probeOnce classifies PortFree, and a live listener still blocks a second bind"
+  ):
+    // Windows 等价覆盖：① 关闭后的 socket 不阻塞 bind ⇒ 探针直接判 PortFree（绝不误判占用）；
+    // ② 同一时刻两个监听不能并存——活监听在位时第二个严格绑定必失败，且探针仍报占用。
+    assume(isWindows, "Windows has no bind-blocking TIME_WAIT; the POSIX branch lives in the sibling case")
+    withTimeWaitSocket { p =>
+      val r = SingleInstanceGuard.probeOnce("127.0.0.1", p)
+      assertEquals(
+        r,
+        Right(SingleInstanceGuard.PortFree),
+        "Windows 不为已关闭连接保留阻塞 bind 的 TIME_WAIT ⇒ 端口立即可用"
+      )
+    }
+    withSilentSocket { p =>
+      val r = SingleInstanceGuard.probeOnce("127.0.0.1", p)
+      assert(
+        r.exists(_.isInstanceOf[SingleInstanceGuard.ForeignOccupant]),
+        s"a live listener must still be classified as an occupant, got $r"
+      )
+      val second = new ServerSocket()
+      try
+        second.setReuseAddress(false)
+        intercept[java.net.BindException] {
+          second.bind(new InetSocketAddress("127.0.0.1", p), 1)
+        }
+      finally second.close()
     }
 
   test("R1: checkPort boots through TIME_WAIT (drainWaitMs=0 fail-open → PortFree)"):
@@ -179,6 +218,8 @@ class SingleInstanceGuardSpec extends FunSuite:
     }
 
   test("R1: checkPort waits out TIME_WAIT and classifies PortFree once the bind frees"):
+    // POSIX 语义：bind 被 TIME_WAIT 阻塞 ⇒ 排空环至少轮询一拍才收敛/开口放行。
+    assume(!isWindows, "Windows never enters the drain loop because the strict bind is free immediately")
     withTimeWaitSocket { p =>
       // drainWaitMs slightly above one poll tick: the loop re-probes and
       // either frees mid-loop (TW expired) or fails open at the ceiling —
@@ -191,6 +232,23 @@ class SingleInstanceGuardSpec extends FunSuite:
       // failing open at the 1200ms ceiling (or the TW expired mid-loop and
       // the strict bind freed; either way the wait actually happened).
       assert(elapsed >= 900, s"must actually poll at least once (elapsed=$elapsed)")
+    }
+
+  test(
+    "R1 (Windows): checkPort classifies PortFree at once after a closed server connection — no drain wait is spent"
+  ):
+    // Windows 等价覆盖：关闭后的端口立即可绑定 ⇒ 即便给了 60s 排空窗也立刻返回
+    // PortFree（绝不 ForeignOccupant，也不白等排空窗）。
+    assume(isWindows, "Windows has no bind-blocking TIME_WAIT; the POSIX branch lives in the sibling case")
+    withTimeWaitSocket { p =>
+      val start = System.currentTimeMillis()
+      val st = SingleInstanceGuard.checkPort("127.0.0.1", p, drainWaitMs = 60_000).unsafeRunSync()
+      val elapsed = System.currentTimeMillis() - start
+      assertEquals(st, SingleInstanceGuard.PortFree, "a closed connection must never block boot on Windows")
+      assert(
+        elapsed < 5_000,
+        s"must classify immediately, not spend the drain window (elapsed=$elapsed)"
+      )
     }
 
   test("R1 RED LINE: a live listener is NEVER drained past — real second instance still refused fast"):

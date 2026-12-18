@@ -41,6 +41,46 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
   os.remove.all(tempRoot)
   os.makeDir.all(tempRoot / "sessions")
 
+  /**
+   * 跨 suite 隔离基线（2026-12-18 全量实证）：`BgTaskRegistry` 是进程全局账本，热重启
+   * F5 空闲判定读 `restartBlockers`（全表）；别的 suite 若漏注销等待型任务，本 spec 的
+   * WaitIdle 就永远非空、轮询满 300s 超时（单跑 15/15 全绿）。测试按 suite 串行
+   * （build.sbt `Test / parallelExecution := false`），故每例开工前把已在册的「别家」
+   * 任务暂存并移出（建立基线），例后原样复原——本 spec 不依赖他人残留，也不破坏别家账本。
+   */
+  private var baselineTasks: List[nebflow.core.tools.BgTaskRegistry.ActiveTask] = Nil
+
+  private def parkForeignBgTasks(): Unit =
+    baselineTasks = nebflow.core.tools.BgTaskRegistry.restartBlockers
+      .unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    baselineTasks.foreach(t =>
+      nebflow.core.tools.BgTaskRegistry
+        .unregister(t.jobId)
+        .unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    )
+
+  private def restoreForeignBgTasks(): Unit =
+    baselineTasks.foreach { t =>
+      nebflow.core.tools.BgTaskRegistry
+        .register(
+          jobId = t.jobId,
+          sessionId = t.sessionId,
+          description = t.description,
+          kind = t.kind,
+          rootSessionId = t.rootSessionId,
+          persistent = t.persistent,
+          origin = t.origin,
+          originLabel = t.originLabel,
+          deviceName = t.deviceName,
+          outputPath = t.outputPath,
+          ownerMode = t.ownerMode,
+          ownerName = t.ownerName,
+          startedAtMs = t.startedAtMs
+        )
+        .unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    }
+    baselineTasks = Nil
+
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
 
@@ -53,6 +93,7 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
 
   override def beforeEach(context: munit.BeforeEach): Unit =
     testStartedAtMs = System.currentTimeMillis()
+    parkForeignBgTasks()
     HotRestart.resetForTest.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     ProjectRuntimeRegistry.clear.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     os.remove.all(tempRoot / "restart")
@@ -63,6 +104,7 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
     ProjectRuntimeRegistry.clear.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     LlmInterface.cancelAllInflight().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     os.remove.all(tempRoot / "subagent-tasks")
+    restoreForeignBgTasks()
 
   // ── 基建（与 HotRestartSpec 同款；本 spec 只用得到 quiesce/排空/派生面）──
 

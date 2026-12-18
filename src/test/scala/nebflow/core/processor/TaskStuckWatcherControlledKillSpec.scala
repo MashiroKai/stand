@@ -50,6 +50,13 @@ class TaskStuckWatcherControlledKillSpec extends CatsEffectSuite:
   override def beforeAll(): Unit = WatchdogEventLog.setLogDirForTest(watchdogLogTmp.toNIO)
   override def afterAll(): Unit = WatchdogEventLog.resetLogDirForTest()
 
+  override def afterEach(context: munit.AfterEach): Unit =
+    // 全局 BgTaskRegistry 清理：负控 ①②③ 故意保留探针任务（断言 isDefined），但那是
+    // 进程全局账本——留着会让别家 suite 的热重启空闲判定（HotRestart F5
+    // restartBlockers）永远非空（2026-12-18 全量：UpdateOrchestratorSpec 10 条因此红）。
+    // 每例结束注销本 spec 的探针任务（正向例已被 reclaim 注销，幂等）。
+    BgTaskRegistry.unregister(jobId).attempt.void.unsafeRunSync()
+
   private val threshold = 10 * 60 * 1000L
 
   private val fakeLlm = new LlmHandle[IO]:

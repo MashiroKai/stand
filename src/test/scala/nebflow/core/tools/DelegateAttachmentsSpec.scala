@@ -122,7 +122,8 @@ class DelegateAttachmentsSpec extends CatsEffectSuite:
       val seated = DelegateAttachments.mirrorToSeat(staged, Some(worktree.toString)).unsafeRunSync()
       seated.entries.foreach { e =>
         val seat = Path.of(e.seatCopy.getOrElse(fail(s"no seat copy for ${e.original}")))
-        assert(seat.startsWith(worktree.resolve(".nebflow").resolve("attachments").resolve("t1")))
+        // 座位树目录段 = `<worktree>/.stand/attachments/<id>`（品牌统一批 2026-12-17 起）
+        assert(seat.startsWith(worktree.resolve(".stand").resolve("attachments").resolve("t1")))
         assertEquals(expectSha(seat), expectSha(Path.of(e.original)))
       }
       assertEquals(seated.entries.head.readPath, seated.entries.head.seatCopy.get)
