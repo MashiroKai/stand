@@ -576,14 +576,13 @@ class DeliveryQueueDriverSpec extends FunSuite:
       val pidFile = dir.resolve("child.pid")
       assert(Files.isRegularFile(pidFile), "child process must have started before the timeout")
       val childPid = Files.readString(pidFile, StandardCharsets.UTF_8).trim.toLong
-      var alive = true
-      var tries = 0
-      while alive && tries < 20 do
-        alive = ProcessHandle.of(childPid).map(_.isAlive).orElse(false)
-        if alive then
-          Thread.sleep(250L)
-          tries += 1
-      assert(!alive, s"descendant process $childPid must be killed with the tree")
+      // 等真实信号：OS 进程句柄的退出事件（ProcessHandle.onExit）带 10s 有界期限，
+      // 不再用墙钟轮询。
+      val child = ProcessHandle.of(childPid)
+      val gone =
+        !child.isPresent || !child.get().isAlive ||
+          Try(child.get().onExit().get(10L, java.util.concurrent.TimeUnit.SECONDS)).isSuccess
+      assert(gone, s"descendant process $childPid must be killed with the tree")
     finally deleteRecursive(dir)
   }
 
@@ -623,12 +622,20 @@ class DeliveryQueueDriverSpec extends FunSuite:
       Files.createDirectories(treeLocked)
       Files.writeString(treeLocked.resolve("locked.txt"), "held\n", StandardCharsets.UTF_8)
       // hold the tree directory as a child process working directory (Windows cannot delete a live cwd)
-      val holder = new ProcessBuilder("python", "-c", "import time; time.sleep(30)")
+      val holder = new ProcessBuilder("python", "-c", "import time; print('ready', flush=True); time.sleep(30)")
         .directory(treeLocked.toFile)
         .redirectErrorStream(true)
         .start()
       try
-        Thread.sleep(500L)
+        // 等真实信号：子进程自报 ready（此时它的 cwd 已钉在 treeLocked 上），有界 10s。
+        val holderOut =
+          new java.io.BufferedReader(new java.io.InputStreamReader(holder.getInputStream, StandardCharsets.UTF_8))
+        val ready = java.util.concurrent.CompletableFuture.supplyAsync(() => holderOut.readLine())
+        assertEquals(
+          Try(ready.get(10L, java.util.concurrent.TimeUnit.SECONDS)).toOption,
+          Some("ready"),
+          "holder child must be up (cwd pinned) before probing the locked tree"
+        )
         val residual = removeMergeWorktree(root, treeLocked, tempLocked)
         if isWindows then
           assert(residual.isDefined, "locked tree must remain and be reported by removeMergeWorktree")
