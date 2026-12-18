@@ -15,12 +15,25 @@ def git(*args):
     return subprocess.check_output(['git', *args], stderr=subprocess.PIPE)
 
 
+DRIVER_MARKER_NAME = '.stand-queue-driver-merge-result'
+DRIVER_MARKER_TEXT = 'delivery-queue-driver merge-result tree'
+
+
 def infer_tmp():
     checkout = Path(git('rev-parse', '--show-toplevel').decode().strip()).resolve()
     records = git('worktree', 'list', '--porcelain', '-z').decode().split('\0\0')
     primary = Path(records[0].split('\0')[0][9:]).resolve()
     if checkout == primary:
         print(f'SKIP temporary manifest: {checkout} is the primary checkout, not a linked worktree')
+        return None
+    parent = checkout.parent
+    marker = parent / DRIVER_MARKER_NAME
+    under_batch_worktrees = (primary / '.stand' / 'worktrees') in checkout.parents
+    if checkout.name == 'tree' and parent.name.startswith('stand-queue-driver-') \
+            and not under_batch_worktrees and marker.is_file() and not marker.is_symlink() \
+            and DRIVER_MARKER_TEXT in marker.read_text(encoding='utf-8', errors='replace'):
+        print(f'SKIP temporary manifest: {checkout} is a delivery-queue-driver merge-result tree '
+              f'(marker {marker}); it carries no batch artifacts to inventory')
         return None
     directory = primary / '.stand' / 'tmp' / checkout.name
     print(f'Inferred temporary manifest directory: {directory}')

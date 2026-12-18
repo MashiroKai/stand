@@ -2234,6 +2234,11 @@ export default {
   // #753 速率闸熔断 toast（bgRateAlert 帧）。
   'bg.rateAlert': '后台任务创建速率超限：该会话在窗口内已创建 {count} 个后台任务，熔断 {cooldownSec} 秒（等待已有任务完成通知）',
   // #752 delegate 弹窗「会话在做什么」条。
+  'externalOutput.title': '实时输出',
+  'externalOutput.aria': '外置执行器实时输出',
+  'externalOutput.empty': '等待输出…',
+  'externalOutput.unavailable': '输出不可用（无缓冲）',
+  'externalOutput.lines': '{lines} 行',
   'bgws.aria': '会话在做什么',
   'bgws.lastAction': '最近动作',
   'bgws.activityAgo': '活动于 {dur} 前',

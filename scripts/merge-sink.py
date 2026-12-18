@@ -79,6 +79,8 @@ import sys
 import threading
 import time
 
+from toolchain import EXIT_TOOL_NOT_FOUND, ToolResolutionError, resolve_tool
+
 LOG_FH = None
 
 
@@ -252,7 +254,12 @@ def main() -> int:
         with open(a.specs_file, encoding="utf-8") as f:
             specs += [l.strip() for l in f if l.strip() and not l.startswith("#")]
     only_compile = not specs
-    sbt_cmd = ["sbt", "-batch", "compile"] + (["testOnly " + " ".join(specs)] if specs else [])
+    try:
+        sbt = resolve_tool("sbt")
+    except ToolResolutionError as exc:
+        log(f"CONFIG ERROR: {exc}")
+        sys.exit(EXIT_TOOL_NOT_FOUND)
+    sbt_cmd = [sbt, "-batch", "compile"] + (["testOnly " + " ".join(specs)] if specs else [])
 
     ver_before = gout(["git", "show", f"{INTO}:VERSION"], repo)
     host8080_before = gout(["bash", "-c",

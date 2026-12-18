@@ -451,6 +451,13 @@ function pruneOrTrackConnected(els) {
   }
 }
 
+// 外置执行器卡片（external-*）：其完成/失败事件经 durable-task 观察者提前吞掉
+// （有 taskId+runId 的 agentDone 帧不落到卡片处理器），且外置会话没有进程内
+// actor 可推快照——运行中每秒拍里低频拉一次 /card，终态一到即落「已完成/失败/
+// 已取消」并停拍（避免卡片永远停在「运行中」）。
+const externalHydrateAt = new Map();
+const EXTERNAL_HYDRATE_INTERVAL_MS = 2000;
+
 function tickElapsedCards() {
   if (statRefreshPaused()) return;
   const now = Date.now();
@@ -460,6 +467,13 @@ function tickElapsedCards() {
     if (!st) continue;
     if (!isRunningLike(st.status)) continue;
     stillRunning = true;
+    if (id.startsWith('external-')) {
+      const last = externalHydrateAt.get(id) || 0;
+      if (now - last >= EXTERNAL_HYDRATE_INTERVAL_MS) {
+        externalHydrateAt.set(id, now);
+        hydrateDelegateCard(id);
+      }
+    }
     const text = computeElapsedText(st, now);
     for (const el of els) {
       if (el.isConnected) {
@@ -497,6 +511,7 @@ function syncElapsedTimer() {
     pruneOrTrackConnected(els);
     if (els.size === 0) {
       cardElements.delete(id);
+      externalHydrateAt.delete(id);
       continue;
     }
     const st = delegateStates.get(id);
@@ -964,12 +979,15 @@ function hydrateDelegateCard(delegateId, opts = {}) {
         st.waitingMode = data.waitingReason;
       }
 
+      const nextStatus = mapWireStatus(data.status);
       const createdMs = parseTimestampMs(data.createdAt);
       if (createdMs > 0) st.startedAt = createdMs;
-      const completedMs = parseTimestampMs(data.completedAt || data.statusAt);
+      // statusAt = 任务行最近状态变化时刻，不是完成时刻——仅终态用它回退完成时间；
+      // 中断态 completedAt 缺失时不得拿 statusAt 冒充完成时间（会算出假「0s」）。
+      const completedMs = parseTimestampMs(
+        data.completedAt || (TERMINAL_STATUSES.has(nextStatus) ? data.statusAt : 0)
+      );
       if (completedMs > 0) st.completedAt = completedMs;
-
-      const nextStatus = mapWireStatus(data.status);
       // Do not clobber newer live WS state with an older non-terminal snapshot
       if (nextStatus !== 'unknown') {
         if (!st.lastWsEventAt || TERMINAL_STATUSES.has(nextStatus) || opts.force) {

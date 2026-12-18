@@ -215,6 +215,8 @@ make check-static
 
 类型门禁仅使用锁定的本地 TypeScript，将可识别的源码诊断与 `tests/type-baseline.json` 比较。配置错误、未知输出（含无法解释的缩进行）、失败却空输出、进程错误、信号或超时均拒绝通过。`--update` 仅在编译器输出合法后写入基线，必须用于经评审的债务减少，不能掩盖回归。静态 import 环仍会失败；确有需要时采用既有动态 `import()` 方式。
 
+**清基线红批次约束（2026-12-18 作者裁定）**：以清理存量基线红为目的的批次（清基线红）**只许改测试期望与具名台账/基线**，不得为了让静态闸变绿而修改可见样式或布局；确需修改可见样式或布局必须单列并附新旧实拍对比，否则停手上报作者。2026-12-17 两处回归即反例：`8e8233a7b` 把 `src/main/resources/web/css/botMode.css` 的 `.bot-conv-name` / `.bot-conv-sub` 从单行省略改成 `overflow: visible; white-space: normal`（消息行被撑成两行）；`72a7d602c` 在 `src/main/resources/web/css/glass.css` 加了 `#header .header-actions-pill, #header .bot-topbar-pill { background: transparent; backdrop-filter: none; … }`（右上角动作胶囊的毛玻璃材质被抹成透明）；两处已由 `b7a464620` 回退。
+
 **基线更新规则（2026-12-14 作者裁定）**：基线**只降不升**。`--update` 只有两种情形可用：错误数确实下降，或有作者裁定明确接受这批存量。无论哪种，触碰 `tests/type-baseline.json` 的提交 MUST 写明改前/改后读数、逐文件清单与依据（裁定），并与造成该读数的改动同批提交。**与当前树不再相等的基线就不是基线**：2026-11-01 烧到零之后本文件一直停在 `total: 0`，而树漂到 343 条，于是门禁恒红——也因此事实上被忽略——持续六周。禁止"加诊断但不动基线"的提交进城。
 
 ### 视觉回归基线

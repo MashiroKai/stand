@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 
 import scala.concurrent.duration.*
+import scala.util.Try
 
 /**
  * End-to-end heartbeat liveness through the real LlmInterface pipeline
@@ -139,11 +140,24 @@ class HeartbeatLivenessSpec extends CatsEffectSuite:
           s <- startServer { exchange =>
             val os = openSse(exchange)
             write(os, messageStart)
-            var i = 0
-            while i < heartbeatCount do
-              Thread.sleep(100)
-              write(os, keepAlive)
-              i += 1
+            // 心跳由调度器按 100ms 节奏发射，handler 等 CountDownLatch 这个真实信号
+            // （有界 10s 期限），不再在测试线程里盲睡。
+            val pump = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+            val done = new CountDownLatch(heartbeatCount)
+            try
+              pump.scheduleAtFixedRate(
+                () => {
+                  write(os, keepAlive)
+                  done.countDown()
+                },
+                100L,
+                100L,
+                TimeUnit.MILLISECONDS
+              )
+              assert(done.await(10, TimeUnit.SECONDS), "heartbeat pump must emit every scheduled beat")
+            finally
+              pump.shutdownNow()
+              Try(pump.awaitTermination(10, TimeUnit.SECONDS))
             write(os, textDelta("body") + okTail)
             os.close()
           }

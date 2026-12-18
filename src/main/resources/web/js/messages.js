@@ -11,7 +11,7 @@ import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongP
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
-import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, deleteConversationSession } from './botMode.js';
+import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
 // 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（Bot 会话行头像）。
 import { attachPetAvatar } from './petAvatar.js';
@@ -889,7 +889,7 @@ function writeBotSessionsSnapshot(sessions) {
   if (!botEnabled()) return;
   const acct = getCacheAccount();
   const compact = (Array.isArray(sessions) ? sessions : [])
-    .filter((s) => s && !s.deletedAt && (s.sessionKind === 'bot' || s.sessionKind === 'temp'))
+    .filter((s) => s && !s.deletedAt && !s._pending && (s.sessionKind === 'bot' || s.sessionKind === 'temp'))
     .map(compactBotSession);
   if (isLocalStoreEnabled()) {
     writeRoster('botSessions', compact);
@@ -1002,7 +1002,7 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
             .filter((s) => s && s.id)
             .map((s) => [s.id, s])
         );
-        state.sessions = data.sessions.map((s) => {
+        let mergedSessions = data.sessions.map((s) => {
           if (!s || !s.id) return s;
           const prev = prevById.get(s.id);
           if (!prev) return s;
@@ -1020,6 +1020,14 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
           }
           return s;
         });
+        // 假壳不在后端会话清单里：当前仍停在假壳上时把壳保留在内存，别被清单帧洗掉。
+        const pendingActive = state.activeSessionId && isPendingTempSessionId(state.activeSessionId)
+          ? prevById.get(state.activeSessionId)
+          : null;
+        if (pendingActive && !mergedSessions.some((s) => s && s.id === pendingActive.id)) {
+          mergedSessions = [pendingActive, ...mergedSessions];
+        }
+        state.sessions = mergedSessions;
         syncBotArchivedFromSessions(state.sessions);
         syncBotUnreadFromSessions(state.sessions);
         writeBotSessionsSnapshot(state.sessions);
@@ -1601,6 +1609,7 @@ function getBotAndTempSessions() {
       // 会话在索引里健在就必须出列表行（摘要回落 botSessionFallbackSummary，
       // 排序回落 updatedAt/createdAt；会话是否可见与预览有无脱钩）。
       if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')
+        && !s._pending
         && !s.deletedAt
         && !(s.sessionKind === 'temp' && s.boundTarget)) {
         map.set(s.id, s);
@@ -8984,7 +8993,7 @@ export function initMessages() {
     if (!initialListSyncPending) renderListIfChanged();
     updateBadge();
     const needsPreview = Array.isArray(state.sessions) &&
-      state.sessions.some((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.lastPreview);
+      state.sessions.some((s) => s && !s._pending && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.lastPreview);
     if (needsPreview) void refreshSessionPreviews();
   });
   onMessage('sessionRenamed', (msg) => {

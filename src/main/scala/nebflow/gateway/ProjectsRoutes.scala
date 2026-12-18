@@ -395,6 +395,28 @@ private[gateway] object ProjectsRoutes:
                     case Right((ws, branch, sha, policy)) =>
                       val target = policy.integrationLine
                       val isProtected = DeliveryMergeCoordinator.matchesProtected(target, policy.protectedTargets)
+                      // #5336-M2：acceptCheck 缺失 / 仅 manifest-only ⇒ 显式 gate_not_configured，不静默。
+                      val gateRes = DeliveryQueueDriver.resolveGateCommand(ws, policy)
+                      def runAccept(): DeliveryMergeCoordinator.Result =
+                        gateRes.command match
+                          case None =>
+                            DeliveryMergeCoordinator.Result(
+                              "gate_not_configured",
+                              None,
+                              gateRes.warning.getOrElse("GATE_NOT_CONFIGURED: acceptCheck missing")
+                            )
+                          case Some(cmd) =>
+                            val ev = DeliveryMergeCoordinator.DeliveryAccepted(
+                              taskId,
+                              worktreeId,
+                              name,
+                              sha,
+                              branch,
+                              target,
+                              "author",
+                              policy.version
+                            )
+                            DeliveryMergeCoordinator.accept(ws, ev, gateCommand = Some(cmd))
                       if isProtected || isMobile || requestApproval then
                         val hubIO = Option(ctx.sharedResources)
                           .flatMap(r => Option(r.interactionHubRef))
@@ -448,21 +470,7 @@ private[gateway] object ProjectsRoutes:
                                 )
                               )
                               _ <- deferred.get.flatMap { approved =>
-                                if approved then
-                                  IO.blocking {
-                                    val ev = DeliveryMergeCoordinator.DeliveryAccepted(
-                                      taskId,
-                                      worktreeId,
-                                      name,
-                                      sha,
-                                      branch,
-                                      target,
-                                      "author",
-                                      policy.version
-                                    )
-                                    DeliveryMergeCoordinator.accept(ws, ev)
-                                  }.void
-                                else IO.unit
+                                if approved then IO.blocking(runAccept()).void else IO.unit
                               }.start
                               resp <- Accepted(
                                 Json.obj(
@@ -476,19 +484,7 @@ private[gateway] object ProjectsRoutes:
                       else if !confirmed then
                         BadRequest(Json.obj("error" -> "confirmation required before executing merge".asJson))
                       else
-                        IO.blocking {
-                          val ev = DeliveryMergeCoordinator.DeliveryAccepted(
-                            taskId,
-                            worktreeId,
-                            name,
-                            sha,
-                            branch,
-                            target,
-                            "author",
-                            policy.version
-                          )
-                          DeliveryMergeCoordinator.accept(ws, ev)
-                        }.flatMap { result =>
+                        IO.blocking(runAccept()).flatMap { result =>
                           Ok(
                             Json.obj(
                               "status" -> result.status.asJson,
@@ -842,7 +838,9 @@ private[gateway] object ProjectsRoutes:
                         "protectedTargets" -> config.protectedTargets.asJson,
                         "gateTier" -> config.gateTier.asJson,
                         "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
-                        "mergeOnComplete" -> config.mergeOnComplete.asJson
+                        "mergeOnComplete" -> config.mergeOnComplete.asJson,
+                        "policyFileMissing" -> config.policyFileMissing.asJson,
+                        "policySearchedPaths" -> config.policySearchedPaths.asJson
                       ),
                       "numbers" -> numbers,
                       "branches" -> branches.asJson,
@@ -925,7 +923,9 @@ private[gateway] object ProjectsRoutes:
                                   "protectedTargets" -> config.protectedTargets.asJson,
                                   "gateTier" -> config.gateTier.asJson,
                                   "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
-                                  "mergeOnComplete" -> config.mergeOnComplete.asJson
+                                  "mergeOnComplete" -> config.mergeOnComplete.asJson,
+                                  "policyFileMissing" -> config.policyFileMissing.asJson,
+                                  "policySearchedPaths" -> config.policySearchedPaths.asJson
                                 )
                               )
                             )

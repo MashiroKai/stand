@@ -1696,6 +1696,85 @@ object GatewayMain extends IOApp:
                                                   s"Startup mount failed: ${Option(e.getMessage).getOrElse(e.toString)}"
                                                 )
                                               )
+                                            // ── #5336-M2：交付队列驱动接线（P1 队列驱动 / P3 四步 / P4 启动对账）──
+                                            // 作者确认卡通道：复用权限卡通道（InteractionKind.Permission）；
+                                            // 作者点确认后走 DeliveryQueueDriver.confirmAuthor 落线。
+                                            val deliveryCardSink: nebflow.core.project.DeliveryQueueDriver.MergeCardSink =
+                                              new nebflow.core.project.DeliveryQueueDriver.MergeCardSink:
+                                                def requestAuthorConfirmation(
+                                                  req: nebflow.core.project.DeliveryQueueDriver.MergeCardRequest
+                                                ): Either[String, String] =
+                                                  (for
+                                                    hubOpt <- sharedResources.interactionHubRef.get
+                                                    hub <- IO.fromOption(hubOpt)(
+                                                      new RuntimeException("interaction hub offline")
+                                                    )
+                                                    deferred <- Deferred[IO, Boolean]
+                                                    rid = s"change-land-${req.changeId}-${java.util.UUID.randomUUID().toString.take(8)}"
+                                                    rootId <- sharedResources.agentRegistry.get.map(
+                                                      _.values
+                                                        .find(_.kind == nebflow.actor.AgentKind.Root)
+                                                        .map(_.sessionId)
+                                                        .getOrElse("main")
+                                                    )
+                                                    cardPayload = Json.obj(
+                                                      "type" -> "permission".asJson,
+                                                      "tool" -> "change_land".asJson,
+                                                      "summary" -> req.summary.asJson,
+                                                      "changeId" -> req.changeId.asJson,
+                                                      "target" -> req.targetRef.asJson,
+                                                      "sourceBranch" -> req.sourceBranch.asJson,
+                                                      "sourceSha" -> req.sourceSha.asJson,
+                                                      "candidateSha" -> req.candidateSha.asJson,
+                                                      "protected" -> req.isProtectedTarget.asJson
+                                                    )
+                                                    _ <- hub ! nebflow.actor.InteractionHubCommand.Request(
+                                                      nebflow.actor.InteractionRequest(
+                                                        requestId = rid,
+                                                        kind = nebflow.actor.InteractionKind.Permission,
+                                                        payload = cardPayload,
+                                                        reply = nebflow.actor.InteractionReply.PermissionReply(deferred),
+                                                        rootSessionId = rootId,
+                                                        sourceAgent = "delivery-queue",
+                                                        sourceSession = "delivery"
+                                                      )
+                                                    )
+                                                    _ <- deferred.get.flatMap { approved =>
+                                                      if approved then
+                                                        IO.blocking(
+                                                          nebflow.core.project.DeliveryQueueDriver.confirmAuthor(
+                                                            java.nio.file.Path.of(req.workspace),
+                                                            req.changeId,
+                                                            approvedBy = "author"
+                                                          )
+                                                        ).void.handleErrorWith(e =>
+                                                          logger.warn(s"change land confirm failed: ${Option(e.getMessage).getOrElse(e.toString)}")
+                                                        )
+                                                      else IO.unit
+                                                    }.start
+                                                  yield rid).attempt.unsafeRunSync().left.map(e =>
+                                                    Option(e.getMessage).getOrElse(e.toString)
+                                                  )
+                                            // 启动对账（P4，fire-and-forget 不拖 HTTP boot）：逐项目先收口对账再取 round。
+                                            val deliveryQueueBoot: IO[Unit] =
+                                              nebflow.core.project.DeliveryWatchdog
+                                                .bootReconcileAll(deliveryCardSink)
+                                                .handleErrorWith(e =>
+                                                  logger.warn(
+                                                    s"Delivery queue boot reconcile failed: ${Option(e.getMessage).getOrElse(e.toString)}"
+                                                  )
+                                                )
+                                                .start
+                                                .void
+                                            // 周期看门狗（60s 兜底触发；与事件 kick 双触发）。
+                                            val deliveryQueueWatchdog: IO[Unit] =
+                                              nebflow.core.project.DeliveryWatchdog
+                                                .launchOnce(60.seconds, deliveryCardSink)
+                                                .handleErrorWith(e =>
+                                                  logger.warn(
+                                                    s"Delivery queue watchdog launch failed: ${Option(e.getMessage).getOrElse(e.toString)}"
+                                                  )
+                                                )
                                             // `.nebflow/tools/` 卫生脚本启动补齐（nebflow-tools-autoprovision 批，
                                             // 作者 2026-12-14 11:27 裁定「引擎自动装配」）：创建/挂载路径已在
                                             // 脚手架单点（ProjectStore.ensureScaffoldSync）装配，本腿兜存量
@@ -2062,7 +2141,7 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"Bot project binding audit failed: ${e.getMessage}")
                                                 )
-                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> sessionTrashTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> projectBootWake *> msgTokensBootReconcile *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> sessionTrashTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> deliveryQueueBoot *> deliveryQueueWatchdog *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> projectBootWake *> msgTokensBootReconcile *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                               val sharedResourcesLive = sharedResourcesWithRestart
                                               // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                               // "档位覆盖快照"入参——档位只有应用级全局持久一源

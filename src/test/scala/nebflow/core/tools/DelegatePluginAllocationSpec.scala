@@ -51,31 +51,16 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
   private val tempRoot: os.Path = os.pwd / "target" / "test-delegate-plugin-alloc"
   private val originalRoot = PathUtil.dataRoot
 
-  /** 有界重试删除（Windows 上别的 suite 残留的异步日志写者可能与清理瞬态竞态）。 */
-  private def removeTreeRobust(p: os.Path): Unit =
-    var last: Option[Throwable] = None
-    var ok = false
-    var attempt = 0
-    while !ok && attempt < 8 do
-      try
-        os.remove.all(p)
-        ok = true
-      catch
-        case e: Throwable =>
-          last = Some(e)
-          attempt += 1
-          if attempt < 8 then Thread.sleep(100L * attempt.toLong)
-    if !ok then throw last.getOrElse(new java.io.IOException(s"removeTree failed: $p"))
-
   // 全量红分诊第 3 组：`LlmLogWriter` 的 enabled 是进程级开关，别的 suite 打开后
   // 未复位；其后台 sse/objects 写者按**当前** dataRoot 落盘 ⇒ 会在本 suite 换根后
-  // 写进 tempRoot/logs/router/objects，与 beforeEach 的 `os.remove.all(logs)` 竞态
+  // 写进 tempRoot/logs/router/objects，与 beforeEach 的清理竞态
   // （Windows 报 DirectoryNotEmptyException）。修根因：本 suite 显式关掉写入开关、
-  // 清理前先 flushSync 排空残留队列/在飞写入，再删（删除保留有界重试兜底）。
+  // 清理前先 flushSync 排空残留队列/在飞写入，再删——删除统一走仓内 Windows 安全
+  // 清理单源 `SpecCleanup.removeTree`（放句柄 + 清只读 + 有界重试），不再自持一份副本。
   PathUtil.setDataRoot(tempRoot)
   LlmLogWriter.setEnabled(false)
   LlmLogWriter.flushSync()
-  removeTreeRobust(tempRoot)
+  nebflow.testsupport.SpecCleanup.removeTree(tempRoot)
   os.makeDir.all(tempRoot)
 
   override def afterAll(): Unit =
@@ -84,12 +69,12 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
   override def beforeEach(context: munit.BeforeEach): Unit =
     LlmLogWriter.setEnabled(false)
     LlmLogWriter.flushSync()
-    removeTreeRobust(tempRoot / "plugins")
-    removeTreeRobust(tempRoot / "delegates")
-    removeTreeRobust(tempRoot / "chains")
-    removeTreeRobust(tempRoot / "logs")
-    removeTreeRobust(tempRoot / "general")
-    removeTreeRobust(tempRoot / "workspaces")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "plugins")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "delegates")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "chains")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "logs")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "general")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "workspaces")
     os.write.over(tempRoot / nebflow.shared.Branding.configFileName, "{}", createFolders = true)
     PluginAllocator.clear()
 

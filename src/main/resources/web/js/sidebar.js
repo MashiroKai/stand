@@ -2046,6 +2046,33 @@ export function saveInputDraft(sessionId, view) {
   }
   persistDrafts();
   updateSessionDraftDisplay(sessionId);
+  // 临时会话假壳（作者 2026-12-18）：「草稿也算」——假壳里出现草稿（文字/附件）才真正
+  // 创建会话；空切换（离开假壳）不触发。
+  if (typeof sessionId === 'string' && sessionId.startsWith('pending-temp-')
+      && (text.trim() !== '' || attachments.length > 0)) {
+    import('./botMode.js')
+      .then(({ awaitPendingTempSession }) => awaitPendingTempSession(sessionId))
+      .catch(() => {});
+  }
+}
+
+/** 假壳落成真会话后，把既有草稿从 pendingId 迁到真会话 id（不丢草稿，刷新可恢复）。 */
+export function migrateSessionDraft(fromId, toId) {
+  if (!fromId || !toId || fromId === toId) return;
+  const fromKey = draftKeyForSession(fromId);
+  const toKey = draftKeyForSession(toId);
+  const draft = state.sessionInputDrafts[fromId];
+  const text = getDraft(fromKey);
+  if (draft) {
+    state.sessionInputDrafts[toId] = draft;
+    delete state.sessionInputDrafts[fromId];
+  } else if (text) {
+    state.sessionInputDrafts[toId] = { text, attachments: [], skillMode: null };
+  }
+  if (text) setDraft(toKey, text);
+  clearDraft(fromKey);
+  persistDrafts();
+  updateSessionDraftDisplay(toId);
 }
 
 /** Lightweight in-place update of a single session's draft/time display in the sidebar.
