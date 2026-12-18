@@ -106,10 +106,10 @@ class EventTaskService(
         .handleError(_ => Nil)
         .flatMap { botList =>
           monitor
-            .tickGrouped(nowMs, entry => resolveLedgerRoute(entry, botList))
+            .tickGrouped(nowMs, entry => resolveLedgerRoute(entry, botList), route => route.botId)
             .flatMap { groups =>
-              groups.traverse_ { case (route, dispatch) =>
-                deliverLedgerDispatch(route, dispatch, nowMs)
+              groups.traverse_ { group =>
+                deliverLedgerDispatch(monitor, group.key, group.dispatch, group.alerts, nowMs)
               }
             }
         }
@@ -125,17 +125,25 @@ class EventTaskService(
     LedgerRoute(canonicalBotId, sessionOpt)
 
   private def deliverLedgerDispatch(
+    monitor: TaskLedgerDueReminder,
     route: LedgerRoute,
     dispatch: TaskLedgerDueReminder.DueDispatch,
+    alerts: List[TaskLedgerDueReminder.DueAlert],
     nowMs: Long
   ): IO[Unit] =
-    val taskIds = dispatch.alerts.map(_.task.id).mkString(",")
+    val taskIds = alerts.map(_.task.id).mkString(",")
     route.sessionId match
       case None =>
-        logger.warn(
-          s"TaskLedgerDueReminder: no target session for owner bot=${route.botId} kind=task-ledger-due " +
-            s"tasks=${dispatch.totalCount} taskIds=$taskIds — recorded in state, delivery skipped"
-        )
+        // 没有会话：不写「已提醒」记录（不放弃提醒），仅按节流窗口记一次尝试时间并告警，
+        // 后续 tick 在窗口内静默跳过、窗口到期再试；属主会话出现时不受节流限制立即投递。
+        monitor.shouldAttempt(route.botId, nowMs).flatMap {
+          case false => IO.unit
+          case true =>
+            logger.warn(
+              s"TaskLedgerDueReminder: no target session for owner bot=${route.botId} kind=task-ledger-due " +
+                s"tasks=${dispatch.totalCount} taskIds=$taskIds — not recorded, retry throttled"
+            ) *> monitor.recordDeferred(route.botId, nowMs)
+        }
       case Some(sid) =>
         val event = AgentCommand.ExternalEvent(
           source = "event-task",
@@ -144,14 +152,24 @@ class EventTaskService(
           metadata = dispatch.scheduleMeta.asObject.getOrElse(JsonObject.empty),
           correlationId = Some(dispatch.correlationId)
         )
-        logger.info(
-          s"TaskLedgerDueReminder delivered sessionId=$sid botId=${route.botId} kind=task-ledger-due tasks=${dispatch.totalCount}"
-        ) *> injectAndBroadcast(sid, dispatch.payload, event, dispatch.scheduleMeta, nowMs).handleErrorWith { e =>
-          logger.warn(
-            s"TaskLedgerDueReminder delivery failed sessionId=$sid botId=${route.botId} kind=task-ledger-due " +
-              s"tasks=${dispatch.totalCount} taskIds=$taskIds: ${e.getMessage}"
-          )
-        }
+        deliverInjection(sid, dispatch.payload, event, dispatch.scheduleMeta, nowMs, routeEvenWhenInjectionFailed = false)
+          .flatMap { outcome =>
+            if outcome.injected && outcome.routed then
+              logger.info(
+                s"TaskLedgerDueReminder delivered sessionId=$sid botId=${route.botId} kind=task-ledger-due tasks=${dispatch.totalCount}"
+              ) *> monitor.commitDelivered(route.botId, alerts, nowMs)
+            else
+              logger.warn(
+                s"TaskLedgerDueReminder delivery failed sessionId=$sid botId=${route.botId} kind=task-ledger-due " +
+                  s"tasks=${dispatch.totalCount} taskIds=$taskIds — not recorded, will retry"
+              ) *> monitor.recordDeferred(route.botId, nowMs)
+          }
+          .handleErrorWith { e =>
+            logger.warn(
+              s"TaskLedgerDueReminder delivery failed sessionId=$sid botId=${route.botId} kind=task-ledger-due " +
+                s"tasks=${dispatch.totalCount} taskIds=$taskIds: ${e.getMessage} — not recorded, will retry"
+            ) *> monitor.recordDeferred(route.botId, nowMs)
+          }
 
   private def processDueTasks(due: List[EventTask], now: Long): IO[Unit] =
     for
@@ -644,6 +662,8 @@ class EventTaskService(
     )
     injectAndBroadcast(resolvedSessionId, payload, event, meta, now)
 
+  private final case class InjectionOutcome(injected: Boolean, routed: Boolean)
+
   private def injectAndBroadcast(
     resolvedSessionId: String,
     payload: String,
@@ -652,6 +672,25 @@ class EventTaskService(
     now: Long,
     eventType: String = "trigger"
   ): IO[Unit] =
+    deliverInjection(
+      resolvedSessionId,
+      payload,
+      event,
+      meta,
+      now,
+      eventType = eventType,
+      routeEvenWhenInjectionFailed = true
+    ).void
+
+  private def deliverInjection(
+    resolvedSessionId: String,
+    payload: String,
+    event: AgentCommand.ExternalEvent,
+    meta: Json,
+    now: Long,
+    eventType: String = "trigger",
+    routeEvenWhenInjectionFailed: Boolean
+  ): IO[InjectionOutcome] =
     val row = UiMessage.User(
       payload,
       injected = true,
@@ -663,6 +702,9 @@ class EventTaskService(
     val extra = JsonObject("timestamp" -> now.asJson, "schedule" -> meta)
     for
       outcome <- InjectionChannel.deliver(sessionStore, broadcast, resolvedSessionId, row, extra = extra)
+      injected = outcome match
+        case InjectionChannel.Outcome.Emitted | InjectionChannel.Outcome.Collapsed => true
+        case _: InjectionChannel.Outcome.Failed => false
       _ <- outcome match
         case InjectionChannel.Outcome.Failed(appendFailed, broadcastFailed) =>
           logger.warn(
@@ -670,11 +712,14 @@ class EventTaskService(
               s"appendFailed=$appendFailed broadcastFailed=$broadcastFailed"
           )
         case _ => IO.unit
-      _ <- routeToAgent(resolvedSessionId, event).handleErrorWith(e =>
-        logger.warn(s"Failed to route event task to agent: ${e.getMessage}")
-      )
+      routed <- if injected || routeEvenWhenInjectionFailed then
+        routeToAgent(resolvedSessionId, event).attempt.flatMap {
+          case Right(_) => IO.pure(true)
+          case Left(e) => logger.warn(s"Failed to route event task to agent: ${e.getMessage}").as(false)
+        }
+      else IO.pure(false)
       _ <- broadcast(Json.obj("type" -> "eventTasksUpdated".asJson, "timestamp" -> now.asJson)).handleError(_ => ())
-    yield ()
+    yield InjectionOutcome(injected, routed)
 
   private def catchupNote(task: EventTask, now: Long): String =
     task.triggerSpec match
