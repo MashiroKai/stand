@@ -226,6 +226,34 @@ class PiLoopWiringSpec extends CatsEffectSuite:
     assertEquals(PiLoopWiring.classifyLlmComplete(stateWith(), emptyCr), "empty-response")
     // thinking-only 响应 = text-finish（ladder 同判：text 非空 || thinking 非空）
     assertEquals(PiLoopWiring.classifyLlmComplete(stateWith(), emptyCr.copy(thinking = Some("t"))), "text-finish")
+    // #5431: 纯思考 + 输出上限（max_tokens/length）不再归 text-finish，改走 maxTokens 处理链
+    assertEquals(
+      PiLoopWiring.classifyLlmComplete(
+        stateWith(),
+        emptyCr.copy(thinking = Some("t"), stopReason = Some("max_tokens"))
+      ),
+      "empty-response"
+    )
+    assertEquals(
+      PiLoopWiring.classifyLlmComplete(
+        stateWith(),
+        emptyCr.copy(thinking = Some("t"), stopReason = Some("length"))
+      ),
+      "empty-response"
+    )
+    // 正文非空 + 输出上限：仍归 text-finish（截断正文保留，自然收尾）
+    assertEquals(
+      PiLoopWiring.classifyLlmComplete(stateWith(), textCr.copy(stopReason = Some("max_tokens"))),
+      "text-finish"
+    )
+    // 非输出上限的纯思考自然结束：仍是 text-finish（本次只收 max_tokens/length 形态）
+    assertEquals(
+      PiLoopWiring.classifyLlmComplete(
+        stateWith(),
+        emptyCr.copy(thinking = Some("t"), stopReason = Some("end_turn"))
+      ),
+      "text-finish"
+    )
 
   // ── 接线点 6/7（批收束/迟到留痕）──────────────────────────────────────────
 
@@ -345,6 +373,16 @@ class PiLoopWiringSpec extends CatsEffectSuite:
     assertEquals(PiLoopWiring.mapStopReason(Some("error"), hasToolCalls = false), StopReason.Error)
     assertEquals(PiLoopWiring.mapStopReason(Some("aborted"), hasToolCalls = false), StopReason.Aborted)
     assertEquals(PiLoopWiring.mapStopReason(Some("whatever"), hasToolCalls = false), StopReason.Stop)
+    // #5431: 智谱/Anthropic 面 max_tokens 也是输出上限 ⇒ Length（无工具调用时由 Stop 改为 Length）
+    assertEquals(PiLoopWiring.mapStopReason(Some("max_tokens"), hasToolCalls = false), StopReason.Length)
+    // #5431: 带工具调用同时到上限 ⇒ Length（而非兜底的 ToolUse）——走截断保护
+    assertEquals(PiLoopWiring.mapStopReason(Some("max_tokens"), hasToolCalls = true), StopReason.Length)
+    assertEquals(PiLoopWiring.mapStopReason(Some("length"), hasToolCalls = true), StopReason.Length)
+    assertEquals(PiLoopWiring.isOutputLimitStopReason(Some("max_tokens")), true)
+    assertEquals(PiLoopWiring.isOutputLimitStopReason(Some("MAX_TOKENS")), true)
+    assertEquals(PiLoopWiring.isOutputLimitStopReason(Some("length")), true)
+    assertEquals(PiLoopWiring.isOutputLimitStopReason(Some("end_turn")), false)
+    assertEquals(PiLoopWiring.isOutputLimitStopReason(None), false)
 
   // ── 依赖方向机械自查（作者 20:06 ③：收尾报告数据源）───────────────────────
 

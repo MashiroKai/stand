@@ -164,6 +164,12 @@ private[agent] object AgentFinishTurn:
       // （作者裁定 2026-12-15 14:35：空烧轮不得提前结算、不得丢 completionTargets）。
       // root / bot / temp / ask 走下方逐字未动的旧分支（结束回合等唤醒）。
       handleExecutorTextEnding(agentDef, resources, depth, parentRef, state, replyTo, result)
+    else if PiLoopWiring.isThinkingOnlyOutputLimit(result) then
+      // #5431（思考空烧）：正文空 + 无工具调用 + 输出上限（max_tokens/length）不再按
+      // 「thinking 非空即 text-finish」自然收尾——改走 handleEmptyResponse 的既有
+      // isMaxTokens 链（记 max-tokens、推 maxTokens 可见提示、以 MaxTokensStubText 收尾）。
+      // 注意：pendingCompaction 与 askMode 的既有分支在此之上先行拦截，不改变其语义。
+      handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
     else if result.text.nonEmpty || result.thinking.nonEmpty then
       // Mail check: team members must call Mail before finishing.
       // After MaxMailReminders retries, give up and finishTurn (avoid infinite loop).

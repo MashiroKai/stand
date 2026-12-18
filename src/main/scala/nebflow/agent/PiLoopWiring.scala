@@ -301,8 +301,19 @@ object PiLoopWiring:
     else if state.pendingCompaction.isDefined && result.toolCalls.nonEmpty then "compact-toolcalls"
     else if state.askMode.isDefined && result.toolCalls.isEmpty then "ask-complete"
     else if result.toolCalls.nonEmpty then "tool-batch"
+    // 输出上限 + 纯思考（正文空、无工具调用）：不得再归成 text-finish 自然结束，
+    // 走 handleEmptyResponse 的 isMaxTokens 处理链（与下方 ladder 同判，#5431）。
+    else if isThinkingOnlyOutputLimit(result) then "empty-response"
     else if result.text.nonEmpty || result.thinking.nonEmpty then "text-finish"
     else "empty-response"
+
+  /** 输出额度耗尽类 stopReason：#5431——OpenAI 兼容面报 `length`，Anthropic / 智谱面报 `max_tokens`。 */
+  def isOutputLimitStopReason(stopReason: Option[String]): Boolean =
+    stopReason.exists(s => s.equalsIgnoreCase("max_tokens") || s.equalsIgnoreCase("length"))
+
+  /** 纯思考空烧形态：正文空、无工具调用、停止原因=输出上限。 */
+  def isThinkingOnlyOutputLimit(result: ConsumeResult): Boolean =
+    result.toolCalls.isEmpty && result.text.isEmpty && isOutputLimitStopReason(result.stopReason)
 
   // ── 接线点 8：core/hooks 8 事件 → HookPoint 映射 + 桥接适配器 ─────────────
 
@@ -365,11 +376,14 @@ object PiLoopWiring:
   def chunkJson(kind: String, delta: String): Json =
     Json.obj("kind" -> kind.asJson, "delta" -> delta.asJson)
 
-  /** stopReason 字符串→pilogic StopReason 映射（adapter 实测值域；未识别→Stop 保守档）。 */
+  /** stopReason 字符串→pilogic StopReason 映射（adapter 实测值域；未识别→Stop 保守档）。
+    * #5431：智谱/Anthropic 面的 `max_tokens` 与 OpenAI 面的 `length` 同为输出上限，
+    * 必须落 Length——否则 LoopRuntime 的截断保护（整批工具调用判失败、TurnEnded(Truncated)）
+    * 不触发，且纯思考空烧会按 Stop/ToolUse 收尾。 */
   def mapStopReason(stopReason: Option[String], hasToolCalls: Boolean): StopReason =
     stopReason match
       case Some("tool_use") => StopReason.ToolUse
-      case Some("length") => StopReason.Length
+      case Some(s) if isOutputLimitStopReason(Some(s)) => StopReason.Length
       case Some("error") => StopReason.Error
       case Some("aborted") => StopReason.Aborted
       case Some("deferred") => StopReason.Deferred
