@@ -189,6 +189,8 @@ jobs:
           npm run check:sdd-changed -- --base "$base"
       - name: Delivery checker self-test
         run: python3 -B scripts/tests/test-delivery.py
+      - name: Toolchain resolver self-test
+        run: python3 -B scripts/tests/test-toolchain.py
       - name: Delivery artifacts
         if: ${{ github.event_name == 'pull_request' }}
         env:
