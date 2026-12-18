@@ -14,7 +14,8 @@
 // ── 数据形态（本批对外契约）──────────────────────────────────────────────
 //   pv = { type, colors?, src?, poster?, items? }
 //     type='swatch' + colors[1..5]                     → 色带（既有形态，**未动**）
-//     type='image'  + src                              → 单图小缩略 56×40（既有，**未动**）
+//     type='image'  + src                              → 单图小缩略 56×40（既有形态；本地路径
+//                                                         走 hydrateMedia 票腿 + 失败可见 #5236 A）
 //     type='video'  + src [+ poster]                   → 单段视频大面（静帧 + 点击播放）
 //     type='media'  + items[{kind,src,poster?,name?,path?}] → 媒体组（1 件 = 单件大面；
 //                                                             ≥2 件 = 叠卡组）
@@ -39,7 +40,10 @@
 //
 // 媒体区独立于选项选择：媒体操作打开共享画廊或操作叠卡，不触发选项。
 
-import { buildMediaStack, buildMediaFlat, openMediaLightbox, isLocalMediaPath } from './popArtifacts.js';
+import {
+  buildMediaStack, buildMediaFlat, openMediaLightbox, isLocalMediaPath,
+  hydrateMedia, clearMediaFailure, noteMediaFailure,
+} from './popArtifacts.js';
 import { t } from './i18n.js';
 
 /** 带 scheme 的串 = URL（`https:` / `data:` / `blob:` …）；但本地路径判定必须先
@@ -141,29 +145,67 @@ function buildSwatchPreview(pv) {
   return span;
 }
 
-/** 单图小缩略槽（既有形态；markup 与改前逐字一致，含 §6 淡入 / 失败隐藏）。 */
+/** 单图小缩略槽（既有形态；markup 与改前逐字一致，含 §6 淡入）。
+ *  #5236 A：本地路径（盘符 `D:/…` / `D:\…`、UNC、POSIX 绝对、`~/…`）不再直设
+ *  `img.src`（浏览器把 `D:` 当协议 `d:`，零服务端请求），改走与媒体面（#5235）
+ *  同一条票腿 `hydrateMedia` → `/api/nf-ticket` → `/api/nf-file?...&ticket=`；
+ *  真 URL 与 `data:`（含 viewBox-only SVG 兼容 [[normalizeSvgDataUri]]）保持直连。
+ *  失败态与 #5235 一致：不静默隐藏 — `.nf-media-failed-note`（含来源 + 原因）
+ *  + `.nf-media-retry` 可见，重试恢复后重新显示。 */
 function buildThumbPreview(pv) {
   if (typeof pv.src !== 'string' || !pv.src.trim()) return null;
+  const item = normalizeAskMedia({
+    kind: 'image',
+    src: pv.src,
+    name: typeof pv.name === 'string' ? pv.name : '',
+  }, 'image');
+  if (!item) return null;
   const span = document.createElement('span');
   span.className = 'option-preview';
   span.setAttribute('aria-hidden', 'true');
   const img = document.createElement('img');
   img.className = 'preview-img';
-  img.src = normalizeSvgDataUri(pv.src);
-  img.alt = '';
+  img.alt = item.name || '';
   img.loading = 'lazy';
-  img.addEventListener('load', () => img.classList.add('nf-loaded'));
-  img.addEventListener('error', () => { span.style.display = 'none'; });
+  img.addEventListener('load', () => {
+    img.classList.add('nf-loaded');
+    span.style.display = '';
+  });
   // 图像查看统一批（2026-12-15）：旧单图缩略也点开统一灯箱（同一套手势/双击缩放）；
   // 媒体操作独立于选项选择 —— stopPropagation 防冒泡触发选项选中，preventDefault 防默认动作。
   img.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    const item = normalizeAskMedia({ kind: 'image', src: pv.src }, 'image');
-    if (!item) return;
     openMediaLightbox(item, [item], 0);
   });
   span.appendChild(img);
+
+  const source = item.path || item.src;
+  const retry = () => {
+    clearMediaFailure(img);
+    span.style.display = '';
+    img.classList.remove('nf-loaded');
+    mount();
+  };
+  const fail = (el) => {
+    span.style.display = 'none';
+    const extra = el && el.dataset
+      ? [el.dataset.nfFailSource || '', el.dataset.nfFailReason || ''].filter(Boolean).join(' · ')
+      : '';
+    const detail = [item.name || '', source, extra].filter(Boolean)
+      .filter((v, i, arr) => arr.indexOf(v) === i)
+      .join(' · ');
+    // 失败说明挂在选项文字块里（`.option-preview` 56×40 且 overflow:hidden，
+    // 挂它会裁掉）；找不到文字块时退回槽本身。
+    const host = span.closest('.option-btn')?.querySelector('.option-text') || span;
+    noteMediaFailure(el || img, host, t('chat.popMediaFailed'), detail, retry);
+  };
+  const mount = () => {
+    // `item.src` 仅真 URL / data:；本地路径在 `item.path` ⇒ hydrateMedia 票腿。
+    const payload = item.src ? { ...item, src: normalizeSvgDataUri(item.src) } : item;
+    hydrateMedia(img, payload, fail);
+  };
+  mount();
   return span;
 }
 

@@ -558,8 +558,12 @@ function appendFailureNote(face, el, retry) {
 const failureParts = new WeakMap();
 
 /** Append the plain-text note and, when `retry` is given, a retry button as a SIBLING of the note (the
- *  note's own text stays exactly the sentence, so what reads it keeps reading the same thing). */
-function noteMediaFailure(el, host, label, name, retry) {
+ *  note's own text stays exactly the sentence, so what reads it keeps reading the same thing).
+ *  Exported (#5236 A) so the AskUser single-image thumb slot (askMediaPreview.js
+ *  `buildThumbPreview`) reuses the ONE failure face `.nf-media-failed-note` +
+ *  `.nf-media-retry` instead of inventing a second style; `clearMediaFailure`
+ *  removes both again. */
+export function noteMediaFailure(el, host, label, name, retry) {
   const note = document.createElement('div');
   note.className = 'nf-media-failed-note';
   // The name is appended here (not interpolated) so the locale string stays a
