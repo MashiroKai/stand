@@ -172,12 +172,13 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
 
   private class ScriptedLlm(streams: Ref[IO, List[Stream[IO, StreamChunk]]]) extends LlmHandle[IO]:
     val calls: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
+    val requests: Ref[IO, Vector[LlmRequest]] = Ref.unsafe[IO, Vector[LlmRequest]](Vector.empty)
     def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
     def sendStream(
       req: LlmRequest,
       onAttempt: Option[FallbackAttempt => IO[Unit]] = None
     ): Stream[IO, StreamChunk] =
-      Stream.eval(calls.modify(n => (n + 1, n))).flatMap { n =>
+      Stream.eval(requests.update(_ :+ req)) *> Stream.eval(calls.modify(n => (n + 1, n))).flatMap { n =>
         Stream.eval(streams.get).flatMap(_.lift(n).getOrElse(Stream.raiseError[IO](new RuntimeException(s"no stream #$n"))))
       }
 
@@ -236,12 +237,16 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
       _ <- system.stopAll
     yield ()
 
-  test("#5431 Actor 现场一：纯思考 + 正文空 + max_tokens ⇒ 推 maxTokens 帧 + MaxTokensStubText 收尾（不再静默空闲）"):
+  test("#5431 Actor 现场一：纯思考 + 正文空 + max_tokens（续跑仍空烧）⇒ 推 maxTokens 帧 + MaxTokensStubText 收尾（不再静默空闲）"):
     val llm = new ScriptedLlm(
       Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
         List(
           Stream(
             StreamChunk.ThinkingDelta("burned the whole output budget"),
+            StreamChunk.Done(Some("max_tokens"), None)
+          ),
+          Stream(
+            StreamChunk.ThinkingDelta("burned again after the continuation reminder"),
             StreamChunk.Done(Some("max_tokens"), None)
           )
         )
@@ -276,7 +281,7 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
             ),
             s"expected sessionBusy(false) to clear busy, got ${fs.filter(_.noSpaces.contains("sessionBusy"))}"
           )
-          llm.calls.get.map(calls => assertEquals(calls, 1))
+          llm.calls.get.map(calls => assertEquals(calls, 2))
         }
     }
 
@@ -310,3 +315,99 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
           llm.calls.get.map(calls => assertEquals(calls, 1))
         }
     }
+
+  // ── 3. 提交 B：纯思考空烧一次性自动续跑 ─────────────────────────────────────
+
+  test("#5431-B 续跑一次：首次空烧追加「直接给正文」指令重发，第二次给出正文即收尾（无 maxTokens 帧）"):
+    val llm = new ScriptedLlm(
+      Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
+        List(
+          Stream(
+            StreamChunk.ThinkingDelta("burned the whole output budget"),
+            StreamChunk.Done(Some("max_tokens"), None)
+          ),
+          Stream(StreamChunk.TextDelta("final direct answer"), StreamChunk.Done(Some("end_turn"), None))
+        )
+      )
+    )
+    val sid = "task5431-b-continue"
+    runRootTurn("b-continue", llm, sid) { (_, resources, frames) =>
+      waitUntil(60.seconds)(
+        frames.get.map(fs => fs.exists(f => f.hcursor.get[String]("type").contains("done")))
+      ) *>
+        waitUntil(60.seconds)(
+          resources.sessionStore
+            .loadMessagesForSession(sid)
+            .map(msgs => msgs.exists(_.content.fold(identity, _.mkString).contains("final direct answer")))
+        ) *>
+        IO.sleep(150.millis) *>
+        llm.requests.get.flatMap { reqs =>
+          llm.calls.get.flatMap { calls =>
+            frames.get.flatMap { fs =>
+              val types = fs.flatMap(_.hcursor.get[String]("type").toOption)
+              assertEquals(calls, 2, s"expected exactly one auto-continuation (2 calls), got $calls")
+              assertEquals(reqs.size, 2)
+              val secondHasReminder = reqs(1).messages.exists(_.content.fold(
+                s => s.contains(Defaults.ThinkingBurnContinueReminder),
+                _ => false
+              ))
+              assert(
+                secondHasReminder,
+                s"second request must carry the direct-text continuation reminder; messages=${reqs(1).messages.map(_.role)}"
+              )
+              assert(!types.contains("maxTokens"), s"successful continuation must not emit maxTokens frame: $types")
+              assert(types.contains("done"))
+              resources.sessionStore
+                .loadMessagesForSession(sid)
+                .map(msgs => assert(!msgs.exists(_.content.fold(identity, _.mkString).contains(Defaults.MaxTokensStubText))))
+            }
+          }
+        }
+    }
+
+  test("#5431-B 最多一次：续跑仍空烧 ⇒ 不再续跑（恰 2 次调用），结束并给 maxTokens 可见提示"):
+    val llm = new ScriptedLlm(
+      Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
+        List(
+          Stream(
+            StreamChunk.ThinkingDelta("burn #1"),
+            StreamChunk.Done(Some("max_tokens"), None)
+          ),
+          Stream(
+            StreamChunk.ThinkingDelta("burn #2"),
+            StreamChunk.Done(Some("max_tokens"), None)
+          ),
+          Stream(StreamChunk.TextDelta("must never be called"), StreamChunk.Done(Some("end_turn"), None))
+        )
+      )
+    )
+    val sid = "task5431-b-exhaust"
+    runRootTurn("b-exhaust", llm, sid) { (_, resources, frames) =>
+      waitUntil(60.seconds)(
+        frames.get.map(fs => fs.exists(f => f.hcursor.get[String]("type").contains("done")))
+      ) *>
+        waitUntil(60.seconds)(
+          resources.sessionStore
+            .loadMessagesForSession(sid)
+            .map(msgs => msgs.exists(_.content.fold(identity, _.mkString).contains(Defaults.MaxTokensStubText)))
+        ) *>
+        IO.sleep(150.millis) *>
+        llm.calls.get.flatMap { calls =>
+          frames.get.map { fs =>
+            val types = fs.flatMap(_.hcursor.get[String]("type").toOption)
+            assertEquals(calls, 2, s"auto-continuation must happen at most once (2 calls total), got $calls")
+            assert(types.contains("maxTokens"), s"exhausted continuation must surface maxTokens notice: $types")
+            assert(types.contains("done"))
+            assert(
+              fs.exists(f =>
+                f.hcursor.get[String]("type").contains("sessionBusy") &&
+                  f.hcursor.get[Boolean]("busy").contains(false)
+              )
+            )
+          }
+        }
+    }
+
+  test("#5431-B thinkingBurnRetries 随回合收尾归零（ExecutionContext.idle 重建）"):
+    assertEquals(AgentState().withThinkingBurnRetries(1).thinkingBurnRetries, 1)
+    assertEquals(AgentState().withThinkingBurnRetries(1).resetToIdle(Nil).thinkingBurnRetries, 0)

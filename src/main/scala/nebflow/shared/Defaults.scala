@@ -106,6 +106,17 @@ object Defaults:
    */
   val MaxTokensStubText: String = "[Response truncated: max output tokens reached]"
 
+  /**
+   * #5431（提交 B）：纯思考空烧到输出上限时的**一次性续跑指令**——追加为下一条
+   * User 消息后重新请求。明确要求直接给正文、不要再展开思考（不许形成续跑循环：
+   * 每轮最多一次，见 AgentState.execution.thinkingBurnRetries）。
+   */
+  val ThinkingBurnContinueReminder: String =
+    """|<system-reminder>
+      |Your previous reply used the entire output budget on internal reasoning and produced NO visible text and NO tool call.
+      |Reply NOW with the actual visible answer as plain text — output the user-facing content directly and do NOT expand further on reasoning.
+      |</system-reminder>""".stripMargin
+
   // ── sleep-poll 禁令批（作者令 2026-10-20，实撞案例 delegate-nebflow-747cd36a）──
   //
   // 案例复盘：747cd36a 在 `sleep 570; echo wN` 心跳循环里轮询 5h16m（27 拍），

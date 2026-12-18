@@ -166,10 +166,12 @@ private[agent] object AgentFinishTurn:
       handleExecutorTextEnding(agentDef, resources, depth, parentRef, state, replyTo, result)
     else if PiLoopWiring.isThinkingOnlyOutputLimit(result) then
       // #5431（思考空烧）：正文空 + 无工具调用 + 输出上限（max_tokens/length）不再按
-      // 「thinking 非空即 text-finish」自然收尾——改走 handleEmptyResponse 的既有
-      // isMaxTokens 链（记 max-tokens、推 maxTokens 可见提示、以 MaxTokensStubText 收尾）。
+      // 「thinking 非空即 text-finish」自然收尾。
+      // 提交 B：每轮最多自动续跑一次（追加「直接给正文、不要再展开思考」指令后重发）；
+      // 续跑仍空烧（或本轮已续跑过）则走 handleEmptyResponse 的既有 isMaxTokens 链
+      // （记 max-tokens、推 maxTokens 可见提示、以 MaxTokensStubText 收尾）。
       // 注意：pendingCompaction 与 askMode 的既有分支在此之上先行拦截，不改变其语义。
-      handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
+      handleThinkingBurnOutputLimit(agentDef, resources, depth, parentRef, state, replyTo, result)
     else if result.text.nonEmpty || result.thinking.nonEmpty then
       // Mail check: team members must call Mail before finishing.
       // After MaxMailReminders retries, give up and finishTurn (avoid infinite loop).
@@ -209,6 +211,56 @@ private[agent] object AgentFinishTurn:
     else handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
     end if
   end handleLlmCompleteBranchWithFace
+
+  /**
+   * #5431 提交 B：纯思考空烧到输出上限的一次性自动续跑。
+   *   - 本轮尚未续跑 ⇒ 追加「直接给正文、不要再展开思考」的续跑指令并重新请求（最多一次）；
+   *   - 本轮已续跑过 ⇒ 交 handleEmptyResponse 的 isMaxTokens 链收尾并给可见提示。
+   * 每轮最多一次，不许形成循环（计数在回合收尾经 ExecutionContext.idle 归零）。
+   */
+  private def handleThinkingBurnOutputLimit(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val isProtectedExecution = state.sessionId.exists(resources.protectedExecutions.contains)
+    if !isProtectedExecution && state.thinkingBurnRetries < 1 then
+      val retryState = state
+        .withThinkingBurnRetries(state.thinkingBurnRetries + 1)
+        .withMessages(
+          state.messages ++ List(
+            Message(
+              MessageRole.Assistant,
+              assistantContentOf(result.thinking, result.thinkingSignature, result.text)
+            ),
+            Message(MessageRole.User, Left(Defaults.ThinkingBurnContinueReminder))
+          )
+        )
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "thinking-burn-continue",
+        s"attempt=${state.thinkingBurnRetries + 1}/1 stopReason=${result.stopReason.getOrElse("")} " +
+          s"thinking=${result.thinking.map(_.length).getOrElse(0)} msgs=${state.messages.size}"
+      )
+      pipeLlmCall(agentDef, resources, depth, parentRef, retryState, replyTo)
+    else
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "thinking-burn-continue-exhausted",
+        s"stopReason=${result.stopReason.getOrElse("")} thinking=${result.thinking.map(_.length).getOrElse(0)}"
+      )
+      handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
+  end handleThinkingBurnOutputLimit
 
   // ============================================================
   // Executor turn boundary + Finish
