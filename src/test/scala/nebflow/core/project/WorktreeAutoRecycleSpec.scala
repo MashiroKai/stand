@@ -14,7 +14,9 @@ import java.util.Comparator
  *  3. 只读批收口（ahead<=0）直接回收；dirty / in-flight 不碰并进人工清单；
  *  4. 过期作废的 LandIntent 释放队列槽位（不再占位）；
  *  5. 孤儿登记行（树已不在、无 binding）自动核销/保留并写审计，不动分支（#5453 第三轮）；
- *  6. Windows node_modules 联接壳残留清理（#5453 第三轮）。
+ *  6. Windows node_modules 联接壳残留清理（#5453 第三轮）；
+ *  7. 观察模式：所有自动删除/核销只写 would-do 审计，不改树、分支、登记表、cleanup job；
+ *  8. 分支漂移闸：登记/变更声明分支与工作树实际检出分支不一致 ⇒ 保留并写人工清单。
  */
 class WorktreeAutoRecycleSpec extends FunSuite:
 
@@ -84,6 +86,11 @@ class WorktreeAutoRecycleSpec extends FunSuite:
   private def manualCleanupText(repo: Path): String =
     val f = repo.resolve(".stand/registry/cleanup-manual.jsonl")
     if Files.isRegularFile(f) then new String(Files.readAllBytes(f), StandardCharsets.UTF_8) else ""
+
+  private def observeAuditLines(repo: Path): List[String] =
+    val f = repo.resolve(".stand/registry/wt-auto-recycle-observe.jsonl")
+    if Files.isRegularFile(f) then new String(Files.readAllBytes(f), StandardCharsets.UTF_8).linesIterator.filter(_.trim.nonEmpty).toList
+    else Nil
 
   private def writeRegistryRow(
     repo: Path,
@@ -548,4 +555,121 @@ class WorktreeAutoRecycleSpec extends FunSuite:
     finally
       deleteRecursive(repo)
       deleteRecursive(extDir)
+  }
+
+  // ── 7. 观察模式：只写审计，不动树/分支/登记表 ──
+
+  test("#5455 proof 7: observe mode records would-do audit only; trees, branches, registry and jobs untouched") {
+    val (repo, baseSha) = initRepo()
+    try
+      Files.writeString(repo.resolve(".stand/wt-auto-recycle.json"), """{"observe":true}""", StandardCharsets.UTF_8)
+      val canonical = ChangeAcceptanceEngine.canonicalRepoId(repo)
+
+      // orphan registry row candidate for reconcile
+      writeRegistryRow(repo, "wt-orphan-obs", "merged", "feat/gone-obs")
+      val orphanBefore = registryText(repo, "wt-orphan-obs")
+
+      // read-only closeout candidate: worktree + branch at feat/base, ahead<=0
+      val wtRo = addWorktree(repo, "wt-ro-obs", "feat/ro-obs", "feat/base")
+      writeRegistry(repo, "wt-ro-obs", "feat/ro-obs")
+      val roRegBefore = registryText(repo, "wt-ro-obs")
+      val chRo = submitChange(repo, "task-ro-obs", "wt-ro-obs", "feat/ro-obs", baseSha, "idem-ro-obs", canonical)
+      val report = ChangeAcceptanceEngine.reconcileQueuedChanges(repo, System.currentTimeMillis())
+      assert(report.supersededNoCommits.contains(chRo.changeId), report.toString)
+      assertEquals(report.reclaimedWorktrees, Nil, report.toString)
+      assertEquals(report.registryReleased, Nil, report.toString)
+      assert(report.registryKept.contains("wt-orphan-obs"), report.toString)
+      assert(Files.isDirectory(wtRo), "observe must keep the worktree")
+      assertEquals(gitCode(repo, "show-ref", "--verify", "--quiet", "refs/heads/feat/ro-obs"), 0, "observe must keep the branch")
+      assertEquals(registryText(repo, "wt-orphan-obs"), orphanBefore, "registry row untouched")
+      assertEquals(registryText(repo, "wt-ro-obs"), roRegBefore, "registry row untouched")
+      assert(!Files.isRegularFile(repo.resolve(".stand/registry/registry-reconcile-audit.jsonl")), "no reconcile audit in observe")
+      assertEquals(manualCleanupText(repo), "", "observe must not write manual cleanup for clean candidates")
+
+      val entries1 = observeAuditLines(repo)
+      assert(
+        entries1.exists(l =>
+          l.contains("\"action\":\"would_release_registry_row\"") && l.contains("\"wt\":\"wt-orphan-obs\"") &&
+            l.contains("\"reason\":\"TREE_GONE_STATE_MERGED\"")
+        ),
+        entries1.mkString("\n")
+      )
+      assert(
+        entries1.exists(l =>
+          l.contains("\"source\":\"ChangeAcceptanceEngine.reclaimNoChangeWorktree\"") &&
+            l.contains("\"action\":\"would_reclaim_worktree_and_branch\"") && l.contains("\"wt\":\"wt-ro-obs\"")
+        ),
+        entries1.mkString("\n")
+      )
+      assert(entries1.forall(_.contains("\"mode\":\"observe\"")), entries1.mkString("\n"))
+
+      // executeCleanup observe: job passes every gate, nothing removed, job status unchanged
+      val wtExec = addWorktree(repo, "wt-exec-obs", "feat/exec-obs", "feat/base")
+      writeRegistry(repo, "wt-exec-obs", "feat/exec-obs")
+      val execRegBefore = registryText(repo, "wt-exec-obs")
+      val chExec = submitChange(repo, "task-exec-obs", "wt-exec-obs", "feat/exec-obs", baseSha, "idem-exec-obs", canonical)
+      val store = new ChangeQueueStore(repo)
+      val job = CleanupJob(
+        jobId = s"cleanup-${chExec.changeId}",
+        changeId = chExec.changeId,
+        worktreeId = "wt-exec-obs",
+        worktreePath = wtExec.toAbsolutePath.normalize.toString,
+        branch = "feat/exec-obs",
+        expectedSourceSha = baseSha,
+        status = CleanupStatus.Pending,
+        reasonCode = "PENDING_RECLAIM",
+        detail = "fixture",
+        updatedAt = java.time.Instant.now().toString
+      )
+      assert(store.saveCleanupJob(job).isRight)
+      val returned = ChangeAcceptanceEngine.executeCleanup(repo, job.jobId).toOption.get
+      assertEquals(returned.status, CleanupStatus.Pending, "observe must not advance the cleanup job")
+      assertEquals(store.getCleanupJob(job.jobId).map(_.status), Some(CleanupStatus.Pending))
+      assert(Files.isDirectory(wtExec), "observe must keep worktree")
+      assertEquals(gitCode(repo, "show-ref", "--verify", "--quiet", "refs/heads/feat/exec-obs"), 0, "observe must keep branch")
+      assertEquals(registryText(repo, "wt-exec-obs"), execRegBefore)
+      val entries2 = observeAuditLines(repo)
+      assert(
+        entries2.exists(l =>
+          l.contains("\"source\":\"executeCleanup\"") &&
+            l.contains("\"action\":\"would_reclaim_worktree_and_branch\"") && l.contains("\"wt\":\"wt-exec-obs\"")
+        ),
+        entries2.mkString("\n")
+      )
+
+      // sysprop switch also enables observe even after the config file is gone
+      Files.delete(repo.resolve(".stand/wt-auto-recycle.json"))
+      System.setProperty("stand.wt.observe", "true")
+      try
+        val report2 = ChangeAcceptanceEngine.reconcileQueuedChanges(repo, System.currentTimeMillis())
+        assertEquals(report2.registryReleased, Nil, report2.toString)
+        assert(Files.isDirectory(wtRo))
+        assertEquals(registryText(repo, "wt-orphan-obs"), orphanBefore)
+        assert(observeAuditLines(repo).size > entries2.size, "sysprop observe must append would-do records")
+      finally System.clearProperty("stand.wt.observe")
+    finally deleteRecursive(repo)
+  }
+
+  // ── 8. 分支漂移闸：声明分支与树实际检出分支不一致 ──
+
+  test("#5455 proof 8: branch drift mismatch keeps worktree+branch and writes manual cleanup") {
+    val (repo, baseSha) = initRepo()
+    try
+      val canonical = ChangeAcceptanceEngine.canonicalRepoId(repo)
+      val wtDrift = addWorktree(repo, "wt-drift-obs", "feat/drift-actual", "feat/base")
+      writeRegistry(repo, "wt-drift-obs", "feat/drift-actual")
+      val regBefore = registryText(repo, "wt-drift-obs")
+      val ch = submitChange(repo, "task-drift-obs", "wt-drift-obs", "feat/drift-declared", baseSha, "idem-drift-obs", canonical)
+
+      val report = ChangeAcceptanceEngine.reconcileQueuedChanges(repo, System.currentTimeMillis())
+      assert(report.supersededNoCommits.contains(ch.changeId), report.toString)
+      assertEquals(report.reclaimedWorktrees, Nil, report.toString)
+      assert(report.manualCleanup.contains("wt-drift-obs:BRANCH_DRIFT_MISMATCH"), report.manualCleanup.toString)
+      assert(Files.isDirectory(wtDrift), "drifted worktree must be kept")
+      assertEquals(gitCode(repo, "show-ref", "--verify", "--quiet", "refs/heads/feat/drift-actual"), 0, "actual branch must be kept")
+      assertEquals(registryText(repo, "wt-drift-obs"), regBefore, "registry row untouched")
+      val manual = manualCleanupText(repo)
+      assert(manual.contains("\"wt\":\"wt-drift-obs\"") && manual.contains("\"reason\":\"BRANCH_DRIFT_MISMATCH\""), manual)
+      assert(manual.contains("\"source\":\"closeout\""), manual)
+    finally deleteRecursive(repo)
   }

@@ -262,6 +262,70 @@ object ChangeAcceptanceEngine:
     }
     ()
 
+  /**
+   * #5455 observe switch: when enabled every automatic delete/reconcile only appends a
+   * "would do" record to `.stand/registry/wt-auto-recycle-observe.jsonl` and mutates nothing.
+   * Precedence: sysprop `stand.wt.observe` > env `STAND_WT_OBSERVE` > project config
+   * `.stand/wt-auto-recycle.json` {"observe": bool} > default false (live).
+   */
+  private def parseObserveBool(raw: String): Option[Boolean] =
+    raw.trim.toLowerCase match
+      case "1" | "true" | "yes" | "on" => Some(true)
+      case "0" | "false" | "no" | "off" => Some(false)
+      case _ => None
+
+  private def observeModeFromFile(root: Path): Option[Boolean] =
+    val cfg = root.resolve(".stand/wt-auto-recycle.json")
+    if Files.isRegularFile(cfg) && !Files.isSymbolicLink(cfg) then
+      Try(decode[Json](Files.readString(cfg, StandardCharsets.UTF_8)).toOption).toOption.flatten
+        .flatMap(_.asObject)
+        .flatMap(_("observe"))
+        .flatMap(v => v.asBoolean.orElse(v.asString.flatMap(parseObserveBool)))
+    else None
+
+  private def observeMode(root: Path): Boolean =
+    Option(System.getProperty("stand.wt.observe"))
+      .orElse(Option(System.getenv("STAND_WT_OBSERVE")))
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .flatMap(parseObserveBool)
+      .orElse(observeModeFromFile(root))
+      .getOrElse(false)
+
+  private def appendObserveAudit(
+    root: Path,
+    source: String,
+    action: String,
+    wt: String,
+    wtPath: String,
+    branch: String,
+    reason: String,
+    detail: String
+  ): Unit =
+    Try {
+      val file = root.resolve(".stand/registry/wt-auto-recycle-observe.jsonl")
+      Files.createDirectories(file.getParent)
+      val entry = Json.obj(
+        "at" -> Instant.now().toString.asJson,
+        "mode" -> "observe".asJson,
+        "source" -> source.asJson,
+        "action" -> action.asJson,
+        "wt" -> wt.asJson,
+        "path" -> wtPath.asJson,
+        "branch" -> branch.asJson,
+        "reason" -> reason.asJson,
+        "detail" -> detail.asJson
+      )
+      Files.writeString(
+        file,
+        entry.noSpaces + "\n",
+        StandardCharsets.UTF_8,
+        StandardOpenOption.CREATE,
+        StandardOpenOption.APPEND
+      )
+    }
+    ()
+
   /** Update an existing registry projection after a worktree/branch was reclaimed (no-op when file absent). */
   private def markRegistryRemoved(root: Path, worktreeId: String, state: String, at: String): Unit =
     if worktreeId.nonEmpty then
@@ -1832,33 +1896,53 @@ object ChangeAcceptanceEngine:
                 case Left(err) => manual("WORKTREE_STATUS_FAILED", err)
                 case Right(out) if out.nonEmpty => manual("DIRTY_WORKTREE", "Worktree has uncommitted changes")
                 case Right(_) =>
-                  val branchTipOpt = if branch.nonEmpty then revParseCommit(root, branchRef) else None
-                  val unmerged = branchTipOpt.exists(tip => !revParseCommit(root, targetRef).exists(t => isAncestor(root, tip, t)))
-                  if unmerged then
-                    manual("SOURCE_NOT_MERGED", s"Branch $branch is not contained in $targetRef")
+                  val actualBranch = git(wtDir, List("rev-parse", "--abbrev-ref", "HEAD")).toOption.map(_.trim).getOrElse("")
+                  if branch.nonEmpty && actualBranch != branch then
+                    manual(
+                      "BRANCH_DRIFT_MISMATCH",
+                      s"Worktree checkout branch '$actualBranch' != change sourceBranch '$branch'; review before reclaim"
+                    )
                   else
-                    git(root, List("worktree", "remove", wtDir.toString)) match
-                      case Left(err) => manual("WORKTREE_REMOVE_FAILED", err)
-                      case Right(_) =>
-                        cleanupWorktreeResidue(wtDir)
-                        val branchDelete =
-                          if branchTipOpt.isEmpty then Right(())
-                          else deleteBranchMergedInto(root, branch, targetRef)
-                        store.getBinding(ch.taskId) match
-                          case Some(_) =>
-                            releaseBinding(root, ch.taskId)
-                            ()
-                          case None => ()
-                        branchDelete match
-                          case Left(err) =>
-                            appendManualCleanup(root, wtId, wtDir.toString, branch, "BRANCH_DELETE_FAILED", "closeout", err)
-                            markRegistryRemoved(root, wtId, "closed_no_change", nowIso)
-                            logger.warn(s"[closeout] worktree $wtId removed but branch $branch kept: $err")
-                            (List(wtId), List(s"$wtId:BRANCH_DELETE_FAILED"))
-                          case Right(_) =>
-                            markRegistryRemoved(root, wtId, "closed_no_change", nowIso)
-                            logger.info(s"[closeout] reclaimed no-change worktree $wtId (branch $branch removed or absent)")
-                            (List(wtId), Nil)
+                    val branchTipOpt = if branch.nonEmpty then revParseCommit(root, branchRef) else None
+                    val unmerged = branchTipOpt.exists(tip => !revParseCommit(root, targetRef).exists(t => isAncestor(root, tip, t)))
+                    if unmerged then
+                      manual("SOURCE_NOT_MERGED", s"Branch $branch is not contained in $targetRef")
+                    else if observeMode(root) then
+                      appendObserveAudit(
+                        root,
+                        "ChangeAcceptanceEngine.reclaimNoChangeWorktree",
+                        "would_reclaim_worktree_and_branch",
+                        wtId,
+                        wtDir.toString,
+                        branch,
+                        "CLOSED_NO_CHANGE",
+                        s"branch contained in $targetRef; would remove worktree and delete branch; nothing changed"
+                      )
+                      logger.info(s"[closeout] OBSERVE would reclaim no-change worktree $wtId (branch $branch); nothing changed")
+                      (Nil, Nil)
+                    else
+                      git(root, List("worktree", "remove", wtDir.toString)) match
+                        case Left(err) => manual("WORKTREE_REMOVE_FAILED", err)
+                        case Right(_) =>
+                          cleanupWorktreeResidue(wtDir)
+                          val branchDelete =
+                            if branchTipOpt.isEmpty then Right(())
+                            else deleteBranchMergedInto(root, branch, targetRef)
+                          store.getBinding(ch.taskId) match
+                            case Some(_) =>
+                              releaseBinding(root, ch.taskId)
+                              ()
+                            case None => ()
+                          branchDelete match
+                            case Left(err) =>
+                              appendManualCleanup(root, wtId, wtDir.toString, branch, "BRANCH_DELETE_FAILED", "closeout", err)
+                              markRegistryRemoved(root, wtId, "closed_no_change", nowIso)
+                              logger.warn(s"[closeout] worktree $wtId removed but branch $branch kept: $err")
+                              (List(wtId), List(s"$wtId:BRANCH_DELETE_FAILED"))
+                            case Right(_) =>
+                              markRegistryRemoved(root, wtId, "closed_no_change", nowIso)
+                              logger.info(s"[closeout] reclaimed no-change worktree $wtId (branch $branch removed or absent)")
+                              (List(wtId), Nil)
 
   /**
    * #5455 补充（#5453 第三轮孤儿登记行）：自动核销「登记表有行、工作树目录已不存在、无 binding」的孤儿行。
@@ -1960,15 +2044,29 @@ object ChangeAcceptanceEngine:
                   else None
                 reasonOpt match
                   case Some(reason) =>
-                    val updated = obj
-                      .add("state", "released".asJson)
-                      .add("released_at", nowIso.asJson)
-                      .add("released_by", "registry-reconcile".asJson)
-                      .add("release_reason", reason.asJson)
-                    writeRegistryObject(root, stem, updated)
-                    audit(wt, obj, reason)
-                    released += wt
-                    logger.info(s"[registry-reconcile] released orphan row $wt (state=$state reason=$reason)")
+                    if observeMode(root) then
+                      appendObserveAudit(
+                        root,
+                        "ChangeAcceptanceEngine.reconcileRegistryRows",
+                        "would_release_registry_row",
+                        wt,
+                        "",
+                        branch,
+                        reason,
+                        s"registry state=$state -> released (reason=$reason); nothing changed"
+                      )
+                      kept += wt
+                      logger.info(s"[registry-reconcile] OBSERVE would release orphan row $wt (state=$state reason=$reason)")
+                    else
+                      val updated = obj
+                        .add("state", "released".asJson)
+                        .add("released_at", nowIso.asJson)
+                        .add("released_by", "registry-reconcile".asJson)
+                        .add("release_reason", reason.asJson)
+                      writeRegistryObject(root, stem, updated)
+                      audit(wt, obj, reason)
+                      released += wt
+                      logger.info(s"[registry-reconcile] released orphan row $wt (state=$state reason=$reason)")
                   case None =>
                     kept += wt
       }
@@ -2288,6 +2386,20 @@ object ChangeAcceptanceEngine:
                     s"Branch ${current.branch} (${tip.take(12)}) is not contained in ${targetRefOpt.getOrElse("?")}; worktree and branch kept"
                   )
               case None => ()
+            if observeMode(root) then
+              val action = if current.branch.nonEmpty then "would_reclaim_worktree_and_branch" else "would_remove_worktree"
+              appendObserveAudit(
+                root,
+                "executeCleanup",
+                action,
+                current.worktreeId,
+                wtPath.toString,
+                current.branch,
+                "CLEANUP_JOB",
+                "worktree passed all safety gates; nothing removed, job/registry untouched"
+              )
+              logger.info(s"[cleanup] OBSERVE would remove worktree ${current.worktreeId} branch=${current.branch}; nothing changed")
+              return Right(current)
             git(root, List("worktree", "remove", wtPath.toString)) match
               case Left(err) =>
                 val failed = current.copy(status = CleanupStatus.FailedRetryable, reasonCode = "WORKTREE_REMOVE_FAILED", detail = err, updatedAt = Instant.now().toString)
@@ -2299,6 +2411,19 @@ object ChangeAcceptanceEngine:
           store.saveCleanupJob(current)
 
         if !current.branchDeleted then
+          if observeMode(root) then
+            appendObserveAudit(
+              root,
+              "executeCleanup",
+              "would_delete_branch",
+              current.worktreeId,
+              wtPath.toString,
+              current.branch,
+              "CLEANUP_JOB",
+              "branch passed merge gate; nothing deleted, job/registry untouched"
+            )
+            logger.info(s"[cleanup] OBSERVE would delete branch ${current.branch} for ${current.worktreeId}; nothing changed")
+            return Right(current)
           val targetRef = targetRefOpt.getOrElse("refs/heads/feat/base")
           if current.branch.isEmpty then
             val done = current.copy(branchDeleted = true, status = CleanupStatus.BranchDeleted, reasonCode = "RECLAIMED", detail = "Worktree removed; no branch recorded", updatedAt = Instant.now().toString)
