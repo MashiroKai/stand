@@ -1,0 +1,40 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "email",
+  "version": "1.0.0",
+  "type": "bot",
+  "description": "邮件 Bot 插件首版（E0–E3 + E5a 来信提醒声明）：stdio MCP 服务端提供五件工具——list_emails / search_emails / read_email 非交互读信（调用时即时连 IMAP、无后台轮询、60 秒调用侧缓存），send_email 交互性发信（必出 stand.mcp.card/v1 的 structured_confirm 确认卡，作者点确认后才连 SMTP、取消或超时不发送、失败不自动重试），check_new_emails 来信提醒检测（入参 since_uid，返回 {uids, max_uid, uidvalidity}，不取正文；将来由宿主按 events 声明预置的事件触发型任务调用）。清单含 events / taskTemplate（id=mail-arrival，minIntervalSec=60）。通用 IMAP / SMTP，首版单账户；凭据只走 secrets store 指针，只用 TLS；插件不存水位、不定时。不适用于多账户、验证码窗口、后台轮询与内置邮件感知链路。",
+  "useWhen": "需要读取或搜索邮箱、读单封邮件正文、在用户确认卡片后发送邮件，或为将来的来信提醒自动任务检查新信 uid 时使用。",
+  "keywords": ["email", "mail", "imap", "smtp", "邮件", "Bot"],
+  "author": {
+    "name": "Stand"
+  },
+  "extensions": {
+    "org.nebflow/bot": {
+      "prompt": "邮件插件只绑定给有聊天面的 Bot 会话使用（0 级）。读信三件（list_emails / search_emails / read_email）非交互，直接调用即可；发信（send_email）是交互性工具，每次都会弹出确认卡，必须等作者在卡片上点「确认发送」后才会真的发信——不要替作者假定已确认，也不要在收到「未发送」后自行重试。check_new_emails 只留给将来的宿主自动任务（事件触发型任务 + 模板 Bot）作来信提醒接口，Bot 自己不要反复轮询它。凭据由引擎经 secrets 指针注入，任何回复里都不要索要或复述邮箱授权码。",
+      "capabilities": [
+        "列出邮箱文件夹的邮件摘要（uid / 发件人 / 主题 / 时间 / 未读 / 附件标记 / 大小）",
+        "按关键词搜索邮件（服务端 IMAP 搜索，失败时回落本地过滤最近 200 封、20 秒预算）",
+        "读取单封邮件头部与纯文本正文，附件只列文件名与大小",
+        "在用户确认卡片后经 SMTP 发送邮件（取消 / 超时一律不发送，失败不自动重试）",
+        "check_new_emails 新信 uid 检查接口（宿主按 events 声明预置事件任务到点调用）"
+      ],
+      "events": [
+        {
+          "id": "mail-arrival",
+          "detector": {
+            "tool": "check_new_emails",
+            "args": { "since_uid": "${watermark}" }
+          },
+          "result": { "list": "uids", "max": "max_uid", "resetKey": "uidvalidity" },
+          "minIntervalSec": 60,
+          "taskTemplate": {
+            "title": "邮件来信提醒",
+            "content": "有新邮件到了，用 list_emails / read_email 看具体内容并回复作者。",
+            "quietHours": null
+          }
+        }
+      ]
+    }
+  }
+}
