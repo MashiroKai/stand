@@ -29,20 +29,37 @@ enum ConditionalProbeKind(val wire: String):
   case ShellProbe extends ConditionalProbeKind("sh")
   case GitTip extends ConditionalProbeKind("git-tip")
   case TaskTerminal extends ConditionalProbeKind("task-terminal")
+  case PluginEvent extends ConditionalProbeKind("plugin-event")
 
 object ConditionalProbeKind:
+
+  val PluginEventPrefix: String = "plugin-event:"
+
+  def pluginEventParam(pluginName: String, eventId: String): String =
+    s"$PluginEventPrefix${pluginName.trim}:${eventId.trim}"
+
+  def parsePluginEventParam(param: String): Option[(String, String)] =
+    val trimmed = param.trim
+    if !trimmed.startsWith(PluginEventPrefix) then None
+    else
+      trimmed.stripPrefix(PluginEventPrefix).split(":", 2).toList match
+        case plugin :: eventId :: Nil if plugin.trim.nonEmpty && eventId.trim.nonEmpty =>
+          Some((plugin.trim, eventId.trim))
+        case _ => None
 
   def fromWire(s: String): Either[String, ConditionalProbeKind] =
     s.trim.toLowerCase match
       case "sh" | "shell" => Right(ShellProbe)
       case "git-tip" => Right(GitTip)
       case "task-terminal" => Right(TaskTerminal)
+      case "plugin-event" | "plugin_event" | "plugin" => Right(PluginEvent)
       case other => Left(s"Unknown probe kind: $other")
 
   def detectFromCondition(condition: String): (ConditionalProbeKind, String) =
     val trimmed = condition.trim
     if trimmed.startsWith("git-tip:") then (GitTip, trimmed)
     else if trimmed.startsWith("task-terminal:") then (TaskTerminal, trimmed)
+    else if trimmed.startsWith(PluginEventPrefix) then (PluginEvent, trimmed)
     else (ShellProbe, trimmed)
 
   given Codec[ConditionalProbeKind] = Codec.from(
@@ -211,6 +228,8 @@ final case class EventTask(
   lastError: Option[String] = None,
   probeFailureStreak: Int = 0,
   probeFailureNotified: Boolean = false,
+  /** When the current probe-failure streak started (plugin-event 24h pause gate; None when healthy). */
+  probeFailureSince: Option[Long] = None,
   revision: Long = 0L,
   executionPolicy: Option[String] = None,
   botId: Option[String] = None,

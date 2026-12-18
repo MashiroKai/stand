@@ -2910,7 +2910,11 @@ object GatewayMain extends IOApp:
                                                             taskLedgerDueReminder = Some(
                                                               nebflow.core.eventtask.TaskLedgerDueReminder
                                                                 .default(nebflow.shared.PathUtil.dataRoot)
-                                                            )
+                                                            ),
+                                                            pluginEventRuntime =
+                                                              nebflow.core.eventtask.PluginEventRuntime.production(
+                                                                Some(sharedResourcesWithBridge.pluginMcp)
+                                                              )
                                                           )
                                                         dispatcher.unsafeRunAndForget(eventTaskService.start())
                                                         val sharedResourcesFinal = sharedResourcesWithBridge.copy(

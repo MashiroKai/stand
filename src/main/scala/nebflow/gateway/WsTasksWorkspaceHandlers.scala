@@ -889,7 +889,10 @@ private[gateway] object WsTasksWorkspaceHandlers:
                   probeParamOpt.orElse(cur.triggerSpec match
                     case cc: EventTriggerSpec.Conditional => Some(cc.probeParam)
                     case _ => None),
-                  intervalMsOpt,
+                  intervalMsOpt.orElse(cur.triggerSpec match
+                    case cc: EventTriggerSpec.Conditional if cc.probeKind == ConditionalProbeKind.PluginEvent =>
+                      Some(cc.intervalMs)
+                    case _ => None),
                   now
                 ) match
                   case Left(err) =>

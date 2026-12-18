@@ -220,7 +220,8 @@ private[gateway] object BotRoutes:
     ctx: RestApiCtx,
     bot: BotRecord,
     modelRefUpdated: Boolean,
-    pluginsUpdated: Boolean
+    pluginsUpdated: Boolean,
+    previousPlugins: Option[List[String]] = None
   ): IO[Unit] =
     import ctx.*
     val syncModel =
@@ -263,7 +264,28 @@ private[gateway] object BotRoutes:
               )
     val syncPlugins =
       if !pluginsUpdated then IO.unit
-      else BotIdentityResolver.syncBotPluginsRuntime(bot.sessionId, bot.plugins, sharedResources.pluginMcp)
+      else
+        val cleanNow = bot.plugins.map(_.trim).filter(_.nonEmpty).distinct
+        val pluginListChanged = previousPlugins match
+          case Some(prev) => prev.map(_.trim).filter(_.nonEmpty).distinct != cleanNow
+          case None => true
+        val presetEvents =
+          if !pluginListChanged then IO.unit
+          else
+            nebflow.core.eventtask.PluginEventTaskPreset
+              .syncForBot(bot, sharedResources.eventTaskStore, bots = List(bot))
+              .flatMap { _ =>
+                sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                  (if wsHub == null then IO.unit
+                   else
+                     wsHub.broadcast(
+                       Json.obj("type" -> "eventTasksUpdated".asJson, "timestamp" -> System.currentTimeMillis().asJson)
+                     ))
+              }
+              .handleErrorWith(e =>
+                ctx.logger.warn(s"plugin event task preset failed for bot '${bot.id}': ${e.getMessage}")
+              )
+        BotIdentityResolver.syncBotPluginsRuntime(bot.sessionId, bot.plugins, sharedResources.pluginMcp) *> presetEvents
     val broadcastBotUpdated =
       if wsHub == null then IO.unit
       else
@@ -368,46 +390,52 @@ private[gateway] object BotRoutes:
                     case None => IO.pure(0)
                   }
                 else IO.pure(0)
-              pinRunning.flatMap { pinnedRunningCount =>
-                store
-                  .update(
-                    botId,
-                    name = name,
-                    avatar = avatar,
-                    intro = intro,
-                    plugins = validPlugins,
-                    modelRef = modelRef,
-                    subagentModelRef = subagentModelRef,
-                    avatarUrl = avatarUrl,
-                    projectIds = projectIds,
-                    safetyMode = safetyMode,
-                    mainThinking = mainThinking,
-                    subagentThinking = subagentThinking,
-                    pet = pet,
-                    defaultExecutor = defaultExecutor
-                  )
-                  .flatMap {
-                    case Right(bot) =>
-                      val persistAvatarIO: IO[BotRecord] = avatarBytesOpt match
-                        case Some(bytes) => store.writeBotAvatar(bot.id, bytes).map(_.getOrElse(bot))
-                        case None => IO.pure(bot)
-                      persistAvatarIO.flatMap { savedBot =>
-                        syncBotRuntimeAfterUpdate(
-                          ctx,
-                          savedBot,
-                          modelRefUpdated = modelRefField.succeeded,
-                          pluginsUpdated = pluginsOpt.isDefined
-                        ) *> Ok(
-                          Json.obj(
-                            "bot" -> savedBot.asJson,
-                            // 附加字段（作者令：卡上不显示在跑任务数量，数量只在这里）——
-                            // 本次「仅新派发」真正钉住的在跑子智能体会话数。
-                            "pinnedRunningCount" -> pinnedRunningCount.asJson
+              val previousPluginsIO: IO[Option[List[String]]] = pluginsOpt match
+                case Some(_) => store.get(botId).map(_.map(_.plugins))
+                case None => IO.pure(None)
+              previousPluginsIO.flatMap { prevPlugins =>
+                pinRunning.flatMap { pinnedRunningCount =>
+                  store
+                    .update(
+                      botId,
+                      name = name,
+                      avatar = avatar,
+                      intro = intro,
+                      plugins = validPlugins,
+                      modelRef = modelRef,
+                      subagentModelRef = subagentModelRef,
+                      avatarUrl = avatarUrl,
+                      projectIds = projectIds,
+                      safetyMode = safetyMode,
+                      mainThinking = mainThinking,
+                      subagentThinking = subagentThinking,
+                      pet = pet,
+                      defaultExecutor = defaultExecutor
+                    )
+                    .flatMap {
+                      case Right(bot) =>
+                        val persistAvatarIO: IO[BotRecord] = avatarBytesOpt match
+                          case Some(bytes) => store.writeBotAvatar(bot.id, bytes).map(_.getOrElse(bot))
+                          case None => IO.pure(bot)
+                        persistAvatarIO.flatMap { savedBot =>
+                          syncBotRuntimeAfterUpdate(
+                            ctx,
+                            savedBot,
+                            modelRefUpdated = modelRefField.succeeded,
+                            pluginsUpdated = pluginsOpt.isDefined,
+                            previousPlugins = prevPlugins
+                          ) *> Ok(
+                            Json.obj(
+                              "bot" -> savedBot.asJson,
+                              // 附加字段（作者令：卡上不显示在跑任务数量，数量只在这里）——
+                              // 本次「仅新派发」真正钉住的在跑子智能体会话数。
+                              "pinnedRunningCount" -> pinnedRunningCount.asJson
+                            )
                           )
-                        )
-                      }
-                    case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-                  }
+                        }
+                      case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                    }
+                }
               }
           }
     }
@@ -708,7 +736,8 @@ private[gateway] object BotRoutes:
                                   ctx,
                                   updatedBot,
                                   modelRefUpdated = modelRefField.succeeded,
-                                  pluginsUpdated = pluginsOpt.isDefined
+                                  pluginsUpdated = pluginsOpt.isDefined,
+                                  previousPlugins = Some(existing.plugins)
                                 ) *>
                                   IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
                                     Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))

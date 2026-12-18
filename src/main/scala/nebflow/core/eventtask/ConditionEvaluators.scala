@@ -21,12 +21,16 @@ object ConditionVerdict:
   case object Unmet extends ConditionVerdict
   final case class Failed(reason: String) extends ConditionVerdict
 
+/** 插件事件检测命中：本次新信数量与最大编号（固定注入文本只使用这两个数）。 */
+final case class PluginEventHit(newCount: Int, maxUid: Long)
+
 /** 评估结果：判定 + 可选的新评估器状态（Some ⇒ 调用方持久化到 conditionState）+ 可选探针输出 / 退出码。 */
 case class ConditionOutcome(
   verdict: ConditionVerdict,
   nextState: Option[String],
   output: Option[String] = None,
-  exitCode: Option[Int] = None
+  exitCode: Option[Int] = None,
+  pluginEventHit: Option[PluginEventHit] = None
 )
 
 trait TaskConditionEvaluator:
@@ -46,7 +50,7 @@ object TaskConditionEvaluator:
 
   /** 前缀评估器链（顺序即优先级；无命中 ⇒ ShellProbeEvaluator 兜底）。 */
   val prefixed: List[TaskConditionEvaluator] =
-    List(GitTipChangeEvaluator, TaskTerminalEvaluator)
+    List(GitTipChangeEvaluator, TaskTerminalEvaluator, PluginEventEvaluator)
 
   /** 兜底评估器：无前缀条件串 = 与 Bash 工具同源 shell 的探针。 */
   val fallback: TaskConditionEvaluator = ShellProbeEvaluator
@@ -56,6 +60,29 @@ object TaskConditionEvaluator:
     prefixed.find(_.handles(condition)).getOrElse(fallback)
 
 end TaskConditionEvaluator
+
+// ------------------------------------------------------------
+// 插件事件探针（E5b）：分发面占位；真实检测经 PluginEventRuntime（需 Bot/任务上下文）
+// ------------------------------------------------------------
+
+object PluginEventEvaluator extends TaskConditionEvaluator:
+
+  override def handles(condition: String): Boolean =
+    condition.trim.startsWith(ConditionalProbeKind.PluginEventPrefix)
+
+  override def evaluate(
+    taskId: String,
+    conditionState: Option[String],
+    condition: String
+  ): IO[ConditionOutcome] =
+    IO.pure(
+      ConditionOutcome(
+        ConditionVerdict.Failed("plugin-event probe requires bot/task context — evaluated by EventTaskService"),
+        None
+      )
+    )
+
+end PluginEventEvaluator
 
 // ------------------------------------------------------------
 // 兜底：与 Bash 工具同源 shell 探针（退出码 0 = 条件为真；启动失败 = Failed）

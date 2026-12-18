@@ -27,7 +27,9 @@ class EventTaskService(
   taskLedgerDueReminder: Option[TaskLedgerDueReminder] = None,
   conditionEvaluator: String => TaskConditionEvaluator = TaskConditionEvaluator.dispatch,
   /** Bot roster source (test-injectable). Failures degrade to Nil => every scope resolves to bot-default. */
-  bots: IO[List[BotRecord]] = BotStore.default.list.handleError(_ => Nil)
+  bots: IO[List[BotRecord]] = BotStore.default.list.handleError(_ => Nil),
+  /** E5b plugin-event probe runtime (production wires PluginMcpManager + McpClientRegistry). */
+  pluginEventRuntime: PluginEventRuntime = PluginEventRuntime.unwired
 ):
   private val logger = NebflowLogger.forName("stand.event-task.service")
   private val wakeSignal = Ref.unsafe[IO, Boolean](false)
@@ -45,7 +47,8 @@ class EventTaskService(
     task: EventTask,
     fire: Boolean,
     output: Option[String],
-    probeFailure: Option[String]
+    probeFailure: Option[String],
+    pluginHit: Option[PluginEventHit] = None
   )
 
   private final case class LedgerRoute(botId: String, sessionId: Option[String])
@@ -158,9 +161,17 @@ class EventTaskService(
       evaluated <- due.traverse(t => evalCondition(t, now))
       (fireable, deferred) = evaluated.partition(_.fire)
       probeOutputs = fireable.flatMap(r => r.output.map(r.task.id -> _)).toMap
+      pluginHits = fireable.flatMap(r => r.pluginHit.map(r.task.id -> _)).toMap
       _ <- deferred.traverse_(r => deferTask(r.task, now, r.probeFailure))
       claimed <- claimForFire(fireable.map(_.task), now)
-      grouped <- claimed
+      (pluginTasks, regularTasks) = claimed.partition(PluginEventRuntime.isPluginEventTask)
+      _ <- pluginTasks.traverse_ { t =>
+        resolveTargetSession(t, now).flatMap {
+          case Some(sid) => fireSingle(sid, t, now, probeOutputs.get(t.id), pluginHits.get(t.id))
+          case None => IO.unit
+        }
+      }
+      grouped <- regularTasks
         .traverse(t => resolveTargetSession(t, now).map(_.map(sid => (sid, t))))
         .map(_.flatten.groupBy(_._1).view.mapValues(_.map(_._2)).toList)
       _ <- grouped.traverse_ {
@@ -191,8 +202,15 @@ class EventTaskService(
   private def evalCondition(task: EventTask, now: Long): IO[EvalOutcome] =
     task.triggerSpec match
       case c: EventTriggerSpec.Conditional =>
-        conditionEvaluator(c.probeParam)
-          .evaluate(task.id, c.conditionState, c.probeParam)
+        val evaluated: IO[ConditionOutcome] =
+          if c.probeKind == ConditionalProbeKind.PluginEvent then
+            bots.handleError(_ => Nil).flatMap { botList =>
+              val ownerId = BotTaskIsolation.taskOwnerBotId(task, botList)
+              val botOpt = botList.find(_.id == ownerId)
+              pluginEventRuntime.evaluate(task, botOpt, c, now)
+            }
+          else conditionEvaluator(c.probeParam).evaluate(task.id, c.conditionState, c.probeParam)
+        evaluated
           .flatMap { rawOutcome =>
             rawOutcome.verdict match
               case ConditionVerdict.Failed(reason) => handleFailedProbe(task, reason, now)
@@ -203,13 +221,14 @@ class EventTaskService(
                 val nextSummary = if clearFailureSummary then None else task.lastResultSummary
                 val failureFieldsChanged =
                   task.lastError.nonEmpty || task.probeFailureStreak != 0 || task.probeFailureNotified ||
-                    clearFailureSummary
+                    task.probeFailureSince.nonEmpty || clearFailureSummary
                 val updatedTask = task.copy(
                   triggerSpec = nextSpec,
                   lastError = None,
                   lastResultSummary = nextSummary,
                   probeFailureStreak = 0,
                   probeFailureNotified = false,
+                  probeFailureSince = None,
                   updatedAt = now
                 )
                 val saveState =
@@ -227,13 +246,20 @@ class EventTaskService(
                             else cur.lastResultSummary,
                           probeFailureStreak = 0,
                           probeFailureNotified = false,
+                          probeFailureSince = None,
                           updatedAt = now
                         )
                       }
                       .void
                   else IO.unit
                 saveState.as(
-                  EvalOutcome(updatedTask, outcome.verdict == ConditionVerdict.Met, outcome.output, None)
+                  EvalOutcome(
+                    updatedTask,
+                    outcome.verdict == ConditionVerdict.Met,
+                    outcome.output,
+                    None,
+                    outcome.pluginEventHit
+                  )
                 )
           }
           .handleErrorWith { e =>
@@ -256,6 +282,7 @@ class EventTaskService(
       lastResultSummary = Some(failureSummary),
       probeFailureStreak = streak,
       probeFailureNotified = task.probeFailureNotified || shouldNotify,
+      probeFailureSince = task.probeFailureSince.orElse(Some(now)),
       updatedAt = now
     )
     val persist = store
@@ -265,6 +292,7 @@ class EventTaskService(
           lastResultSummary = Some(failureSummary),
           probeFailureStreak = streak,
           probeFailureNotified = cur.probeFailureNotified || shouldNotify,
+          probeFailureSince = cur.probeFailureSince.orElse(Some(now)),
           updatedAt = now
         )
       }
@@ -285,8 +313,11 @@ class EventTaskService(
     resolveTargetSession(task, now).flatMap {
       case None => IO.unit
       case Some(sid) =>
+        val pluginEvent = PluginEventRuntime.isPluginEventTask(task)
         val payload =
-          s"[事件任务 · 探针运行失败] ${task.title}\n探针已连续失败 $streak 次：$reason"
+          if pluginEvent then
+            s"[事件任务 · 探针运行失败] ${task.title}：探针已连续失败 $streak 次：$reason"
+          else s"[事件任务 · 探针运行失败] ${task.title}\n探针已连续失败 $streak 次：$reason"
         val meta = Json.obj(
           "taskId" -> task.id.asJson,
           "kind" -> task.kind.wire.asJson,
@@ -313,6 +344,44 @@ class EventTaskService(
 
   private def deferTask(task: EventTask, now: Long, probeFailure: Option[String] = None): IO[Unit] =
     task.triggerSpec match
+      case c: EventTriggerSpec.Conditional if c.probeKind == ConditionalProbeKind.PluginEvent =>
+        probeFailure match
+          case Some(reason) =>
+            val failureSince = task.probeFailureSince.getOrElse(task.createdAt)
+            if now - failureSince > ConditionWatcherTtlMs then autoPausePluginEvent(task, reason, now)
+            else
+              val streak = math.max(1, task.probeFailureStreak)
+              val next = now + PluginEventRuntime.failureBackoffMs(c.intervalMs, streak)
+              store
+                .updateById(task.id) { cur =>
+                  cur.copy(
+                    nextTriggerAt = Some(next),
+                    triggerSpec = cur.triggerSpec match
+                      case cc: EventTriggerSpec.Conditional => cc.copy(nextCheckAt = next)
+                      case other => other,
+                    updatedAt = now,
+                    revision = cur.revision + 1
+                  )
+                }
+                .void *>
+                logger.warn(
+                  s"Plugin event probe failed for ${task.id} (streak=$streak) — backoff to ${formatTime(next)}: $reason"
+                )
+          case None =>
+            val next = now + math.max(1000L, c.intervalMs.min(ConditionRetryMs))
+            store
+              .updateById(task.id) { cur =>
+                cur.copy(
+                  nextTriggerAt = Some(next),
+                  triggerSpec = cur.triggerSpec match
+                    case cc: EventTriggerSpec.Conditional => cc.copy(nextCheckAt = next)
+                    case other => other,
+                  updatedAt = now,
+                  revision = cur.revision + 1
+                )
+              }
+              .void *>
+              logger.info(s"Plugin event probe unmet for ${task.id} — re-check at ${formatTime(next)}")
       case c: EventTriggerSpec.Conditional =>
         c.repeat.filter(nextPeriodMs(_).isDefined) match
           case Some(r) =>
@@ -368,6 +437,52 @@ class EventTaskService(
                 case None =>
                   logger.info(s"Condition unmet for ${task.id} — re-check at ${formatTime(next)}"))
       case _ => IO.unit
+
+  /** Plugin-event failure persisted >24h: pause once and notify the bot session once. */
+  private def autoPausePluginEvent(task: EventTask, reason: String, now: Long): IO[Unit] =
+    val summary = s"连续 24 小时探针运行失败，已自动暂停：$reason"
+    store
+      .updateById(task.id) { cur =>
+        cur.copy(
+          status = EventTaskStatus.Paused,
+          lastResultSummary = Some(summary),
+          updatedAt = now,
+          revision = cur.revision + 1
+        )
+      }
+      .void *>
+      logger.warn(s"Plugin event watcher ${task.id} probe failed >24h — auto-PAUSED: $reason") *>
+      notifyAutoPaused(task, reason, now).handleErrorWith { e =>
+        logger.error(s"Failed to notify auto-pause for ${task.id}: ${e.getMessage}")
+      }
+
+  private def notifyAutoPaused(task: EventTask, reason: String, now: Long): IO[Unit] =
+    resolveTargetSession(task, now).flatMap {
+      case None => IO.unit
+      case Some(sid) =>
+        val payload =
+          s"[事件任务 · 已自动暂停] ${task.title}：连续 24 小时探针运行失败，已自动暂停：$reason"
+        val meta = Json.obj(
+          "taskId" -> task.id.asJson,
+          "kind" -> task.kind.wire.asJson,
+          "title" -> task.title.asJson,
+          "autoPaused" -> true.asJson,
+          "firedAt" -> now.asJson
+        )
+        val event = AgentCommand.ExternalEvent(
+          source = "event-task",
+          eventType = "auto-paused",
+          payload = payload,
+          metadata = JsonObject(
+            "taskId" -> task.id.asJson,
+            "kind" -> task.kind.wire.asJson,
+            "autoPaused" -> true.asJson,
+            "firedAt" -> now.asJson
+          ),
+          correlationId = Some(s"event-task-auto-paused:${task.id}")
+        )
+        injectAndBroadcast(sid, payload, event, meta, now, eventType = "auto-paused")
+    }
 
   /**
    * Linearization point: atomically advance nextTriggerAt / status inside store lock
@@ -471,6 +586,20 @@ class EventTaskService(
             val next = snapNextTrigger(c.nextCheckAt, r2, now)
             t.copy(
               triggerSpec = c.copy(nextCheckAt = next, repeat = Some(r2)),
+              lastTriggeredAt = Some(now),
+              lastFiredAt = Some(now),
+              lastResultSummary = fireSummary,
+              nextTriggerAt = Some(next),
+              idleStreak = nextStreak,
+              reviewFlag = nextReview,
+              updatedAt = now,
+              revision = t.revision + 1
+            )
+          case None if c.probeKind == ConditionalProbeKind.PluginEvent =>
+            // Plugin-event reminders are recurring watchers: firing never completes the task.
+            val next = now + math.max(1000L, c.intervalMs.min(ConditionRetryMs))
+            t.copy(
+              triggerSpec = c.copy(nextCheckAt = next),
               lastTriggeredAt = Some(now),
               lastFiredAt = Some(now),
               lastResultSummary = fireSummary,
@@ -585,8 +714,10 @@ class EventTaskService(
     resolvedSessionId: String,
     task: EventTask,
     now: Long,
-    probeOutput: Option[String] = None
+    probeOutput: Option[String] = None,
+    pluginHit: Option[PluginEventHit] = None
   ): IO[Unit] =
+    val pluginEvent = PluginEventRuntime.isPluginEventTask(task)
     val note = catchupNote(task, now)
     val refLine = task.referencePath.map(p => s"\n参考路径：$p").getOrElse("")
     val probeLine = probeOutput
@@ -594,7 +725,23 @@ class EventTaskService(
       .filter(_.nonEmpty)
       .map(o => s"\n探针输出：\n${truncateProbeOutput(o)}")
       .getOrElse("")
-    val payload = s"[事件任务 · ${task.kind.wire}] ${task.title}$note\n${task.content}$refLine$probeLine"
+    val (payload, correlationId, eventMetadata) = pluginHit match
+      case Some(hit) if pluginEvent =>
+        val text = PluginEventRuntime.injectionText(hit.newCount, hit.maxUid)
+        val cid = s"event-task:${task.id}:${hit.maxUid}"
+        val md = JsonObject(
+          "taskId" -> task.id.asJson,
+          "kind" -> task.kind.wire.asJson,
+          "firedAt" -> now.asJson,
+          "newMailCount" -> hit.newCount.asJson,
+          "maxUid" -> hit.maxUid.asJson
+        )
+        (text, cid, md)
+      case _ =>
+        val text = s"[事件任务 · ${task.kind.wire}] ${task.title}$note\n${task.content}$refLine$probeLine"
+        val cid = s"event-task:${task.id}:$now"
+        val md = JsonObject("taskId" -> task.id.asJson, "kind" -> task.kind.wire.asJson, "firedAt" -> now.asJson)
+        (text, cid, md)
     val meta = Json.obj(
       "taskId" -> task.id.asJson,
       "kind" -> task.kind.wire.asJson,
@@ -605,8 +752,8 @@ class EventTaskService(
       source = "event-task",
       eventType = "trigger",
       payload = payload,
-      metadata = JsonObject("taskId" -> task.id.asJson, "kind" -> task.kind.wire.asJson, "firedAt" -> now.asJson),
-      correlationId = Some(s"event-task:${task.id}:$now")
+      metadata = eventMetadata,
+      correlationId = Some(correlationId)
     )
     injectAndBroadcast(resolvedSessionId, payload, event, meta, now)
 

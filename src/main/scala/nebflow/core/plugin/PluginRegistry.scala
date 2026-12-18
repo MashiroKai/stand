@@ -288,6 +288,30 @@ object PluginRegistry:
       val trusted = false
 
   /**
+   * Bot 插件事件声明（`extensions["org.nebflow/bot"].events[]`，E5b 来信提醒设计表）。
+   * 宿主按此声明预置事件触发任务并在到点通过本插件 MCP 服务端的非交互检测工具探测。
+   * 字段缺省口径：`minIntervalSec` 缺省 60、小于 60 按 60 收；`result` 缺省字段名
+   * uids / max_uid / uidvalidity；`taskTemplate.title` 缺省取事件 id。
+   */
+  final case class BotEventDecl(
+    id: String,
+    detectorTool: String,
+    detectorArgs: JsonObject,
+    resultListField: String,
+    resultMaxField: String,
+    resultResetKeyField: String,
+    minIntervalSec: Long,
+    taskTitle: String,
+    taskContent: String
+  )
+
+  /** 事件声明的守卫口径（宿主预置与探针共用）。 */
+  val PluginEventDefaultMinIntervalSec: Long = 60L
+
+  /** 交互性工具永不参与事件检测（协议批 B1–B3 落地前的宿主侧硬闸；`send_email` 是唯一交互性工具）。 */
+  val PluginEventInteractiveTools: Set[String] = Set("send_email")
+
+  /**
    * 注册表条目（§B.3 产出结构）。author 为渲染字符串（§5.4 author object 的
    * name/email/url 摘要）；homepage/repository/license/keywords 为 §5.4 元数据
    * 字段（协议符合度批新增，供审批清单完整渲染）。描述单源批（2026-09-10）：
@@ -360,6 +384,8 @@ object PluginRegistry:
     botPrompt: Option[String] = None,
     /** Bot 型插件专用能力声明列表（`extensions["org.nebflow/bot"].capabilities`）。 */
     botCapabilities: List[String] = Nil,
+    /** Bot 型插件事件声明（`extensions["org.nebflow/bot"].events`；E5b 来信提醒）。 */
+    botEvents: List[BotEventDecl] = Nil,
     /** manifest `plugin.json` 中声明的默认归属项目列表（缺省 Nil = 通用插件）。 */
     manifestProjects: List[String] = Nil,
     /**
@@ -1195,6 +1221,9 @@ object PluginRegistry:
             .map(_.map(_.trim).filter(_.nonEmpty).distinct)
             .getOrElse(Nil)
         else Nil
+      botEvents =
+        if botExt.succeeded then parseBotEvents(botExt.downField("events"), pname, warnings)
+        else Nil
       // §5.4 author object：仅 name/email/url 三个 string 字段（其余字段或
       // 值类型 → manifest invalid → 拒载）；渲染为可读字符串供审批清单。
       author <- c.downField("author").as[Option[Json]] match
@@ -1406,7 +1435,7 @@ object PluginRegistry:
       // 装载校验（裁定 12 + M1）：skills/、mcp.json、Bot 内容或 ≥1 个可执行 viewer
       // 至少其一（canvas-only 插件无 skills/mcp 亦可装载；纯声明无 entry 仍拒载）。
       hasBotContent =
-        pluginType == PluginType.Bot && (botPrompt.nonEmpty || botCapabilities.nonEmpty || toolsExtension.nonEmpty || engineTools.nonEmpty)
+        pluginType == PluginType.Bot && (botPrompt.nonEmpty || botCapabilities.nonEmpty || botEvents.nonEmpty || toolsExtension.nonEmpty || engineTools.nonEmpty)
       hasPluginMd = os.isFile(dir / "Plugin.md") && containedUnder(dir, dir / "Plugin.md")
       inferredAgent = skills.nonEmpty || mcpServers.nonEmpty || hasPluginMd || toolsExtension.nonEmpty ||
         engineTools.nonEmpty || pluginType == PluginType.Bot
@@ -1477,11 +1506,76 @@ object PluginRegistry:
       pluginType = pluginType,
       botPrompt = botPrompt,
       botCapabilities = botCapabilities,
+      botEvents = botEvents,
       manifestProjects = manifestProjects,
       projects = effectiveProjects
     )
     end for
   end loadPlugin
+
+  /** Parse `extensions["org.nebflow/bot"].events[]`; malformed entries are skipped with a warning (never reject load). */
+  private def parseBotEvents(
+    eventsCursor: io.circe.ACursor,
+    pluginName: String,
+    warnings: mutable.ListBuffer[String]
+  ): List[BotEventDecl] =
+    if !eventsCursor.succeeded then Nil
+    else
+      eventsCursor.focus match
+        case Some(json) if json.isArray =>
+          json.asArray.getOrElse(Vector.empty).toList.zipWithIndex.flatMap { case (item, idx) =>
+            parseBotEventDecl(item, pluginName, idx, warnings)
+          }
+        case Some(_) =>
+          warnings += s"extensions 'org.nebflow/bot.events' must be an array — ignored (plugin $pluginName)"
+          Nil
+        case None => Nil
+
+  private def parseBotEventDecl(
+    item: Json,
+    pluginName: String,
+    idx: Int,
+    warnings: mutable.ListBuffer[String]
+  ): Option[BotEventDecl] =
+    val c = item.hcursor
+    val id = c.downField("id").as[String].toOption.map(_.trim).getOrElse("")
+    val tool = c.downField("detector").downField("tool").as[String].toOption.map(_.trim).getOrElse("")
+    if id.isEmpty then
+      warnings += s"bot event #$idx in '$pluginName' missing non-empty 'id' — skipped"
+      None
+    else if tool.isEmpty then
+      warnings += s"bot event '$id' in '$pluginName' missing non-empty 'detector.tool' — skipped"
+      None
+    else
+      val detector = c.downField("detector")
+      val args = detector.downField("args").focus.flatMap(_.asObject).getOrElse(JsonObject.empty)
+      val result = c.downField("result")
+      def fieldOr(name: String, default: String): String =
+        result.downField(name).as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse(default)
+      val minIntervalSec =
+        c.downField("minIntervalSec").as[Long].toOption
+          .orElse(c.downField("minIntervalSec").as[Int].toOption.map(_.toLong))
+          .filter(_ > 0L)
+          .getOrElse(PluginEventDefaultMinIntervalSec)
+          .max(PluginEventDefaultMinIntervalSec)
+      val template = c.downField("taskTemplate")
+      val title =
+        template.downField("title").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse(id)
+      val content = template.downField("content").as[String].toOption.map(_.trim).getOrElse("")
+      Some(
+        BotEventDecl(
+          id = id,
+          detectorTool = tool,
+          detectorArgs = args,
+          resultListField = fieldOr("list", "uids"),
+          resultMaxField = fieldOr("max", "max_uid"),
+          resultResetKeyField = fieldOr("resetKey", "uidvalidity"),
+          minIntervalSec = minIntervalSec,
+          taskTitle = title,
+          taskContent = content
+        )
+      )
+  end parseBotEventDecl
 
   /**
    * §5.4 string 元数据字段：present 必须是 string（类型违规 = manifest invalid，
