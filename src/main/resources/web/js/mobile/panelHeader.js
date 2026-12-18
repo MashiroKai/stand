@@ -16,7 +16,7 @@
 // navController 反向消费本工厂，静态互引会触发 check-circular）。
 import { t } from '../i18n.js';
 import { createIconsIn } from '../utils.js';
-import { h } from '../dom.js';
+import { h, setHtmlTree } from '../dom.js';
 export { mountCornerFabs } from '../components/viewportFabs.js';
 
 /**
@@ -76,7 +76,9 @@ export function setPanelTitleCapsuleText(capsule, label = '') {
  */
 export function setPanelTitleCapsuleHtml(capsule, innerHtml = '') {
   if (!capsule) return;
-  capsule.innerHTML = `<span class="mobile-panel-capsule-text">${innerHtml || ''}</span>`;
+  // 组件契约 R5：经 dom.setHtmlTree（DOMParser(text/html) → importNode → replaceChildren）
+  // 落地，子树/属性/文本与 innerHTML 逐字相同，不写裸 innerHTML 赋值。
+  setHtmlTree(capsule, `<span class="mobile-panel-capsule-text">${innerHtml || ''}</span>`);
 }
 
 /**
