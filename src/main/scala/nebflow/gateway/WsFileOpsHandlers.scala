@@ -1178,14 +1178,12 @@ private[gateway] object WsFileOpsHandlers:
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
         pr <- resolveOpRoot(ctx, overrideRoot, dpSessionId)
-        basePath = PathUtil.resolvePath(dpPath, os.Path(pr))
-        canonicalBase = basePath.toIO.getCanonicalPath
-        canonicalRoot = os.Path(pr).toIO.getCanonicalPath
-        _ <- IO.raiseUnless(canonicalBase.startsWith(canonicalRoot))(
-          new RuntimeException("path outside project root")
+        // Single delete shares the batch guard (junction/symlink-resolving
+        // containment + project-root protection); see FsOps.resolveGuardedForDelete.
+        basePath <- IO.fromEither(
+          FsOps.resolveGuardedForDelete(dpPath, os.Path(pr)).left.map(err => new RuntimeException(err))
         )
-        // Prevent deleting the project root itself
-        _ <- IO.raiseWhen(canonicalBase == canonicalRoot)(new RuntimeException("cannot delete project root"))
+        canonicalBase = FsOps.resolveRealPath(basePath)
         // remove.all: single delete must cover non-empty directories too
         // (VS Code parity — a right-click delete on a folder takes the
         // whole subtree; previously os.remove failed on non-empty dirs

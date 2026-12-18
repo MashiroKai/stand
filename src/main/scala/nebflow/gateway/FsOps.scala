@@ -75,7 +75,7 @@ object FsOps:
               // `BatchDeleteSpec`），写 removed 会误报。
               case Right(_) =>
                 val canonical =
-                  try basePath.toIO.getCanonicalPath
+                  try resolveRealPath(basePath)
                   catch case _: Throwable => basePath.toString
                 val audit =
                   if existed then logger.info(deleteAuditLine("deletePaths", canonical, sessionId, wasDir))
@@ -92,12 +92,20 @@ object FsOps:
       else canonicalRoot + java.io.File.separator
     canonicalPath == canonicalRoot || canonicalPath.startsWith(prefix)
 
-  /** Resolve + guard one delete candidate (mirror of deletePath's checks). */
+  /**
+   * Resolve + guard one delete candidate. Shared by batch `deletePathsSafely`
+   * and the single `deletePath` WS handler so both enforce the same guard.
+   *
+   * The containment check resolves symlinks AND Windows junctions through
+   * `resolveRealPath` (Path.toRealPath on the existing prefix). Plain
+   * `File.getCanonicalPath` does not resolve junctions on JDK 21 Windows, which
+   * let a junction under the root expose targets outside it to deletion.
+   */
   private[gateway] def resolveGuardedForDelete(path: String, root: os.Path): Either[String, os.Path] =
     try
       val basePath = PathUtil.resolvePath(path, root)
-      val canonicalBase = basePath.toIO.getCanonicalPath
-      val canonicalRoot = root.toIO.getCanonicalPath
+      val canonicalBase = resolveRealPath(basePath)
+      val canonicalRoot = resolveRealPath(root)
       if !isUnderRoot(canonicalBase, canonicalRoot) then Left("path outside project root")
       else if canonicalBase == canonicalRoot then Left("cannot delete project root")
       else Right(basePath)
@@ -139,9 +147,30 @@ object FsOps:
         }
     else Nil
 
-  private def realOrCanonical(p: os.Path): String =
-    try p.wrapped.toRealPath().toString
-    catch case _: Exception => p.toIO.getCanonicalPath
+  /**
+   * Resolve a path to its real location: `Path.toRealPath` on the longest
+   * existing prefix (resolves symlinks and Windows junctions), then re-attach
+   * any missing tail lexically and normalize. Unlike `getCanonicalPath` this
+   * stays correct for a not-yet-existing target under a junction/symlink, and
+   * unlike a bare `toRealPath` on the full path it does not fall back to the
+   * junction-blind canonical path when the tail is missing.
+   */
+  private[gateway] def resolveRealPath(p: os.Path): String =
+    val absolute = p.wrapped.toAbsolutePath.normalize()
+    var probe = absolute
+    while probe != null && !java.nio.file.Files.exists(probe, java.nio.file.LinkOption.NOFOLLOW_LINKS) do
+      probe = probe.getParent
+    if probe == null then absolute.toString
+    else
+      val real =
+        try probe.toRealPath().toString
+        catch case _: Exception => probe.toFile.getCanonicalPath
+      if probe == absolute then real
+      else
+        try java.nio.file.Paths.get(real).resolve(probe.relativize(absolute)).normalize().toString
+        catch case _: Exception => absolute.toString
+
+  private def realOrCanonical(p: os.Path): String = resolveRealPath(p)
 
   /**
    * Resolve + guard + perform one move (mirror of movePath's checks).
