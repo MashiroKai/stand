@@ -311,29 +311,31 @@ body.mobile-layer .nf-lightbox .nf-lightbox-close { display: flex; }
 }
 body.mobile-layer .nf-lightbox-nav { display: none; }
 
-/* 「定位到消息」钮（媒体统一索引批 P6，2026-12-18）：顶部左起第二枚，与关闭钮
-   同高；胶囊 + 文字标签（只读归档窗口 / 定位三路的单入口）。 */
+/* 「定位到消息」钮（媒体统一索引批 P6；作者 2026-12-18 16:28 退回重做）：查看器
+   顶部同款图标圆钮——规格逐项对齐 .nf-lightbox-fav/.nf-lightbox-quote（30×30、
+   透明底、50% 圆、opacity .65、hover .92/scale 1.08、内缩焦点环）。桌面左起第二枚
+   （关闭钮 left16 + 30 钮 + 8 缝 = left54），手机层由 .g2-fab 与 mobileLayer.css
+   同组规则接管。 */
 .nf-lightbox-locate {
   position: absolute;
   top: 16px;
   left: 54px;
   z-index: 3;
-  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  overflow-y: auto;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 12px;
+  justify-content: center;
   border: none;
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--ds-media-letterbox) 45%, transparent);
+  border-radius: 50%;
+  background: transparent;
   color: var(--ds-ink-inverse);
-  font-size: var(--ds-fs-meta);
-  line-height: 1;
   cursor: pointer;
-  opacity: 0.85;
+  opacity: 0.65;
   transition: opacity 150ms ease, transform 150ms ease;
 }
-.nf-lightbox-locate:hover { opacity: 1; transform: scale(1.04); }
+.nf-lightbox-locate:hover { opacity: 0.92; transform: scale(1.08); }
 .nf-lightbox-locate:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);

@@ -241,6 +241,9 @@ test('P3+P1: /api/media 游标合并、边界自动加载更早页、无计数�
       total: o.getAttribute('data-nf-lb-gal-total'),
       locateShown: !!locate && getComputedStyle(locate).display !== 'none',
       locateAttr: o.getAttribute('data-nf-lb-locate'),
+      locateText: (locate && locate.textContent || '').trim(),
+      locateIcon: !!(locate && locate.querySelector('svg')),
+      locateBox: locate ? (({ width, height }) => ({ w: Math.round(width), h: Math.round(height) }))(locate.getBoundingClientRect()) : null,
     };
   });
   expect(chrome.on).toBe(true);
@@ -250,6 +253,10 @@ test('P3+P1: /api/media 游标合并、边界自动加载更早页、无计数�
   expect(chrome.total).toBe('3');
   expect(chrome.locateShown, '定位钮由当前项可定位驱动显示').toBe(true);
   expect(chrome.locateAttr).toBe('on');
+  // 作者 2026-12-18 16:28 退回重做：定位钮必须是与顶部现有按钮同款的图标钮（无宽文字胶囊），桌面 30×30。
+  expect(chrome.locateText, '定位钮是纯图标钮（无文字）').toBe('');
+  expect(chrome.locateIcon, '定位钮带 svg 图标').toBe(true);
+  expect(chrome.locateBox, '定位钮尺寸同 .nf-lightbox-fav/.nf-lightbox-quote').toEqual({ w: 30, h: 30 });
 
   // 滑到已知最早项（index 0）并再左滑：hasMore=false ⇒ 给「已经是第一张」边界反馈。
   await page.keyboard.press('ArrowLeft');

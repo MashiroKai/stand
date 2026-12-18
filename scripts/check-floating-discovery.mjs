@@ -103,7 +103,7 @@ function added(current, old) {
 // 登记写法沿用 scripts/check-floating-clearance.mjs 的 FIXED_HOST_ALLOW 具名放行先例。
 export const REVIEWED_ADDITIONS = new Map([
   ['src/main/resources/web/css/lightbox.css|.nf-lightbox-locate :: absolute',
-    '归属：lightbox.js 媒体查看器顶部「定位到消息」胶囊（查看器 chrome，挂在 .nf-lightbox 全屏浮层内，不占文档流/滚动内容）。理由：2026-12-18 任务 #5264 前端批 P6；桌面与手机层都需固定在查看器顶部左起第二枚（避开返回/关闭钮），不随内容滚动。'],
+    '归属：lightbox.js 媒体查看器顶部「定位到消息」同款图标圆钮（查看器 chrome，挂在 .nf-lightbox 全屏浮层内，不占文档流/滚动内容）。理由：2026-12-18 任务 #5264 前端批 P6（当晚 16:28 退回后改为同款按钮）；桌面与手机层都需固定在查看器顶部左起第二枚（避开返回/关闭钮），不随内容滚动。'],
   ['src/main/resources/web/css/lightbox.css|.nf-archive-overlay :: fixed',
     '归属：chatArchiveWindow.js 只读归档窗口叠层（#nf-archive-overlay，挂 document.body 的独立模态面，不嵌 #chat）。理由：2026-12-18 任务 #5264 前端批 P6；覆盖视口并隔离原视图（#chat DOM/分页/滚动状态零触碰），关闭即卸载，内层消息列表自滚、不占页面滚动域。'],
 ]);

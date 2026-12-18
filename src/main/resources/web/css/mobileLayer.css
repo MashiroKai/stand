@@ -3904,6 +3904,7 @@ body.mobile-layer .ask-dock.closed .ask-input {
 }
 /* ── 大图查看器顶部悬浮圆钮（item 16：手机层归 48px g2-fab 基准；桌面保持 30px）── */
 body.mobile-layer .nf-lightbox-close,
+body.mobile-layer .nf-lightbox-locate,
 body.mobile-layer .nf-lightbox-fav,
 body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab {
@@ -3913,15 +3914,11 @@ body.mobile-layer .nf-lightbox-opentab {
   opacity: 1;
 }
 body.mobile-layer .nf-lightbox-close { left: var(--mchrome-top, 16px); }
-/* 「定位到消息」胶囊（媒体统一索引批 P6）：手机层贴着关闭钮右侧，48 触摸档高度。 */
+/* 「定位到消息」钮（媒体统一索引批 P6）：与其余顶部圆钮同一排、同 .g2-fab 规格，
+   左组第二枚（关闭钮 16 + 48 + 8 缝 = 72）。 */
 body.mobile-layer .nf-lightbox-locate {
-  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   left: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
-  height: var(--mtap-lg, 48px);
-  padding: 0 16px;
-  opacity: 1;
 }
-body.mobile-layer .nf-lightbox-locate svg { width: var(--micon-sm, 20px); height: var(--micon-sm, 20px); }
 body.mobile-layer .nf-lightbox-fav,
 body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab { right: var(--mchrome-top, 16px); }
@@ -3934,6 +3931,7 @@ body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"][data-nf-lb-fav="on"] .nf
   right: calc(var(--mchrome-top, 16px) + (var(--mtap-lg, 48px) + var(--ds-space-2, 8px)) * 2);
 }
 body.mobile-layer .nf-lightbox-close svg,
+body.mobile-layer .nf-lightbox-locate svg,
 body.mobile-layer .nf-lightbox-fav svg,
 body.mobile-layer .nf-lightbox-quote svg,
 body.mobile-layer .nf-lightbox-opentab svg {

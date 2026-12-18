@@ -446,7 +446,7 @@ function syncLightboxQuote(handler) {
 
 function syncMobileLightboxFabs() {
   const on = document.body.classList.contains('mobile-layer');
-  for (const btn of [overlayEl?.querySelector('.nf-lightbox-close'), favBtnEl, quoteBtnEl, galTabBtnEl]) {
+  for (const btn of [overlayEl?.querySelector('.nf-lightbox-close'), favBtnEl, quoteBtnEl, galTabBtnEl, galLocateBtnEl]) {
     if (btn) btn.classList.toggle('g2-fab', on);
   }
 }
@@ -1444,21 +1444,22 @@ function ensureGalleryChrome() {
   // 媒体统一索引批 P6（2026-12-18）：查看器顶部「定位到消息」钮。仅当当前项可定位
   // （有 msg_key / 直查行 / 调用方注入 onLocate）时显示；点击对当前项走三路跳转
   // （DOM → 保留窗 → 只读归档窗口；好友/群聊走 around 窗口）。
+  // 同款图标钮（作者 2026-12-18 16:28 退回）：与关闭/收藏/引用/下载同一套圆钮规格——
+  // 只放图标（18px，同 fav/下载），文案仅作 title/aria-label；手机层挂 .g2-fab。
   galLocateBtnEl = document.createElement('button');
   galLocateBtnEl.type = 'button';
   galLocateBtnEl.className = 'nf-lightbox-locate';
+  if (document.body.classList.contains('mobile-layer')) galLocateBtnEl.classList.add('g2-fab');
   galLocateBtnEl.style.display = 'none';
   {
     const icon = document.createElementNS(svgNs, 'svg');
-    for (const [name, value] of Object.entries({ width: '16', height: '16', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) icon.setAttribute(name, value);
+    for (const [name, value] of Object.entries({ width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) icon.setAttribute(name, value);
     const p1 = document.createElementNS(svgNs, 'path');
     p1.setAttribute('d', 'M12 2v3m0 14v3M2 12h3m14 0h3');
     const p2 = document.createElementNS(svgNs, 'circle');
     p2.setAttribute('cx', '12'); p2.setAttribute('cy', '12'); p2.setAttribute('r', '4');
     icon.append(p1, p2);
-    const text = document.createElement('span');
-    text.textContent = t('lightbox.locateMessage');
-    galLocateBtnEl.append(icon, text);
+    galLocateBtnEl.append(icon);
     galLocateBtnEl.title = t('lightbox.locateMessage');
     galLocateBtnEl.setAttribute('aria-label', t('lightbox.locateMessage'));
   }
