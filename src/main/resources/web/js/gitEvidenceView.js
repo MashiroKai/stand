@@ -98,7 +98,7 @@ function statusShortLabel(c) {
     case 'cancelled':
       return '已取消';
     case 'superseded':
-      return '已替代';
+      return '已取代';
     default:
       return String(c.status || '未知');
   }

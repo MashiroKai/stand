@@ -250,6 +250,28 @@ object ChangeQueueModels:
       )
     }
 
+  /**
+   * 自动收口证据（task 5336-M1）：排队条目由对账读 git 事实收口时落盘的证据。
+   * 手工合入只记录观测到的 merge SHA；收口不跑门检也不补发 receipt——gateResult/receiptId 恒为 None。
+   */
+  final case class ChangeCloseout(
+    kind: String, // manual_merge | merge_tree_equal | superseded_by_newer_commit | no_commits_ahead | queue_expired
+    reasonCode: String,
+    detail: String,
+    sourceSha: String,
+    sourceBranch: String,
+    targetRef: String,
+    observedAt: String,
+    targetSha: Option[String] = None,
+    manualMergeSha: Option[String] = None,
+    successorSha: Option[String] = None,
+    gateResult: Option[String] = None,
+    receiptId: Option[String] = None
+  )
+
+  object ChangeCloseout:
+    given Codec[ChangeCloseout] = deriveCodec
+
   final case class ChangeRequest(
     changeId: String,
     repoId: String,
@@ -265,11 +287,49 @@ object ChangeQueueModels:
     approvedCandidateSha: Option[String] = None,
     approvedPolicyVersion: Option[Int] = None,
     approvedBy: Option[String] = None,
-    updatedAt: String
+    updatedAt: String,
+    closeout: Option[ChangeCloseout] = None
   )
 
   object ChangeRequest:
-    given Codec[ChangeRequest] = deriveCodec
+    given Encoder[ChangeRequest] = deriveEncoder
+    given Decoder[ChangeRequest] = Decoder.instance { c =>
+      for
+        changeId <- c.downField("changeId").as[String]
+        repoId <- c.downField("repoId").as[String]
+        targetRef <- c.downField("targetRef").as[String]
+        taskId <- c.downField("taskId").as[String]
+        worktreeId <- c.downField("worktreeId").as[String]
+        project <- c.downField("project").as[String]
+        currentRevision <- c.downField("currentRevision").as[Int]
+        revisions <- c.downField("revisions").as[List[ChangeRevision]]
+        status <- c.downField("status").as[ChangeStatus]
+        reasonCode <- c.downField("reasonCode").as[String]
+        detail <- c.downField("detail").as[String]
+        approvedCandidateSha <- c.downField("approvedCandidateSha").as[Option[String]]
+        approvedPolicyVersion <- c.downField("approvedPolicyVersion").as[Option[Int]]
+        approvedBy <- c.downField("approvedBy").as[Option[String]]
+        updatedAt <- c.downField("updatedAt").as[String]
+        closeout <- c.downField("closeout").as[Option[ChangeCloseout]]
+      yield ChangeRequest(
+        changeId = changeId,
+        repoId = repoId,
+        targetRef = targetRef,
+        taskId = taskId,
+        worktreeId = worktreeId,
+        project = project,
+        currentRevision = currentRevision,
+        revisions = revisions,
+        status = status,
+        reasonCode = reasonCode,
+        detail = detail,
+        approvedCandidateSha = approvedCandidateSha,
+        approvedPolicyVersion = approvedPolicyVersion,
+        approvedBy = approvedBy,
+        updatedAt = updatedAt,
+        closeout = closeout
+      )
+    }
 
   final case class TargetQueue(
     queueKey: String, // <repoId>::<fullTargetRef>
@@ -440,7 +500,8 @@ object ChangeQueueModels:
     constraints: List[ConstraintAssertion] = Nil,
     worktreePath: Option[String] = None,
     cleanupStatus: Option[String] = None,
-    disabledActions: Map[String, String] = Map.empty
+    disabledActions: Map[String, String] = Map.empty,
+    closeout: Option[ChangeCloseout] = None
   )
 
   object ChangeStatusResponse:

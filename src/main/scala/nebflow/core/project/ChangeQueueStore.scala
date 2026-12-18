@@ -88,6 +88,16 @@ final class ChangeQueueStore(val root: Path):
   def getQueue(queueKey: String): Option[TargetQueue] =
     readJson[TargetQueue](queuesDir.resolve(s"${safeKey(queueKey)}.json"))
 
+  def listQueues(): List[TargetQueue] =
+    listJson[TargetQueue](queuesDir)
+
+  /** 账本索引迁移（repoId/queueKey 归一）：只删旧 key 的队列索引文件，不动 git。 */
+  def deleteQueueFile(queueKey: String): Either[String, Unit] =
+    try
+      Files.deleteIfExists(queuesDir.resolve(s"${safeKey(queueKey)}.json"))
+      Right(())
+    catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+
   def saveAttempt(attempt: Attempt): Either[String, Unit] =
     writeAtomic(attemptsDir.resolve(s"${sanitizeId(attempt.attemptId)}.json"), attempt)
 
