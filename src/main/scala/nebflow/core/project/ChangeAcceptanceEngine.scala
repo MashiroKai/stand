@@ -1877,7 +1877,9 @@ object ChangeAcceptanceEngine:
     if !Files.isDirectory(regDir) then (Nil, Nil)
     else
       val store = new ChangeQueueStore(root)
-      val bindings = store.listBindings()
+      // A released binding no longer guards the row: releaseBinding marks the binding released
+      // and flips the registry row itself; only active bindings stay under binding-correct.
+      val bindings = store.listBindings().filter(_.state.trim != "released")
       val boundWtIds = bindings.map(_.worktreeId.trim).filter(_.nonEmpty).toSet
       val boundTaskIds = bindings.map(_.taskId.trim).filter(_.nonEmpty).toSet
       val targetRef = DeliveryMergeCoordinator

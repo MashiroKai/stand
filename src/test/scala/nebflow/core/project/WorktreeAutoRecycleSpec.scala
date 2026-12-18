@@ -406,6 +406,7 @@ class WorktreeAutoRecycleSpec extends FunSuite:
       writeRegistryRow(repo, "wt-bo-unmerged", "branch_only", "feat/bo-unmerged")
       writeRegistryRow(repo, "wt-pinned", "merged", "feat/gone-pinned", pinJson = "true", extra = """"pin_reason":"keep"""")
       writeRegistryRow(repo, "wt-bound", "merged", "feat/gone-bound")
+      writeRegistryRow(repo, "wt-released-binding", "merged", "feat/gone-released-binding")
       writeRegistryRow(repo, "wt-with-tree", "merged", "feat/with-tree")
       val boundStore = new ChangeQueueStore(repo)
       assert(
@@ -427,6 +428,26 @@ class WorktreeAutoRecycleSpec extends FunSuite:
           )
           .isRight
       )
+      assert(
+        boundStore
+          .saveBinding(
+            TaskBinding(
+              taskId = "task-released-binding",
+              repoId = "stand",
+              originDevice = "local",
+              workspaceId = "wt-released-binding",
+              worktreePath = None,
+              branch = None,
+              baseSha = None,
+              lifecycle = "completed",
+              owner = "spec",
+              updatedAt = java.time.Instant.now().toString,
+              worktreeId = "wt-released-binding",
+              state = "released"
+            )
+          )
+          .isRight
+      )
 
       val report = withTempDataRoot { _ =>
         val ledger = TaskLedgerStore.open()
@@ -443,7 +464,8 @@ class WorktreeAutoRecycleSpec extends FunSuite:
         "wt-act-merged",
         "wt-act-absent",
         "wt-act-taskterm",
-        "wt-bo-merged"
+        "wt-bo-merged",
+        "wt-released-binding"
       )
       assertEquals(report.registryReleased.toSet, expectedReleased, report.toString)
       assertEquals(report.registryKept.toSet, Set("wt-act-unmerged", "wt-bo-unmerged"), report.toString)
@@ -462,6 +484,7 @@ class WorktreeAutoRecycleSpec extends FunSuite:
       assertReleased("wt-act-absent", "TREE_GONE_BRANCH_ABSENT")
       assertReleased("wt-act-taskterm", "TREE_GONE_TASK_TERMINAL")
       assertReleased("wt-bo-merged", "TREE_GONE_BRANCH_MERGED")
+      assertReleased("wt-released-binding", "TREE_GONE_STATE_MERGED")
 
       // kept rows keep their original state and are not marked released
       assertEquals(registryText(repo, "wt-act-unmerged").contains("released_at"), false, registryText(repo, "wt-act-unmerged"))
@@ -478,6 +501,7 @@ class WorktreeAutoRecycleSpec extends FunSuite:
       val auditLines = new String(Files.readAllBytes(auditFile), StandardCharsets.UTF_8).linesIterator.toList
       assertEquals(auditLines.size, expectedReleased.size, auditLines.mkString("\n"))
       expectedReleased.foreach(wt => assert(auditLines.exists(_.contains(s""""wt":"$wt"""")), s"audit missing $wt"))
+      assert(registryText(repo, "wt-released-binding").replaceAll("""\s*:\s*""", ":").contains("\"released_by\":\"registry-reconcile\""))
 
       // no git ref or branch was touched by reconcile
       for b <- List("feat/act-merged", "feat/bo-merged", "feat/act-unmerged", "feat/bo-unmerged", "feat/act-taskterm")
