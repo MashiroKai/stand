@@ -149,12 +149,13 @@ object RestartCommand extends CliCommand:
     // 前置校验（事故修复 P0-3，2026-12-16）：任何停机信号发出之前先验候选包能独立
     // 起来；校验不过 ⇒ 零 stopHardened、零 spawn，旧实例继续服务。
     precheck: () => IO[Either[String, String]] = () =>
-      GatewayConfig.load
-        .flatMap(cfg => UpgradePrecheck.precheckInstalledForRestart(PathUtil.dataRoot, Some(cfg.port.value)))
-        .handleErrorWith {
-          case e: nebflow.shared.PortRefusal => IO.pure(Left(e.getMessage))
-          case e => IO.raiseError(e)
-        }
+      InstanceOwnership.resolveIO().flatMap {
+        case Left(err) => IO.pure(Left(err))
+        case Right(inst) =>
+          InstanceOwnership.logWarnings(PathUtil.dataRoot, inst.warnings) *>
+            UpgradePrecheck.precheckInstalledForRestart(PathUtil.dataRoot, Some(inst.port))
+      },
+    resolveInstance: IO[Either[String, nebflow.shared.InstanceRegistration.Resolved]] = InstanceOwnership.resolveIO()
   ): IO[CliResult] =
     precheck().flatMap {
       case Left(err) =>
@@ -167,9 +168,9 @@ object RestartCommand extends CliCommand:
       case Right(_) =>
         ProcessManager.stopHardened(opts, deps).flatMap {
           case ProcessManager.StopOutcome.NotRunning =>
-            startFresh(launch)
+            startFresh(launch, resolveInstance)
           case ProcessManager.StopOutcome.Stopped(_) =>
-            startFresh(launch)
+            startFresh(launch, resolveInstance)
           case ProcessManager.StopOutcome.Refused(reason) =>
             IO.pure(CliResult.Error(s"restart refused — not starting: $reason", 1))
           case ProcessManager.StopOutcome.Failed(reason) =>
@@ -178,12 +179,16 @@ object RestartCommand extends CliCommand:
     }
 
   private def startFresh(
-    launch: (os.Path, Int, Boolean) => IO[ExitCode]
+    launch: (os.Path, Int, Boolean) => IO[ExitCode],
+    resolveInstance: IO[Either[String, nebflow.shared.InstanceRegistration.Resolved]] = InstanceOwnership.resolveIO()
   ): IO[CliResult] =
-    GatewayConfig.load
-      .flatMap { cfg =>
-        launch(PathUtil.dataRoot, cfg.port.value, GatewayConfig.noBrowser)
-          .map(ec => CliResult.Exit(ec.code, ""))
+    resolveInstance
+      .flatMap {
+        case Left(err) => IO.pure(CliResult.Error(err, 1))
+        case Right(inst) =>
+          InstanceOwnership.logWarnings(PathUtil.dataRoot, inst.warnings) *>
+            launch(PathUtil.dataRoot, inst.port, GatewayConfig.noBrowser)
+              .map(ec => CliResult.Exit(ec.code, ""))
       }
       // 隔离实例误伤批 2026-11-04 §2：这个 home 没有自己的端口声明 ⇒ 绝不起实例
       // （更不会去抢品牌缺省口）。翻成一行人话 + 非零退出，而不是抛栈。
@@ -210,36 +215,43 @@ object RestartCommand extends CliCommand:
     launch: (os.Path, Int, Boolean) => IO[ExitCode] = DaemonSpawn.launch,
     // 前置校验（事故修复 P0-3，2026-12-16）：注册停旧/起新的 OS 作业之前先验候选包
     // 能独立起来；校验不过 ⇒ 零注册（不停旧、不落守护暂停旗标）。
-    precheck: DetachedApply.Plan => IO[Either[String, String]] = p => UpgradePrecheck.precheckRestartCandidate(p)
+    precheck: DetachedApply.Plan => IO[Either[String, String]] = p => UpgradePrecheck.precheckRestartCandidate(p),
+    resolveInstance: IO[Either[String, nebflow.shared.InstanceRegistration.Resolved]] = InstanceOwnership.resolveIO()
   ): IO[CliResult] =
-    GatewayConfig.load.flatMap { cfg =>
-      val pidOpt = ProcessManager.readPid().filter(ProcessManager.isRunning)
-      // 端口权威 = 活 pid 的实听端口（今天事故的直接教训：编排探错端口 = 假成功）；
-      // pid 不可读 / 未监听 → 回落配置端口。Mac 事故里编排脚本用陈旧的 8080，
-      // 引擎实听 6138——本面绝不重演：端口永远来自引擎自身的实况。
-      val portOf: IO[Int] = pidOpt match
-        case Some(pid) =>
-          IO.blocking(StopSupport.pidListeningPorts(pid)).map(_.sorted.headOption.getOrElse(cfg.port.value))
-        case None => IO.pure(cfg.port.value)
-      portOf.flatMap { port =>
-        val pidAlive = pidOpt.isDefined
-        // 隔离实例误伤批 2026-11-04 §2：这个口若被**另一个 home 的活实例**占着，
-        // 注册 detached apply 就等于把「别人的实例」写进 stop 腿 —— 注册前就拒绝，
-        // 零信号、零注册（显式 --takeover 也不会经 détached 面生效，见 Main 的端口门）。
-        val otherHome = IO.blocking(SingleInstanceGuard.occupantHomeOf(port, PathUtil.dataRoot.toString))
-        otherHome.flatMap {
-          case Some((pid, home)) =>
-            IO.pure(
-              CliResult.Error(
-                s"restart refused — port $port is held by an instance of ANOTHER home ($home, pid $pid); " +
-                  s"this instance roots at ${PathUtil.dataRoot}. Different data roots are different instances: " +
-                  "not registering any apply job, zero signal sent. Stop it from its own home, or pick another port.",
-                1
-              )
-            )
-          case None => registerOrStart(port, pidAlive, pidOpt, register, launch, precheck)
-        }
-      }
+    resolveInstance.flatMap {
+      case Left(err) => IO.pure(CliResult.Error(s"restart refused — $err", 1))
+      case Right(inst) =>
+        InstanceOwnership.logWarnings(PathUtil.dataRoot, inst.warnings) *>
+          registerWithResolved(opts, inst, register, launch, precheck, resolveInstance)
+    }
+
+  private def registerWithResolved(
+    opts: ProcessManager.StopOptions,
+    inst: nebflow.shared.InstanceRegistration.Resolved,
+    register: DetachedApply.Plan => IO[Either[String, String]],
+    launch: (os.Path, Int, Boolean) => IO[ExitCode],
+    precheck: DetachedApply.Plan => IO[Either[String, String]],
+    resolveInstance: IO[Either[String, nebflow.shared.InstanceRegistration.Resolved]]
+  ): IO[CliResult] =
+    val pidOpt = inst.pid
+    val port = inst.port
+    val pidAlive = pidOpt.isDefined
+    // 隔离实例误伤批 2026-11-04 §2：这个口若被**另一个 home 的活实例**占着，
+    // 注册 detached apply 就等于把「别人的实例」写进 stop 腿 —— 注册前就拒绝，
+    // 零信号、零注册（显式 --takeover 也不会经 détached 面生效，见 Main 的端口门）。
+    val otherHome = IO.blocking(SingleInstanceGuard.occupantHomeOf(port, PathUtil.dataRoot.toString))
+    otherHome.flatMap {
+      case Some((pid, home)) =>
+        IO.pure(
+          CliResult.Error(
+            s"restart refused — port $port is held by an instance of ANOTHER home ($home, pid $pid); " +
+              s"this instance roots at ${PathUtil.dataRoot}. Different data roots are different instances: " +
+              "not registering any apply job, zero signal sent. Stop it from its own home, or pick another port.",
+            1
+          )
+        )
+      case None =>
+        registerOrStart(port, pidAlive, pidOpt, register, launch, precheck, resolveInstance = IO.pure(Right(inst)))
     }
 
   private[cli] def registerOrStart(
@@ -250,7 +262,8 @@ object RestartCommand extends CliCommand:
     launch: (os.Path, Int, Boolean) => IO[ExitCode],
     precheck: DetachedApply.Plan => IO[Either[String, String]],
     planOf: (Int, Option[Long]) => Either[String, DetachedApply.Plan] = (p, pid) =>
-      DetachedApply.defaultPlan(DetachedApply.Kind.Restart, p, None, pid)
+      DetachedApply.defaultPlan(DetachedApply.Kind.Restart, p, None, pid),
+    resolveInstance: IO[Either[String, nebflow.shared.InstanceRegistration.Resolved]] = InstanceOwnership.resolveIO()
   ): IO[CliResult] =
     val portProbe = IO.blocking(SingleInstanceGuard.checkPortBlocking("127.0.0.1", port))
     val anyListener = IO.blocking(SingleInstanceGuard.connectProbeAccepted(port))
@@ -259,7 +272,7 @@ object RestartCommand extends CliCommand:
       .flatMap {
         case (false, None, false) =>
           // 1. nothing running → start inline (no apply machinery needed)
-          startFresh(launch)
+          startFresh(launch, resolveInstance)
         case (_, None, true) =>
           IO.pure(
             CliResult.Error(

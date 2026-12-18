@@ -67,6 +67,11 @@ object ProcessManager:
   def isRunning(pid: Long): Boolean =
     java.lang.ProcessHandle.of(pid).map(_.isAlive).orElse(false)
 
+  /** Instance-ownership probe helpers (reuse this file's existing gateway seam). */
+  def readCommandLine(pid: Long): Option[String] = StaleProcessGuard.readCommandLine(pid)
+
+  def isStandEngineCommandLine(cmd: String): Boolean = StaleProcessGuard.isNebflowCommandLine(cmd)
+
   // ── 清账闸（2026-12-02 批）：isRunning 假阴性 ≠ 死 ─────────────────────
 
   /** OS 级 pid 存在性三态（清账闸批 2026-12-02）。 */

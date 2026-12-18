@@ -1039,10 +1039,20 @@ object DetachedApply:
 |  wait_health "$$HEALTH_DEADLINE" "start leg" "$$TARGET_VERSION"
 |}
 |rb_port_pids() { lsof -ti tcp:"$$PORT" -sTCP:LISTEN 2>/dev/null || true; }
-|rb_health_check() { # independent process + port + health verification (never shares start-leg fns)
+|rb_health_check() { # independent process + home + port + health verification (never shares start-leg fns)
 |  __rlp="$$(rb_port_pids | head -n 1)"
 |  [ -n "$$__rlp" ] || return 1
 |  kill -0 "$$__rlp" 2>/dev/null || return 1
+|  __rcmd="$$(ps -p "$$__rlp" -o command= 2>/dev/null || true)"
+|  [ -n "$$__rcmd" ] || return 1
+|  case "$$__rcmd" in
+|    *nebflow.Main*|*stand-assembly*|*nebflow-assembly*) ;;
+|    *) return 1 ;;
+|  esac
+|  case "$$__rcmd" in
+|    *"$$DATA_ROOT"*) ;;
+|    *) return 1 ;;
+|  esac
 |  __rhp="$$(curl -fsS -m 3 "$$HEALTH_URL" 2>/dev/null)" || return 1
 |  printf '%s' "$$__rhp" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' || return 1
 |  if [ -n "$$1" ]; then
@@ -1123,11 +1133,13 @@ object DetachedApply:
 |      fi
 |    else log "rollback fallback: no java executable found"; fi
 |  else log "rollback fallback: no rollback jar available for direct java start"; fi
+|  __tail="$$(tail -n 20 "$$LOG" 2>/dev/null || true)"
 |  __alert="$$APPLY_DIR/ROLLBACK-FAILED-alert.txt"
-|  printf 'ROLLBACK FAILED %s\\nport %s could not be brought back (target rollback version: %s)\\ncause: %s\\nsee log: %s\\n' "$$(date '+%Y-%m-%d %H:%M:%S')" "$$PORT" "$$ROLLBACK_VERSION" "$$1" "$$LOG" > "$$__alert" 2>/dev/null || true
+|  printf 'ROLLBACK-FAILED ROLLBACK FAILED %s\\nhome %s\\nport %s could not be brought back (target rollback version: %s)\\ncause: %s\\nlast log lines (tail -n 20):\\n%s\\nsee log: %s\\n' "$$(date '+%Y-%m-%d %H:%M:%S')" "$$DATA_ROOT" "$$PORT" "$$ROLLBACK_VERSION" "$$1" "$$__tail" "$$LOG" > "$$__alert" 2>/dev/null || true
 |  log "rollback alert written: $$__alert"
 |  set_phase failed "rollback failed: $$1"
-|  log "FATAL: rollback failed - no verified listener/health on port $$PORT; alert: $$__alert"
+|  log "FATAL: rollback failed - home $$DATA_ROOT port $$PORT (no verified same-home listener/health/version); alert: $$__alert"
+|  printf '%s\\n' "$$__tail" | while IFS= read -r __tl; do [ -n "$$__tl" ] && log "FATAL tail: $$__tl"; done
 |  return 1
 |}
 |cleanup_registration() {
@@ -1482,6 +1494,7 @@ object DetachedApply:
 |  $$alive = $$false
 |  try { $$alive = ($$null -ne (Get-Process -Id $$lp -ErrorAction Stop)) } catch { $$alive = $$false }
 |  if (-not $$alive) { return @{ Ok = $$false; Why = "listener pid $$lp process not alive"; Pid = $$lp } }
+|  if (-not (IsVerifiedStandProc $$lp)) { return @{ Ok = $$false; Why = "listener pid $$lp failed same-home identity check for $$DataRoot"; Pid = $$lp } }
 |  try {
 |    $$r = Invoke-WebRequest -Uri $$HealthUrl -UseBasicParsing -TimeoutSec 3
 |    if ([int]$$r.StatusCode -ne 200) { return @{ Ok = $$false; Why = "HTTP $$($$r.StatusCode)"; Pid = $$lp } }
@@ -1506,8 +1519,8 @@ object DetachedApply:
 |$$StopError = $$null
 |function StopOld {
 |  Set-Variable -Scope Script -Name StopError -Value $$null
-|  Log "stop leg: $$Launcher stop --home $$DataRoot$oldPidNote"
-|  $$stopOut = @(& $$Launcher stop --home $$DataRoot 2>&1 | ForEach-Object { $$line = "$$_"; Log "stop: $$line"; $$line })
+|  Log "stop leg: $$Launcher stop --home $$DataRoot --port $$Port$oldPidNote"
+|  $$stopOut = @(& $$Launcher stop --home $$DataRoot --port $$Port 2>&1 | ForEach-Object { $$line = "$$_"; Log "stop: $$line"; $$line })
 |  $$stopRc = $$LASTEXITCODE
 |  if ($$stopRc -ne 0) {
 |    $$lastErr = ($$stopOut | Where-Object { $$_ -and $$_.Trim() } | Select-Object -Last 1)
@@ -1604,7 +1617,7 @@ object DetachedApply:
 |  }
 |  # Independent rollback: own stop / own start attempts / own verification
 |  # (process + port + health). Never shares the normal start/stop leg functions.
-|  try { & $$Launcher stop --home $$DataRoot 2>&1 | ForEach-Object { Log "rollback stop: $$_" } } catch { Log "rollback stop: $$_" }
+|  try { & $$Launcher stop --home $$DataRoot --port $$Port 2>&1 | ForEach-Object { Log "rollback stop: $$_" } } catch { Log "rollback stop: $$_" }
 |  $$dl = (Get-Date).AddSeconds(30)
 |  while ((Get-Date) -lt $$dl) {
 |    if ($$null -eq (RbListenerPid)) { break }
@@ -1653,13 +1666,16 @@ object DetachedApply:
 |    }
 |  } else { Log 'rollback fallback: no rollback jar available for direct java start' }
 |  $$alert = Join-Path $$ApplyDir 'ROLLBACK-FAILED-alert.txt'
+|  $$tailLines = @(Get-Content -LiteralPath $$Log -Tail 20 -ErrorAction SilentlyContinue)
+|  $$tail = ($$tailLines -join "`n")
 |  try {
-|    $$txt = "ROLLBACK FAILED $$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`nport $$Port could not be brought back`ncause: $$cause`nsee log: $$Log`n"
+|    $$txt = "ROLLBACK-FAILED ROLLBACK FAILED $$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`nhome $$DataRoot`nport $$Port could not be brought back (target rollback version: $$RollbackVersion)`ncause: $$cause`nlast log lines (tail 20):`n$$tail`nsee log: $$Log`n"
 |    Set-Content -LiteralPath $$alert -Value $$txt -Encoding UTF8
 |    Log "rollback alert written: $$alert"
 |  } catch { Log "rollback alert write failed: $$_" }
 |  SetPhase 'failed' "rollback failed: $$cause"
-|  Log "FATAL: rollback failed - no verified listener/health on port $$Port after launcher attempts and direct java fallback; alert: $$alert"
+|  Log "FATAL: rollback failed - home $$DataRoot port $$Port (no verified same-home listener/health/version); alert: $$alert"
+|  foreach ($$tl in $$tailLines) { if ($$tl) { Log "FATAL tail: $$tl" } }
 |  return $$false
 |}
 |New-Item -ItemType Directory -Force -Path $$ApplyDir, (Split-Path $$Log) | Out-Null

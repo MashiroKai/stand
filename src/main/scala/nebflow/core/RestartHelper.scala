@@ -39,14 +39,25 @@ object RestartHelper:
     isWindows: Boolean,
     launcherOpt: Option[String],
     javaBin: String,
-    jarPathOpt: Option[String]
+    jarPathOpt: Option[String],
+    homeOpt: Option[String] = None,
+    portOpt: Option[Int] = None
   ): Option[Seq[String]] =
     val addOpens = "--add-opens java.base/java.lang=ALL-UNNAMED"
+    def psSuffix(quote: String => String): String =
+      homeOpt.map(h => s" --home ${quote(h)}").getOrElse("") +
+        portOpt.map(p => s" --port $p").getOrElse("")
+    def shSuffix: String =
+      homeOpt.map(h => s" --home '${h.replace("'", "'\\''")}'").getOrElse("") +
+        portOpt.map(p => s" --port $p").getOrElse("")
     launcherOpt.map(_.trim).filter(_.nonEmpty) match
       case Some(launcher) =>
         if isWindows then
           val psLauncher = launcher.replace("'", "''")
-          val psCmd = s"Start-Sleep -Seconds ${delaySeconds.max(0)}; & '$psLauncher' start --no-browser"
+          val psCmd =
+            s"Start-Sleep -Seconds ${delaySeconds.max(
+                0
+              )}; & '$psLauncher' start --no-browser${psSuffix(h => s"'${h.replace("'", "''")}'")}"
           Some(
             Seq(
               WindowlessTaskAction.powershellExe(sys.env),
@@ -60,14 +71,16 @@ object RestartHelper:
           )
         else
           val singleQuoted = launcher.replace("'", "'\\''")
-          Some(Seq("bash", "-c", s"sleep $delaySeconds && exec '$singleQuoted' start --no-browser"))
+          Some(Seq("bash", "-c", s"sleep $delaySeconds && exec '$singleQuoted' start --no-browser$shSuffix"))
       case None =>
         jarPathOpt.map { jar =>
           if isWindows then
             val psJava = javaBin.replace("'", "''")
             val psJar = jar.replace("'", "''")
             val psCmd =
-              s"Start-Sleep -Seconds ${delaySeconds.max(0)}; & '$psJava' $addOpens -jar '$psJar' start --no-browser"
+              s"Start-Sleep -Seconds ${delaySeconds.max(
+                  0
+                )}; & '$psJava' $addOpens -jar '$psJar' start --no-browser${psSuffix(h => s"'${h.replace("'", "''")}'")}"
             Seq(
               WindowlessTaskAction.powershellExe(sys.env),
               "-NoProfile",
@@ -78,7 +91,8 @@ object RestartHelper:
               psCmd
             )
           else
-            val script = s"sleep $delaySeconds && exec '$javaBin' $addOpens -jar '$jar' start --no-browser"
+            val script =
+              s"sleep $delaySeconds && exec '$javaBin' $addOpens -jar '$jar' start --no-browser$shSuffix"
             Seq("bash", "-c", script)
         }
     end match
@@ -96,21 +110,44 @@ object RestartHelper:
     val launcherOpt = resolveLauncher(sys.env, home, isWindows)
     val javaBin = resolveJavaBin()
     val jarPath = if launcherOpt.isDefined then None else resolveJarPath()
+    val resolved =
+      nebflow.shared.InstanceRegistration.resolve(
+        PathUtil.machineRoot,
+        PathUtil.dataRoot,
+        sys.env,
+        nebflow.shared.InstanceRegistration.defaultProbe
+      )
 
-    buildRestartCommand(delaySeconds, isWindows, launcherOpt, javaBin, jarPath) match
-      case None => logger.warn("Cannot restart: neither platform launcher nor JAR path found")
-      case Some(cmdParts) =>
-        val mode = launcherOpt.fold("fallback-jar")(l => s"launcher=$l")
-        logger.info(s"Spawning restart helper ($mode): ${cmdParts.mkString(" ")}")
-        try
-          val pb = new ProcessBuilder(cmdParts*)
-          pb.directory(new File(home))
-          ensureLogsDir()
-          val logFile = new File(new File(PathUtil.dataRoot.toString, "logs"), "restart.log")
-          pb.redirectOutput(logFile)
-          pb.redirectError(logFile)
-          pb.start()
-        catch case e: Exception => logger.warn(s"Failed to spawn restart helper: ${e.getMessage}")
+    resolved match
+      case Left(err) =>
+        logger.warn(
+          s"Cannot restart: this instance's registered port could not be resolved ($err) — not falling back to inherited env"
+        )
+      case Right(inst) =>
+        inst.warnings.foreach(logger.warn)
+        nebflow.shared.InstanceRegistration.appendWarningsLog(inst.dataRoot, inst.warnings)
+        buildRestartCommand(
+          delaySeconds,
+          isWindows,
+          launcherOpt,
+          javaBin,
+          jarPath,
+          homeOpt = Some(inst.dataRoot.toString),
+          portOpt = Some(inst.port)
+        ) match
+          case None => logger.warn("Cannot restart: neither platform launcher nor JAR path found")
+          case Some(cmdParts) =>
+            val mode = launcherOpt.fold("fallback-jar")(l => s"launcher=$l")
+            logger.info(s"Spawning restart helper ($mode): ${cmdParts.mkString(" ")}")
+            try
+              val pb = new ProcessBuilder(cmdParts*)
+              pb.directory(new File(home))
+              ensureLogsDir()
+              val logFile = new File(new File(PathUtil.dataRoot.toString, "logs"), "restart.log")
+              pb.redirectOutput(logFile)
+              pb.redirectError(logFile)
+              pb.start()
+            catch case e: Exception => logger.warn(s"Failed to spawn restart helper: ${e.getMessage}")
     end match
   end spawnRestart
 
