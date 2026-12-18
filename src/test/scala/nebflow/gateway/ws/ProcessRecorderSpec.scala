@@ -132,6 +132,38 @@ class ProcessRecorderSpec extends CatsEffectSuite:
     }
   }
 
+  // ── S1b 纯 thinking→工具轮：无正文也必须保留中间思考行（delegate 面板）──
+
+  test("S1b 纯 thinking→agentToolEnd（无正文）⇒ 每轮 Ai(thinking) 行保留在 Tool 行之上") {
+    val sid = "node-0a11b22d"
+    val store = mkStore
+    val rec = new ProcessRecorder(store)
+    val io = for
+      _ <- rec(thinkingFrame(sid, "第一段思考：先看文件"))
+      _ <- rec(toolEndFrame(sid, "Read"))
+      _ <- rec(thinkingFrame(sid, "第二段思考：再跑测试"))
+      _ <- rec(toolEndFrame(sid, "Bash"))
+      _ <- rec(doneFrame(sid, "glm-5.4"))
+      _ <- store.flushPendingUiWrites
+      counts <- readRows(sid)
+    yield counts
+    io.map { case (counts, rows) =>
+      assertEquals(counts.get("ai"), Some(2), s"两个纯思考轮各落一条 Ai(thinking) 行：$rows")
+      assertEquals(counts.get("tool"), Some(2), s"两条 Tool 行：$rows")
+      val kinds = rows.map(_.hcursor.downField("type").as[String].getOrElse(""))
+      assertEquals(kinds, List("ai", "tool", "ai", "tool"), s"行序 = 思考在上、工具在下：$rows")
+      assertEquals(rows(0).hcursor.downField("text").as[String].toOption, Some(""))
+      assertEquals(
+        rows(0).hcursor.downField("thinking").as[Option[String]].toOption.flatten,
+        Some("第一段思考：先看文件")
+      )
+      assertEquals(
+        rows(2).hcursor.downField("thinking").as[Option[String]].toOption.flatten,
+        Some("第二段思考：再跑测试")
+      )
+    }
+  }
+
   // ── S2 归属键：team- 前缀规整（语义搬家不丢，wrapper :2789 同判）─────────────
 
   test("S2 team- 前缀 nodeSessionId 规整后落队会话文件，不落幻影 team-<id> 会话") {
