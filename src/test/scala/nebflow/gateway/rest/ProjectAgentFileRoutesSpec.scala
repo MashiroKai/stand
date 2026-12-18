@@ -34,11 +34,30 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
 
   private val TestToken = "test-token-123"
   private val tempRoot: os.Path = os.pwd / "target" / "test-project-agentfile-routes"
+  private val originalRoot = PathUtil.dataRoot
 
-  // 全局 dataRoot 指向临时目录（同 ProjectStoreSpec 模式），类级设一次
+  // Windows 悬空 junction（dangling symlink）不会被 os.walk 列出 ⇒ os.remove.all 以
+  // 「目录非空」失败；先按已知夹具路径删链接本体（Files.deleteIfExists 不跟随目标），再删树。
+  private def cleanTempRoot(): Unit =
+    List(
+      tempRoot / "ws-dangling" / ".stand" / "Agent.md",
+      tempRoot / "ws-dangling" / ".nebflow" / "Agent.md"
+    ).foreach { p =>
+      try java.nio.file.Files.deleteIfExists(p.toNIO)
+      catch case _: Throwable => ()
+    }
+    try os.remove.all(tempRoot)
+    catch case _: Throwable => nebflow.testsupport.SpecCleanup.removeTree(tempRoot)
+
+  // 全局 dataRoot 指向临时目录（同 ProjectStoreSpec 模式），类级设一次；afterAll 恢复并清理
   PathUtil.setDataRoot(tempRoot)
-  os.remove.all(tempRoot)
+  cleanTempRoot()
   os.makeDir.all(tempRoot)
+
+  override def afterAll(): Unit =
+    ProjectRuntimeRegistry.clear
+    PathUtil.setDataRoot(originalRoot)
+    cleanTempRoot()
 
   // ── routes under test（仿 FriendApiRoutesSpec 轻量装配）──
 
@@ -110,8 +129,10 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
   // ① 仅旧位真文件：load 迁移先行（落根+删旧），GET 返回迁移后的根内容
   test("GET: legacy-only project migrated on load -> returns migrated root content, legacy removed") {
     val ws = tempRoot / "ws-real-priority"
-    os.makeDir.all(ws / ".nebflow")
     mkProject("af-real-priority", ws).flatMap { _ =>
+      // .nebflow 旧位夹具须在 mkProject 之后建：create 的 ensureScaffoldSync →
+      // migrateLegacyStateDir 会把先建的空 .nebflow 当遗留目录清掉（cac5c9936）
+      os.makeDir.all(ws / ".nebflow")
       os.remove(ws / "AGENTS.md") // 仅旧位形态
       os.write.over(ws / ".nebflow" / "Agent.md", "# 中文项目指令\n")
       run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/projects/af-real-priority/agent.md"))))
@@ -127,8 +148,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
   // ② 两者并存：根胜出（裁定 13，slideblocks 并存形态读根上游内容）
   test("GET: both files exist -> root AGENTS.md wins (canonical)") {
     val ws = tempRoot / "ws-both-win"
-    os.makeDir.all(ws / ".nebflow")
     mkProject("af-both-win", ws).flatMap { _ =>
+      os.makeDir.all(ws / ".nebflow")
       os.write.over(ws / "AGENTS.md", "# upstream root content\n")
       os.write.over(ws / ".nebflow" / "Agent.md", "# 中文旧位内容\n")
       run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/projects/af-both-win/agent.md"))))
@@ -136,7 +157,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
         .map { (status, content) =>
           assertEquals(status, Status.Ok)
           assertEquals(content, "# upstream root content\n")
-          assertEquals(os.read(ws / ".nebflow" / "Agent.md"), "# 中文旧位内容\n") // 并存不删旧位
+          // 旧位不删：migrateAgentMd 并存分支保留旧位，随后 state-dir 迁移把它并入 .stand/
+          assertEquals(os.read(ws / ".stand" / "Agent.md"), "# 中文旧位内容\n", "旧位内容随 .nebflow → .stand 迁移保留")
         }
     }
   }
@@ -144,8 +166,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
   // ③ symlink → ../AGENTS.md 稳态：经链接读到根文件同一内容（语义不变）
   test("GET: .nebflow/Agent.md symlink to ../AGENTS.md returns root content through the link") {
     val ws = tempRoot / "ws-symlink"
-    os.makeDir.all(ws / ".nebflow")
     mkProject("af-symlink", ws).flatMap { _ =>
+      os.makeDir.all(ws / ".nebflow")
       os.write.over(ws / "AGENTS.md", "# migrated root content\n")
       mkRelativeAgentsSymlink(ws)
       run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/projects/af-symlink/agent.md"))))
@@ -175,8 +197,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
   // 悬空 symlink 兜底：视为不存在 → 回落根 AGENTS.md
   test("GET: dangling .nebflow/Agent.md symlink falls back to root AGENTS.md") {
     val ws = tempRoot / "ws-dangling"
-    os.makeDir.all(ws / ".nebflow")
     mkProject("af-dangling", ws).flatMap { _ =>
+      os.makeDir.all(ws / ".nebflow")
       os.write.over(ws / "AGENTS.md", "# root behind dangling link\n")
       // Windows 非管理员无 createSymbolicLink 特权 ⇒ 悬空链接走 junction→临时目录→删目标。
       nebflow.testsupport.WinLinks.createDanglingDirLink((ws / ".nebflow" / "Agent.md").toNIO)
@@ -202,8 +224,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
   // PUT ①仅旧位：load 迁移先行（落根+删旧），随后 PUT 落根；旧位不复活
   test("PUT: legacy-only project -> migrated to root first, save lands at root, no legacy revival") {
     val ws = tempRoot / "ws-put-real"
-    os.makeDir.all(ws / ".nebflow")
     mkProject("af-put-real", ws).flatMap { _ =>
+      os.makeDir.all(ws / ".nebflow")
       os.remove(ws / "AGENTS.md")
       os.write.over(ws / ".nebflow" / "Agent.md", "# 中文旧内容\n") // 仅旧位形态
       val body = io.circe.Json.obj("content" -> "# 中文已保存\n".asJson)
@@ -229,8 +251,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
   // PUT ②并存：只落根 AGENTS.md；旧位保留不动（迁移分支②语义：并存不删）
   test("PUT: both exist -> writes root AGENTS.md only, legacy file untouched") {
     val ws = tempRoot / "ws-put-both"
-    os.makeDir.all(ws / ".nebflow")
     mkProject("af-put-both", ws).flatMap { _ =>
+      os.makeDir.all(ws / ".nebflow")
       os.write.over(ws / "AGENTS.md", "# root before save\n")
       os.write.over(ws / ".nebflow" / "Agent.md", "# legacy stays\n")
       val body = io.circe.Json.obj("content" -> "# root after save\n".asJson)
@@ -239,7 +261,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
         .flatMap { _ =>
           IO {
             assertEquals(os.read(ws / "AGENTS.md"), "# root after save\n")
-            assertEquals(os.read(ws / ".nebflow" / "Agent.md"), "# legacy stays\n")
+            // 旧位不删：load 时 state-dir 迁移把 .nebflow/Agent.md 并入 .stand/Agent.md
+            assertEquals(os.read(ws / ".stand" / "Agent.md"), "# legacy stays\n")
           }
         }
     }
@@ -248,8 +271,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
   // PUT ③symlink → 根稳态：写穿透到根文件内容，链接本身保留（稳态 no-op 后直写根）
   test("PUT: symlink .nebflow/Agent.md -> writes root, link preserved") {
     val ws = tempRoot / "ws-put-link"
-    os.makeDir.all(ws / ".nebflow")
     mkProject("af-put-link", ws).flatMap { _ =>
+      os.makeDir.all(ws / ".nebflow")
       os.write.over(ws / "AGENTS.md", "# root before save\n")
       mkRelativeAgentsSymlink(ws)
       val body = io.circe.Json.obj("content" -> "# root after save\n".asJson)
@@ -258,7 +281,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
         .flatMap { _ =>
           IO {
             assertEquals(os.read(ws / "AGENTS.md"), "# root after save\n") // 落点=链接目标（根）
-            assertEquals(os.isLink(ws / ".nebflow" / "Agent.md"), true) // 链接未被原子替换破坏
+            // load 时 state-dir 迁移把旧位链接并入 .stand/；链接本体未被原子替换破坏（相对目标仍有效）
+            assertEquals(os.isLink(ws / ".stand" / "Agent.md"), true)
           }
         }
         .flatMap { _ =>

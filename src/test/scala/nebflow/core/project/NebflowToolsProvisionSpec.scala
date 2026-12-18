@@ -1,6 +1,6 @@
 package nebflow.core.project
 
-// NebflowToolsProvisionSpec — .nebflow/tools/ 卫生脚本自动装配单测
+// NebflowToolsProvisionSpec — .stand/tools/ 卫生脚本自动装配单测（cac5c9936：隐藏状态目录 .nebflow → .stand）
 // （nebflow-tools-autoprovision 批，2026-12-14）。覆盖幂等四态 + 清单面 + 打包装配源：
 //   - 空工作区 → 三脚本就位（逐字节）+ 清单记录版本与 sha256（created=true ×3）
 //   - 哈希相同复跑 → created=false、脚本与清单逐字节不变、只读盘兜底证明（试写必炸）
@@ -73,11 +73,11 @@ class NebflowToolsProvisionSpec extends CatsEffectSuite:
       assertEquals(rep.items.map(_.created), List(true, true, true), "三件全装入")
       assert(rep.userModified.isEmpty)
       NebflowToolsProvision.ScriptNames.foreach { name =>
-        val target = dir / ".nebflow" / "tools" / name
+        val target = dir / ".stand" / "tools" / name
         assert(os.exists(target), s"$name 必须就位")
         assertEquals(os.read.bytes(target).toSeq, v1Content(name).getBytes("UTF-8").toSeq, s"$name 逐字节等于源")
       }
-      val manifest = os.read(dir / ".nebflow" / "tools" / "nebflow-tools-manifest.json")
+      val manifest = os.read(dir / ".stand" / "tools" / "nebflow-tools-manifest.json")
       assert(manifest.contains("\"schema\" : \"nebflow-tools-manifest/1\"") || manifest.contains("\"schema\":\"nebflow-tools-manifest/1\""), "清单 schema")
       assert(manifest.contains("1.0.0-test"), "清单记录已装版本")
       val parsed = io.circe.parser.parse(manifest).fold(e => throw e, identity)
@@ -95,19 +95,19 @@ class NebflowToolsProvisionSpec extends CatsEffectSuite:
     val dir = ws("no-rewrite")
     for
       _ <- NebflowToolsProvision.provision(dir, v1)
-      scriptBefore = NebflowToolsProvision.ScriptNames.map(n => n -> os.read.bytes(dir / ".nebflow" / "tools" / n))
-      manifestBefore = os.read.bytes(dir / ".nebflow" / "tools" / "nebflow-tools-manifest.json")
+      scriptBefore = NebflowToolsProvision.ScriptNames.map(n => n -> os.read.bytes(dir / ".stand" / "tools" / n))
+      manifestBefore = os.read.bytes(dir / ".stand" / "tools" / "nebflow-tools-manifest.json")
       rep <- NebflowToolsProvision.provision(dir, v1)
     yield
       assertEquals(rep.items.map(_.created), List(false, false, false), "复跑零写盘")
       assert(rep.items.forall(_.detail.contains("content hash unchanged")), "读数标注 not rewritten")
       NebflowToolsProvision.ScriptNames.foreach { name =>
-        assertEquals(os.read.bytes(dir / ".nebflow" / "tools" / name).toSeq, scriptBefore.find(_._1 == name).get._2.toSeq, s"$name 字节不变")
+        assertEquals(os.read.bytes(dir / ".stand" / "tools" / name).toSeq, scriptBefore.find(_._1 == name).get._2.toSeq, s"$name 字节不变")
       }
-      assertEquals(os.read.bytes(dir / ".nebflow" / "tools" / "nebflow-tools-manifest.json").toSeq, manifestBefore.toSeq, "清单逐字节不变（无 updatedAt 搅动）")
+      assertEquals(os.read.bytes(dir / ".stand" / "tools" / "nebflow-tools-manifest.json").toSeq, manifestBefore.toSeq, "清单逐字节不变（无 updatedAt 搅动）")
       // 只读盘兜底证明：三脚本置只读后再装配 —— 若实现真的尝试重写会抛（测试即红）；
       // skip 语义则安然通过。结束前恢复可写（afterAll 清理可跑）。
-      val scriptPaths = NebflowToolsProvision.ScriptNames.map(n => dir / ".nebflow" / "tools" / n)
+      val scriptPaths = NebflowToolsProvision.ScriptNames.map(n => dir / ".stand" / "tools" / n)
       scriptPaths.foreach(setReadonly(_, ro = true))
       try
         val rep2 = NebflowToolsProvision.provisionSync(dir, v1)
@@ -118,11 +118,11 @@ class NebflowToolsProvisionSpec extends CatsEffectSuite:
 
   test("用户改过的文件：保留不覆盖、WARN 登记、清单条目不动（绝不误记用户字节为基线）") {
     val dir = ws("user-modified")
-    val target = dir / ".nebflow" / "tools" / "gen-root-index.mjs"
+    val target = dir / ".stand" / "tools" / "gen-root-index.mjs"
     val userBytes = "#!/usr/bin/env node\n// user edit — 别动我\n".getBytes("UTF-8")
     for
       _ <- NebflowToolsProvision.provision(dir, v1)
-      manifestAfterInstall = os.read.bytes(dir / ".nebflow" / "tools" / "nebflow-tools-manifest.json")
+      manifestAfterInstall = os.read.bytes(dir / ".stand" / "tools" / "nebflow-tools-manifest.json")
       _ <- IO(os.write.over(target, userBytes))
       rep <- NebflowToolsProvision.provision(dir, v1)
     yield
@@ -132,7 +132,7 @@ class NebflowToolsProvisionSpec extends CatsEffectSuite:
       assert(indexItem.detail.contains("user-modified"), "读数标注 kept")
       assertEquals(rep.userModified, List("gen-root-index.mjs"), "WARN 面登记")
       assertEquals(
-        os.read.bytes(dir / ".nebflow" / "tools" / "nebflow-tools-manifest.json").toSeq,
+        os.read.bytes(dir / ".stand" / "tools" / "nebflow-tools-manifest.json").toSeq,
         manifestAfterInstall.toSeq,
         "清单逐字节不动 —— 用户字节绝不进已装基线"
       )
@@ -150,7 +150,7 @@ class NebflowToolsProvisionSpec extends CatsEffectSuite:
       assertEquals(hygiene.created, true, "版本前进且未改 ⇒ 更新")
       assert(hygiene.detail.contains("updated to 2.0.0-test"))
       assertEquals(
-        os.read.bytes(dir / ".nebflow" / "tools" / "check-root-hygiene.mjs").toSeq,
+        os.read.bytes(dir / ".stand" / "tools" / "check-root-hygiene.mjs").toSeq,
         v2Content("check-root-hygiene.mjs").getBytes("UTF-8").toSeq,
         "盘上为新版字节"
       )
@@ -159,7 +159,7 @@ class NebflowToolsProvisionSpec extends CatsEffectSuite:
       val index = byName("gen-root-index.mjs")
       assertEquals(index.created, false, "v2 与 v1 同字节的件不重写")
       assert(index.detail.contains("content hash unchanged"))
-      val manifest = os.read(dir / ".nebflow" / "tools" / "nebflow-tools-manifest.json")
+      val manifest = os.read(dir / ".stand" / "tools" / "nebflow-tools-manifest.json")
       assert(manifest.contains("2.0.0-test"), "清单版本前进")
       assert(manifest.contains(sha(v2Content("check-root-hygiene.mjs").getBytes("UTF-8"))), "清单 sha 已前进")
       assert(rep.userModified.isEmpty)
@@ -168,7 +168,7 @@ class NebflowToolsProvisionSpec extends CatsEffectSuite:
 
   test("--force：用户改动件被接管覆盖（detail 标注 force），其余件照常幂等") {
     val dir = ws("force-refresh")
-    val target = dir / ".nebflow" / "tools" / "check-root-hygiene.mjs"
+    val target = dir / ".stand" / "tools" / "check-root-hygiene.mjs"
     val userBytes = "// my local tweak\n".getBytes("UTF-8")
     for
       _ <- NebflowToolsProvision.provision(dir, v1)
