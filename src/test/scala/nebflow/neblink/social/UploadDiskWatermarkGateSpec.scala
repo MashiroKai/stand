@@ -5,6 +5,8 @@ import munit.CatsEffectSuite
 import nebflow.neblink.core.{AgentMessagingConfig, NeblinkClient}
 import nebflow.shared.{DiskWatermark, PathUtil}
 
+import java.nio.file.Files
+
 /**
  * 磁盘 A 档写闸 · 上传腿（hostprotect-p2 · 方案稿 4.4「暂停非必要写入」）。
  *
@@ -19,6 +21,19 @@ import nebflow.shared.{DiskWatermark, PathUtil}
  * 突变「低态闩死不恢复」⇒ 用例 3 红。
  */
 class UploadDiskWatermarkGateSpec extends CatsEffectSuite:
+
+  // 套件级临时 dataRoot：本 spec 只读触碰 dataRoot 下的 attach-uploads 路径，
+  // 不得读写真实 ~/.stand（照 ProjectArchiveSpec:27-36 的隔离写法）。
+  private val originalRoot: os.Path = PathUtil.dataRoot
+  private val suiteRoot: os.Path = os.Path(Files.createTempDirectory("upload-watermark-spec").toRealPath())
+
+  PathUtil.setDataRoot(suiteRoot)
+  os.write.over(PathUtil.configJsonWritePath(PathUtil.dataRoot), "{}", createFolders = true)
+
+  override def afterAll(): Unit =
+    PathUtil.setDataRoot(originalRoot)
+    try os.remove.all(suiteRoot)
+    catch case _: Throwable => ()
 
   private val GiB: Long = 1024L * 1024L * 1024L
   private val gw = DiskWatermark.current
