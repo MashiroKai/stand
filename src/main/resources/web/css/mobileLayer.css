@@ -1300,12 +1300,16 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-quote-strip:not([hi
    多层叠放的高度计算不在本批引入（多选态与引用态同时出现属边角，且两者互不阻塞）。 */
 body.mobile-layer .mobile-page[data-page='conversation'] .fm-select-bar:not([hidden]) {
   position: absolute;
-  left: var(--dock-inset-x);
+  left: auto;
   right: var(--dock-inset-x);
   bottom: calc(var(--mobile-dock-clearance) + var(--mobile-composer-measured, 62px) + var(--ds-space-2, 8px));
   margin: 0;
-  z-index: 4;
-  border-radius: var(--ds-radius-input);
+  z-index: 24;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 /* 主会话 / Bot 窗（2026-12-15 手机端转发链路整改）：`#input-area` 是 bottom:0
    绝对层（含 dock 座位内距）⇒ 流内的 `.fm-select-bar` 落到 dock 之下，转发/退出
@@ -1314,18 +1318,16 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-select-bar:not([hid
    材质/圆角/描边取输入条同族玻璃单源 ⇒ 条在消息之上可读、两枚动作键可点。 */
 body.mobile-layer #main .fm-select-bar:not([hidden]) {
   position: absolute;
-  left: var(--dock-inset-x);
+  left: auto;
   right: var(--dock-inset-x);
-  bottom: calc(var(--mobile-main-composer-measured, 128px) + var(--ds-space-2, 8px));
+  bottom: calc(var(--mobile-main-composer-measured, calc(var(--mobile-dock-clearance) + 72px)) + var(--ds-space-2, 8px));
   margin: 0;
-  z-index: 4;
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border: 1px solid var(--ds-border, var(--color-frame-border));
-  border-top: 1px solid var(--ds-border, var(--color-frame-border));
-  border-radius: var(--ds-radius-input);
-  background: var(--ds-surface, var(--color-surface));
-  box-shadow: var(--ds-shadow-pop);
-  color: var(--color-text);
+  z-index: 24;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 /* 玻璃 backdrop 捕获修复（浮层三件批实测）：`overflow: hidden` 的祖先会把
    `backdrop-filter` 的取材截断到该祖先自己的底面上（实测：输入条玻璃带在

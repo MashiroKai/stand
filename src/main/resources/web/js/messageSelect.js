@@ -31,6 +31,7 @@ import { setHtmlTree } from './dom.js';
 
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
+import { registerBottomFloatOccupant, parkAboveAnchor } from './bottomFloatLayer.js';
 
 /** @returns {any} 与 `messages.js` / `chat.js` 的同名装配助手同型（免逐处窄化推导）。 */
 function el(tag, className, text) {
@@ -135,14 +136,26 @@ export function createMessageSelect(cfg) {
   let forwardBtn = null;
   let exitBtn = null;
   let countEl = null;
+  let unregisterFloat = null;
+  let floatObserver = null;
 
   const syncCount = () => {
     const n = selected.size;
     const text = t('messages.selectedCount', { n });
-    if (countEl) countEl.textContent = text;
-    if (countHost) countHost.hidden = !active;
-    if (countHost) countHost.textContent = text;
-    if (forwardBtn) forwardBtn.disabled = n === 0;
+    if (countEl) {
+      countEl.textContent = String(n);
+      countEl.hidden = n === 0;
+    }
+    if (countHost) {
+      countHost.hidden = !active;
+      countHost.textContent = text;
+    }
+    if (forwardBtn) {
+      forwardBtn.disabled = n === 0;
+      const label = n > 0 ? `${t('messages.forward')} ${n}` : t('messages.forward');
+      forwardBtn.title = label;
+      forwardBtn.setAttribute('aria-label', label);
+    }
     if (typeof onChange === 'function') onChange(controller);
   };
 
@@ -242,33 +255,86 @@ export function createMessageSelect(cfg) {
     return out;
   };
 
+  const anchorEl = () => (typeof barAnchor === 'function' ? barAnchor() : barAnchor) || null;
+
+  const parkBar = () => {
+    if (!bar || !active) return;
+    parkAboveAnchor(bar, barHost, anchorEl(), 8);
+  };
+
+  const dispatchFloatChanged = () => {
+    try { document.dispatchEvent(new CustomEvent('nf:bottom-float-changed')); } catch { /* noop */ }
+  };
+
+  const bindParking = () => {
+    if (!unregisterFloat) unregisterFloat = registerBottomFloatOccupant(barHost, bar);
+    window.addEventListener('resize', parkBar, { passive: true });
+    if (typeof ResizeObserver === 'function' && !floatObserver) {
+      floatObserver = new ResizeObserver(() => parkBar());
+      floatObserver.observe(barHost);
+      const a = anchorEl();
+      if (a) floatObserver.observe(a);
+      const flow = typeof getFlow === 'function' ? getFlow() : null;
+      if (flow) floatObserver.observe(flow);
+    }
+  };
+
+  const releaseParking = () => {
+    window.removeEventListener('resize', parkBar);
+    if (floatObserver) { floatObserver.disconnect(); floatObserver = null; }
+    if (unregisterFloat) { try { unregisterFloat(); } catch { /* noop */ } unregisterFloat = null; }
+  };
+
   const buildBar = () => {
     if (bar) return;
     bar = el('div', 'fm-select-bar');
     bar.hidden = true;
     bar.dataset.testid = 'nf-select-bar';
-    forwardBtn = el('button', 'fm-select-act fm-select-forward', t('messages.forward'));
+    // 悬浮钮组落位：内联 absolute + bottom 由底部悬浮层统一算式写入（禁用 CSS 新增
+    // positioned selector —— floating-discovery 闸按新增选择器判红）；手机层 CSS 保留
+    // 既有选择器的 absolute 座位声明作首帧兜底与 §1.3 登记面。
+    bar.style.position = 'absolute';
+    bar.style.right = 'var(--dock-inset-x, 16px)';
+    bar.style.zIndex = '24';
+
+    exitBtn = el('button', 'g2-fab fm-select-exit');
+    exitBtn.type = 'button';
+    exitBtn.dataset.testid = 'nf-select-exit';
+    exitBtn.title = t('messages.selectExit');
+    exitBtn.setAttribute('aria-label', t('messages.selectExit'));
+    const exitIcon = el('i');
+    exitIcon.setAttribute('data-lucide', 'x');
+    exitIcon.setAttribute('aria-hidden', 'true');
+    exitBtn.appendChild(exitIcon);
+
+    forwardBtn = el('button', 'g2-fab fm-select-act fm-select-forward');
     forwardBtn.type = 'button';
     forwardBtn.disabled = true;
     forwardBtn.dataset.testid = 'nf-select-forward';
-    exitBtn = el('button', 'fm-select-exit', t('messages.selectExit'));
-    exitBtn.type = 'button';
-    exitBtn.dataset.testid = 'nf-select-exit';
-    bar.append(forwardBtn, exitBtn);
-    // 计数落点只有一处：给了 countHost（社媒窗头，既有 D5 裁定）就落窗头，
-    // 否则落在动作条内（主会话/Bot 窗没有多选窗头槽位）。禁两处同时显示。
-    if (!countHost) {
-      countEl = el('span', 'fm-select-count');
-      countEl.dataset.testid = 'nf-select-count';
-      bar.prepend(countEl);
-    }
+    forwardBtn.title = t('messages.forward');
+    forwardBtn.setAttribute('aria-label', t('messages.forward'));
+    const forwardIcon = el('i');
+    forwardIcon.setAttribute('data-lucide', 'forward');
+    forwardIcon.setAttribute('aria-hidden', 'true');
+    forwardBtn.appendChild(forwardIcon);
+    // 已选条数角标（始终随转发钮走；定位内联写入避免 CSS 新增 positioned selector）。
+    countEl = el('span', 'fm-select-fab-badge');
+    countEl.dataset.testid = 'nf-select-count';
+    countEl.hidden = true;
+    countEl.style.position = 'absolute';
+    countEl.style.top = '-4px';
+    countEl.style.right = '0px';
+    forwardBtn.appendChild(countEl);
+
+    // 退出在左、转发（主色）在右：两枚同族圆钮（.g2-fab 48/40），与发送圆钮/「交给智能体」浮钮同源。
+    bar.append(exitBtn, forwardBtn);
     forwardBtn.addEventListener('click', () => {
       const sources = selectedSources();
       if (!sources.length) return;
       onForward(sources);
     });
     exitBtn.addEventListener('click', () => controller.exit());
-    if (barAnchor && barAnchor.parentNode === barHost) barHost.insertBefore(bar, barAnchor);
+    if (barAnchor && typeof barAnchor === 'object' && barAnchor.parentNode === barHost) barHost.insertBefore(bar, barAnchor);
     else barHost.appendChild(bar);
   };
 
@@ -288,6 +354,9 @@ export function createMessageSelect(cfg) {
       }
       controller.refresh();
       createIconsIn(bar);
+      bindParking();
+      parkBar();
+      dispatchFloatChanged();
     },
     /** 出多选态（Esc / 动作条退出 / 转发完成 / 关窗 —— 共用同一条收口）。 */
     exit() {
@@ -296,6 +365,7 @@ export function createMessageSelect(cfg) {
       activeControllers.delete(controller);
       selected.clear();
       if (bar) bar.hidden = true;
+      releaseParking();
       const flow = typeof getFlow === 'function' ? getFlow() : null;
       if (flow) flow.classList.remove('fm-select-mode');
       for (const row of attachedRows) {
@@ -308,6 +378,7 @@ export function createMessageSelect(cfg) {
       attachedRows.clear();
       if (countHost) countHost.hidden = true;
       syncCount();
+      dispatchFloatChanged();
       if (typeof onExit === 'function') onExit();
     },
     isActive() { return active; },

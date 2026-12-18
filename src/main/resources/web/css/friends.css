@@ -2157,50 +2157,44 @@ body.mobile-layer .fm-msg-check::after {
    静止抑制（mobileLayer.css「iOS 长按消息系统 callout 抑制」），手势中途零
    user-select / 类名翻转。 */
 
-/* 多选工具条：与输入条同族（发丝上边线 + 同一节奏），动作**等分**（`flex:1`）。
-   🔴 **D5（照案）仍在社媒窗生效**：计数落**窗头**（`.fm-modal-select-count`），底部条
-   只留动作 —— 一个宿主只有一处计数。
-   🔴 forward-generalize 批 1：动作从 3 项收到 **2 项**（转发 / 退出）。「逐条转发」并入
-   转发（C-2 载荷本身就是多条），「合并转发」从工具条上移到 C-2 确认卡的模式切换行
-   （`data-phase="2"`，批 2 落地）—— 动作条不再是「一半键是死的」形态。
-   主会话/Bot 窗没有多选窗头槽位 ⇒ 该宿主的计数落在工具条内 `.fm-select-count`
-   （`js/messageSelect.js` 的 `countHost` 缺省分支）—— 同样一处。 */
-.fm-select-bar {
-  padding: var(--ds-space-block-y) var(--ds-space-4) var(--ds-space-3);
-  border-top: 1px solid var(--glass-etched-border);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted, #888);
-}
+/* 多选转发悬浮钮组（作者 2026-12-19 03:46 手机实拍：「操作控件改悬浮按钮…可以与
+   回到底部那个胶囊冲突重叠，可以用悬浮按钮的设计去做」）：
+   原压在输入框上方的整宽动作条退役，改为与发送圆钮/「交给智能体」浮钮同族的圆钮组
+   （.g2-fab：形状/材质/尺寸/按下反馈全取 glass.css 单源）。落位由 `js/messageSelect.js`
+   经底部悬浮层统一算式（`js/bottomFloatLayer.js`：参照输入条顶缘之上 + 净空）内联写入，
+   与「回到底部」胶囊同一套排布规则（转发态下胶囊让位到钮组上方，零重叠）。
+   计数：窗头 `.fm-modal-select-count` 照旧（社媒窗），转发钮上的 `.fm-select-fab-badge`
+   角标随点选即时变化（主会话/Bot 窗没有窗头槽位时它是唯一计数落点）。 */
+.fm-select-bar { pointer-events: none; }
 .fm-select-bar:not([hidden]) { display: flex; align-items: center; gap: var(--ds-space-2); }
-/* 🔴 计数件**整个从底部条撤除**（D5）：宿主 = 窗头 `.fm-modal-select-count`，
-   底部条内**零** `.fm-select-count` 节点 ⇒ 此处**不保留**旧选择器规则（留则成死规则：
-   没有任何 DOM 命中它，且会误导「计数还在条里、只是被藏起来」）。`modalEls.selectCount`
-   的落点已随迁到窗头宿主（`messages.js` 的 `selectCount`），语义不变。 */
-.fm-select-act,
-.fm-select-exit {
-  flex: 1;
-  font-family: inherit;
-  font-size: var(--ds-fs-hint);
-  font-weight: 500;
-  padding: var(--ds-space-2) 14px;
-  border-radius: var(--ds-radius-button);
+.fm-select-bar > .g2-fab { pointer-events: auto; }
+.fm-select-bar .fm-select-forward { position: relative; }
+/* 转发主钮：有选中条目时取 sapphire 实底 + 白图标（与「交给智能体」主浮钮同档；
+   0 选禁用时退回 .g2-fab:disabled 透明档）。不覆写 box-shadow / backdrop-filter
+   （材质仍由 glass.css .g2-fab 单源给）。 */
+.fm-select-bar .fm-select-forward:not(:disabled) {
+  background: rgb(var(--sapphire));
+  border-color: rgb(var(--sapphire));
+  color: var(--ctl-send-ink, #fff);
+}
+.fm-select-fab-badge {
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--glass-etched-border);
-  background: transparent;
+  background: var(--ds-surface, var(--color-surface));
   color: var(--color-text);
-  cursor: pointer;
-}
-.fm-select-act:hover:not(:disabled),
-.fm-select-exit:hover { background: var(--color-frame-hover); }
-.fm-select-act:disabled { opacity: 0.4; cursor: not-allowed; }
-.fm-select-count {
-  flex: 0 0 auto;
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted, #888);
+  font-family: inherit;
+  font-size: var(--ds-fs-meta);
+  font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
-.fm-select-act:focus-visible,
-.fm-select-exit:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
+.fm-select-fab-badge:not([hidden]) { display: flex; }
 
 /* Input bar ── 悬浮毛玻璃条（contact-panel-unify 链 · 作者令 2026-11-06：
    「输入框：同样采用悬浮、毛玻璃半透明、带大圆角的设计」）─────────────────────
