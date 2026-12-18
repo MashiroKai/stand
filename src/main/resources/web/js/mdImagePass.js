@@ -448,15 +448,23 @@ function mdImgFail(img) {
   const carryingBlob = (img.getAttribute('src') || '').startsWith('blob:');
   if (rerolls < 3 && !carryingBlob) {
     const p = ds.nfMdPath || '';
-    const known = Number(ds.nfMdErr || 0);
+    const failing = img.getAttribute('src') || '';
+    // #5381：状态码只对**被诊断的那枚 URL** 有效（nfMdErrUrl）。同一 URL 的后续重试复用
+    // 读数（不重复白探）；URL 一旦换掉（重铸后新票 URL / 外部重赋 src）旧读数作废、重新探。
+    const known = (ds.nfMdErrUrl && ds.nfMdErrUrl === failing) ? Number(ds.nfMdErr || 0) : 0;
     if (p && (known === 0 || known === 401 || known === 403)) {
       ds.nfMdRerolls = String(rerolls + 1);
-      const failing = img.getAttribute('src') || '';
       const decide = known ? Promise.resolve(known) : probeMdImageUrl(failing).catch(() => 0);
       decide.then((s) => {
         if (!img.isConnected) return;
         const st = Number(s) || 0;
         if (st === 401 || st === 403) {
+          // #5381：401/403 也是「已知状态」，必须回填 ds.nfMdErr —— 否则重铸耗尽
+          // （或重铸拿不到新 URL 直接交回 ②/③）时 ③ 仍读到 0，把「没拿到票」误报成
+          // 「读不到这张图（路径无效或无权限）」（作者 2026-12-18 实拍）；同时避免
+          // 每次重试都再白探一遍（同 URL ⇒ known 非 0，decide 直接复用）。
+          ds.nfMdErr = String(st);
+          ds.nfMdErrUrl = failing;
           // 自愈后的 URL：cid 优先（重铸带回 cid），无 cid/流式回落新票 URL。
           // 但若失败的就是 cid URL（内容寻址不可变，同 URL 再请求只在凭据面变了才
           // 可能恢复），先走新票 URL（既有端点，凭据随 URL）确保能恢复。
@@ -471,7 +479,7 @@ function mdImgFail(img) {
             })
             .catch(() => { if (/** @type {any} */ (window).__nfMdImgFail) /** @type {any} */ (window).__nfMdImgFail(img); });
         }
-        if (st) ds.nfMdErr = String(st);            // 回填（③ 不再白探）
+        if (st) { ds.nfMdErr = String(st); ds.nfMdErrUrl = failing; } // 回填（③ 不再白探）
         if (/** @type {any} */ (window).__nfMdImgFail) /** @type {any} */ (window).__nfMdImgFail(img); // 非票因 ⇒ 交回 ②/③
       });
       return;
