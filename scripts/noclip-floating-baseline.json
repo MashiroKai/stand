@@ -4131,6 +4131,46 @@
       "severity": "exempt",
       "reason": "作者裁定 2026-12-18 19:44 裁定①：恢复 2026-12-17 消息行紧凑单行布局（回退 8e8233a7b 为过静态闸改成的 overflow:visible/white-space:normal 两行撑高）；预览单行超宽给省略号，行高不再随预览长度增长；回退提交 b7a464620",
       "owner": "revert/sidebar-messages-20261218"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1863,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-name",
+      "severity": "exempt",
+      "reason": "作者令 2026-12-18 21:50 逐字「这个 delegate 状态框应该是跟消息列表那个是一个 bug 现在也会多行显示了 需要回滚」：局部回退 8e8233a7b 为过 noclip-floating 静态闸把 delegate 卡名改成 overflow:visible/white-space:normal 的多行撑高（作者截图 IMG_2691 长标题折两行）；恢复单行 nowrap + 省略号，全名仍在卡片 aria-label（name · status · phase）与点击详情弹窗可读",
+      "owner": "fix/mobile-style-regressions-20261218"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-proj",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1875,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-proj",
+      "severity": "exempt",
+      "reason": "作者令 2026-12-18 21:50（同 .nf-dc-name，IMG_2691 项目胶囊折两行）：局部回退 8e8233a7b 的多行撑高，恢复 nowrap + 省略号；项目名在卡片 aria-label 与详情弹窗可读",
+      "owner": "fix/mobile-style-regressions-20261218"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-phase",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1974,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-phase",
+      "severity": "exempt",
+      "reason": "作者令 2026-12-18 21:50（同 .nf-dc-name，IMG_2691 状态描述折约 9 行撑高卡片）：局部回退 8e8233a7b 的多行撑高，恢复单行 nowrap + 省略号；全文仍在 phaseEl.title 悬停与详情弹窗可读",
+      "owner": "fix/mobile-style-regressions-20261218"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-model",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2003,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-model",
+      "severity": "exempt",
+      "reason": "作者令 2026-12-18 21:50（同批 delegate 状态卡多行回归，同一 8e8233a7b 波次）：恢复 nowrap + 省略号，模型胶囊不折行撑高；完整模型 ref 在 title 悬停可读",
+      "owner": "fix/mobile-style-regressions-20261218"
     }
   ],
   "runtime": [

@@ -35,6 +35,13 @@ test('bar single-series values shorthand renders bars, value labels, unit and GF
   assert.ok(!h.includes('nf-chart-legend'), 'single unnamed series needs no legend');
   // single series value labels, max emphasized
   assert.equal((h.match(/class="nf-chart-vlabel /g) || []).length, 3);
+  // Positioned marks must be <div>: sanitizeMarkdownHtml strips left/top from <span>
+  // (span styles are limited to color/weight/decoration), which would stack every
+  // value label and y tick at the plot origin.
+  assert.equal((h.match(/<div class="nf-chart-vlabel /g) || []).length, 3);
+  assert.ok(!h.includes('<span class="nf-chart-vlabel'), 'vlabel must not be a span');
+  assert.ok(h.includes('<div class="nf-chart-ytick" style="top:'), 'ytick must be a positioned div');
+  assert.ok(!h.includes('<span class="nf-chart-ytick'), 'ytick must not be a span');
   assert.equal((h.match(/nf-chart-vmax/g) || []).length, 1);
   assert.ok(h.includes('>120ms<'));
   assert.ok(h.includes('>80ms<'));
@@ -69,6 +76,8 @@ test('line multi-series renders polylines, dots, legend and tooltips without sin
   assert.ok(h.includes('nf-chart-line nf-chart-s2'));
   assert.ok(h.includes('nf-chart-line nf-chart-s3'));
   assert.equal((h.match(/class="nf-chart-dot /g) || []).length, 12);
+  assert.equal((h.match(/<div class="nf-chart-dot /g) || []).length, 12, 'dots must be positioned divs (span loses left/top in sanitizer)');
+  assert.equal((h.match(/<div class="nf-chart-vlabel /g) || []).length, 0, 'multi-series has no vlabel');
   assert.ok(!h.includes('nf-chart-dot-max'), 'max marker only applies to single series');
   assert.ok(!h.includes('nf-chart-vlabel'), 'multi-series must not crowd value labels');
   assert.equal((h.match(/class="nf-chart-legend-item"/g) || []).length, 3);
