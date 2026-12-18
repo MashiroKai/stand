@@ -20,8 +20,9 @@ import nebflow.shared.{Defaults, Message, MessageRole}
  *   T3  家族帽：glm 系（含大小写/前缀变体）⇒ 32768；非家族模型不受影响。
  *   T4  窗口腿：cw=128000 ⇒ 128000 − 8192 = 119808（留输入余量）。
  *   T5  窗口腿地板：极小窗（cw=8192）⇒ 16384（升额前服务值，不发明新失败态）。
- *   T6  thinking 合法性地板压过钳制：预算 32768 + cw=32768 ⇒ 32769（硬不变量
- *       胜出——`budget_tokens < max_tokens` 被 400 强制，钳制不得把它翻成截断）。
+ *   T6  #5431 提交 D 结构保留量：预算 32768 + cw=32768 ⇒ max_tokens=24576、
+ *       budget_tokens=16384（差 = OutputReserveTokens 8192；上限不够时降的是
+ *       思考预算，不再靠 `budget + 1` 地板凑数——旧读数 32769 即空烧病灶）。
  *   T7  输入体量进入算式：100000 拉丁字符 ≈ 25000 tokens ⇒ cw=131072 时上限
  *       = 131072 − 25000 − 8192 = 97880。
  *   T8  system 文本进入算式：4000 拉丁字符 ≈ 1000 tokens ⇒ 128000 − 9192 = 118808。
@@ -110,11 +111,21 @@ class MaxTokensClampSpec extends FunSuite:
 
   // ── T6: thinking-legal invariant dominates the clamp ────────────────────
 
-  test("T6: budget 32768 + cw=32768 ⇒ 32769（budget_tokens < max_tokens 硬不变量胜出）") {
+  test("T6: budget 32768 + cw=32768 ⇒ max_tokens=24576 / budget=16384（#5431 D 保留量 8192）") {
+    val params = SendMessageParams(
+      messages = hi,
+      model = "m1",
+      thinking = thinkingJson(32768),
+      contextWindow = Some(32768)
+    )
+    val (effectiveBudget, maxTokens) = adapter.outputBudgetFor(params)
+    assertEquals(maxTokens, 24576, "窗口帽 32768 − 8192 输入余量 = 24576")
+    assertEquals(effectiveBudget, 16384, "上限不够时降的是思考预算：min(32768, 24576 − 8192) = 16384")
+    assertEquals(maxTokens - effectiveBudget, Defaults.OutputReserveTokens)
     assertEquals(
       capOf(contextWindow = Some(32768), thinking = thinkingJson(32768)),
-      32769,
-      "钳制不得把 max_tokens 压到 budget 以下——那是必然 400，不是截断"
+      24576,
+      "maxTokensFor 与 outputBudgetFor 同源（wire max_tokens）"
     )
   }
 

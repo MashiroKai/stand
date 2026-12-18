@@ -53,6 +53,25 @@ object Defaults:
   val MaxTokens = 128000
 
   /**
+   * #5431 提交 D（2026-12-19，作者追问「max_tokens 现在是不是太少了」）：
+   * **输出上限结构性保留量**——发出去的 `max_tokens` 必须 ≥ 思考预算 + 本值。
+   *
+   * 为什么需要（同一形态的第二次事故）：2026-10-21 的裁定「总输出上限不能小于
+   * 思考上限」只保证了 `budget_tokens < max_tokens`（硬不变量 = `budget + 1`），
+   * 后加的家族钳把 glm 全族钳到 32768 后，高/最高档思考预算 32768 把上限吃干：
+   * wire 上 `max_tokens = 32769` ⇒ 思考最多吃 32768，正文与工具调用只剩 1 个
+   * token 的余地（生产日志 outputTokens=32769 stopReason=max_tokens 空烧）。
+   * 只留 1 token 的「不违约」在语义上等于没有正文额度。
+   *
+   * 8192 的理由：上限不够时降的是思考预算（`budget = min(请求预算, 可用上限 −
+   * 本值)`），本值就是模型思考完之后用来写可见回复/工具调用的实际额度。取 8192
+   * 与既有 medium 档思考预算（composerCapsules.js EFFORT_BUDGETS.medium）和输入
+   * 估算余量（AnthropicAdapter.InputHeadroomTokens）同量级：足够容纳一段可读
+   * 正文与一次工具调用的参数 JSON，同时不侵占高预算模型的主要思考空间。
+   */
+  val OutputReserveTokens = 8192
+
+  /**
    * Auxiliary-face output cap (output-cap raise batch, 2026-10-21). Health
    * probes, the delegate small-judge legs and the LLM allocator are
    * single-token / tiny-JSON calls: they need no large output allowance, and

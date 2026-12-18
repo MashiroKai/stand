@@ -498,11 +498,23 @@ class AnthropicAdapter(
    * ⇒ 剥离腿必须发**该族可表达的关态**，不能靠省略键赌对方默认值。
    * [[stripWire]] 就是这条判据：能表达关态的族发关态，不能的族才省略。
    */
-  private[providers] def wireThinkingFragment(params: SendMessageParams): Json =
+  private[providers] def wireThinkingFragment(
+    params: SendMessageParams,
+    maxTokensCapOverride: Option[Int] = None
+  ): Json =
     effectiveThinking(params) match
       case None => stripWire(kindOf(params))
       case Some(_) if !wireThinkingOn(params) => offWire(kindOf(params))
-      case Some(t) => onWire(params, kindOf(params), t)
+      case Some(t) =>
+        val kind = kindOf(params)
+        // #5431 提交 D：Budget 类端点的 budget_tokens 与 max_tokens 同源——
+        // 上限不够时降下来的思考预算必须真的上 wire（不能只改 max_tokens 一侧）。
+        val effective =
+          if kind == ThinkingKind.Budget then
+            val (effectiveBudget, _) = outputBudgetFor(params, maxTokensCapOverride)
+            if effectiveBudget > 0 then t.deepMerge(Json.obj("budget_tokens" -> effectiveBudget.asJson)) else t
+          else t
+        onWire(params, kind, effective)
 
   /**
    * 剥离腿（passback 不可转换时的降级形态）：尽量**显式表达"不进思考模式"**。
@@ -612,7 +624,8 @@ class AnthropicAdapter(
 
   /**
    * `max_tokens` for this face (maxcfg batch 2026-09-16; clamp batch
-   * 2026-10-21, author ruling 「总输出上限改为128000」).
+   * 2026-10-21, author ruling 「总输出上限改为128000」; #5431 提交 D
+   * 2026-12-19, 作者追问「max_tokens 现在是不是太少了」).
    *
    * The Anthropic API REQUIRES `max_tokens`, and additionally requires
    * `budget_tokens < max_tokens`. The output cap is not user configurable
@@ -624,20 +637,32 @@ class AnthropicAdapter(
    *     faces pin `Defaults.ProbeMaxTokens` (16384, the pre-raise proven
    *     value) and must stay byte-identical to pre-batch requests, so the
    *     override deliberately bypasses every clamp below.
-   *  2. **Raise leg (unchanged in form)** — base = `Defaults.MaxTokens`
-   *     (128000), raised to `budget + Defaults.MaxTokens` when thinking is
-   *     on, keeping the API invariant `budget_tokens < max_tokens` with a
-   *     FULL output allowance above the budget.
-   *  3. **Clamp legs (new)** — the constant is never sent blindly to an
-   *     endpoint that would 400 it:
+   *  2. **Raise leg** — base = `Defaults.MaxTokens` (128000), raised to
+   *     `budget + Defaults.MaxTokens` when thinking is on, keeping a full
+   *     output allowance above the budget on unclamped faces.
+   *  3. **Clamp legs** — the constant is never sent blindly to an endpoint
+   *     that would 400 it:
    *       - family cap: models with a documented smaller real output cap
-   *         (glm family → 32768) are bounded below the constant;
+   *         (glm-4.x family → 32768) are bounded below the constant;
    *       - window cap: `contextWindow − (estimated input + 8192 headroom)`,
    *         floored at 16384 — the output allowance must leave room for the
    *         input that shares the same window.
-   *     After both, the thinking invariant is re-asserted as a hard floor
-   *     (`budget + 1`): a clamp that would make `max_tokens ≤ budget_tokens`
-   *     turns a truncation risk into a guaranteed 400, so the invariant wins.
+   *
+   * **#5431 提交 D — structural output reserve (replaces the `budget + 1`
+   * floor)**: the wire `max_tokens` MUST be at least `budget_tokens +
+   * Defaults.OutputReserveTokens` (8192). A clamp that leaves only 1 token
+   * above the thinking budget is not "legal", it is an empty-burn machine
+   * (glm + high/max: max_tokens=32769, thinking eats 32768, visible output
+   * has 1 token — production log outputTokens=32769 stopReason=max_tokens).
+   * When the available cap cannot hold the requested budget plus the reserve,
+   * the THINKING BUDGET is lowered:
+   *
+   *     effectiveBudget = min(requestedBudget, availableCap − OutputReserveTokens)
+   *
+   * so `max_tokens − budget_tokens ≥ OutputReserveTokens` holds by
+   * construction for every effort tier × family cap × window combination.
+   * Budget-kind endpoints send this same effective budget on the wire
+   * ([[wireThinkingFragment]]), never the unclamped request budget.
    *
    * The clamp is best-effort by design: family caps are conservative floors
    * (under-clamping only shortens output, never 400s), and the window leg is
@@ -645,21 +670,42 @@ class AnthropicAdapter(
    * effect on the next restart window.
    */
   private[providers] def maxTokensFor(params: SendMessageParams): Int =
+    maxTokensFor(params, None)
+
+  private[providers] def maxTokensFor(params: SendMessageParams, maxTokensCapOverride: Option[Int]): Int =
     params.maxTokensOverride match
       case Some(fixed) => fixed
-      case None =>
-        val budget =
-          if kindOf(params) == ThinkingKind.Adaptive then 0
-          else params.thinking.flatMap(_.hcursor.get[Int]("budget_tokens").toOption).getOrElse(0)
-        val base = math.max(Defaults.MaxTokens, budget + Defaults.MaxTokens)
-        val clamped = familyOutputCap(params.model) match
-          case Some(family) => math.min(base, family)
-          case None => base
-        val windowClamped = params.contextWindow match
-          case Some(cw) => math.min(clamped, windowOutputCap(cw, params))
-          case None => clamped
-        // Hard API invariant: budget_tokens < max_tokens (see doc, leg 3).
-        if budget > 0 then math.max(windowClamped, budget + 1) else windowClamped
+      case None => outputBudgetFor(params, maxTokensCapOverride)._2
+
+  /**
+   * #5431 提交 D：`(effectiveThinkingBudget, maxTokens)` 的**单点算式**——
+   * max_tokens 与思考预算必须同源同刻求解，不能一个钳一个不钳。调用方：
+   * `maxTokensFor`（wire max_tokens）与 `wireThinkingFragment`（Budget 类
+   * 端点的 budget_tokens）；`maxTokensCapOverride` 用于 400 自愈重试（提交 E）。
+   */
+  private[providers] def outputBudgetFor(
+    params: SendMessageParams,
+    maxTokensCapOverride: Option[Int] = None
+  ): (Int, Int) =
+    val requestedBudget =
+      if kindOf(params) == ThinkingKind.Adaptive then 0
+      else params.thinking.flatMap(_.hcursor.get[Int]("budget_tokens").toOption).getOrElse(0)
+    val base = math.max(Defaults.MaxTokens, requestedBudget + Defaults.MaxTokens)
+    val familyCapped = familyOutputCap(params.model) match
+      case Some(family) => math.min(base, family)
+      case None => base
+    val windowCapped = params.contextWindow match
+      case Some(cw) => math.min(familyCapped, windowOutputCap(cw, params))
+      case None => familyCapped
+    val available = maxTokensCapOverride match
+      case Some(cap) => math.min(windowCapped, cap)
+      case None => windowCapped
+    // Structural guarantee (#5431 D): max_tokens − budget_tokens ≥ reserve.
+    // 上限不够时降的是思考预算，不再靠 budget + 1 地板凑数。
+    val effectiveBudget =
+      if requestedBudget <= 0 then 0
+      else math.max(0, math.min(requestedBudget, available - Defaults.OutputReserveTokens))
+    (effectiveBudget, available)
 
   /**
    * Known per-family output caps — CONSERVATIVE floors, not vendor truth:
@@ -717,7 +763,11 @@ class AnthropicAdapter(
   private val WindowFloorTokens = Defaults.ProbeMaxTokens
 
   /** 请求体裁剪：engine 侧唯一的 body 装配点（两发送面共用同一形状）。private[providers] = CacheBreakpointSpec 直接钉全 body 断点预算。 */
-  private[providers] def bodyOf(params: SendMessageParams, streaming: Boolean): Json =
+  private[providers] def bodyOf(
+    params: SendMessageParams,
+    streaming: Boolean,
+    maxTokensCapOverride: Option[Int] = None
+  ): Json =
     val systemBlocks = buildSystemBlocks(params)
     // cache-warmup 批（2026-11-06）：持久/临时分界显式化——断点只钉**持久历史**
     // 尾块；REQUEST-ONLY 提醒段与 systemDynamic 作为临时尾段排在断点之后（顺序 =
@@ -753,7 +803,7 @@ class AnthropicAdapter(
       // cache-hit 批（2026-11-06）：消息尾增量 cache 断点（见
       // [[withTailCacheBreakpoint]]）——这是「同会话连续请求必须命中」判据的装配点。
       "messages" -> Json.fromValues(wireMessages),
-      "max_tokens" -> maxTokensFor(params).asJson
+      "max_tokens" -> maxTokensFor(params, maxTokensCapOverride).asJson
     )
     val withStream = if streaming then base.deepMerge(Json.obj("stream" -> true.asJson)) else base
     val withSystem =
@@ -767,7 +817,7 @@ class AnthropicAdapter(
       case None => withSystem
     // thinking-config 批（2026-10-28）+ protocol-compat 批（2026-11-01）：
     // wire 翻译单点——按能力类发参数/省略键/显式关态（[[wireThinkingFragment]]）。
-    val withThinking = withTools.deepMerge(wireThinkingFragment(params))
+    val withThinking = withTools.deepMerge(wireThinkingFragment(params, maxTokensCapOverride))
     val userIdOpt = SessionIdWire.normalize(params.sessionId).map(SessionIdWire.anthropicUserIdJson(_))
     val metadataFields: List[(String, Json)] = List(
       userIdOpt.map("user_id" -> _.asJson),
