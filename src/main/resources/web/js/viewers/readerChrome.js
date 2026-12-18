@@ -34,7 +34,7 @@ import { escapeHtml } from './shared.js';
 import { mountAnnotationFace } from './annotations.js';
 import { t } from '../i18n.js';
 import { nfIconHtml } from '../iconButtons.js';
-import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
+import { createSwipeAxisLock } from '../gesture/axisLock.js';
 
 /** 阅读器偏好持久化键（P0 既定：跨书跨会话生效；P1 增补 mode 档）。 */
 export const READER_PREFS_KEY = 'nf.reader.prefs';
@@ -857,7 +857,7 @@ export function mountReader(pane, adapter) {
     if (prefs.mode !== 'flip') return;
     if (e.touches.length !== 1) return;
     const tc = e.touches[0];
-    touchGesture = { startX: tc.clientX, startY: tc.clientY, lastX: tc.clientX, lastT: Date.now(), samples: [{ x: tc.clientX, t: Date.now() }], decided: false, axis: null };
+    touchGesture = { startX: tc.clientX, startY: tc.clientY, lastX: tc.clientX, lastT: Date.now(), samples: [{ x: tc.clientX, t: Date.now() }], decided: false, axis: null, lock: createSwipeAxisLock() };
   }, { passive: true });
 
   scroller.addEventListener('touchmove', (e) => {
@@ -867,7 +867,7 @@ export function mountReader(pane, adapter) {
     const dx = tc.clientX - touchGesture.startX;
     const dy = tc.clientY - touchGesture.startY;
     if (!touchGesture.decided) {
-      const axis = resolveHorizontalPriorityAxis(dx, dy);
+      const axis = touchGesture.lock.decide(dx, dy);
       if (axis === 'y') {
         touchGesture.axis = 'y';
         return;
@@ -987,6 +987,7 @@ export function mountReader(pane, adapter) {
 
   let scrollTimer = null;
   scroller.addEventListener('scroll', () => {
+    if (!pane.classList.contains('active')) return; // 切走后的 reset artifact（#5433）
     // 阅读位置记账：Chromium 在 .canvas-tab-pane{display:none} 期间会重置滚动盒
     // （measured 178 → 0，同 markdown.js:858-861 的记录），切回本页签时由
     // canvas-tab-activated 还原（见下方 _nfReaderScrollPos）。

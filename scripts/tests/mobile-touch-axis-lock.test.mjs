@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 
 const {
   resolveHorizontalPriorityAxis,
+  createSwipeAxisLock,
   HORIZONTAL_LOCK_PX,
   VERTICAL_LOCK_PX,
   MOUSE_HORIZONTAL_LOCK_PX,
@@ -51,4 +52,47 @@ test('④ mouse bypass口径 unchanged (24px dead zone, 2x ratio)', () => {
   assert.equal(resolveHorizontalPriorityAxis(10, 1, { pointerType: 'mouse' }), null, 'mouse jitter below 24px never locks');
   assert.equal(resolveHorizontalPriorityAxis(5, 60, { pointerType: 'mouse' }), 'y', 'mouse vertical scroll unchanged');
   assert.equal(resolveHorizontalPriorityAxis(-30, 5, { pointerType: 'mouse' }), 'x', 'real mouse drag still swipes');
+});
+
+test('⑤ #5433 vertical-dominant diagonal locks y (old 0.75 ratio wrongly gave x)', () => {
+  // (100,120): 旧 ratio=0.75 时 100 >= 120*0.75=90 ⇒ 误判 x；新规严格主导 ⇒ y。
+  assert.equal(resolveHorizontalPriorityAxis(100, 120), 'y', 'vertical-dominant diagonal must lock y');
+  assert.equal(resolveHorizontalPriorityAxis(120, 119), 'x', 'strictly horizontal-dominant still locks x');
+});
+
+test('⑥ #5433 createSwipeAxisLock: vertical start + any horizontal drift NEVER becomes x', () => {
+  const lock = createSwipeAxisLock();
+  // 起手竖向（±30° 内：|dx|/|dy| ≈ 0.577 以下），随后横漂到 −130。
+  const path = [[2, 8], [4, 12], [10, 16], [-30, 12], [-70, 10], [-130, 8]];
+  const axes = path.map(([dx, dy]) => lock.decide(dx, dy));
+  assert.equal(lock.startDir, 'y');
+  assert.ok(axes.every((a) => a === null || a === 'y'), `vertical-start path produced non-y axis: ${JSON.stringify(axes)}`);
+  assert.equal(lock.decide(-300, 5), 'y', 'locked y is permanent for the rest of the gesture');
+});
+
+test('⑦ #5433 createSwipeAxisLock: 30°-from-vertical start (tan30≈0.577) locks y', () => {
+  const within = createSwipeAxisLock();
+  // 偏离竖直 30°：dx = dy * tan30 ≈ 0.577*dy ⇒ dx < dy，一律 y。
+  const axes = [[3, 5], [6, 10], [12, 20], [60, 104], [160, 180]].map(([dx, dy]) => within.decide(dx, dy));
+  assert.equal(within.startDir, 'y');
+  assert.ok(axes.every((a) => a === null || a === 'y'), `30°-start must stay y: ${JSON.stringify(axes)}`);
+});
+
+test('⑧ #5433 createSwipeAxisLock: horizontal start must be horizontal-dominant AND pass min displacement', () => {
+  const lock = createSwipeAxisLock();
+  assert.equal(lock.decide(4, 1), null, 'start sampled x, but 4px < 10px minimum → no lock yet');
+  assert.equal(lock.decide(9, 1), null, 'still below min displacement');
+  assert.equal(lock.decide(10, 1), 'x', 'horizontal-dominant + ≥10px → locks x');
+  assert.equal(lock.decide(-20, 40), 'x', 'locked x stays x within the same gesture');
+
+  const earlyV = createSwipeAxisLock();
+  assert.equal(earlyV.decide(5, 4), null, 'start sampled x at 5px (<10)');
+  assert.equal(earlyV.decide(6, 13), 'y', 'vertical takes over before horizontal minimum → y');
+
+  const equal = createSwipeAxisLock();
+  // 4/4 = 45°（偏离竖直 >30° 但非横向主导）：采样归 y，永不认横。
+  assert.equal(equal.decide(4, 4), null);
+  const eqAxes = [[10, 10], [50, 50], [130, 40]].map(([dx, dy]) => equal.decide(dx, dy));
+  assert.equal(equal.startDir, 'y');
+  assert.ok(eqAxes.every((a) => a === 'y'), `equal split must lock y: ${JSON.stringify(eqAxes)}`);
 });

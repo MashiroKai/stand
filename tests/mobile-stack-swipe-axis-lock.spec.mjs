@@ -9,9 +9,10 @@
 //      零关卡（横滑不许串到纵向腿）。
 //   A2 竖滑→纵向腿独占、横轴零介入：净竖滑拖动中前景卡 |Δx| ≤ 1.5px、
 //      Δy ≈ 0.9×dy（既有跟手曲线不动），松手过阈关卡，零换卡。
-//   A3 斜滑→主导轴赢（x 腿）：前两帧纵向领先（dy=12 先到、dx 只有 2）后横滑到
-//      −130 —— 判轴必须落在 x（一次性锁定不翻转）⇒ 松手换卡。修前此处锁成 y
-//      ⇒ 卡不换（作者报的正是这一条）。
+//   A3 竖领先斜滑→起手方向锁（#5433，作者 2026-12-19 01:54「canvas 上下滑动优先级
+//      高于左右 现在经常误触」）：前两帧纵向领先（dy=12 先到、dx 只有 2）后横滑到
+//      −130 —— 起手采样落在 y ⇒ 判轴恒 y（后续横向漂移不得触发左右换卡）⇒ 零换卡；
+//      末尾 |dy|=8 < 48 亦零关卡。修前轴锁取「当时主导轴」会被横漂翻成 x 而误换卡。
 //   A3b 斜滑→主导轴赢（y 腿）：镜像形态（dx 先到 12、dy 拉到 120）⇒ 判轴落 y
 //      ⇒ 关卡、零换卡。修前锁成 x ⇒ 既关卡不了也换不了卡（两手都空）。
 //   A4 死区内微动→零触发：死区内抖动（|d| ≤ 6px）零跟手、零换卡、零关卡、
@@ -270,7 +271,8 @@ async function legDiagonal() {
   ok('A3-pre 堆叠开 + 双卡在场 + 零错误', !!rest && rest.open && rest.cards.length === 2 && errors.length === 0,
     rest ? `cards=${rest.cards.length}` : 'no deck');
 
-  // ① x 腿：前两帧纵向领先（dy 12 / dx 2），随后横滑到 −130 —— 主导轴 = x。
+  // ① 竖领先斜滑（#5433 起手方向锁）：前两帧纵向领先（dy 12 / dx 2），随后横滑到 −130
+  //    —— 起手采样落在 y ⇒ 判轴恒 y，后续漂移不得触发换卡，末尾 |dy|=8 也不关卡。
   const p = await frontPoint(page);
   await clearEvents(page);
   const xPath = [
@@ -286,13 +288,13 @@ async function legDiagonal() {
   const evX = await readEvents(page);
   const midXD = midX ? delta(fg(midX), fg(rest)) : null;
   readings.A3 = { rest, midX, afterX, events: evX.map((e) => e.kind) };
-  ok('A3 纵领先斜滑：判轴落横轴（跟手位移 ≈ −130，纵向不跟手）',
-    !!midXD && Math.abs(midXD.dx - (-130)) <= 10 && Math.abs(midXD.dy) <= 2,
+  ok('A3 竖领先斜滑：判轴落纵轴（起手竖向永不翻横，横轴零跟手 |Δx| ≤ 1.5）',
+    !!midX && midX.probe?.axis === 'y' && !!midXD && Math.abs(midXD.dx) <= 1.5,
     `fg Δ=${JSON.stringify(midXD)} axis=${midX?.probe?.axis ?? 'n/a'} dragging=${midX?.dragging}`);
-  ok('A3 纵领先斜滑 → 换卡（修前锁成纵轴 ⇒ 零换卡 = 作者报的误判）',
-    evX.some((e) => e.kind === 'deck-page') && fg(afterX).id !== fg(rest).id,
+  ok('A3 竖领先斜滑 → 零换卡（#5433 起手方向锁：竖向起手带横漂不得触发左右换卡）',
+    !evX.some((e) => e.kind === 'deck-page') && fg(afterX).id === fg(rest).id,
     `active ${fg(rest).id} → ${fg(afterX).id} events=${JSON.stringify(evX.map((e) => e.kind))}`);
-  ok('A3 纵领先斜滑零关卡（横轴锁定后纵向腿不介入）',
+  ok('A3 竖领先斜滑零关卡（末尾 |dy|=8 < 48，纵向腿不过阈）',
     !evX.some((e) => e.kind === 'deck-close'), `events=${JSON.stringify(evX.map((e) => e.kind))}`);
 
   // ② y 腿：镜像形态（前两帧横向领先 dx 12 / dy 2），随后纵向拉到 +120。

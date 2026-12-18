@@ -66,6 +66,7 @@ function viewText(pane, ctx) {
   // 即为「本 pane 有滚动记账」的声明）。
   /** @type {any} */ (pane)._nfTxtScrollPos = typeof keepScroll === 'number' ? keepScroll : 0;
   wrap.addEventListener('scroll', () => {
+    if (!pane.classList.contains('active')) return; // 切走后的 reset artifact（#5433）
     /** @type {any} */ (pane)._nfTxtScrollPos = wrap.scrollTop;
   }, { passive: true });
   if (keepScroll > 0) {

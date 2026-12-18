@@ -1,4 +1,5 @@
 import { setHtmlTree } from './dom.js';
+import { createSwipeAxisLock } from './gesture/axisLock.js';
 // mobileEdgeSwipeBack.js — 手机端统一左边缘右滑返回控制器（唯一真源）。
 //
 // 职责：
@@ -14,7 +15,7 @@ import { topBackHandler, runTopBack } from './gesture/backSwipe.js';
 const EDGE_HOTSPOT_PX = 40;
 const LOCK_DX_PX = 8;
 const LOCK_VERTICAL_PX = 12;
-const LOCK_RATIO = 0.75;
+const LOCK_RATIO = 1; // #5433：左右手势须起手横向主导（dx>|dy|），竖向起手永不认横
 const COMMIT_DX_PX = 72;
 const FLICK_MIN_DX_PX = 36;
 const FLICK_MAX_DT_MS = 240;
@@ -264,6 +265,7 @@ function onPointerDown(e) {
     y0: e.clientY,
     t0: Date.now(),
     claimed: false,
+    lock: createSwipeAxisLock({ horizontalPx: LOCK_DX_PX, verticalPx: LOCK_VERTICAL_PX }),
     target,
     targetEl: resolved.el,
     onBack: resolved.onBack,
@@ -274,10 +276,10 @@ function onPointerDown(e) {
 
 function evaluateEdgeClaim(dx, dy) {
   if (dx < -8) return 'y';
-  const ay = Math.abs(dy);
-  if (dx >= LOCK_DX_PX && dx >= ay * LOCK_RATIO) return 'x';
-  if (ay >= LOCK_VERTICAL_PX && Math.max(0, dx) < ay * LOCK_RATIO) return 'y';
-  return null;
+  if (!g || !g.lock) return null;
+  const axis = g.lock.decide(Math.max(0, dx), dy);
+  if (axis === 'x' && dx >= LOCK_DX_PX) return 'x';
+  return axis;
 }
 
 function claimEdgeSwipe(pointerId, pointerType) {
