@@ -25,7 +25,13 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
         val originalRoot = PathUtil.dataRoot
         val root = os.Path(os.temp.dir(prefix = "ask-bash-").toNIO.toRealPath())
         os.makeDir.all(root / "agents")
-        os.write(root / nebflow.shared.Branding.configFileName, "{}")
+        // #5151（f61a65627）：confirm-edits / auto-edits 下任何带 command 的 Bash
+        // 都要人工放行（权限卡，无人应答即挂起）。本 spec 验证的是通用 Bash 执行
+        // 路径（非权限闸面），在隔离 dataRoot 里显式置 AutoAll 以跳过人工应答。
+        os.write(
+          root / nebflow.shared.Branding.configFileName,
+          """{"safety":{"defaultMode":"auto-all"}}"""
+        )
         PathUtil.setDataRoot(root)
         (root, originalRoot)
       }) { case (root, originalRoot) =>

@@ -442,10 +442,16 @@ class ProcessRecorderSpec extends CatsEffectSuite:
 
   // ── P4 防复活钉：腿④⑤「广播≠录制」注释必须已改写为收口注记 ─────────────────
 
-  test("P4 源码钉：腿④⑤注释禁残留「广播不是录制/仍不落盘」自相矛盾陈述，必须为 recorder 收口注记") {
+  test("P4 源码钉：腿④⑤注释禁残留「广播不是录制/仍不落盘」自相矛盾陈述，必须为 recorder 进程级注记") {
     val gw = Files.readString(Paths.get("src/main/scala/nebflow/gateway/GatewayMain.scala"))
     assert(!gw.contains("诚实边界：广播不是录制"), "GatewayMain 腿⑤注释仍说『广播不是录制……开放项』= 与 F1 现实矛盾（P4）")
-    assert(gw.contains("录制面（process-recorder 批 2026-11-01 F1 收口"), "腿⑤注释必须含 recorder 收口注记")
+    // c473725e2（#5195 Step3）随 delegate 宿主/崩溃恢复腿整段退役删除了腿⑤原注释
+    // （「录制面（process-recorder 批 2026-11-01 F1 收口…」）；P4 守的语义仍在，
+    // 重锚到 GatewayMain 现存的进程级 ProcessRecorder 注释（同一批 F1 注记）。
+    assert(
+      gw.contains("进程级 ProcessRecorder（process-recorder 批 2026-11-01 F1"),
+      "GatewayMain 必须保留 recorder 进程级注记（录制=进程基础设施）"
+    )
     // ProjectCrashRecovery 随节点引擎退役删除，旧源码钉随之移除。
   }
 

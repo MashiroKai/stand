@@ -637,9 +637,11 @@ class NfTicketRoutesSpec extends CatsEffectSuite:
     end try
   }
 
-  test("policy: production P3 root is <cwd>/.nebflow (R1), not the workspace root") {
+  test("policy: production P3 root is <cwd>/.stand (R1), not the workspace root") {
+    // cac5c9936：工作区状态目录统一改名 .nebflow → .stand，NfFilePolicy 标准策略
+    // 的 P3 root 随之 resolve(".stand")；判据（P3 根在项目状态目录、非仓库根）不变。
     val cwd = Paths.get(System.getProperty("user.dir"))
-    val expected = NfFilePolicy.NfPathPolicy.canonicalOrSelf(cwd.resolve(".nebflow"))
+    val expected = NfFilePolicy.NfPathPolicy.canonicalOrSelf(cwd.resolve(".stand"))
     val actual = NfFilePolicy.NfPathPolicy.standard().workspaceRoot
     assertEquals(actual, expected)
     assertNotEquals(actual, NfFilePolicy.NfPathPolicy.canonicalOrSelf(cwd))

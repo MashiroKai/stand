@@ -180,16 +180,20 @@ class TurnEndpointSpec extends CatsEffectSuite:
     withEnv("turn-error") { (tmp, system) =>
       // v2 冻结式错误恢复（20260824_frozen-error-recovery-plan §1.6）：transient
       // 错误（"provider exploded" → Unknown → Transient）不再 fatal → 进入
-      // ErrorFrozen（退避到期自动续跑）。fatal 路径只剩 Permanent/Fatal——
-      // 本测试改用 timeout（classifyError → Timeout → Permanent）验证 fatal 语义。
+      // ErrorFrozen（退避到期自动续跑）；llm-silent-recovery 批（2026-12-02）后
+      // Permanent 同样入冻结等待，立即走 fatal 错误帧的只剩 ErrorPermanence.Fatal
+      // （上下文溢出 / StuckAbort / RecoverableAbort 等会话本地终态条件）。
+      // 旧夹具 HttpError("context_length_exceeded", 400) 在 8b25e7be3 把它单列为
+      // FailoverReason.ContextOverflow 后进入压缩阶梯 + 冻结（有意的新语义：
+      // 上下文溢出自动恢复），不再命中本用例要守的「fatal 仍以 200 status=error
+      // 终止回合」性质。改用 StuckAbort：classifyError → Unknown/Fatal，
+      // 非可重试、非网络等待、非压缩分支 ⇒ 走 fatal 路径。
+      val sid = s"turn-error-${System.currentTimeMillis()}"
       val llm = new RecordingLlm(
-        List(
-          Stream.raiseError[IO](sttp.client4.HttpError("context_length_exceeded", sttp.model.StatusCode.BadRequest))
-        )
+        List(Stream.raiseError[IO](new nebflow.llm.StuckAbort(sid)))
       )
       val sessionStore = new SessionStore(tmp / "sessions", tmp / "tasks")
       val wsHub = new WsHub()
-      val sid = s"turn-error-${System.currentTimeMillis()}"
       val program = for
         resources <- mkResources(system, tmp, llm, sessionStore)
         agent <- spawnAgent(system, resources, sessionStore, wsHub, sid, llm)

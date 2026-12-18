@@ -26,7 +26,13 @@ class SubagentWritableSpec extends CatsEffectSuite:
 
   override def beforeAll(): Unit =
     Files.createDirectories(tempRoot.resolve("agents"))
-    Files.writeString(tempRoot.resolve(nebflow.shared.Branding.configFileName), "{}")
+    // #5151（f61a65627）：confirm-edits / auto-edits 下任何带 command 的 Bash 都要
+    // 人工放行；6b 的 worker 会发 Bash 调用。本 spec 的隔离 dataRoot 显式置 AutoAll，
+    // 让测试聚焦 worktree 隔离/回传语义，而非等待一张无人应答的权限卡。
+    Files.writeString(
+      tempRoot.resolve(nebflow.shared.Branding.configFileName),
+      """{"safety":{"defaultMode":"auto-all"}}"""
+    )
     PathUtil.setDataRoot(os.Path(tempRoot))
 
   override def afterAll(): Unit =

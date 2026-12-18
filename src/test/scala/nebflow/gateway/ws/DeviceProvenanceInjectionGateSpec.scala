@@ -91,12 +91,14 @@ class DeviceProvenanceInjectionGateSpec extends FunSuite:
   private val ImmDeviceStamp =
     new scala.util.matching.Regex("""fromUser\s*=\s*true,\s*device\b""")
 
-  test("①a dispatchUserText: the UiMessage display row stays BARE content (marker can never leak to the chat stream)") {
-    // 判据收在 dispatchUserText **体内**（不是全文件任意一处同名行）：裸正文行的
-    // 语义是「这条唯一的普通消息入队路径落盘时写的是裸 content」。
-    val defHead = "private def dispatchUserText"
+  test("①a dispatchUserTextTail: the UiMessage display row stays BARE content (marker can never leak to the chat stream)") {
+    // 判据收在 dispatchUserTextTail **体内**（不是全文件任意一处同名行）：
+    // 4d6603b96（group-bot 批2）把 dispatchUserText 拆成只读闸壳 + 正文尾段
+    // dispatchUserTextTail（裸正文行原样移入尾段，逐字未动）；裸正文行的语义
+    // 仍是「这条唯一的普通消息入队路径落盘时写的是裸 content」。
+    val defHead = "private def dispatchUserTextTail"
     val start = wsRoutesCode.indexOf(defHead)
-    assert(start >= 0, "dispatchUserText 定义丢失（普通消息唯一入队路径）")
+    assert(start >= 0, "dispatchUserTextTail 定义丢失（普通消息唯一入队路径正文）")
     val nextDef = wsRoutesCode.indexOf("\n  private def ", start + defHead.length)
     val body = if nextDef > start then wsRoutesCode.substring(start, nextDef) else wsRoutesCode.substring(start)
     assert(

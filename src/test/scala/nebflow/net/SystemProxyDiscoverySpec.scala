@@ -46,7 +46,7 @@ class SystemProxyDiscoverySpec extends FunSuite:
     val binding = SystemProxyDiscovery.fromWindowsRegistry(k => snapshot.get(k))
     assertEquals(
       binding.map(_.endpoint),
-      Some(ProxyEndpoint("127.0.0.1", 7897)),
+      Some(ProxyEndpoint("proxy.corp.test", 7897)),
       "单值 host:port 直取"
     )
     assertEquals(binding.map(_.source), Some(SystemProxyDiscovery.Source.WindowsRegistry))

@@ -214,11 +214,12 @@ class WorktreeParamSpec extends FunSuite:
     assertEquals(PathUtil.resolveNodeProjectRoot(w.toString, None), w.toString)
   }
 
-  test("projectRoot: both positions gone (deleted-dir window) → legacy formula fallback") {
+  test("projectRoot: both positions gone (deleted-dir window) → fallback formula") {
+    // cac5c9936：paths.scala 末级回退公式 .nebflow → .stand（实存目录仍双位置回退）。
     val w = ws("root-gone")
     assertEquals(
       PathUtil.resolveNodeProjectRoot(w.toString, Some("wt-gone")),
-      (os.Path(w.toString) / ".nebflow" / "wt-gone").toString
+      (os.Path(w.toString) / ".stand" / "wt-gone").toString
     )
   }
 
