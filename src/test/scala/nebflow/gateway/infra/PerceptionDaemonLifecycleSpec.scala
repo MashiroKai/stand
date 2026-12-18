@@ -66,8 +66,9 @@ class PerceptionDaemonLifecycleSpec extends FunSuite:
   // ── 托管命令面 ─────────────────────────────────────────────────────────
 
   test("buildCommand: java -cp 主类 + --home/--port/--engine-port + L1 kill-switch 透传") {
+    val home = os.Path("/tmp/stand-home")
     val cmd = PerceptionDaemonDock.buildCommand(
-      home = os.Path("/tmp/stand-home"),
+      home = home,
       port = 4567,
       enginePort = 6138,
       llmEnabled = false,
@@ -79,7 +80,9 @@ class PerceptionDaemonLifecycleSpec extends FunSuite:
     assertEquals(c(2), "-cp")
     assertEquals(c(3), "/libs/stand-assembly.jar")
     assertEquals(c(4), "nebflow.perception.PerceptionDaemonMain")
-    assertEquals(c.slice(5, c.size), List("--home", "/tmp/stand-home", "--port", "4567", "--engine-port", "6138"))
+    // --home 参数原样传 home.toString；期望用同一套 Path API 构造（Windows 上
+    // os.Path("/tmp/stand-home") 归一为 <盘符>:\tmp\stand-home，不是 POSIX 字面量）。
+    assertEquals(c.slice(5, c.size), List("--home", home.toString, "--port", "4567", "--engine-port", "6138"))
   }
 
   test("buildCommand: 空 classpath（jpackage 形态）⇒ None——spawn 不可行面") {
