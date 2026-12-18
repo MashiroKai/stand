@@ -20,6 +20,8 @@ import nebflow.shared.*
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.*
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.regex.Pattern
 import scala.concurrent.duration.*
 
 class AnthropicAdapter(
@@ -716,16 +718,25 @@ class AnthropicAdapter(
    * entry only with verified vendor documentation; a missing entry degrades
    * to the window leg + smoke tests, a wrong entry silently caps outputs.
    */
+  // #5431 提交 E（2026-12-19）：glm-5.x 的家族上限按型号放开到 128000——依据等级：
+  // 多家接入商文档一致写 GLM-5.4 单次最大输出 128K、思考与正文共用该额度（官方
+  // 原文未直接打开；故仍保留 400 自愈兜底）。glm-4.x（含 flash 档）与 4.5/4.6
+  // 保持现状 32768，不顺手改。
   private val FamilyOutputCaps: List[(String, Int)] = List(
-    // glm family: zhipu documents output caps well below 128000 across SKUs
-    // (GLM-4.x flash tiers ≤ 8K, 4.5/4.6 ≥ 96K — 32768 is safe on all of them
-    // and still clears MaxThinkingBudget-class budgets via the floor leg).
+    // glm-4.x/4.5/4.6: conservative floor 32768 (GLM-4.x flash tiers ≤ 8K;
+    // 4.5/4.6 ≥ 96K) — unchanged from the clamp batch.
     "glm" -> 32768
   )
+  private val Glm5OutputCap = 128000
+  private val Glm5ModelPattern = Pattern.compile("glm-5(?:[.\\-_]|$)")
 
   private def familyOutputCap(model: String): Option[Int] =
     val m = model.toLowerCase
-    FamilyOutputCaps.collectFirst { case (needle, cap) if m.contains(needle) => cap }
+    if AnthropicAdapter.isMaxTokensDownshifted(providerId, model) then
+      // #5431 提交 E：该型号在本进程曾因 max_tokens 被端点 400 ⇒ 记住并降回 32768。
+      Some(AnthropicAdapter.MaxTokensFallbackCap)
+    else if Glm5ModelPattern.matcher(m).find() then Some(Glm5OutputCap)
+    else FamilyOutputCaps.collectFirst { case (needle, cap) if m.contains(needle) => cap }
 
   /**
    * Window leg: the input shares the context window with the output, so the
@@ -884,8 +895,8 @@ class AnthropicAdapter(
     HttpHeaders.edgeBlockHint(status, body)
 
   def sendMessage(params: SendMessageParams): IO[AdapterResponse] =
-    def attempt(p: SendMessageParams): IO[AdapterResponse] =
-      IO.defer(IO(bodyOf(p, streaming = false).noSpaces)).flatMap { bodyStr =>
+    def attempt(p: SendMessageParams, maxTokensCapOverride: Option[Int] = None): IO[AdapterResponse] =
+      IO.defer(IO(bodyOf(p, streaming = false, maxTokensCapOverride).noSpaces)).flatMap { bodyStr =>
         val request = applyHeaders(
           basicRequest
             .post(uri"$endpoint")
@@ -933,6 +944,19 @@ class AnthropicAdapter(
             s"thinking-passback rejection — degraded retry with thinking disabled: " +
               WireShape.routeLine(providerId, params.model)
           ) *> attempt(thinkingOffParams(params))
+      case e: sttp.client4.HttpError[?]
+          if WireShape.isMaxTokensRejection(e.statusCode.code, Option(e.body).map(_.toString).getOrElse("")) &&
+            maxTokensFor(params) > AnthropicAdapter.MaxTokensFallbackCap =>
+        // #5431 提交 E：端点是 max_tokens 400（不是形状错）⇒ 进程内记住该型号、
+        // 降到 32768 重试一次；后续同型号请求由 familyOutputCap 自动走 32768。
+        val fallback = AnthropicAdapter.MaxTokensFallbackCap
+        AnthropicAdapter.markMaxTokensDownshifted(providerId, params.model)
+        nebflow.shared.NebflowLogger
+          .forName("stand.llm.anthropic")
+          .warn(
+            s"max_tokens rejection — remembered model, downshifting max_tokens to $fallback and retrying once: " +
+              WireShape.routeLine(providerId, params.model)
+          ) *> attempt(params, Some(fallback))
       case other => IO.raiseError(other)
     }
 
@@ -1025,8 +1049,8 @@ class AnthropicAdapter(
     }
 
   def sendMessageStream(params: SendMessageParams): Stream[IO, StreamChunk] =
-    def attempt(p: SendMessageParams): Stream[IO, StreamChunk] =
-      Stream.eval(IO(bodyOf(p, streaming = true).noSpaces)).flatMap { bodyStr =>
+    def attempt(p: SendMessageParams, maxTokensCapOverride: Option[Int] = None): Stream[IO, StreamChunk] =
+      Stream.eval(IO(bodyOf(p, streaming = true, maxTokensCapOverride).noSpaces)).flatMap { bodyStr =>
         Stream.eval(IO.ref(Map.empty[Int, (String, String, StringBuilder)])).flatMap { toolCallState =>
           Stream.eval(IO.ref(Tokens(0, None, None))).flatMap { tokenRef =>
             // 头装配在 .response/.readTimeout 之前完成（后两者返回 StreamRequest，
@@ -1078,6 +1102,23 @@ class AnthropicAdapter(
               )
           )
           .drain ++ attempt(thinkingOffParams(params))
+      case e: sttp.client4.HttpError[?]
+          if WireShape.isMaxTokensRejection(e.statusCode.code, Option(e.body).map(_.toString).getOrElse("")) &&
+            maxTokensFor(params) > AnthropicAdapter.MaxTokensFallbackCap =>
+        // #5431 提交 E：max_tokens 400 自愈——进程内记住该型号并降到 32768 重试
+        // 一次。接缝安全同上：400 在响应头到达，重试前零 StreamChunk 已发出。
+        val fallback = AnthropicAdapter.MaxTokensFallbackCap
+        AnthropicAdapter.markMaxTokensDownshifted(providerId, params.model)
+        Stream
+          .eval(
+            nebflow.shared.NebflowLogger
+              .forName("stand.llm.anthropic")
+              .warn(
+                s"max_tokens rejection — remembered model, downshifting max_tokens to $fallback and retrying once: " +
+                  WireShape.routeLine(providerId, params.model)
+              )
+          )
+          .drain ++ attempt(params, Some(fallback))
       case other => Stream.raiseError(other)
     }
 
@@ -1317,6 +1358,27 @@ end AnthropicAdapter
  * one candidate only — there the two forms coincide.
  */
 object AnthropicAdapter:
+
+  /**
+   * #5431 提交 E（2026-12-19）：max_tokens 400 自愈的降档目标值 = 既有保守
+   * 家族钳（glm-4.x 全族与历史 glm 安全值）。
+   */
+  val MaxTokensFallbackCap: Int = 32768
+
+  /** provider/model → 已在进程内因 max_tokens 400 降档（只存内存，重启清空）。 */
+  private val maxTokensDownshifted = new ConcurrentHashMap[String, java.lang.Boolean]()
+
+  private def downshiftKey(providerId: String, model: String): String = s"$providerId/$model"
+
+  /** 记住某型号在端点 400 后降档（进程内，不落盘、无配置项）。 */
+  def markMaxTokensDownshifted(providerId: String, model: String): Unit =
+    maxTokensDownshifted.put(downshiftKey(providerId, model), java.lang.Boolean.TRUE)
+
+  def isMaxTokensDownshifted(providerId: String, model: String): Boolean =
+    maxTokensDownshifted.get(downshiftKey(providerId, model)) != null
+
+  /** Test/seam hook: forget learned max_tokens downshifts (process-restart semantics). */
+  def clearMaxTokensDownshifted(): Unit = maxTokensDownshifted.clear()
 
   def modelListUrls(baseUrl: String): List[String] =
     val base = baseUrl.replaceAll("/+$", "")

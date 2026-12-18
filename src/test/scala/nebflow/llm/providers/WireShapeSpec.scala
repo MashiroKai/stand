@@ -159,4 +159,33 @@ class WireShapeSpec extends FunSuite:
     val body = """{"error":{"message":"line1\n  line2   spaced"}}"""
     assertEquals(WireShape.upstreamExcerpt(body), "line1 line2 spaced")
   }
+
+  test("P4: #5431-E max_tokens rejections are recognised (400 + max_tokens wording)") {
+    assert(
+      WireShape.isMaxTokensRejection(
+        400,
+        """{"error":{"message":"max_tokens is too large: 128000. This model supports at most 32768 completion tokens."}}"""
+      )
+    )
+    assert(WireShape.isMaxTokensRejection(400, """{"error":{"message":"max_tokens: 200000 > 32768"}}"""))
+    assert(
+      WireShape.isMaxTokensRejection(
+        400,
+        """{"error":{"message":"max output tokens must be <= 32768"}}"""
+      )
+    )
+  }
+
+  test("P5: #5431-E non-max_tokens 400s are NOT max_tokens rejections (no blind retry)") {
+    assert(!WireShape.isMaxTokensRejection(400, """{"error":{"message":"Model \"x\" is not supported"}}"""))
+    assert(
+      !WireShape.isMaxTokensRejection(
+        400,
+        """{"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 200000 tokens."}}"""
+      )
+    )
+    // 状态码不对（401/500）永远不算 400 自愈命中
+    assert(!WireShape.isMaxTokensRejection(401, """{"error":{"message":"max_tokens too large"}}"""))
+    assert(!WireShape.isMaxTokensRejection(500, """{"error":{"message":"max_tokens too large"}}"""))
+  }
 end WireShapeSpec

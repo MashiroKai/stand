@@ -17,7 +17,8 @@ import nebflow.shared.{Defaults, Message, MessageRole}
  * 钉位：
  *   T1  override 腿：辅面值逐字上线，绕过一切钳制腿（探针/小判官零行为变化）。
  *   T2  无窗口、无 thinking ⇒ 常量 128000 逐字上线（钳制全休眠）。
- *   T3  家族帽：glm 系（含大小写/前缀变体）⇒ 32768；非家族模型不受影响。
+ *   T3  家族帽：#5431 提交 E 后 glm-5.x 按型号放开到 128000（大小写/前缀变体
+ *       皆中）；glm-4.x（含 flash 档）/4.5/4.6 保持 32768；非家族模型不受影响。
  *   T4  窗口腿：cw=128000 ⇒ 128000 − 8192 = 119808（留输入余量）。
  *   T5  窗口腿地板：极小窗（cw=8192）⇒ 16384（升额前服务值，不发明新失败态）。
  *   T6  #5431 提交 D 结构保留量：预算 32768 + cw=32768 ⇒ max_tokens=24576、
@@ -90,10 +91,15 @@ class MaxTokensClampSpec extends FunSuite:
 
   // ── T3: family cap ──────────────────────────────────────────────────────
 
-  test("T3: glm 家族帽 32768（大小写/前缀变体皆中），非家族模型不受影响") {
-    assertEquals(capOf(model = "glm-5.3-flash"), 32768)
-    assertEquals(capOf(model = "GLM-5.3"), 32768)
-    assertEquals(capOf(model = "zhipu/glm-4.6"), 32768)
+  test("T3: 家族帽 #5431-E：glm-5.x ⇒ 128000；glm-4.x/4.5/4.6 保持 32768；非家族模型无帽") {
+    assertEquals(capOf(model = "glm-5.3-flash"), 128000)
+    assertEquals(capOf(model = "GLM-5.4"), 128000)
+    assertEquals(capOf(model = "zhipu/glm-5.4"), 128000)
+    assertEquals(capOf(model = "glm-5"), 128000)
+    assertEquals(capOf(model = "glm-4.6"), 32768, "4.6 保持现状")
+    assertEquals(capOf(model = "glm-4.5"), 32768, "4.5 保持现状")
+    assertEquals(capOf(model = "glm-4.5-flash"), 32768, "4.x flash 档保持现状")
+    assertEquals(capOf(model = "GLM-4-flash"), 32768)
     assertEquals(capOf(model = "kimi-for-coding"), 128000, "非家族模型无家族帽")
   }
 
