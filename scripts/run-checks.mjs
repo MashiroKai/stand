@@ -510,6 +510,12 @@ export const CHECKS = [
   // 按需出现（无 disabled 占位）静态门禁（top-pill-spec §4 S1/S2/S3/S5）。
   nodeCheck('top-pill-device', 'check-top-pill-device', ['static', 'frontend']),
   nodeCheck('mobile-canvas-strip', 'check-mobile-canvas-strip'),
+  // Canvas 悬浮按钮设计闸（2026-12-18 作者回滚令 → panel-spec.md §3.3）：悬浮件浮在
+  // 内容上方、内容容器全幅、初态让位写进滚动容器/iframe 文档内部的内边距；硬闸无豁免
+  // 台账（回归 15b9271ef 的 pane 占位带形态必须被静态拦下）。渲染腿 =
+  // tests/canvas-viewer-floating-content.spec.mjs + canvas-all-types-safe-area.spec.mjs；
+  // 外观基线 = mobile-canvas-html（panel.mjs compare all）。
+  nodeCheck('canvas-viewer-floating', 'check-canvas-viewer-floating', ['static']),
   // dock 悬浮批（作者裁定 2026-11-21 10:41「手机端 dock 在其他页面都是悬浮效果，但主会话
   // 却是截断的——落成标准和规范，进行自动化检查，都得是悬浮的」）：这是**第 9 道设计闸**
   // （前 8 道 = 读数/造型/面板/披露/文案/令牌那批），判据面与前 8 道不重叠 —— 前 8 道

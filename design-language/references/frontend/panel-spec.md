@@ -102,6 +102,25 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
    - 动态增减按钮时可通过 `setCorner(corner, nextItems)` 自动在单圆钮与组合胶囊之间切换。
 3. **三端防遮挡与安全区**：桌面亮色、桌面暗色与手机端（390×844）均通过 `--fab-corner-top/right/bottom/left`（手机端底角自动避让 `#mobile-dock` `--mobile-dock-top` 与 `env(safe-area-inset-bottom)`）及滚动体底部净空（`padding-bottom` / `--mobile-scroll-end`）保证零遮挡、零溢出。
 
+### 3.3 Canvas 悬浮按钮（2026-12-18 作者回滚令：按钮浮在内容上方、内容从按钮下方穿过）
+
+> 作者令（2026-12-18 09:51，语境 = 手机看板 HTML 文档查看器）：「回滚顶部与底部的『裁切框』，恢复『悬浮按钮浮在内容上方、内容可以从底部穿过去』的设计；并把这套设计写进设计标准、面板要求和自动化检查。」
+
+1. **悬浮件是浮层，不占位**：Canvas 查看器顶部胶囊/关闭钮与底部工具条/页码点/dock 一律 `position: fixed/absolute` 浮在内容之上，**绝不**在内容容器（`.canvas-tab-pane`）上加 `padding-top` / `padding-bottom` 留出实底占位带，**绝不**用容器裁切（iframe/pane 被垫高缩短成上下两条分界带 = 回归）。内容容器必须**全幅铺满**到视口/面板上下缘，与悬浮件 bbox 重叠，滚动时正文从按钮**下方穿过**。
+2. **初态让位与首尾可达写进滚动容器自己的内边距**：让位随内容一起滚动，而不是由外层容器永久预留。顶部初态让位 = 滚动容器（或 iframe 文档 `body`）的 `padding-top` + `scroll-padding-top`，值取单一来源令牌（桌面 `--cv-safe-top` / 两行返回钮 `--cv-head-2row`；手机 `--mf-strip-h` / `--cv-safe-top`）；底部净空 = `padding-bottom` + `scroll-padding-bottom`，取 `max(--canvas-bottom-clearance, --mobile-scroll-end)`（桌面无 `--mobile-scroll-end` 即 0）。**禁写死像素**。HTML 查看器的滚动在 iframe 文档内部，故让位必须注入文档内（`<style id="nf-mobile-clearance">` 的 `html body{padding-top/bottom; scroll-padding-top/bottom}`，由 `htmlSafeAreaCSS` + `readCanvasSafeAreaInsets` + `observeCanvasSafeArea` 生成/跟随；pane 本身零垫）。
+3. **可读性只许渐变遮罩，不许实底带**：需要保证按钮下文字可读时可用透明→底色渐变 scrim；不得用不透明实底横带把上下切出「分界框」。
+4. **适用范围 = 全部 Canvas 查看器文档格式，手机与桌面同一规则**：HTML（iframe 文档，首要受验面）、Markdown、纯文本、代码（Monaco）、PDF（`.pdf-pages` 自滚容器）、EPUB（`.epub-reader-viewport`）、YAML/可自滚 pane（`.canvas-tab-pane.scrollable`）、图片/视频等舞台型 fit 查看器（在视口内按可用区 fit，不产生可滚占位带）、URL 内置浏览器流与降级卡（`.takeover-viewport` / `.canvas-url-body` 自持滚动内边距）、Office/大文本壳层（壳内自带流内工具条者，由各自滚动区承担）。**HTML 必须在三层检查中各至少一例**。
+5. **禁止形（机器判据，`scripts/check-canvas-viewer-floating.mjs`）**：
+   - **F1**：JS 给 `pane` 挂 `.canvas-viewer-safe-top` / `.canvas-viewer-safe-bottom` 必须同一次 `classList.add()` 带 `'scrollable'`（pane 自身即滚动容器）——HTML/URL 这类内容在内层滚动的 pane 禁挂。
+   - **F2**：通用 `.canvas-viewer-safe-top` / `.canvas-viewer-safe-bottom` 规则必须带 `:not(.canvas-tab-pane)`（或限定于具体自滚容器类如 `.canvas-md-scroll` / `.pdf-pages` / `.takeover-viewport`），防止再次把 pane 裁成占位带。
+   - **F3**：`.takeover-viewer` 本体与 `body.mobile-layer` 下的 `.canvas-tab-pane[data-type="url"]` 禁声明非零 `padding-top` / `padding-bottom`；`.canvas-tab-pane`（非 `.scrollable`）同样禁声明顶/底 padding（唯一例外 = 桌面 URL 页签在流地址栏净空 `.canvas-tab-pane[data-type="url"]` 单条，阻止地址栏钻进桌面悬浮头）。
+   - **F4**：HTML 查看器必须保留文档内让位接线（`htmlSafeAreaCSS` + `id="nf-mobile-clearance"` + `observeCanvasSafeArea`），且 `iframe` 为满幅 `flex:1` 而非被外层 padding 裁短。
+   - **F5**：本规范 §3.3 必须存在（标准与判据同生共死；改判据先改本节）。
+6. **三层自动化检查**：
+   - 静态门：`scripts/check-canvas-viewer-floating.mjs`（注册于 `scripts/run-checks.mjs` · `static` 档，不设豁免台账）；
+   - 渲染断言：`tests/canvas-viewer-floating-content.spec.mjs`（Chromium + WebKit，390×844 手机浅/深 + 桌面，HTML 为主例，断言 iframe/pane 全幅、与上下悬浮 chrome 重叠、文档内 padding/scroll-padding > 0、首块初始在胶囊下、滚到底末块在底部控件之上）与 `tests/canvas-all-types-safe-area.spec.mjs`（全格式矩阵）；
+   - 外观基线：`tests/appearance-baseline/panels/mobile-canvas-html.json`（已批准基线，`node tests/appearance-baseline/panel.mjs compare all` 校验）。
+
 ## 4. 分隔线
 
 默认**无分隔线**（留白分隔，参考面 = 项目面板卡片列表）。密排行列表确需分隔时 =
@@ -176,6 +195,8 @@ node scripts/check-panel-unify.mjs --json       # 机器读
 node scripts/check-panel-unify.mjs --inventory  # 盘点（P1 命中 / P2 登记 / 未收编清查）
 node scripts/check-panel-unify.mjs --root=<dir> # 跑在另一棵检出上（改前/改后对照）
 make panel-unify                                # 单闸入口（= FRONTEND_GATES 成员）
+node scripts/check-canvas-viewer-floating.mjs   # §3.3 Canvas 悬浮按钮静态闸（F1–F5）
+node scripts/check-canvas-viewer-floating.mjs --root=<dir>  # 改前/改后对照（另一棵检出）
 ```
 
 - **P1**（§1.1 登记表）：登记选择器在 CSS 里必须存在；字号 / 字重 / 行高令牌列的
