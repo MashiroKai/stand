@@ -2905,7 +2905,6 @@ function formatUrlDisplay(raw) {
  *  @param {HTMLElement} pane — The tab content pane.
  *  @param {string} url      — The http(s) URL to open. */
 function renderUrlPane(pane, url) {
-  pane.classList.add('canvas-viewer-safe-top');
   if (!/^https?:\/\//i.test(url)) {
     const err = document.createElement('div');
     err.className = 'canvas-url-invalid';
