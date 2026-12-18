@@ -217,6 +217,20 @@ import {
 /** P2: pending B-engine older history pages awaiting A's unchanged/reconcile verdict. */
 const pendingLocalOlderPages = new Map();
 
+// 空页自动回填闸（2026-12-18 recovered-session-open-perf）：一条历史页如果全是
+// 零痕迹系统行（压缩生命周期 notice，重放不产生 .row），视口撑不满 ⇒ 旧逻辑会
+// 立即续拉更旧页，一路串行拉满整个会话（「帮我找一下德…」实测 34 次 getHistory，
+// 16 条/页级联；中继/远程往返下首屏十几秒）。连续 N 页无可见行就停自动续拉，
+// 首屏先可用；用户仍可手动滚顶触发 _primScrollGate。
+const MAX_EMPTY_AUTO_FILL_PAGES = 2;
+function noteEmptyAutoFill(view, mountedRowCount) {
+  if (!view || !view.pagination) return;
+  view.pagination.emptyAutoPages = mountedRowCount > 0 ? 0 : ((view.pagination.emptyAutoPages || 0) + 1);
+}
+function autoFillAllowed(view) {
+  return ((view && view.pagination && view.pagination.emptyAutoPages) || 0) < MAX_EMPTY_AUTO_FILL_PAGES;
+}
+
 function sendOlderHistoryRequest(sid, beforeOffset) {
   const pv = chatViews.primary;
   if (!pv?.pagination || !sid || pv.pagination.loading) return;
@@ -2760,7 +2774,8 @@ onMessage('historyPage', (msg, view) => {
         view.pagination.hasMore = !!msg.hasMore;
       }
       const chat = view.dom?.chat;
-      if (chat && (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+      if (chat && autoFillAllowed(view) &&
+          (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
           view.pagination.hasMore && !view.pagination.loading &&
           state.activeSessionId === sid && view.pagination.offset > 0) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
@@ -2787,7 +2802,8 @@ onMessage('historyPage', (msg, view) => {
     }
     const maybePrefetchTop = () => {
       const chat = view.dom?.chat;
-      if (chat && (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+      if (chat && autoFillAllowed(view) &&
+          (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
           view.pagination.hasMore && !view.pagination.loading &&
           state.activeSessionId === sid && view.pagination.offset > 0) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
@@ -2918,10 +2934,14 @@ onMessage('historyPage', (msg, view) => {
     // scrollbar to trigger _primScrollGate; auto-fetch the next page after layout.
     requestAnimationFrame(() => {
       const chat = view.dom?.chat;
-      if (chat && view.pagination.hasMore && !view.pagination.loading &&
+      const visibleRows = chat ? chat.querySelectorAll('.row').length : 0;
+      noteEmptyAutoFill(view, visibleRows);
+      if (chat && autoFillAllowed(view) && view.pagination.hasMore && !view.pagination.loading &&
           view.pagination.offset > 0 && state.activeSessionId === sid &&
           (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4)) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
+      } else if (visibleRows === 0 && view.pagination.hasMore) {
+        showHistoryEnd();
       }
     });
   } else if (msg.offset >= view.pagination.offset) {
@@ -2978,7 +2998,11 @@ onMessage('historyPage', (msg, view) => {
       if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
       view.pagination.loading = false;
       hideHistoryLoader();
-      if ((chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+      // 整页皆重复键（压缩系统行共享同一 historyRowKey）：页面挂不出任何新行，
+      // 同样计入空页闸，避免「无新行 → 续拉」无限链。
+      noteEmptyAutoFill(view, chat.querySelectorAll('.row').length);
+      if (autoFillAllowed(view) &&
+          (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
           view.pagination.hasMore && !view.pagination.loading &&
           state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
@@ -3009,6 +3033,7 @@ onMessage('historyPage', (msg, view) => {
         chat.style.overflowAnchor = previousOverflowAnchor;
         view.pagination.offset = msg.offset;
         view.pagination.hasMore = msg.hasMore;
+        noteEmptyAutoFill(view, container.querySelectorAll('.row').length);
         prependCachedSessionHistory(sid, fresh, msg.offset, msg.hasMore);
         if (!msg._fromLocalEngine && typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && Array.isArray(msg.messages)) {
           const bKey = 'before:' + (msg.offset + msg.messages.length);
@@ -3028,10 +3053,13 @@ onMessage('historyPage', (msg, view) => {
         hideHistoryLoader();
         // 停在顶部续拉：用户已滚到顶（或页面仍未撑满视口）且还有更旧页 ⇒
         // 不等下一次滚动手势，直接预取下一页（单飞闸在握；hasMore 收口 / 非本会话时不续）。
-        if ((chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+        if (autoFillAllowed(view) &&
+            (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
             view.pagination.hasMore && !view.pagination.loading &&
             state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
           sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
+        } else if (!autoFillAllowed(view) && chat.querySelectorAll('.row').length === 0 && view.pagination.hasMore) {
+          showHistoryEnd();
         }
       },
     }).catch(() => {
