@@ -12,7 +12,9 @@ import java.util.Comparator
  *  1. 分支+工作树+合并意图 → 门检 → 落地 feat/base → 同流程删树删支 → 登记表更新；
  *  2. dirty / pinned / 未合入：不删，写 `.stand/registry/cleanup-manual.jsonl`；
  *  3. 只读批收口（ahead<=0）直接回收；dirty / in-flight 不碰并进人工清单；
- *  4. 过期作废的 LandIntent 释放队列槽位（不再占位）。
+ *  4. 过期作废的 LandIntent 释放队列槽位（不再占位）；
+ *  5. 孤儿登记行（树已不在、无 binding）自动核销/保留并写审计，不动分支（#5453 第三轮）；
+ *  6. Windows node_modules 联接壳残留清理（#5453 第三轮）。
  */
 class WorktreeAutoRecycleSpec extends FunSuite:
 
@@ -82,6 +84,39 @@ class WorktreeAutoRecycleSpec extends FunSuite:
   private def manualCleanupText(repo: Path): String =
     val f = repo.resolve(".stand/registry/cleanup-manual.jsonl")
     if Files.isRegularFile(f) then new String(Files.readAllBytes(f), StandardCharsets.UTF_8) else ""
+
+  private def writeRegistryRow(
+    repo: Path,
+    wtName: String,
+    state: String,
+    branch: String = "",
+    taskId: String = "",
+    pinJson: String = "false",
+    extra: String = ""
+  ): Path =
+    val dir = repo.resolve(".stand/registry")
+    Files.createDirectories(dir)
+    val taskField = if taskId.isEmpty then "" else s""","task_id":"$taskId""""
+    val extraFields = if extra.isEmpty then "" else s",$extra"
+    val json =
+      s"""{"wt":"$wtName","branch":"$branch","purpose":"orphan fixture","owner":"spec","session_id":"s-1","state":"$state","pin":$pinJson$taskField$extraFields}"""
+    val path = dir.resolve(s"$wtName.json")
+    Files.writeString(path, json, StandardCharsets.UTF_8)
+    path
+
+  private def registryText(repo: Path, wtName: String): String =
+    val f = repo.resolve(s".stand/registry/$wtName.json")
+    if Files.isRegularFile(f) then new String(Files.readAllBytes(f), StandardCharsets.UTF_8) else ""
+
+  private def withTempDataRoot[A](f: os.Path => A): A =
+    val prev = nebflow.shared.PathUtil.dataRoot
+    val tmp = os.Path(Files.createTempDirectory("wt-recycle-dataroot-"))
+    try
+      nebflow.shared.PathUtil.setDataRoot(tmp)
+      f(tmp)
+    finally
+      nebflow.shared.PathUtil.setDataRoot(prev)
+      deleteRecursive(Path.of(tmp.toString))
 
   private def submitChange(
     repo: Path,
@@ -338,4 +373,155 @@ class WorktreeAutoRecycleSpec extends FunSuite:
       assertEquals(chAfter.status, ChangeStatus.Ready)
       assertEquals(chAfter.reasonCode, "INTENT_ABORTED_REQUEUED")
     finally deleteRecursive(repo)
+  }
+
+  // ── 5. 孤儿登记行（树已不在、无 binding）自动核销 / 保留（#5453 第三轮） ──
+
+  test("#5455 proof 5: orphan registry rows reconciled with safety gates, audited, branches untouched") {
+    val (repo, _) = initRepo()
+    try
+      // merged branches (tip == feat/base)
+      git(repo, "branch", "feat/act-merged", "feat/base")
+      git(repo, "branch", "feat/bo-merged", "feat/base")
+      // unmerged branches: commit on the branch, then remove its worktree (branch remains)
+      for (name, branch, file) <- List(
+          ("tmp-act-unmerged", "feat/act-unmerged", "u1.txt"),
+          ("tmp-bo-unmerged", "feat/bo-unmerged", "u2.txt"),
+          ("tmp-act-taskterm", "feat/act-taskterm", "u3.txt")
+        )
+      do
+        val tmp = addWorktree(repo, name, branch, "feat/base")
+        commitFile(tmp, file, "unmerged\n", s"commit $file")
+        git(repo, "worktree", "remove", "--force", tmp.toString)
+      // a row whose tree still exists must never be touched
+      addWorktree(repo, "wt-with-tree", "feat/with-tree", "feat/base")
+
+      writeRegistryRow(repo, "wt-m-orphan", "merged", "feat/gone-m")
+      writeRegistryRow(repo, "wt-mpc-orphan", "merged_pending_clean", "")
+      writeRegistryRow(repo, "wt-cnc-orphan", "closed_no_change", "feat/gone-cnc")
+      writeRegistryRow(repo, "wt-act-merged", "active", "feat/act-merged")
+      writeRegistryRow(repo, "wt-act-unmerged", "active", "feat/act-unmerged", taskId = "task-no-such-task")
+      writeRegistryRow(repo, "wt-act-absent", "active", "feat/never-created")
+      writeRegistryRow(repo, "wt-bo-merged", "branch_only", "feat/bo-merged")
+      writeRegistryRow(repo, "wt-bo-unmerged", "branch_only", "feat/bo-unmerged")
+      writeRegistryRow(repo, "wt-pinned", "merged", "feat/gone-pinned", pinJson = "true", extra = """"pin_reason":"keep"""")
+      writeRegistryRow(repo, "wt-bound", "merged", "feat/gone-bound")
+      writeRegistryRow(repo, "wt-with-tree", "merged", "feat/with-tree")
+      val boundStore = new ChangeQueueStore(repo)
+      assert(
+        boundStore
+          .saveBinding(
+            TaskBinding(
+              taskId = "task-bound",
+              repoId = "stand",
+              originDevice = "local",
+              workspaceId = "wt-bound",
+              worktreePath = None,
+              branch = None,
+              baseSha = None,
+              lifecycle = "active",
+              owner = "spec",
+              updatedAt = java.time.Instant.now().toString,
+              worktreeId = "wt-bound"
+            )
+          )
+          .isRight
+      )
+
+      val report = withTempDataRoot { _ =>
+        val ledger = TaskLedgerStore.open()
+        val closedId = ledger.createSyncReturningId(title = "orphan reconcile fixture").fold(e => fail(e.message), identity)
+        ledger.closeSync(closedId).fold(e => fail(e.message), identity)
+        writeRegistryRow(repo, "wt-act-taskterm", "active", "feat/act-taskterm", taskId = s"task-$closedId")
+        ChangeAcceptanceEngine.reconcileQueuedChanges(repo, System.currentTimeMillis())
+      }
+
+      val expectedReleased = Set(
+        "wt-m-orphan",
+        "wt-mpc-orphan",
+        "wt-cnc-orphan",
+        "wt-act-merged",
+        "wt-act-absent",
+        "wt-act-taskterm",
+        "wt-bo-merged"
+      )
+      assertEquals(report.registryReleased.toSet, expectedReleased, report.toString)
+      assertEquals(report.registryKept.toSet, Set("wt-act-unmerged", "wt-bo-unmerged"), report.toString)
+
+      def assertReleased(wt: String, reason: String): Unit =
+        val txt = registryText(repo, wt).replaceAll("""\s*:\s*""", ":")
+        assert(txt.contains("\"state\":\"released\""), s"$wt: $txt")
+        assert(txt.contains("\"released_by\":\"registry-reconcile\""), s"$wt: $txt")
+        assert(txt.contains(reason), s"$wt missing reason $reason: $txt")
+        assert(txt.contains("released_at"), s"$wt missing released_at: $txt")
+
+      assertReleased("wt-m-orphan", "TREE_GONE_STATE_MERGED")
+      assertReleased("wt-mpc-orphan", "TREE_GONE_STATE_MERGED_PENDING_CLEAN")
+      assertReleased("wt-cnc-orphan", "TREE_GONE_STATE_CLOSED_NO_CHANGE")
+      assertReleased("wt-act-merged", "TREE_GONE_BRANCH_MERGED")
+      assertReleased("wt-act-absent", "TREE_GONE_BRANCH_ABSENT")
+      assertReleased("wt-act-taskterm", "TREE_GONE_TASK_TERMINAL")
+      assertReleased("wt-bo-merged", "TREE_GONE_BRANCH_MERGED")
+
+      // kept rows keep their original state and are not marked released
+      assertEquals(registryText(repo, "wt-act-unmerged").contains("released_at"), false, registryText(repo, "wt-act-unmerged"))
+      assertEquals(registryText(repo, "wt-bo-unmerged").contains("released_at"), false, registryText(repo, "wt-bo-unmerged"))
+      assertEquals(registryText(repo, "wt-pinned").contains("released_at"), false, registryText(repo, "wt-pinned"))
+      assertEquals(registryText(repo, "wt-bound").contains("released_at"), false, registryText(repo, "wt-bound"))
+      assertEquals(registryText(repo, "wt-with-tree").contains("released_at"), false, registryText(repo, "wt-with-tree"))
+      assert(registryText(repo, "wt-with-tree").contains("\"merged\""), registryText(repo, "wt-with-tree"))
+      assert(Files.isDirectory(repo.resolve(".stand/worktrees/wt-with-tree")))
+
+      // audit jsonl appended once per release
+      val auditFile = repo.resolve(".stand/registry/registry-reconcile-audit.jsonl")
+      assert(Files.isRegularFile(auditFile), "audit jsonl must be written")
+      val auditLines = new String(Files.readAllBytes(auditFile), StandardCharsets.UTF_8).linesIterator.toList
+      assertEquals(auditLines.size, expectedReleased.size, auditLines.mkString("\n"))
+      expectedReleased.foreach(wt => assert(auditLines.exists(_.contains(s""""wt":"$wt"""")), s"audit missing $wt"))
+
+      // no git ref or branch was touched by reconcile
+      for b <- List("feat/act-merged", "feat/bo-merged", "feat/act-unmerged", "feat/bo-unmerged", "feat/act-taskterm")
+      do assertEquals(gitCode(repo, "show-ref", "--verify", "--quiet", s"refs/heads/$b"), 0, s"branch $b must be kept")
+      assertEquals(git(repo, "rev-parse", "refs/heads/feat/base"), git(repo, "rev-parse", "refs/heads/seed"))
+
+      // idempotent: second run releases nothing new
+      val second = withTempDataRoot { _ => ChangeAcceptanceEngine.reconcileQueuedChanges(repo, System.currentTimeMillis()) }
+      assertEquals(second.registryReleased, Nil, second.toString)
+    finally deleteRecursive(repo)
+  }
+
+  // ── 6. Windows node_modules 联接壳残留清理（#5453 第三轮） ──
+
+  test("#5455 proof 6: junction node_modules residue removed after worktree removal; external target intact") {
+    assume(System.getProperty("os.name", "").toLowerCase.contains("win"), "Windows junction test")
+    val (repo, baseSha) = initRepo()
+    val extDir = Files.createTempDirectory("wt-junction-ext-")
+    try
+      Files.createDirectories(repo.resolve(".git/info"))
+      val exclude = repo.resolve(".git/info/exclude")
+      val cur = if Files.isRegularFile(exclude) then new String(Files.readAllBytes(exclude), StandardCharsets.UTF_8) else ""
+      Files.writeString(exclude, cur + "\nnode_modules\n", StandardCharsets.UTF_8)
+      Files.writeString(extDir.resolve("marker.txt"), "external dependency content\n", StandardCharsets.UTF_8)
+
+      val wtDir = addWorktree(repo, "wt-junction", "feat/junction", "feat/base")
+      val sourceSha = commitFile(wtDir, "feature.txt", "feature work\n", "feature commit")
+      val nm = wtDir.resolve("node_modules")
+      val mk = new ProcessBuilder("cmd", "/c", "mklink", "/J", nm.toString, extDir.toString).redirectErrorStream(true).start()
+      val mkOut = new String(mk.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
+      assertEquals(mk.waitFor(), 0, s"mklink /J failed: $mkOut")
+      writeRegistry(repo, "wt-junction", "feat/junction")
+      val ch = submitChange(repo, "task-junction", "wt-junction", "feat/junction", sourceSha, "idem-junction")
+
+      val notes = DeliveryQueueDriver.runOnce(repo)
+      assert(notes.notes.exists(_.startsWith(s"LANDED: ${ch.changeId}")), notes.notes.mkString(" | "))
+      assertNotEquals(git(repo, "rev-parse", "refs/heads/feat/base"), baseSha)
+
+      assert(!Files.exists(wtDir, java.nio.file.LinkOption.NOFOLLOW_LINKS), s"residue shell must be cleaned: $wtDir")
+      assert(!worktreeListedPaths(repo).exists(_.endsWith("/.stand/worktrees/wt-junction")), worktreeListedPaths(repo).toString)
+      assertNotEquals(gitCode(repo, "show-ref", "--verify", "--quiet", "refs/heads/feat/junction"), 0, "merged branch must be deleted")
+      assertEquals(Files.readString(extDir.resolve("marker.txt"), StandardCharsets.UTF_8), "external dependency content\n", "junction target must be untouched")
+      assertEquals(manualCleanupText(repo), "")
+    finally
+      deleteRecursive(repo)
+      deleteRecursive(extDir)
   }

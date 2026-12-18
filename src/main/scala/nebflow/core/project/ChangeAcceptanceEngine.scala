@@ -103,7 +103,9 @@ object ChangeAcceptanceEngine:
     skipped: List[String] = Nil,
     evaluatedAt: String = "",
     reclaimedWorktrees: List[String] = Nil,
-    manualCleanup: List[String] = Nil
+    manualCleanup: List[String] = Nil,
+    registryReleased: List[String] = Nil,
+    registryKept: List[String] = Nil
   )
 
   def normalizeFullRef(ref: String): String =
@@ -290,6 +292,30 @@ object ChangeAcceptanceEngine:
           git(root, List("branch", s"--set-upstream-to=$shortTarget", branch))
             .flatMap(_ => git(root, List("branch", "-d", branch)))
             .map(_ => ())
+
+  /**
+   * #5455 补充 (#5453 round 3): `git worktree remove` returns rc=0 on Windows but can leave a
+   * junction shell (e.g. `<wt>/node_modules` from the symlink/junction dependency backend) behind.
+   * Remove ONLY that known junction shell via `cmd /c rmdir` (no /S: a junction is removed without
+   * following it; a real non-empty directory is left untouched) and then the worktree directory
+   * itself only when it is now empty. Never recurses into regular files.
+   */
+  private def cleanupWorktreeResidue(wtDir: Path): Unit =
+    val noFollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+    if System.getProperty("os.name", "").toLowerCase.contains("win") && Files.exists(wtDir, noFollow) then
+      val nodeModules = wtDir.resolve("node_modules")
+      if Files.exists(nodeModules, noFollow) then
+        Try(new ProcessBuilder("cmd", "/c", "rmdir", nodeModules.toString).redirectErrorStream(true).start().waitFor())
+        ()
+      val empty =
+        if Files.isDirectory(wtDir, noFollow) then
+          val stream = Files.list(wtDir)
+          try stream.findAny().isEmpty finally stream.close()
+        else false
+      if empty then
+        Try(new ProcessBuilder("cmd", "/c", "rmdir", wtDir.toString).redirectErrorStream(true).start().waitFor())
+        ()
+    ()
 
   private def contentDigest(input: SubmitInput): String =
     val specRefsStr = input.specRefs
@@ -1665,6 +1691,10 @@ object ChangeAcceptanceEngine:
     val nowIso = Instant.now().toString
     var report = CloseoutReport(evaluatedAt = nowIso)
     report = normalizeRepoLedger(root, store, report)
+    // #5455 补充: reconcile orphan registry rows (tree gone, no binding) first, so a row reclaimed
+    // later in this same pass (closed_no_change) is not immediately flipped to released.
+    val (registryReleased, registryKept) = reconcileRegistryRows(root, nowIso)
+    report = report.copy(registryReleased = registryReleased, registryKept = registryKept)
     val changeMap = scala.collection.mutable.Map.from(store.listChanges().map(c => c.changeId -> c))
     val canonical = canonicalRepoId(root)
     val queues = store
@@ -1810,6 +1840,7 @@ object ChangeAcceptanceEngine:
                     git(root, List("worktree", "remove", wtDir.toString)) match
                       case Left(err) => manual("WORKTREE_REMOVE_FAILED", err)
                       case Right(_) =>
+                        cleanupWorktreeResidue(wtDir)
                         val branchDelete =
                           if branchTipOpt.isEmpty then Right(())
                           else deleteBranchMergedInto(root, branch, targetRef)
@@ -1828,6 +1859,118 @@ object ChangeAcceptanceEngine:
                             markRegistryRemoved(root, wtId, "closed_no_change", nowIso)
                             logger.info(s"[closeout] reclaimed no-change worktree $wtId (branch $branch removed or absent)")
                             (List(wtId), Nil)
+
+  /**
+   * #5455 补充（#5453 第三轮孤儿登记行）：自动核销「登记表有行、工作树目录已不存在、无 binding」的孤儿行。
+   * 规则（作者口径，2026-12-19）：
+   *  - 有绑定（binding.worktreeId 或 binding.taskId 命中）⇒ 不碰（由 binding-correct 管理）；
+   *  - pinned ⇒ 不碰；
+   *  - state ∈ {merged, merged_pending_clean, closed_no_change} 且树不存在 ⇒ released；
+   *  - branch_only：分支不存在或已并入目标线 ⇒ released；未并入 ⇒ 保留为分支记录；
+   *  - active（其他非 released）：分支不存在 ⇒ released；分支已并入目标线 ⇒ released；
+   *    任务账终态（completed/closed）⇒ released；否则保留。
+   * 只写 `.stand/registry/<wt>.json`（state=released + released_at/by/reason）与审计
+   * `.stand/registry/registry-reconcile-audit.jsonl`，不动任何分支或 git ref。
+   */
+  private def reconcileRegistryRows(root: Path, nowIso: String): (List[String], List[String]) =
+    val regDir = root.resolve(".stand/registry")
+    if !Files.isDirectory(regDir) then (Nil, Nil)
+    else
+      val store = new ChangeQueueStore(root)
+      val bindings = store.listBindings()
+      val boundWtIds = bindings.map(_.worktreeId.trim).filter(_.nonEmpty).toSet
+      val boundTaskIds = bindings.map(_.taskId.trim).filter(_.nonEmpty).toSet
+      val targetRef = DeliveryMergeCoordinator
+        .resolvePolicy(root, None)
+        .toOption
+        .map(p => normalizeFullRef(p.integrationLine))
+        .getOrElse("refs/heads/feat/base")
+      val targetShaOpt = revParseCommit(root, targetRef)
+      val released = List.newBuilder[String]
+      val kept = List.newBuilder[String]
+      def taskTerminal(taskId: String): Boolean =
+        val raw = taskId.trim
+        if raw.isEmpty then false
+        else
+          val candidates = List(raw, raw.stripPrefix("task-"), raw.stripPrefix("#")).distinct.filter(_.nonEmpty)
+          candidates.exists { id =>
+            Try(TaskLedgerStore.open().findSync(id).map(_.status)).toOption.flatten.exists { st =>
+              st == TaskLedgerStore.Status.Completed || st == TaskLedgerStore.Status.Closed
+            }
+          }
+      def audit(wt: String, obj: io.circe.JsonObject, reason: String): Unit =
+        Try {
+          val file = regDir.resolve("registry-reconcile-audit.jsonl")
+          val entry = Json.obj(
+            "at" -> nowIso.asJson,
+            "kind" -> "registry-reconcile".asJson,
+            "wt" -> wt.asJson,
+            "state_before" -> obj("state").flatMap(_.asString).getOrElse("").asJson,
+            "state_after" -> "released".asJson,
+            "branch" -> obj("branch").flatMap(_.asString).getOrElse("").asJson,
+            "task_id" -> obj("task_id").flatMap(_.asString).getOrElse("").asJson,
+            "reason" -> reason.asJson,
+            "actor" -> "reconcile-registry".asJson,
+            "source" -> "ChangeAcceptanceEngine.reconcileQueuedChanges".asJson
+          )
+          Files.writeString(file, entry.noSpaces + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        }
+        ()
+      val entries =
+        val stream = Files.list(regDir)
+        try
+          stream.toArray
+            .map(_.asInstanceOf[Path])
+            .filter(p => p.getFileName.toString.endsWith(".json") && !p.getFileName.toString.startsWith("."))
+            .toList
+        finally stream.close()
+      entries.foreach { path =>
+        val stem = path.getFileName.toString.stripSuffix(".json")
+        if Files.isRegularFile(path) && !Files.isSymbolicLink(path) then
+          readRegistryObject(root, stem) match
+            case None => ()
+            case Some(obj) =>
+              val wt = obj("wt").flatMap(_.asString).getOrElse(stem)
+              val state = obj("state").flatMap(_.asString).getOrElse("")
+              val branch = obj("branch").flatMap(_.asString).getOrElse("").trim
+              val taskId = obj("task_id").flatMap(_.asString).getOrElse("").trim
+              val treeExists = Files.isDirectory(root.resolve(".stand/worktrees").resolve(wt))
+              val hasBinding = boundWtIds.contains(wt) || (taskId.nonEmpty && boundTaskIds.contains(taskId))
+              val pinned = isRegistryPinned(root, wt).isDefined || obj("pin").flatMap(_.asBoolean).getOrElse(false)
+              if state == "released" || treeExists || hasBinding || pinned then ()
+              else
+                val branchTip = if branch.nonEmpty then revParseCommit(root, s"refs/heads/$branch") else None
+                val branchAbsent = branch.isEmpty || branchTip.isEmpty
+                val branchMerged = branchTip.exists(tip => targetShaOpt.exists(t => isAncestor(root, tip, t)))
+                val reasonOpt: Option[String] =
+                  if state == "merged" then Some("TREE_GONE_STATE_MERGED")
+                  else if state == "merged_pending_clean" then Some("TREE_GONE_STATE_MERGED_PENDING_CLEAN")
+                  else if state == "closed_no_change" then Some("TREE_GONE_STATE_CLOSED_NO_CHANGE")
+                  else if state == "branch_only" then
+                    if branchAbsent then Some("TREE_GONE_BRANCH_ABSENT")
+                    else if branchMerged then Some("TREE_GONE_BRANCH_MERGED")
+                    else None
+                  else if state == "active" then
+                    if branchAbsent then Some("TREE_GONE_BRANCH_ABSENT")
+                    else if branchMerged then Some("TREE_GONE_BRANCH_MERGED")
+                    else if taskTerminal(taskId) then Some("TREE_GONE_TASK_TERMINAL")
+                    else None
+                  else None
+                reasonOpt match
+                  case Some(reason) =>
+                    val updated = obj
+                      .add("state", "released".asJson)
+                      .add("released_at", nowIso.asJson)
+                      .add("released_by", "registry-reconcile".asJson)
+                      .add("release_reason", reason.asJson)
+                    writeRegistryObject(root, stem, updated)
+                    audit(wt, obj, reason)
+                    released += wt
+                    logger.info(s"[registry-reconcile] released orphan row $wt (state=$state reason=$reason)")
+                  case None =>
+                    kept += wt
+      }
+      (released.result(), kept.result())
 
   /** 账本索引归一（只动 .stand/change-queue/{queues,changes} 下的 JSON，不动 git）；幂等。 */
   private def normalizeRepoLedger(root: Path, store: ChangeQueueStore, report0: CloseoutReport): CloseoutReport =
@@ -2149,7 +2292,7 @@ object ChangeAcceptanceEngine:
                 store.saveCleanupJob(failed)
                 appendManualCleanup(root, current.worktreeId, wtPath.toString, current.branch, "WORKTREE_REMOVE_FAILED", "executeCleanup", err)
                 return Right(failed)
-              case Right(_) => ()
+              case Right(_) => cleanupWorktreeResidue(wtPath)
           current = current.copy(worktreeRemoved = true, status = CleanupStatus.WorktreeRemoved, reasonCode = "WORKTREE_REMOVED", detail = "Worktree removed; pending branch delete", updatedAt = Instant.now().toString)
           store.saveCleanupJob(current)
 
