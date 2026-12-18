@@ -18,14 +18,14 @@ import { escapeHtml, statusIcon } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import {
   listRecordings, getRecording, uploadRecordingAudio, importRecording, retryRecording,
-  cancelRecording, deleteRecording, exportRecording, renameSpeakers, registerVoiceprint,
+  cancelRecording, deleteRecording, exportRecording, summarizeRecording, renameSpeakers, registerVoiceprint,
   listVoiceprints, listRecordingEngines, setEngineRoles, subscribeRecordingUpdates,
   RecordingApiError, listProjectNames,
 } from './recordingApi.js';
 import {
   recordStatusView, recordMetaParts, engineShortName, formatClock, progressView,
   transcriptBlocks, transcriptPlainText, forwardSourceOf, speakerDisplayName, speakerLabelsOf, audioUrlOf,
-  playableAudioUrl, revokePlayableAudioUrl,
+  playableAudioUrl, revokePlayableAudioUrl, summaryView,
 } from './recordingPanelCore.js';
 import { errorView, engineUsable } from './recordingApiCore.js';
 import { openVoiceprintDialog } from './recordingVoiceprints.js';
@@ -33,6 +33,7 @@ import { buildFieldShell } from '../socialSearchCore.js';
 import { setSearchValue } from '../searchFieldGuard.js';
 import { toggleHTML, setToggleState } from '../toggle.js';
 import { createStandSelect } from '../components/standSelect.js';
+import '../mdRender.js';
 import {
   captureElapsedS, startCapture, stopCapture, cancelCapture, isCapturing, titleStamp,
 } from './recordingCapture.js';
@@ -83,6 +84,8 @@ const detail = {
   query: '',
   playing: false,
   currentS: 0,
+  /** 原文 / 整理稿视图（成稿不在时强制回原文）。 */
+  summaryMode: 'original',
 };
 
 /** 列表页 DOM 句柄（buildRecordingListFace 建）。 */
@@ -862,6 +865,7 @@ function enterDetail(id) {
   detail.query = '';
   detail.playing = false;
   detail.currentS = 0;
+  detail.summaryMode = 'original';
   destroyAudio();
   paintDetail();
   void loadDetail(id);
@@ -1092,6 +1096,10 @@ function turnsHtml() {
       + `<div class="rm-errbox-line">${escapeHtml(notGranted ? t('recording.doc.errNotGrantedHint') : t('recording.doc.errGenericHint'))}</div>`
       + `</div>`;
   }
+  const sv = summaryView(d, detail.summaryMode);
+  if (sv.active === 'summary') {
+    return `<div class="rm-summary-body" data-rm-summary>${window.renderMarkdown(sv.markdown, { security: 'external', cache: false })}</div>`;
+  }
   const all = transcriptBlocks(d, detail.vpNames);
   if (!all.length) return `<div class="rm-note">${escapeHtml(t('recording.doc.emptyNote'))}</div>`;
   const q = detail.query.trim().toLowerCase();
@@ -1166,6 +1174,30 @@ function statusBlockHtml(d) {
   return html;
 }
 
+/** 「整理」控制条（流内次按钮，不占顶栏胶囊 / 右下 FAB 行）。 */
+function summaryBarHtml(d) {
+  if (!d) return '';
+  const st = recordStatusView(d);
+  if (st.running || st.errorCode) return '';
+  if (!transcriptBlocks(d, detail.vpNames).length) return '';
+  const sv = summaryView(d, detail.summaryMode);
+  const busy = detail.busy === 'summarize';
+  const actionLabel = busy
+    ? t('recording.summary.busy')
+    : t(sv.hasSummary ? 'recording.summary.retry' : 'recording.summary.action');
+  const actionBtn = `<button type="button" class="ds-btn-row__item" data-rm-act="summarize"${busy ? ' disabled' : ''}>${escapeHtml(actionLabel)}</button>`;
+  if (!sv.hasSummary) {
+    return `<div class="ds-btn-row rm-summary-row" role="group" aria-label="${escapeHtml(t('recording.summary.label'))}">${actionBtn}</div>`;
+  }
+  const viewBtn = (value, label) =>
+    `<button type="button" class="ds-btn-row__item" data-rm-act="summary-view" data-rm-view="${value}" aria-pressed="${sv.active === value ? 'true' : 'false'}">${escapeHtml(label)}</button>`;
+  return `<div class="ds-btn-row rm-summary-row" role="group" aria-label="${escapeHtml(t('recording.summary.label'))}">`
+    + viewBtn('original', t('recording.summary.original'))
+    + viewBtn('summary', t('recording.summary.view'))
+    + actionBtn
+    + `</div>`;
+}
+
 function detailHtml() {
   const parts = [];
   if (detail.loading && !detail.data) {
@@ -1192,6 +1224,7 @@ function detailHtml() {
     if (detail.exported) {
       parts.push(`<div class="rm-note">${escapeHtml(t('recording.doc.exportedLine', { path: String(detail.exported.markdownPath || '') }))}</div>`);
     }
+    parts.push(summaryBarHtml(d));
     parts.push(`<div class="rm-turns" data-rm-turns>${turnsHtml()}</div>`);
   }
   return `<div class="rm-detail">${parts.join('')}</div>`;
@@ -1463,6 +1496,12 @@ async function handleDetailAct(kind, el, ev) {
   if (kind === 'seek') { seekByClick(el, ev); return; }
   if (kind === 'find') { toggleFind(); return; }
   if (kind === 'export') { await runExport({ download: true }); return; }
+  if (kind === 'summarize') { await runSummarize(); return; }
+  if (kind === 'summary-view') {
+    detail.summaryMode = el?.getAttribute('data-rm-view') === 'summary' ? 'summary' : 'original';
+    paintDetail();
+    return;
+  }
   if (kind === 'forward') { await runForward(); return; }
   if (kind === 'voiceprints') {
     openVoiceprintDialog({ recordings: list.items.length ? list.items : (detail.data ? [detail.data] : []) });
@@ -1564,6 +1603,30 @@ async function runExport({ download = true } = {}) {
     paintDetail();
   }
   return detail.exported;
+}
+
+/** 「整理」：只调一次后端；失败只落 actionError，原文与当前视图不动；成功切到整理稿。 */
+async function runSummarize() {
+  const id = detail.id;
+  if (!id || detail.busy) return;
+  detail.busy = 'summarize';
+  detail.actionError = null;
+  paintDetail();
+  try {
+    const rec = await summarizeRecording(id);
+    const sv = summaryView(rec, 'summary');
+    if (rec) detail.data = rec;
+    if (!sv.hasSummary) {
+      detail.actionError = { code: 'SUMMARIZE_EMPTY', message: t('recording.summary.empty') };
+    } else {
+      detail.summaryMode = 'summary';
+    }
+  } catch (err) {
+    detail.actionError = errInfo(err);
+  } finally {
+    detail.busy = '';
+    paintDetail();
+  }
 }
 
 async function runForward() {

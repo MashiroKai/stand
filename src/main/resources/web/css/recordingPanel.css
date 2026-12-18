@@ -1313,3 +1313,35 @@ body.mobile-layer .rm-sheet-item--manage {
 }
 .recording-speaker-note { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); line-height: var(--ds-lh-body); overflow-wrap: anywhere; }
 .recording-speaker-actions { justify-content: flex-end; }
+
+/* ── 整理控制条与整理稿正文（小版）────────────────────────────────────────
+   流内次按钮组：继承 .ds-btn-row / .ds-btn-row__item 共享胶囊与选中态；
+   320px 极窄视口允许换行，不贴线/不穿字。整理稿正文按 Markdown 渲染后限制宽度。 */
+.recording-doc-summary-row,
+body.mobile-layer .rm-summary-row {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  max-width: 100%;
+}
+.recording-doc-summary,
+body.mobile-layer .rm-summary-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: var(--ds-lh-body);
+  color: var(--ds-text);
+}
+.recording-doc-summary { font-size: var(--ds-fs-body); }
+body.mobile-layer .rm-summary-body { font-size: var(--mfs-callout); }
+.recording-doc-summary pre,
+.recording-doc-summary table,
+body.mobile-layer .rm-summary-body pre,
+body.mobile-layer .rm-summary-body table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.recording-doc-summary img,
+body.mobile-layer .rm-summary-body img { max-width: 100%; height: auto; }
+.recording-doc-summary > :first-child,
+body.mobile-layer .rm-summary-body > :first-child { margin-top: 0; }
+.recording-doc-summary > :last-child,
+body.mobile-layer .rm-summary-body > :last-child { margin-bottom: 0; }

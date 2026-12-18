@@ -20,16 +20,17 @@ import { escapeHtml, statusIcon } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import { openTab, getTabPane, closeTab, updateBrowserTabMeta } from '../canvas.js';
 import {
-  getRecording, exportRecording, retryRecording, cancelRecording, deleteRecording,
+  getRecording, exportRecording, summarizeRecording, retryRecording, cancelRecording, deleteRecording,
   renameSpeakers, registerVoiceprint, listVoiceprints, subscribeRecordingUpdates, RecordingApiError,
 } from './recordingApi.js';
 import {
   recordStatusView, recordMetaParts, progressView, transcriptBlocks, transcriptPlainText,
   forwardSourceOf, formatClock, speakerDisplayName, speakerLabelsOf, audioUrlOf,
-  playableAudioUrl, revokePlayableAudioUrl,
+  playableAudioUrl, revokePlayableAudioUrl, summaryView,
 } from './recordingPanelCore.js';
 import { errorView } from './recordingApiCore.js';
 import { toggleHTML, setToggleState } from '../toggle.js';
+import '../mdRender.js';
 
 const TAB_PREFIX = 'recording:';
 const PANE_ID = 'recording-doc';
@@ -85,7 +86,7 @@ function pageState(id) {
     st = {
       detail: null, loading: false, loadError: null, exported: null, busy: '', actionError: null,
       notice: '', sheet: null, termsOpen: false, playing: false, activeIdx: -1,
-      audio: null, audioUrl: '',
+      audio: null, audioUrl: '', summaryMode: 'original',
     };
     pages.set(id, st);
   }
@@ -352,6 +353,31 @@ function chipsHtml(detail) {
     + `</div>`;
 }
 
+/** 「整理」控制条：无成稿 = 单枚次按钮「整理」；有成稿 = 原文/整理稿切换 + 「重新整理」。 */
+function summaryBarHtml(id, detail) {
+  if (!id || !detail) return '';
+  const st = pageState(id);
+  const rs = recordStatusView(detail);
+  const blocks = transcriptBlocks(detail, vpNames);
+  if (rs.running || rs.errorCode || !blocks.length) return '';
+  const sv = summaryView(detail, st.summaryMode);
+  const busy = st.busy === 'summarize';
+  const actionLabel = busy
+    ? t('recording.summary.busy')
+    : t(sv.hasSummary ? 'recording.summary.retry' : 'recording.summary.action');
+  const actionBtn = `<button type="button" class="ds-btn-row__item" data-recording-act="summarize"${busy ? ' disabled' : ''}>${escapeHtml(actionLabel)}</button>`;
+  if (!sv.hasSummary) {
+    return `<div class="ds-btn-row recording-doc-summary-row" role="group" aria-label="${escapeHtml(t('recording.summary.label'))}">${actionBtn}</div>`;
+  }
+  const viewBtn = (value, label) =>
+    `<button type="button" class="ds-btn-row__item" data-recording-act="summary-view" data-rec-view="${value}" aria-pressed="${sv.active === value ? 'true' : 'false'}">${escapeHtml(label)}</button>`;
+  return `<div class="ds-btn-row recording-doc-summary-row" role="group" aria-label="${escapeHtml(t('recording.summary.label'))}">`
+    + viewBtn('original', t('recording.summary.original'))
+    + viewBtn('summary', t('recording.summary.view'))
+    + actionBtn
+    + `</div>`;
+}
+
 /** 正文（说话人分块 + 时间戳）；可播时每句是按钮（点句跳播）。 */
 function bodyHtml(id, detail) {
   const summary = detail || {};
@@ -372,6 +398,11 @@ function bodyHtml(id, detail) {
       + `<div class="recording-doc-error-hint">${escapeHtml(hint)}</div>`
       + `</div>`;
   }
+  const st0 = pageState(id);
+  const sv = summaryView(summary, st0.summaryMode);
+  if (sv.active === 'summary') {
+    return `<div class="recording-doc-summary" data-rec-summary>${window.renderMarkdown(sv.markdown, { security: 'external', cache: false })}</div>`;
+  }
   const blocks = transcriptBlocks(summary, vpNames);
   if (!blocks.length) {
     return `<div class="recording-doc-note">${escapeHtml(t('recording.doc.emptyNote'))}</div>`;
@@ -380,7 +411,6 @@ function bodyHtml(id, detail) {
     ? `<div class="recording-doc-warn">${escapeHtml(t('recording.doc.truncatedWarn'))}</div>`
     : '';
   const playable = hasPlayer(detail);
-  const st0 = pageState(id);
   const q = String(st0.query || '').trim().toLowerCase();
   const turns = blocks.map((b, idx) => {
     if (q && !String(b.text || '').toLowerCase().includes(q) && !String(b.name || '').toLowerCase().includes(q)) return '';
@@ -527,6 +557,7 @@ function pageHtml(id) {
     + actionError + notice + exported
     + termsHtml(st)
     + retryRow
+    + summaryBarHtml(id, detail)
     + `<div class="recording-doc-body">${bodyHtml(id, detail || {})}</div>`
     + `</div>`
     + `${fab}`
@@ -627,6 +658,30 @@ async function runExport(id, { download = false } = {}) {
     paint(id);
   }
   return st.exported;
+}
+
+/** 「整理」：只调一次后端（失败原样显示错误，原转写与当前视图不动）；成功切到整理稿。 */
+async function runSummarize(id) {
+  const st = pageState(id);
+  if (st.busy) return;
+  st.busy = 'summarize';
+  st.actionError = null;
+  paint(id);
+  try {
+    const rec = await summarizeRecording(id);
+    const sv = summaryView(rec, 'summary');
+    if (rec) st.detail = rec;
+    if (!sv.hasSummary) {
+      st.actionError = { code: 'SUMMARIZE_EMPTY', message: t('recording.summary.empty') };
+    } else {
+      st.summaryMode = 'summary';
+    }
+  } catch (err) {
+    st.actionError = actionErrorOf(err);
+  } finally {
+    st.busy = '';
+    paint(id);
+  }
 }
 
 function downloadMarkdown(exported, title) {
@@ -860,6 +915,12 @@ function onPaneClick(ev) {
   }
   const kind = act.getAttribute('data-recording-act');
   if (kind === 'export') { void runExport(id, { download: true }); return; }
+  if (kind === 'summarize') { void runSummarize(id); return; }
+  if (kind === 'summary-view') {
+    st.summaryMode = act.getAttribute('data-rec-view') === 'summary' ? 'summary' : 'original';
+    paint(id);
+    return;
+  }
   if (kind === 'forward') { void runForward(id); return; }
   if (kind === 'retry') { void runRetry(id); return; }
   if (kind === 'cancel') { void runCancel(id); return; }

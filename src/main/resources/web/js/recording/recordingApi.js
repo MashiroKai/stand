@@ -236,6 +236,21 @@ export async function exportRecording(id) {
 }
 
 /**
+ * 「整理」：把已落盘的转写交给现有文本模型整理成书面成稿（只读原文，失败不影响原文/音频）。
+ * @param {string} id
+ * @param {string} [prompt] 可选整理要求（省略 = 后端默认话术）
+ * @returns {Promise<Record<string, any>>} 更新后的录音详情（含 summaryMarkdown / summaryAtMs / summaryModel）
+ */
+export async function summarizeRecording(id, prompt) {
+  /** @type {Record<string, string>} */
+  const body = {};
+  const text = String(prompt ?? '').trim();
+  if (text) body.prompt = text;
+  const resp = await request(`/recordings/${encodeURIComponent(id)}/summarize`, { method: 'POST', body });
+  return resp.recording || null;
+}
+
+/**
  * 删除录音（记录 + 音频 + 已导出的 md）。
  * @param {string} id
  * @returns {Promise<void>}

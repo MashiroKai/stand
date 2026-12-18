@@ -709,6 +709,247 @@ async function mobilePass(browser, colorScheme, tag) {
   await s.close();
 }
 
+const SUMMARY_MD = '# 会议纪要\n\n- **结论**：方案已确认，按原计划推进。';
+
+function summaryApiFixture() {
+  const detail = { ...DETAIL, segments: SEGMENTS, summaryMarkdown: null, summaryStatus: null, summaryAtMs: null, summaryModel: null };
+  const summarizeStub = { body: { ok: true, recording: null } };
+  const applySummary = () => {
+    const next = {
+      ...detail,
+      summaryMarkdown: SUMMARY_MD,
+      summaryStatus: 'ready',
+      summaryAtMs: 1797295771000,
+      summaryModel: 'stub-small',
+    };
+    Object.assign(detail, next);
+    summarizeStub.status = 200;
+    summarizeStub.body = { ok: true, recording: next };
+    return next;
+  };
+  const api = {
+    ...API,
+    '/api/recordings/rec-8eff4aea': { body: { ok: true, recording: detail } },
+    '/api/recordings/rec-8eff4aea/summarize': summarizeStub,
+  };
+  return { api, detail, summarizeStub, applySummary };
+}
+
+function summaryGeom(page) {
+  return page.evaluate(() => {
+    const p = document.querySelector('.mobile-page[data-page="recording-detail"]');
+    const bar = p?.querySelector('.rm-summary-row');
+    const btns = bar ? [...bar.querySelectorAll('button')] : [];
+    const vw = window.innerWidth;
+    const rect = (el) => {
+      const r = el.getBoundingClientRect();
+      return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height };
+    };
+    const rects = btns.map(rect);
+    const overlaps = [];
+    for (let i = 0; i < rects.length; i += 1) {
+      for (let j = i + 1; j < rects.length; j += 1) {
+        const a = rects[i];
+        const b = rects[j];
+        if (a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5) overlaps.push([i, j]);
+      }
+    }
+    const clips = btns.map((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1);
+    const cap = p?.closest('.mobile-page')?.querySelector('.mobile-panel-capsule')
+      || document.querySelector('.mobile-panel-capsule');
+    const capR = cap ? rect(cap) : null;
+    const fab = p?.closest('.mobile-page')?.querySelector('.rm-fab-primary');
+    const fabR = fab && !fab.hidden ? rect(fab) : null;
+    const hits = (r, x) => !!x && r.l < x.r - 0.5 && x.l < r.r - 0.5 && r.t < x.b - 0.5 && x.t < r.b - 0.5;
+    return {
+      vw,
+      labels: btns.map((b) => b.textContent.trim()),
+      rects,
+      overlaps,
+      clips,
+      btnOut: rects.some((r) => r.l < 8 || r.r > vw - 8),
+      overCapsule: capR ? rects.some((r) => hits(r, capR)) : false,
+      overFab: fabR ? rects.some((r) => hits(r, fabR)) : false,
+      capText: cap ? cap.textContent.trim() : '',
+      capH: capR ? Math.round(capR.h) : 0,
+      docScrollW: document.documentElement.scrollWidth,
+      pageScrollW: p ? p.scrollWidth : 0,
+    };
+  });
+}
+
+/** 手机端「整理」小版：390 与 320 宽都要过（次按钮不贴线/不穿字/不重叠/不挤标题胶囊）。 */
+async function mobileSummaryPass(browser, width, tag) {
+  const { api, detail, summarizeStub, applySummary } = summaryApiFixture();
+  const s = await createSession(browser, {
+    width, height: width <= 320 ? 700 : 844, isMobile: true, hasTouch: true, colorScheme: 'dark', apiStubs: api,
+  });
+  const calls = [];
+  s.page.on('request', (req) => {
+    const u = new URL(req.url());
+    if (u.pathname === '/api/recordings/rec-8eff4aea/summarize') calls.push({ method: req.method(), body: req.postData() || '' });
+  });
+  const openDetail = async () => {
+    await s.page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
+    await settle(s.page, 350);
+    await s.page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="recordings"]').click();
+    await settle(s.page, 550);
+    await s.page.locator('.mobile-page[data-page="recordings"] [data-rm-open="rec-8eff4aea"]').click();
+    await settle(s.page, 650);
+  };
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 800);
+  await openDetail();
+
+  const before = await summaryGeom(s.page);
+  ok(`mobile-summary/${tag} 无成稿时只有「整理」次按钮且几何安全`,
+    JSON.stringify(before.labels) === JSON.stringify(['整理']) && before.overlaps.length === 0
+    && before.clips.every((c) => !c) && !before.btnOut && !before.overCapsule && !before.overFab
+    && before.docScrollW <= width && before.pageScrollW <= width + 1
+    && before.capText.includes('上线验证') && before.capH > 0,
+    JSON.stringify(before));
+  ok(`mobile-summary/${tag} 初始原文逐句可见（负控基线）`,
+    await s.page.locator('.mobile-page[data-page="recording-detail"] .rm-seg').count() === 3);
+  await shot(s.page, `recording-mobile-summary-before-${width}-${tag}`);
+
+  applySummary();
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-act="summarize"]').click();
+  await settle(s.page, 650);
+  const after = await summaryGeom(s.page);
+  const summary = await s.page.evaluate(() => {
+    const body = document.querySelector('.mobile-page[data-page="recording-detail"] [data-rm-summary]');
+    return {
+      present: !!body,
+      text: body?.innerText?.replace(/\s+/g, ' ').trim() || '',
+      html: body?.innerHTML || '',
+      segs: document.querySelectorAll('.mobile-page[data-page="recording-detail"] .rm-seg').length,
+    };
+  });
+  ok(`mobile-summary/${tag} 点「整理」→ 调一次接口并切到整理稿（三段切换钮几何安全）`,
+    calls.length === 1 && calls[0].method === 'POST'
+    && JSON.stringify(after.labels) === JSON.stringify(['原文', '整理稿', '重新整理'])
+    && after.overlaps.length === 0 && after.clips.every((c) => !c) && !after.btnOut
+    && !after.overCapsule && !after.overFab
+    && after.docScrollW <= width && after.pageScrollW <= width + 1
+    && after.capText.includes('上线验证'),
+    JSON.stringify({ calls, after }));
+  ok(`mobile-summary/${tag} 成稿渲染出来且原文分段未被改写/未显示`,
+    summary.present && summary.text.includes('方案已确认') && /<strong>/i.test(summary.html) && summary.segs === 0,
+    JSON.stringify({ summary: { ...summary, html: summary.html.slice(0, 120) } }));
+  ok(`mobile-summary/${tag} 成稿后原记录 segments 仍在（原文与成稿并存）`,
+    Array.isArray(detail.segments) && detail.segments.length === 3 && String(detail.segments[0].text).includes('第一段第一句话'),
+    JSON.stringify(detail.segments));
+  await shot(s.page, `recording-mobile-summary-after-${width}-${tag}`);
+
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-view="original"]').click();
+  await settle(s.page, 300);
+  ok(`mobile-summary/${tag} 切回原文：逐句复习 + 视角按钮态正确`,
+    await s.page.locator('.mobile-page[data-page="recording-detail"] .rm-seg').count() === 3
+    && await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-view="original"]').getAttribute('aria-pressed') === 'true'
+    && await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-summary]').count() === 0);
+  await shot(s.page, `recording-mobile-summary-original-${width}-${tag}`);
+
+  // 失败负控：模型失败 → 明确错误提示，原转写仍在，成稿不被清空/覆盖。
+  summarizeStub.status = 502;
+  summarizeStub.body = { ok: false, code: 'SUMMARIZE_FAILED', error: '模型不可用' };
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-act="summarize"]').click();
+  await settle(s.page, 500);
+  const failed = await s.page.evaluate(() => {
+    const p = document.querySelector('.mobile-page[data-page="recording-detail"]');
+    return {
+      err: p?.querySelector('[role="alert"]')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+      segs: p?.querySelectorAll('.rm-seg').length || 0,
+      toggle: !!p?.querySelector('[data-rm-view="summary"]'),
+    };
+  });
+  ok(`mobile-summary/${tag} 失败负控：显示错误码与原因、原文仍在、成稿入口保留`,
+    failed.err.includes('SUMMARIZE_FAILED') && failed.err.includes('模型不可用')
+    && failed.segs === 3 && failed.toggle, JSON.stringify(failed));
+  await shot(s.page, `recording-mobile-summary-failed-${width}-${tag}`);
+
+  // 刷新后成稿仍在（后端已持久化，GET 详情回带 summary 字段）。
+  summarizeStub.status = 200;
+  summarizeStub.body = { ok: true, recording: detail };
+  await s.page.reload({ waitUntil: 'domcontentloaded' });
+  await settle(s.page, 1400);
+  await openDetail();
+  const persisted = await summaryGeom(s.page);
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-view="summary"]').click();
+  await settle(s.page, 300);
+  const persistedText = await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-summary]').innerText().catch(() => '');
+  ok(`mobile-summary/${tag} 刷新后成稿仍在且可切回整理稿`,
+    JSON.stringify(persisted.labels) === JSON.stringify(['原文', '整理稿', '重新整理'])
+    && persistedText.includes('方案已确认'), JSON.stringify({ labels: persisted.labels, persistedText }));
+  ok(`mobile-summary/${tag} 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await s.close();
+}
+
+/** 桌面端「整理」小版：入口/切换/负控与手机同源。 */
+async function desktopSummaryPass(browser, tag) {
+  const { api, summarizeStub, applySummary } = summaryApiFixture();
+  const s = await createSession(browser, { width: 1440, height: 900, colorScheme: 'dark', apiStubs: api });
+  const calls = [];
+  s.page.on('request', (req) => {
+    const u = new URL(req.url());
+    if (u.pathname === '/api/recordings/rec-8eff4aea/summarize') calls.push({ method: req.method() });
+  });
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 700);
+  await openRecordingsPanel(s, `summary-desktop/${tag}`);
+  await s.page.locator('[data-recording-open="rec-8eff4aea"]').click();
+  await settle(s.page, 700);
+  const before = await s.page.evaluate(() => {
+    const pane = document.getElementById('recording-doc');
+    return {
+      labels: [...(pane?.querySelectorAll('.recording-doc-summary-row button') || [])].map((b) => b.textContent.trim()),
+      tools: [...(pane?.querySelectorAll('.recording-doc-tool') || [])].map((b) => b.getAttribute('data-recording-act')),
+      segs: pane?.querySelectorAll('.recording-doc-seg').length || 0,
+    };
+  });
+  ok(`desktop-summary/${tag} 入口在正文流内且不改右上工具胶囊`,
+    JSON.stringify(before.labels) === JSON.stringify(['整理']) && before.segs === 3
+    && JSON.stringify(before.tools) === JSON.stringify(['voiceprints', 'terms', 'export']),
+    JSON.stringify(before));
+  applySummary();
+  await s.page.locator('[data-recording-act="summarize"]').click();
+  await settle(s.page, 650);
+  const after = await s.page.evaluate(() => {
+    const pane = document.getElementById('recording-doc');
+    return {
+      labels: [...(pane?.querySelectorAll('.recording-doc-summary-row button') || [])].map((b) => b.textContent.trim()),
+      summaryText: pane?.querySelector('.recording-doc-summary')?.innerText?.replace(/\s+/g, ' ').trim() || '',
+      summaryHtml: pane?.querySelector('.recording-doc-summary')?.innerHTML || '',
+      segs: pane?.querySelectorAll('.recording-doc-seg').length || 0,
+    };
+  });
+  ok(`desktop-summary/${tag} 点「整理」出成稿并切到整理稿（三段切换钮）`,
+    calls.length === 1 && JSON.stringify(after.labels) === JSON.stringify(['原文', '整理稿', '重新整理'])
+    && after.summaryText.includes('方案已确认') && /<strong>/i.test(after.summaryHtml) && after.segs === 0,
+    JSON.stringify({ calls, after: { ...after, summaryHtml: after.summaryHtml.slice(0, 120) } }));
+  await shot(s.page, `recording-desktop-summary-after-${tag}`);
+  await s.page.locator('[data-rec-view="original"]').click();
+  await settle(s.page, 250);
+  ok(`desktop-summary/${tag} 切回原文逐句仍在`,
+    await s.page.locator('#recording-doc .recording-doc-seg').count() === 3
+    && await s.page.locator('#recording-doc .recording-doc-summary').count() === 0);
+  summarizeStub.status = 502;
+  summarizeStub.body = { ok: false, code: 'SUMMARIZE_FAILED', error: '模型不可用' };
+  await s.page.locator('[data-recording-act="summarize"]').click();
+  await settle(s.page, 500);
+  const failed = await s.page.evaluate(() => {
+    const pane = document.getElementById('recording-doc');
+    return {
+      alert: pane?.querySelector('[role="alert"]')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+      segs: pane?.querySelectorAll('.recording-doc-seg').length || 0,
+    };
+  });
+  ok(`desktop-summary/${tag} 失败负控：报错且原转写不动`,
+    failed.alert.includes('SUMMARIZE_FAILED') && failed.alert.includes('模型不可用') && failed.segs === 3,
+    JSON.stringify(failed));
+  ok(`desktop-summary/${tag} 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await s.close();
+}
+
 const pw = loadPlaywright();
 const { browser } = await launchBrowser(pw.mod);
 try {
@@ -721,6 +962,9 @@ try {
   await autoStopPass(browser, 'dark');
   await mobilePass(browser, 'dark', 'dark');
   await mobilePass(browser, 'light', 'light');
+  await mobileSummaryPass(browser, 390, 'dark');
+  await mobileSummaryPass(browser, 320, 'dark');
+  await desktopSummaryPass(browser, 'dark');
   console.log(`\nrecording-panel-ui: ${checks} PASS`);
 } finally {
   await browser.close();
