@@ -11,8 +11,28 @@ class BatchDeleteSpec extends FunSuite:
 
   private def withTempRoot(f: os.Path => Unit): Unit =
     val tmp = os.Path(JFiles.createTempDirectory("nb-batch-delete").toString)
+    var primary: Throwable = null
     try f(tmp)
-    finally os.remove.all(tmp)
+    catch
+      case t: Throwable =>
+        primary = t
+        throw t
+    finally
+      try os.remove.all(tmp)
+      catch
+        case cleanup: Throwable =>
+          // Cleanup must never mask a real assertion failure.
+          if primary != null then primary.addSuppressed(cleanup) else throw cleanup
+
+  private def createDirLinkOrSkip(link: os.Path, targetDir: os.Path): Unit =
+    if scala.util.Properties.isWin then
+      // Windows：真实 junction（cmd /c mklink /J），免特权且与目录符号链同解析语义。
+      nebflow.testsupport.WinLinks.runMklinkJunction(link.toNIO, targetDir.toNIO)
+    else
+      try JFiles.createSymbolicLink(link.toNIO, targetDir.toNIO)
+      catch
+        case _: UnsupportedOperationException | _: java.nio.file.FileSystemException | _: SecurityException =>
+          assume(false, s"directory symlinks are not supported on this platform/filesystem ($link)")
 
   test("deletePathsSafely deletes files and directories under root") {
     withTempRoot { root =>
@@ -67,7 +87,7 @@ class BatchDeleteSpec extends FunSuite:
     }
   }
 
-  test("resolveGuardedForDelete accepts nested paths and rejects symlinks resolving outside root") {
+  test("resolveGuardedForDelete accepts nested paths and rejects directory links resolving outside root") {
     withTempRoot { root =>
       os.makeDir.all(root / "d1" / "d2")
       os.write(root / "d1" / "d2" / "f.txt", "x")
@@ -76,18 +96,38 @@ class BatchDeleteSpec extends FunSuite:
         FsOps.resolveGuardedForDelete("d1/d2/f.txt", root).map(_.toString),
         Right(nested.toString)
       )
-      // craft a symlink pointing outside the root — canonical resolution must reject
+      // craft a directory link (Windows junction / POSIX symlink) pointing outside the root:
+      // containment resolution must reject both an existing and a missing tail.
       val outsideDir = os.Path(JFiles.createTempDirectory("nb-outside").toString)
+      val link = root / "link"
       try
-        val link = root / "link"
-        // Windows 非管理员无 createSymbolicLink 特权 ⇒ 目录链接走 junction（解析语义一致）。
-        nebflow.testsupport.WinLinks.linkDirOrJunction(link.toNIO, outsideDir.toNIO)
-        val res = FsOps.resolveGuardedForDelete("link/anything", root)
-        assert(res.isLeft)
+        os.write(outsideDir / "victim.txt", "keep me")
+        createDirLinkOrSkip(link, outsideDir)
+
+        val existingTail = FsOps.resolveGuardedForDelete("link/victim.txt", root)
+        assert(existingTail.isLeft, s"directory link escape (existing tail) must be rejected, got $existingTail")
+        assert(
+          existingTail.swap.exists(_.contains("outside project root")),
+          s"rejection reason must be readable: $existingTail"
+        )
+
+        val missingTail = FsOps.resolveGuardedForDelete("link/anything", root)
+        assert(missingTail.isLeft, s"directory link escape (missing tail) must be rejected, got $missingTail")
+        assert(
+          missingTail.swap.exists(_.contains("outside project root")),
+          s"rejection reason must be readable: $missingTail"
+        )
+
+        // batch delete shares the same guard: nothing escapes and the outside target stays intact
+        val (deleted, failed) = FsOps.deletePathsSafely(List("link/victim.txt", "link/anything"), root).unsafeRunSync()
+        assert(deleted.isEmpty, s"nothing may be deleted through an escaping directory link: $deleted")
+        assertEquals(failed.map(_._1), List("link/victim.txt", "link/anything"))
+        assert(os.exists(outsideDir / "victim.txt"), "outside target must stay intact")
+      finally
         // 清理顺序铁律：先删链接本体（NIO delete 删 reparse 点、不穿透），再删外置目标 ——
         // 否则悬空 junction 会让 withTempRoot 的 os.remove.all(root) 在 walk 时爆 DirectoryNotEmpty。
         JFiles.deleteIfExists(link.toNIO)
-      finally os.remove.all(outsideDir)
+        os.remove.all(outsideDir)
     }
   }
 
