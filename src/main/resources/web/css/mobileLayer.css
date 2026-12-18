@@ -7238,8 +7238,9 @@ body.mobile-layer .bgagent-overlay.flow-agent-overlay.fullscreen .flow-agent-mod
 
 /* ── ① 状态胶囊（顶带中）：只显示当前状态（词面 + 时长），不带任务标题全文。
    几何 = 聊天 chrome 带（top 16+safe；48px 钮带内垂直居中 = +10）；材质 =
-   .mobile-page-title 胶囊同款（--cv-bg 底 / --cv-border 描边 / 零投影，无独立
-   backdrop——悬浮钮统一批的标题胶囊语言，零新配方）。只读面：不拦交互。 */
+   .mobile-page-title 胶囊同款（--cv-bg 底 / --cv-border 描边 / 零投影）；模糊由
+   glass.css 成员登记表同源供给（#5404，与标题胶囊同配方，本块不写 backdrop-filter）。
+   只读面：不拦交互。 */
 body.mobile-layer .bgagent-overlay .bgagent-mobile-heading {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));

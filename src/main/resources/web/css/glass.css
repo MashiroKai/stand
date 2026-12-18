@@ -1485,6 +1485,7 @@ body.mobile-layer #g2-edge-fade {
      配方，不读降级档）。 */
   :root body.mobile-layer .mf-strip-chip.on::after,
   :root body.mobile-layer .mf-dots,
+  :root body.mobile-layer .bgagent-overlay .bgagent-status-pill,
   :root .nebflow-toast,
   :root #activity-bar,
   :root #sidebar,
@@ -1573,6 +1574,7 @@ html.no-backdrop #queue-bar.visible {
    面留「有底色、没模糊、原文穿出」的玻璃纸。 */
 html.no-backdrop body.mobile-layer .mf-strip-chip.on::after,
 html.no-backdrop body.mobile-layer .mf-dots,
+html.no-backdrop body.mobile-layer .bgagent-overlay .bgagent-status-pill,
 html.no-backdrop .nebflow-toast,
 html.no-backdrop #activity-bar,
 html.no-backdrop #sidebar,
@@ -1671,6 +1673,7 @@ body:not(.mobile-layer) :is(
 .bgagent-floating-header .bgagent-title-capsule,
 .bgagent-bottom-bar .bgagent-bottom-pill,
 .bgagent-turn-actions .bgagent-retry-btn,
+body.mobile-layer .bgagent-overlay .bgagent-status-pill,
 body.mobile-layer .nf-anchor-menu,
 .mobile-edge-swipe-pill,
 .office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-split {
