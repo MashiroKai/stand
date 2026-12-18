@@ -27,7 +27,7 @@ import java.util.Base64
  *
  * ## 落点（稳定且对端可读）
  *
- * `<设备上的那份 workspace>/.nebflow/attachments/<dispatchId>/NN-<原名>` —— 与本地腿的
+ * `<设备上的那份 workspace>/.stand/attachments/<dispatchId>/NN-<原名>` —— 与本地腿的
  * 座位副本 **同构同段**（[[DelegateAttachments.SeatDirSegments]]），只是根换成了**设备盘**
  * 的 workspace（host 侧本来就持有该路径：项目 origin 的 `path`）。清单里给的是**对端绝对
  * 路径**（delegate 在那台机器上 `Read` 的就是它），本机路径只作溯源。
