@@ -917,8 +917,15 @@ body.mobile-layer .mobile-panel-capsule {
   left: 50%;
   transform: translateX(-50%);
                                                     
-  /* 无截断悬浮（mobile-no-truncate 批）：标题胶囊随内容自适应高度换行，
-     短名仍保持 48px 档；禁固定高裁切、禁省略号（作者令「不用…号」）。 */
+  /* 两行封顶批（作者令 2026-12-19 00:47，逐字：「UI 问题：顶部的胶囊应该强制
+     限制为两行，不能像现在这样无限变大，目前它已经遮挡到下面的内容了。」）：
+     标题胶囊**最多两行**——文本盒（下方 .mobile-panel-capsule-text）行钳 2 行，
+     两行外以省略号收束；胶囊盒高因此有上界（行高 1.25 × 2 行 + 内距 8 = ≤ 48
+     档内 → 恒 48px 带高，底缘 16 + 48 = 64 恒在页面体首件让位 72 之下，零遮挡）。
+     本块仍保留「无截断悬浮」批的换行承载（短名单行、长名两行完整显示），只把
+     「无限变高」这一条收敛为两行封顶；竖直居中仍由本块的 flex align-items 承担
+     （不把 line-clamp 挂在本盒上：-webkit-line-clamp 需 -webkit-box 盒型，会丢
+     掉 flex 垂直居中）。 */
   min-height: var(--band-d, 48px);
   max-width: calc(100% - 160px);
   padding: var(--ds-space-1) var(--ds-space-4);
@@ -934,6 +941,16 @@ body.mobile-layer .mobile-panel-capsule {
   pointer-events: none;
 }
 body.mobile-layer .mobile-panel-capsule::-webkit-scrollbar { display: none; }
+/* 标题胶囊文本盒（panelHeader.buildPanelTitleCapsule 单源建）：两行封顶的唯一落点
+   —— 行钳 2 行 + 省略号；min-width:0 让它在 flex 胶囊里可收缩到 max-width。 */
+body.mobile-layer .mobile-panel-capsule > .mobile-panel-capsule-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+}
 body.mobile-layer .mobile-panel-actions {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));

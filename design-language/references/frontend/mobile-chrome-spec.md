@@ -132,7 +132,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 |---|---|---|
 | T-1 零高通透带 | 所有带顶部悬浮件的手机页面/弹层/查看器，顶栏容器必须为零高通透带（`.ds-chrome-band`：`height: 0; pointer-events: none`），禁实底横条头 | 禁 `position: relative` 实底顶栏（如旧 `settings` 72px 底条、旧 `group-create` `.fm-pick-header` 实底条）；正文通过 `padding-top` 让位 |
 | T-2 共享圆钮族 | 顶部返回、关闭、右上单动作圆钮统一走 `.g2-fab`（搭配 `.mobile-back-btn` / `.mfs-back` / 统一顶栏动作类）；禁私有尺寸或带阴影圆钮 | `body.mobile-layer` 下：`width: 48px`（`var(--band-d)`）、`height: 48px`、`border-radius: 50%`、`box-shadow: none`、`backdrop-filter !== none`、`top: 16px`（+ safe-area）、左/右距 `16px`、图标 `20px` 居中 |
-| T-3 共享标题胶囊 | 居中悬浮胶囊走 `.mobile-panel-capsule.nf-glass`（或聊天/会话身份头共享胶囊外框）；禁纯文字裸标题与省略号截断 | `min-height: 48px`、`border-radius: var(--ds-radius-pill)`、`top: 16px`（+ safe-area）、`max-width: calc(100% - 160px)`、`overflow-wrap: anywhere`；运行时 `textOverflow !== 'ellipsis'`（或长名换行 `sh <= ch + 1`、`sw <= cw + 1`）、不与左右圆钮重叠 |
+| T-3 共享标题胶囊 | 居中悬浮胶囊走 `.mobile-panel-capsule.nf-glass`（或聊天/会话身份头共享胶囊外框）；禁纯文字裸标题与省略号截断；**内层文本盒 `.mobile-panel-capsule-text` 两行封顶**（见下方例外 2026-12-19） | `min-height: 48px`、`border-radius: var(--ds-radius-pill)`、`top: 16px`（+ safe-area）、`max-width: calc(100% - 160px)`、`overflow-wrap: anywhere`；运行时 `textOverflow !== 'ellipsis'`（或长名换行 `sh <= ch + 1`、`sw <= cw + 1`）、不与左右圆钮重叠；文本盒 `-webkit-line-clamp: 2`、盒高 `<= 2 × line-height + 2px`、胶囊底边不越过页体首件顶边 |
 | T-4 右上动作槽 | 右上动作区锚定 `top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px)); right: var(--mchrome-top, 16px)`；单圆钮走 `.g2-fab`，多动作胶囊（如待办 `.ta-pill.nf-glass`）高 `48px`、圆角 `--ds-radius-pill` | 运行时右距 `16px`、顶距 `16px`、高度 `48px` |
 | T-5 小屏不裁与桌面零改动 | 360×780 / 390×844 / 430×932 × 深/浅色均不得越界、裁切或压安全区；桌面端（`body:not(.mobile-layer)`）零改动 | 运行时 `left >= 0`、`right <= vw`、`top >= 0`；桌面端按钮/弹窗保持原形态 |
 | T-6 通知胶囊对齐 | `#top-overlays > #notification-banner` 对齐胶囊圆角与毛玻璃材质，位于顶栏/头像下方不遮挡 | `.notif-item` 使用胶囊圆角（`--ds-radius-pill`）与 `.nf-glass` 材质令牌 |
@@ -143,6 +143,11 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 > - 2026-12-08：「这个就是这么设计的 不用改」
 >
 > 守护测试 = `tests/canvas-tab-pill-size.spec.mjs` 及 `canvas-project-tab-filter` 的相关断言；任何按本标准整改的批次**不得改动**这一两行封顶设计。
+>
+> **例外（T-3 · 共享标题胶囊两行封顶，2026-12-19）**：共享 `.mobile-panel-capsule` 的内层文本盒 `.mobile-panel-capsule-text`（`mobileLayer.css`）统一 `-webkit-line-clamp: 2` 两行封顶并带省略号，胶囊本体保持 `min-height: 48px` 不变高，底边不得越过页体首件（`--mchrome-clear` 72px 让位带）；录音文稿页（#51）另把标题词元包成 `.rm-cap-tok` 保证「2026-12-19」不被拆行（<360 宽退化为 inline 以保 line-clamp 生效）。作者原话逐字：
+> - 2026-12-19 00:47：「UI 问题：顶部的胶囊应该强制限制为两行，不能像现在这样无限变大，目前它已经遮挡到下面的内容了。」
+>
+> 守护测试 = `tests/recording-title-capsule.spec.mjs`（含负控）；台账条目 = `scripts/noclip-floating-baseline.json` 中 `mobileLayer.css::text-truncation::body.mobile-layer .mobile-panel-capsule > .mobile-panel-capsule-text`。
 
 ### 3.2 手机顶部悬浮件全量登记表（本表被 `scripts/check-mobile-top-chrome.mjs` 逐行解析，禁改格式）
 
@@ -202,7 +207,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 48 | 转发目标选择器 (`forward-picker`) | `popSheet` + 共享胶囊族 | `js/forwardPicker.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab`（挂 `nf-forward-cancel`，确认卡开着先关确认卡）+ 共享标题胶囊 `.mobile-panel-capsule.nf-glass`「选择聊天」，不建实底顶栏（`.nf-fwd-header` 仅桌面层/窄屏兜底）；弹窗体通顶滚动 `padding-top: calc(--mchrome-clear + safe)`，内容从玻璃胶囊下方穿过；桌面层 440px 居中实底模态 |
 | 49 | 消息多选动作条 (`message-select`) | 边界登记（**态**，非浮层/悬浮钮） | `js/messageSelect.js` | 手机层无悬浮胶囊/返回钮：动作条是窗内常驻条（社媒窗在输入条下方、主会话在 `#input-area` 上方），唯一出口 = 「退出」键 `nf-select-exit`；勾选圆视觉 22px 但触控命中区经 `.mobile-layer .fm-msg-check::after` 扩到 44×44（裁定 2 验收尺）。手机长按呼出消息菜单的触发腿 = `js/messageLongPress.js`（与本表无顶栏冲突） |
 | 50 | 工作台·录音 (`recordings`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingListFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊「录音」；右上 `.mobile-panel-actions` 内挂一枚玻璃胶囊 `.rm-act.nf-glass`（搜索 / 导入两颗 `.rm-act-btn`，槽宽随内容）；页体 = 引擎胶囊 → 搜索行（展开占第二行）→ 按日分组录音行 |
-| 51 | 录音文稿 (`recording-detail`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingDetailFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊（`${title} · ${时长}`，窄档 max-width 150px）；右上 `.rm-act.nf-glass` 胶囊（说话人与声纹 / 导出）；页内右下 `.rm-fab`（搜索圆钮 + 蓝宝石主钮「交给智能体」），挂 `--mobile-fab-layer` 让位 |
+| 51 | 录音文稿 (`recording-detail`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingDetailFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊（`${title} · ${时长}`，两行封顶、词元 `.rm-cap-tok` 不拆日期，窄档 `max-width: min(150px, calc(100% - 236px))`）；右上 `.rm-act.nf-glass` 胶囊（说话人与声纹 / 导出）；页内右下 `.rm-fab`（搜索圆钮 + 蓝宝石主钮「交给智能体」），挂 `--mobile-fab-layer` 让位 |
 | 52 | 声纹管理窗 (`recording-voiceprints`) | `popSheet` + 共享胶囊族 | `js/recording/recordingVoiceprints.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.recording-vp-head`（桌面层关闭钮 = 左上 `.ui-close-btn.nf-glass`） |
 | 53 | 会话现场选择层 (`session-live-watch-sheet`) | `popSheet` + 共享胶囊族 | `js/main/sessionLiveWatch.js` | 手机端多目标时经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊「本会话现场（N）」（`liveSessions.sheetTitle`）；`#session-live-watch-sheet` 为底部面板（`.session-live-watch-sheet-panel` 不透明底 + 顶角 `--ds-radius-shell`，`.live-watch-sheet-open` 时顶栏胶囊让位）；单目标直跳、不显层 |
 
