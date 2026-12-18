@@ -630,6 +630,137 @@ class BranchGovernanceTests(unittest.TestCase):
             finally:
                 shutil.rmtree(ext, ignore_errors=True)
 
+    def _age_registry(self, repo, wt_name, hours=48):
+        reg_path = repo / '.stand' / 'registry' / f'{wt_name}.json'
+        reg = json.loads(reg_path.read_text(encoding='utf-8'))
+        old_iso = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).isoformat(timespec='seconds')
+        old_ts = dt.datetime.now(dt.timezone.utc).timestamp() - hours * 3600
+        reg['created_at'] = old_iso
+        reg_path.write_text(json.dumps(reg), encoding='utf-8')
+        os.utime(reg_path, (old_ts, old_ts))
+        return reg_path
+
+    def _observe_entries(self, repo):
+        f = repo / '.stand' / 'registry' / 'wt-auto-recycle-observe.jsonl'
+        if not f.is_file():
+            return []
+        return [json.loads(line) for line in f.read_text(encoding='utf-8').splitlines() if line.strip()]
+
+    def test_auto_reclaim_gates_drift_reference_and_emergency_window(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            names = ['t-old', 't-drift', 't-ref', 't-chg', 't-em']
+            for n in names:
+                run('python3', TOOL, '--root', str(repo), 'new', n, '--purpose', f'fixture {n}', '--task', f'task-{n}', *REQUIRED)
+            # Age only after every fixture exists: the first `new` after an aged tree would
+            # otherwise reclaim t-old before the gated run under test.
+            for n in names:
+                self._age_registry(repo, n)
+
+            # t-drift: registry names another branch than the checked-out branch
+            drift_path = repo / '.stand' / 'registry' / 't-drift.json'
+            drift = json.loads(drift_path.read_text(encoding='utf-8'))
+            drift['branch'] = 'feat/other-drift-branch'
+            drift_path.write_text(json.dumps(drift), encoding='utf-8')
+            # t-ref: active binding references the worktree
+            bind_dir = repo / '.stand' / 'change-queue' / 'bindings'
+            bind_dir.mkdir(parents=True, exist_ok=True)
+            (bind_dir / 'task-7777.json').write_text(
+                json.dumps({'taskId': 'task-7777', 'worktreeId': 't-ref', 'state': 'active', 'lifecycle': 'active'}),
+                encoding='utf-8',
+            )
+            # t-chg: non-terminal change references the worktree
+            chg_dir = repo / '.stand' / 'change-queue' / 'changes'
+            chg_dir.mkdir(parents=True, exist_ok=True)
+            (chg_dir / 'chg-testref.json').write_text(
+                json.dumps({'changeId': 'chg-testref', 'status': 'needs_revision', 'worktreeId': 't-chg'}),
+                encoding='utf-8',
+            )
+            # t-em: explicit emergency window still open
+            em_path = repo / '.stand' / 'registry' / 't-em.json'
+            em = json.loads(em_path.read_text(encoding='utf-8'))
+            em['emergency_until'] = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=12)).isoformat()
+            em_path.write_text(json.dumps(em), encoding='utf-8')
+
+            out = run('python3', TOOL, '--root', str(repo), 'new', 't-new', '--purpose', 'after gated reclaim', '--task', 'task-t-new', *REQUIRED)
+            self.assertIn('AUTO-RECLAIM merged worktree t-old', out)
+            self.assertIn('Pre-create reclaim: 1 merged idle worktree(s) reclaimed: t-old', out)
+            self.assertFalse((repo / '.stand' / 'worktrees' / 't-old').exists())
+            for kept in ('t-drift', 't-ref', 't-chg', 't-em'):
+                self.assertTrue((repo / '.stand' / 'worktrees' / kept).exists(), f'{kept} must be protected')
+                run('git', 'show-ref', '--verify', '--quiet', f'refs/heads/feat/{kept}', expect=0)
+            manual = [json.loads(line) for line in (repo / '.stand' / 'registry' / 'cleanup-manual.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
+            drift_entries = [e for e in manual if e.get('wt') == 't-drift']
+            self.assertTrue(drift_entries, manual)
+            self.assertEqual(drift_entries[0]['reason'], 'REGISTRY_BRANCH_DRIFT')
+            for kept in ('t-ref', 't-chg', 't-em'):
+                self.assertFalse(any(e.get('wt') == kept for e in manual), f'{kept} must be protected silently')
+
+    def test_observe_mode_records_would_do_without_mutating(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            (repo / '.stand').mkdir(parents=True, exist_ok=True)
+            cfg = repo / '.stand' / 'wt-auto-recycle.json'
+            cfg.write_text(json.dumps({'observe': True}), encoding='utf-8')
+
+            run('python3', TOOL, '--root', str(repo), 'new', 'wt-obs', '--purpose', 'observe fixture', '--task', 'task-obs', *REQUIRED)
+            obs_reg_before = (repo / '.stand' / 'registry' / 'wt-obs.json').read_text(encoding='utf-8')
+            self._age_registry(repo, 'wt-obs')
+
+            # pre-create auto reclaim: would-do recorded, nothing deleted or updated
+            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-obs-new', '--purpose', 'second', '--task', 'task-obs2', *REQUIRED, '--reclaim-idle-hours', '24')
+            self.assertIn('OBSERVE would reclaim merged worktree wt-obs', out)
+            self.assertIn('Pre-create reclaim (observe): 1 would be reclaimed: wt-obs', out)
+            self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-obs').exists())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/wt-obs', expect=0)
+            reg_now = json.loads((repo / '.stand' / 'registry' / 'wt-obs.json').read_text(encoding='utf-8'))
+            self.assertEqual(reg_now['state'], 'active')
+            self.assertNotIn('removed_at', reg_now)
+            self.assertNotIn('reclaimed_by', reg_now)
+
+            # land: merge happens (explicit), but observe skips cleanup and registry mutation
+            wt_new = repo / '.stand' / 'worktrees' / 'wt-obs-new'
+            (wt_new / 'feature.txt').write_text('feature\n', encoding='utf-8')
+            run('git', 'add', 'feature.txt', cwd=wt_new)
+            run('git', 'commit', '-qm', 'feature commit', cwd=wt_new)
+            new_reg_before = (repo / '.stand' / 'registry' / 'wt-obs-new.json').read_text(encoding='utf-8')
+            base_before = run('git', 'rev-parse', 'feat/base').strip()
+            out = run('python3', TOOL, '--root', str(repo), 'land', 'wt-obs-new')
+            self.assertIn('OBSERVE would remove worktree and delete branch', out)
+            self.assertNotEqual(run('git', 'rev-parse', 'feat/base').strip(), base_before, 'explicit land merge still happens')
+            self.assertTrue(wt_new.is_dir())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/wt-obs-new', expect=0)
+            self.assertEqual((repo / '.stand' / 'registry' / 'wt-obs-new.json').read_text(encoding='utf-8'), new_reg_before)
+
+            # gc --apply under observe: would-do list only, no deletion / registry update
+            out = run('python3', TOOL, '--root', str(repo), 'gc', '--apply')
+            self.assertIn('GC observe: would_remove_worktrees=', out)
+            self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-obs').exists())
+            self.assertTrue(wt_new.is_dir())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/wt-obs', expect=0)
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/wt-obs-new', expect=0)
+            self.assertEqual(json.loads((repo / '.stand' / 'registry' / 'wt-obs.json').read_text(encoding='utf-8'))['state'], 'active')
+            self.assertEqual((repo / '.stand' / 'registry' / 'wt-obs-new.json').read_text(encoding='utf-8'), new_reg_before)
+
+            entries = self._observe_entries(repo)
+            actions = {(e['source'], e['action']) for e in entries}
+            self.assertIn(('auto-reclaim-before-new', 'would_reclaim_worktree_and_branch'), actions)
+            self.assertIn(('stand-wt land', 'would_reclaim_worktree_and_branch'), actions)
+            self.assertTrue(any(e['source'] == 'stand-wt gc' and e['action'].startswith('would_gc_') for e in entries), entries)
+            self.assertTrue(all(e['mode'] == 'observe' for e in entries))
+
+            # env switch also turns observe on even without the config file
+            cfg.unlink()
+            run('python3', TOOL, '--root', str(repo), 'new', 'wt-env', '--purpose', 'env observe', '--task', 'task-env', *REQUIRED)
+            self._age_registry(repo, 'wt-env')
+            out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-env2', '--purpose', 'env observe 2', '--task', 'task-env2', *REQUIRED, env={'STAND_WT_OBSERVE': '1'})
+            self.assertIn('OBSERVE would reclaim merged worktree wt-env', out)
+            self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-env').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

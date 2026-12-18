@@ -337,6 +337,11 @@ def cmd_legacy_clean(project, apply=False):
     for p, d in candidates:
         print(f'{mode} {p.name} wt={d.get("wt", "")} branch={d.get("branch", "")} state={d.get("state", "")}')
     print(f'{mode}: {len(candidates)} legacy row(s)')
+    if apply and observe_mode(project) and candidates:
+        for p, d in candidates:
+            observe_audit(project, 'stand-wt legacy-clean', 'would_legacy_clean_registry_row', str(d.get('wt', '') or p.stem), str(d.get('path', '')), str(d.get('branch', '')), 'LEGACY_CLEAN', f'would remove legacy registry row {p.name}')
+        print(f'OBSERVE: would remove {len(candidates)} legacy row(s); nothing changed')
+        return len(candidates)
     if apply and candidates:
         audit_file = rdir / 'legacy-clean-audit.jsonl'
         stamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
@@ -518,6 +523,138 @@ def pinned_reason(registries, wt=None, branch=None):
     return reason if pinned else ''
 
 
+def _parse_observe_bool(raw):
+    if isinstance(raw, bool):
+        return raw
+    s = str(raw).strip().lower()
+    if s in ('1', 'true', 'yes', 'on'):
+        return True
+    if s in ('0', 'false', 'no', 'off'):
+        return False
+    return None
+
+
+def observe_mode(project):
+    """#5455 observe switch: when true every auto delete/reconcile only writes audit entries.
+
+    Precedence: env `STAND_WT_OBSERVE` (explicit 0/1) > project config
+    `.stand/wt-auto-recycle.json` {"observe": true} > default false (live).
+    """
+    env = os.environ.get('STAND_WT_OBSERVE')
+    if env is not None and env.strip() != '':
+        val = _parse_observe_bool(env)
+        if val is not None:
+            return val
+    cfg = Path(project) / '.stand' / 'wt-auto-recycle.json'
+    if cfg.is_file() and not cfg.is_symlink():
+        try:
+            data = json.loads(cfg.read_text(encoding='utf-8'))
+            if isinstance(data, dict) and 'observe' in data:
+                val = _parse_observe_bool(data.get('observe'))
+                if val is not None:
+                    return val
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def observe_audit(project, source, action, wt='', path='', branch='', reason='', detail=''):
+    """Append one `would do` record for observe mode to `.stand/registry/wt-auto-recycle-observe.jsonl`."""
+    rdir = registry_dir(project)
+    rdir.mkdir(parents=True, exist_ok=True)
+    entry = {
+        'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
+        'mode': 'observe',
+        'source': str(source or ''),
+        'action': str(action or ''),
+        'wt': str(wt or ''),
+        'path': str(path or ''),
+        'branch': str(branch or ''),
+        'reason': str(reason or ''),
+        'detail': str(detail or ''),
+    }
+    with (rdir / 'wt-auto-recycle-observe.jsonl').open('a', encoding='utf-8', newline='\n') as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + '\n')
+
+
+def emergency_window_active(reg, now_ts=None):
+    """True while an explicit --emergency exception (emergency_until) is still in its window."""
+    raw = (reg or {}).get('emergency_until')
+    if not raw:
+        return False
+    try:
+        until = dt.datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    return until.timestamp() > (time.time() if now_ts is None else now_ts)
+
+
+def active_reference_reason(project, wt, branch):
+    """Return a reason if an active binding / non-terminal change / queue lease references wt or branch."""
+    cq = Path(project) / '.stand' / 'change-queue'
+    binddir = cq / 'bindings'
+    if binddir.is_dir():
+        for p in sorted(binddir.glob('*.json')):
+            if p.is_symlink() or not p.is_file():
+                continue
+            try:
+                b = json.loads(p.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(b, dict) or str(b.get('state', 'active')).strip() == 'released':
+                continue
+            bw = str(b.get('worktreeId') or '').strip()
+            bs = str(b.get('sourceBranch') or b.get('branch') or '').strip()
+            if (bw and bw == wt) or (branch and bs == branch):
+                return f'active binding {b.get("taskId") or p.stem}'
+    changes = {}
+    cdir = cq / 'changes'
+    if cdir.is_dir():
+        for p in sorted(cdir.glob('*.json')):
+            if p.is_symlink() or not p.is_file():
+                continue
+            try:
+                c = json.loads(p.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(c, dict) or not c.get('changeId'):
+                continue
+            status = str(c.get('status') or '').strip().lower()
+            if status in ('landed', 'cancelled', 'superseded'):
+                continue
+            changes[c['changeId']] = c
+    for cid, c in changes.items():
+        branches = {str(c.get('sourceBranch') or '').strip()}
+        for rev in (c.get('revisions') or []):
+            if isinstance(rev, dict):
+                branches.add(str(rev.get('sourceBranch') or '').strip())
+        if str(c.get('worktreeId') or '').strip() == wt or (branch and branch in branches):
+            return f'non-terminal change {cid} ({c.get("status")})'
+    qdir = cq / 'queues'
+    if qdir.is_dir():
+        for p in sorted(qdir.glob('*.json')):
+            if p.is_symlink() or not p.is_file():
+                continue
+            try:
+                q = json.loads(p.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(q, dict):
+                continue
+            aid = q.get('activeChangeId')
+            if aid and aid in changes:
+                c = changes[aid]
+                branches = {str(c.get('sourceBranch') or '').strip()}
+                for rev in (c.get('revisions') or []):
+                    if isinstance(rev, dict):
+                        branches.add(str(rev.get('sourceBranch') or '').strip())
+                if str(c.get('worktreeId') or '').strip() == wt or (branch and branch in branches):
+                    return f'queue active lease {q.get("queueKey")} -> {aid}'
+    return ''
+
+
 def delete_merged_branch(project, branch, target_branch):
     """Delete a branch ONLY via `git branch -d` (never -D) after proving it is contained in target_branch.
 
@@ -609,6 +746,7 @@ def auto_reclaim_merged(project, base_ref='feat/base', idle_hours=24.0, now_ts=N
         return []
     registries = load_all_registries(project)
     reclaimed = []
+    observe = observe_mode(project)
     idle_limit = idle_hours * 3600.0
     for entry in list_worktrees(project):
         if entry['is_main'] or entry['locked'] or entry['prunable']:
@@ -621,7 +759,23 @@ def auto_reclaim_merged(project, base_ref='feat/base', idle_hours=24.0, now_ts=N
             continue
         if pinned_reason(registries, wt=wt, branch=branch):
             continue
-        last = registry_last_activity(registries.get(wt) or {}, registry_path(project, wt))
+        reg = registries.get(wt) or {}
+        # #5455 preflight gates: never reclaim a tree whose registry names another branch
+        # (ambiguous ownership), whose explicit emergency window is still open, or which is
+        # referenced by an active binding / non-terminal change / queue active lease.
+        reg_branch = str(reg.get('branch') or '').strip()
+        if reg_branch and reg_branch != branch:
+            append_manual_cleanup(
+                project, wt, entry['path'], branch, 'REGISTRY_BRANCH_DRIFT', 'auto-reclaim-before-new',
+                f'registry branch={reg_branch!r} != checkout branch={branch!r}; review before reclaim',
+            )
+            continue
+        if emergency_window_active(reg, now):
+            continue
+        ref_reason = active_reference_reason(project, wt, branch)
+        if ref_reason:
+            continue
+        last = registry_last_activity(reg, registry_path(project, wt))
         if last is None or (now - last) <= idle_limit:
             continue
         if is_worktree_dirty(entry['path']) is not False:
@@ -631,6 +785,16 @@ def auto_reclaim_merged(project, base_ref='feat/base', idle_hours=24.0, now_ts=N
             continue
         in_use, _ = is_path_in_use_by_process(entry['path'])
         if in_use:
+            continue
+        idle_h = (now - last) / 3600.0
+        if observe:
+            observe_audit(
+                project, 'auto-reclaim-before-new', 'would_reclaim_worktree_and_branch',
+                wt, entry['path'], branch, 'MERGED_CLEAN_IDLE',
+                f'branch contained in {base_ref}; idle {idle_h:.1f}h; would remove worktree and delete branch',
+            )
+            print(f'OBSERVE would reclaim merged worktree {wt} ({entry["path"]}) and branch {branch} (idle {idle_h:.1f}h); nothing changed')
+            reclaimed.append(wt)
             continue
         try:
             subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
@@ -650,7 +814,6 @@ def auto_reclaim_merged(project, base_ref='feat/base', idle_hours=24.0, now_ts=N
             reg['removed_at'] = now_iso
             reg['reclaimed_by'] = 'auto-reclaim-before-new'
             write_registry(project, wt, reg)
-        idle_h = (now - last) / 3600.0
         branch_note = f'and branch {branch}' if deleted else f'(branch {branch} kept: {err})'
         print(f'AUTO-RECLAIM merged worktree {wt} ({entry["path"]}) {branch_note} (idle {idle_h:.1f}h)')
         reclaimed.append(wt)
@@ -928,7 +1091,8 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
     for kind, target_name, reason in skipped:
         print(f'SKIP {kind} {target_name}: {reason}')
 
-    mode = 'DELETE' if apply else 'DRY-RUN'
+    observe = observe_mode(project) and apply
+    mode = 'OBSERVE' if observe else ('DELETE' if apply else 'DRY-RUN')
     removed_wts = 0
     removed_branches = 0
     for kind, entry in wt_actions:
@@ -937,12 +1101,20 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
         if kind == 'detached':
             print(f'{mode} detached worktree {wt} ({entry["path"]})')
             if apply:
+                if observe:
+                    observe_audit(project, 'stand-wt gc', 'would_gc_remove_worktree', wt, entry['path'], '', 'DETACHED_GC', 'would remove detached worktree')
+                    removed_wts += 1
+                    continue
                 subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
                 cleanup_worktree_residue(entry['path'])
                 removed_wts += 1
         elif kind == 'ttl_branch_only':
             print(f'{mode} ttl-expired worktree {wt} ({entry["path"]}); keeping branch {branch} (branch_only)')
             if apply:
+                if observe:
+                    observe_audit(project, 'stand-wt gc', 'would_gc_remove_worktree', wt, entry['path'], branch, 'TTL_EXPIRED', 'would remove ttl-expired worktree; branch kept (branch_only)')
+                    removed_wts += 1
+                    continue
                 subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
                 cleanup_worktree_residue(entry['path'])
                 removed_wts += 1
@@ -955,6 +1127,11 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
         else:
             print(f'{mode} merged worktree {wt} ({entry["path"]}) and branch {branch}')
             if apply:
+                if observe:
+                    observe_audit(project, 'stand-wt gc', 'would_gc_remove_worktree_and_branch', wt, entry['path'], branch, 'MERGED_GC', 'would remove merged worktree and delete branch')
+                    removed_wts += 1
+                    removed_branches += 1
+                    continue
                 subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
                 cleanup_worktree_residue(entry['path'])
                 subprocess.run(['git', 'branch', '-d', branch], cwd=project, check=True)
@@ -969,6 +1146,10 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
     for bname in branch_actions:
         print(f'{mode} merged branch {bname}')
         if apply:
+            if observe:
+                observe_audit(project, 'stand-wt gc', 'would_gc_delete_branch', '', '', bname, 'MERGED_GC', 'would delete merged branch')
+                removed_branches += 1
+                continue
             subprocess.run(['git', 'branch', '-d', bname], cwd=project, check=True)
             removed_branches += 1
             wt_name, reg = find_registry_for_branch(registries, bname)
@@ -1001,9 +1182,14 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
             if now_ts - p.stat().st_mtime > registry_ttl_days * 86400:
                 print(f'{mode} expired registry {p.name}')
                 if apply:
+                    if observe:
+                        observe_audit(project, 'stand-wt gc', 'would_gc_remove_registry_row', p.stem, '', str(reg.get('branch') or ''), 'REGISTRY_TTL', 'would unlink expired registry row')
+                        continue
                     p.unlink()
 
-    if apply:
+    if apply and observe:
+        print(f'GC observe: would_remove_worktrees={removed_wts} would_remove_branches={removed_branches} skipped={len(skipped)} (nothing changed)')
+    elif apply:
         print(f'GC applied: removed_worktrees={removed_wts} removed_branches={removed_branches} skipped={len(skipped)}')
     else:
         print(
@@ -1101,6 +1287,35 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
 
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
     source_tip = git('rev-parse', f'refs/heads/{branch}^{{commit}}', cwd=project)
+    if observe_mode(project):
+        # Observe mode: land's merge happened (explicit command), but every automatic cleanup
+        # mutation is recorded only; tree, branch and registry stay exactly as they were.
+        skip_code = None
+        skip_detail = ''
+        if pinned:
+            skip_code, skip_detail = 'PINNED_WORKTREE', f'pinned: {pin_reason}'
+        else:
+            d = is_worktree_dirty(target_wt)
+            if d is True or d == 'unknown':
+                skip_code, skip_detail = 'DIRTY_WORKTREE', f'dirty={d}'
+            else:
+                inf, r = has_in_flight_git_op(target_wt)
+                if inf:
+                    skip_code, skip_detail = 'IN_FLIGHT_GIT_OP', r
+                else:
+                    inu, ur = is_path_in_use_by_process(target_wt)
+                    if inu:
+                        skip_code, skip_detail = 'IN_USE_BY_PROCESS', ur
+        if skip_code:
+            observe_audit(project, 'stand-wt land', 'would_keep_worktree_and_branch', wt, target_wt, branch, skip_code, skip_detail)
+            print(f'LANDED {wt} ({branch} -> {target_branch}); OBSERVE would keep worktree and branch: {skip_detail}')
+        else:
+            observe_audit(
+                project, 'stand-wt land', 'would_reclaim_worktree_and_branch', wt, target_wt, branch,
+                'MERGED_CLEAN', f'landed {merged_sha} onto {target_branch}; would remove worktree and delete merged branch',
+            )
+            print(f'LANDED {wt} ({branch} -> {target_branch}); OBSERVE would remove worktree and delete branch; merge={merged_sha}')
+        return 0
     if reg:
         reg['merge_commit'] = merged_sha
         reg['merge_target'] = target_branch
@@ -1224,7 +1439,10 @@ def main():
         # #5455(ii): reclaim merged + clean + idle worktrees before enforcing the cap.
         reclaimed = auto_reclaim_merged(project, base_ref=args.base, idle_hours=args.reclaim_idle_hours)
         if reclaimed:
-            print(f'Pre-create reclaim: {len(reclaimed)} merged idle worktree(s) reclaimed: {", ".join(reclaimed)}')
+            if observe_mode(project):
+                print(f'Pre-create reclaim (observe): {len(reclaimed)} would be reclaimed: {", ".join(reclaimed)}')
+            else:
+                print(f'Pre-create reclaim: {len(reclaimed)} merged idle worktree(s) reclaimed: {", ".join(reclaimed)}')
         emergency_by = (args.emergency_by.strip() or args.owner.strip()) if args.emergency else ''
         emergency_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds') if args.emergency else ''
         in_use_count, _ = count_in_use_worktrees(project)
