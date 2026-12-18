@@ -196,15 +196,49 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 触发阈值逐字不变。[0.9t, t] 窗口是给影子腿 fork 内重试（刀一②）与
           // 失败退避的时间余量，避免三连败后直接被 0.95 硬守卫逮住。
           val ppForkThreshold = PingpongConfig.forkPrePositionThreshold(threshold)
+          // 2026-12-18 自动压缩死循环修复批：触发估算与上线面一致——按 request-facing
+          // 投影（request-side slim：新 5 条可重跑工具结果之外的旧结果会先被裁剪/占位）
+          // 计价；raw 与投影的差、provider 报告的 usage 一并写进触发观测行（差异留日志）。
+          val estimatedRaw = TokenEstimator.estimate(state.messages)
+          val estimatedRequest = CompactUtils.estimateRequestTokens(state.messages)
           def crossing(t: Int): Option[String] = inputTokensOpt match
             case Some(inputTokens) if inputTokens > 0 && inputTokens > t =>
               Some(s"inputTokens=$inputTokens threshold=$t")
             case _ =>
-              val estimated = TokenEstimator.estimate(state.messages)
-              if estimated > t then Some(s"estimated=$estimated threshold=$t (provider did not report inputTokens)")
+              if estimatedRequest > t then
+                Some(
+                  s"estimated=$estimatedRequest threshold=$t rawEstimate=$estimatedRaw " +
+                    s"requestTrimmed=${math.max(0, estimatedRaw - estimatedRequest)} " +
+                    s"reportedUsage=${inputTokensOpt.filter(_ > 0).getOrElse(0)} " +
+                    "(provider did not report inputTokens; estimate on request-facing projection)"
+                )
               else None
-          val legacyCrossing = crossing(threshold)
-          val ppForkCrossing = crossing(ppForkThreshold)
+          val legacyCrossing0 = crossing(threshold)
+          val ppForkCrossing0 = crossing(ppForkThreshold)
+          // 无进展循环硬闸（2026-12-18 自动压缩死循环修复批）：上一拍压缩/换入完成后
+          // 估算仍越阈（已记 lastIneffectiveCompaction），此后估算没有实质下降（<10%）⇒
+          // 不再自动触发同一份待处理输入上的空转压缩；回合继续，交给既有 ContextOverflow
+          // 阶梯兜底（该阶梯有自己的轮次上限与明确报错）。估算实质下降 ≥10% 后自动恢复。
+          val anyCrossing = legacyCrossing0.isDefined || ppForkCrossing0.isDefined
+          val ineffectiveRepeat = anyCrossing && state.compaction.lastIneffectiveCompaction.exists(sig =>
+            !CompactUtils.compactionMadeMaterialProgress(sig.estimatedTokens, estimatedRequest)
+          )
+          val (legacyCrossing, ppForkCrossing) =
+            if ineffectiveRepeat then
+              logAgentEvent(
+                agentDef,
+                depth,
+                state.sessionId,
+                state.sessionName,
+                "auto-compact-skipped",
+                s"reason=no-progress-loop messages=${state.messages.size} estimated=$estimatedRequest " +
+                  s"rawEstimate=$estimatedRaw threshold=$threshold " +
+                  s"lastIneffectiveEstimate=${state.compaction.lastIneffectiveCompaction.map(_.estimatedTokens).getOrElse(-1)} " +
+                  s"lastIneffectiveMessages=${state.compaction.lastIneffectiveCompaction.map(_.messageCount).getOrElse(-1)} " +
+                  "— continuing turn (context-overflow ladder remains)"
+              )
+              (None, None)
+            else (legacyCrossing0, ppForkCrossing0)
           // ── 乒乓门（主会话无感上下文压缩一期，2026-10-09 spec §G1/§A3/§A4）──
           // 全部行为差异收在本门之后（spec §G1 零改动论证）。门状态在本判定点
           // 单次热读（刀一④上提，见函数头注）：
@@ -383,6 +417,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // the next dispatch on the same estimate is suppressed; a successful clean
       // clears the suppression.
       .withHardGuardExhaustedEstimate(if report.belowTarget then None else Some(report.estimateAfter))
+      // 2026-12-18 死循环修复批：emergencyClean 已实际改写历史（抹平无进展签名）。
+      .withIneffectiveCompaction(None)
       .withPingpongCleared
     Some(for
       _ <- if hadPingpong then state.sessionId.fold(IO.unit)(sid => PingpongStateFile.clear(sid)) else IO.unit

@@ -97,6 +97,95 @@ object CompactUtils:
       if replaced > 0 then Some(SlimResult(out, replaced, freed)) else None
   end slimCompactableToolResults
 
+  // ============================================================
+  // Request-facing trigger projection + compaction no-progress escape
+  // (2026-12-18 auto-compaction livelock fix)
+  // ============================================================
+
+  /**
+   * Trigger-time estimate must reflect what actually rides the wire, not the raw
+   * persisted history: the request-side passes (FastMicroCompact / ToolResultTtl /
+   * the L1 slim rung all share [[CompactableTools]] + keep-newest-5) replace old
+   * re-runnable tool results with placeholders before a request is sent. This pure
+   * projection applies the same slim so a history whose oversized tool results are
+   * trimmed on the wire no longer trips the estimate gate at full original size.
+   */
+  def requestProjection(messages: List[Message], keepRecent: Int = 5): List[Message] =
+    slimCompactableToolResults(messages, keepRecent).map(_.messages).getOrElse(messages)
+
+  /** Token estimate of the request-facing projection of `messages`. */
+  def estimateRequestTokens(messages: List[Message]): Int =
+    TokenEstimator.estimate(requestProjection(messages))
+
+  /** Material progress = at least a 10% drop in estimated context tokens. */
+  def compactionMadeMaterialProgress(beforeTokens: Int, afterTokens: Int): Boolean =
+    beforeTokens > 0 && afterTokens <= (beforeTokens * 9) / 10
+
+  /** Prefix of the tool-result placeholder written by [[shrinkVolumeHog]] (idempotence guard). */
+  private val ShrunkToolResultPrefix = "[Tool output removed by auto-compaction to free context space —"
+
+  /** Outcome of the targeted volume-hog shrink (see [[shrinkVolumeHog]]). */
+  final case class ShrinkOutcome(messages: List[Message], shrunk: Int, freedTokens: Int, detail: String)
+
+  /**
+   * Targeted shrink of the context-volume hogs when a completed compaction made
+   * no progress (estimate still over threshold). Removes the heaviest shrinkable
+   * blocks — oversized Image payloads and oversized ToolResult bodies — until the
+   * estimate falls at or below `targetTokens` or no shrinkable hog remains.
+   *
+   * Structure-preserving: ToolResult blocks stay in place (pairing stays legal),
+   * Image blocks degrade to a text placeholder (same spirit as the OpenAI wire
+   * self-heal / emergencyClean image strip). User prose is never truncated.
+   */
+  def shrinkVolumeHog(messages: List[Message], targetTokens: Int, minBlockTokens: Int = 512): ShrinkOutcome =
+    def blockTokens(b: ContentBlock): Int = b match
+      case ContentBlock.Image(data, mt) => TokenEstimator.estimateImageTokens(data, mt)
+      case ContentBlock.ToolResult(_, content, _) => TokenEstimator.estimateWeightedChars(content) / 4
+      case _ => 0
+
+    def isShrinkable(b: ContentBlock): Boolean = b match
+      case ContentBlock.Image(_, _) => true
+      case tr: ContentBlock.ToolResult =>
+        !tr.content.startsWith(ToolResultPlaceholder) && !tr.content.startsWith(ShrunkToolResultPrefix)
+      case _ => false
+
+    def replace(b: ContentBlock, tokens: Int): ContentBlock = b match
+      case ContentBlock.Image(_, mt) =>
+        ContentBlock.Text(s"[image removed by auto-compaction to free context space — $mt, ~$tokens tokens]")
+      case tr: ContentBlock.ToolResult =>
+        tr.copy(
+          content = s"$ShrunkToolResultPrefix ${tr.content.length} chars saved; re-run the tool if you need it again]"
+        )
+      case other => other
+
+    @scala.annotation.tailrec
+    def loop(msgs: List[Message], shrunk: Int, freed: Int, guard: Int): (List[Message], Int, Int) =
+      val current = TokenEstimator.estimate(msgs)
+      if current <= targetTokens || guard <= 0 then (msgs, shrunk, freed)
+      else
+        val candidates = msgs.zipWithIndex.flatMap { case (m, mi) =>
+          m.content.toOption.toList.flatten.zipWithIndex.collect {
+            case (b, bi) if isShrinkable(b) && blockTokens(b) > minBlockTokens => (mi, bi, blockTokens(b))
+          }
+        }
+        candidates.maxByOption(_._3) match
+          case None => (msgs, shrunk, freed)
+          case Some((mi, bi, tokens)) =>
+            val msg = msgs(mi)
+            val blocks = msg.content.getOrElse(Nil)
+            val msgs2 = msgs.updated(mi, msg.copy(content = Right(blocks.updated(bi, replace(blocks(bi), tokens)))))
+            val delta = math.max(0, current - TokenEstimator.estimate(msgs2))
+            loop(msgs2, shrunk + 1, freed + delta, guard - 1)
+
+    val before = TokenEstimator.estimate(messages)
+    val (result, shrunk, freed) = loop(messages, 0, 0, guard = 64)
+    val after = TokenEstimator.estimate(result)
+    val detail =
+      if shrunk == 0 then "no shrinkable hogs"
+      else s"shrunk=$shrunk tokens $before→$after"
+    ShrinkOutcome(result, shrunk, freed, detail)
+  end shrinkVolumeHog
+
   // Placeholder for stripped tool results
   private val ToolResultPlaceholder = "[Output removed to free context space]"
 
@@ -627,7 +716,9 @@ object CompactUtils:
             case ContentBlock.ToolResult(_, content, _) => content.length
             case ContentBlock.ToolUse(_, _, input, _) => input.asJson.noSpaces.length
             case ContentBlock.Thinking(t, _) => t.length
-            case ContentBlock.Image(_, _) => 100 // rough
+            // 2026-12-18: keep the char proxy consistent with TokenEstimator's
+            // image cost (a 1.3 MB base64 image ≈ 325k tokens, not 100 chars).
+            case ContentBlock.Image(data, mt) => TokenEstimator.estimateImageTokens(data, mt) * 4
           }.sum
     }.sum
 
