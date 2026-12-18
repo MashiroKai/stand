@@ -104,7 +104,7 @@ export function enterPrimaryMultiSelect() {
  * @param {() => Element|null} cfg.getFlow 可选行的容器（每次取，容器可能被重建）
  * @param {string} cfg.rowSelector 行选择器（如 `.fm-msg` / `#chat > .row`）
  * @param {HTMLElement} cfg.barHost 动作条的挂载点
- * @param {HTMLElement} [cfg.barAnchor] 有值时插在它前面（否则追加到 barHost 末尾）
+ * @param {(HTMLElement | (() => (HTMLElement | null)))} [cfg.barAnchor] 有值时插在它前面（否则追加到 barHost 末尾）；可为惰性 getter
  * @param {HTMLElement} [cfg.countHost] 计数件的宿主（窗口头部）；缺省 ⇒ 计数落在动作条内
  * @param {(rowEl: HTMLElement) => object|null} cfg.getSource 行 → 转发源；null = 该行不可选
  * @param {(sources: Array<object>) => void} cfg.onForward 转发动作（C-2 选择器）

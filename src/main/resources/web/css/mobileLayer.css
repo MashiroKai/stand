@@ -1308,7 +1308,6 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-select-bar:not([hid
   width: auto;
   padding: 0;
   border: 0;
-  border-radius: 0;
   background: transparent;
 }
 /* 主会话 / Bot 窗（2026-12-15 手机端转发链路整改）：`#input-area` 是 bottom:0
@@ -1326,7 +1325,6 @@ body.mobile-layer #main .fm-select-bar:not([hidden]) {
   width: auto;
   padding: 0;
   border: 0;
-  border-radius: 0;
   background: transparent;
 }
 /* 玻璃 backdrop 捕获修复（浮层三件批实测）：`overflow: hidden` 的祖先会把

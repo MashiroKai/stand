@@ -2126,10 +2126,14 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
    实心对勾外，被选中的消息本体进入选中样式 —— 气泡 / 附件组加一圈 sapphire 描边
    （现成强调 token；主会话 `.row` 与社媒 `.fm-msg` 同一条）。图片等无气泡的媒体行
    以附件组 `.pop-group` 为描边面。 */
-.fm-msg.fm-selected [data-nf-bubble],
+.fm-msg.fm-selected .bubble,
+#chat > .row.fm-selected .bubble {
+  outline: 2px solid rgb(var(--sapphire));
+  outline-offset: 2px;
+}
 .fm-msg.fm-selected > .pop-group,
-#chat > .row.fm-selected [data-nf-bubble],
 #chat > .row.fm-selected > .pop-group {
+  border-radius: var(--ds-radius-card-lg);
   outline: 2px solid rgb(var(--sapphire));
   outline-offset: 2px;
 }
@@ -2172,7 +2176,7 @@ body.mobile-layer .fm-msg-check::after {
 /* 转发主钮：有选中条目时取 sapphire 实底 + 白图标（与「交给智能体」主浮钮同档；
    0 选禁用时退回 .g2-fab:disabled 透明档）。不覆写 box-shadow / backdrop-filter
    （材质仍由 glass.css .g2-fab 单源给）。 */
-.fm-select-bar .fm-select-forward:not(:disabled) {
+.fm-select-bar .fm-select-forward.g2-fab:not(:disabled) {
   background: rgb(var(--sapphire));
   border-color: rgb(var(--sapphire));
   color: var(--ctl-send-ink, #fff);
