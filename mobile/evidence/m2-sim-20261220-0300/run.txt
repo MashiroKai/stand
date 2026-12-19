@@ -1,0 +1,38 @@
+段 2M · iOS 模拟器首跑证据（2026-12-20 02:12–03:00，MacBook Pro / Xcode 26.4 SDK）
+=====================================================================================
+
+机器：Mashiros-MacBook-Pro（macOS，/Applications/Xcode.app）
+模拟器：iPhone 17 Pro（udid 7D55ED02-B55B-4F91-B1E6-508BB40AAAE1，iOS 26.4 模拟器运行时）
+bundle id：space.mystand.mobile（待作者确认）
+流水线：~/.stand/uploads/mobile-stage2m-20261220/build-sim.sh（8 步：Node → CocoaPods → 接入 ShellBridge 本地 Pod
+        → cap sync ios + pod install → ATS/本地网络键 → 选模拟器 → xcodebuild → 安装/拉起/截图）
+
+时间线
+------
+02:11:59–02:14:12  r1  BUILD FAILED —— ios-plugin/ShellBridge/Sources/ShellBridgePlugin.swift:106:73
+                         `Result<Int, String>` 不合法（Swift 的 Failure 必须 conform Error；`.success` 只能带一个值）。
+                         旧脚本只认「有没有 App.app」⇒ 半成品被当成 [OK]，截图只是模拟器桌面。
+02:5x              修复提交 118f7fe73：FetchOutcome 两态枚举 + call.resolve 回主线程；
+                         build-sim.sh 补 fail-fast（xcodebuild 退出码 / Info.plist / bundle id / install / launch）。
+02:53:39–02:56:37  r2  BUILD SUCCEEDED，安装、拉起成功（launch pid 14290），截图 2 张。
+02:59:24–03:00:18  r3  页头品牌标换成方案 A 墨牌书法 S（作者 2026-12-20 01:22 裁定「A 官网原版书法 S」）后重跑，
+                         BUILD SUCCEEDED；截图 3 张（本目录）。
+
+截图
+----
+sim-01-launch.png   壳启动页：墨牌书法 S 页头 + 引擎地址输入 + 检测 + 检查更新（v0.1.0 · web-dev）
+sim-03-home.png     模拟器主屏整屏（缩到 1200 宽）：Stand 图标为方案 A 墨牌书法 S
+home-icons-crop.png 主屏图标行放大（Stand 图标在第二行右起第二个）
+
+来源文件 sha256（本机仓 → Mac 流水线目录，逐字节一致）
+--------------------------------------------------------
+mobile/ios-plugin/ShellBridge/Sources/ShellBridgePlugin.swift  968e43d5a5f96bfb5de80da0c9d019eb98c2146115b445fa7069e139380e7b3d
+mobile/www/index.html                                         09b97e9502b63b690b0d27832c924e352e135a42d8763352e2ba20b15168d4e7
+mobile/www/assets/shell.css                                    364ab57909faaebf08e31e4d30b4a2c453fb292c13c48e00d0e41a36a3ca3305
+mobile/www/assets/logo-tile-ink.svg                            737d38f0c357844538a532232f74e541f43550b2e1389817d0e2e3b803f57c3e
+
+未做 / 边界
+-----------
+- 只验证到「壳能装、能起、连接面渲染正确」；没有填真实引擎地址点「检测」（ShellBridge.probe 的真机路径未走）。
+- 没有真机装机（等作者在 Xcode 登录 Apple ID）；没有签名；Android 仍停放。
+- iOS AppIcon 源图 = AppIcon-512@2x.png（1024×1024 RGB 无 alpha），由 icons/app-icon-ink-1024.png 派生。

@@ -46,12 +46,14 @@ body {
 .shell { max-width: 430px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 
 .shell-head { display: flex; align-items: center; gap: 12px; padding: 2px 2px 0; }
+/* 品牌标 = 方案 A「墨牌书法 S」（作者 2026-12-20 01:22 裁定；单色墨/纸，不用蓝底字母）。 */
 .shell-logo {
-  width: 46px; height: 46px; border-radius: 12px;
-  background: linear-gradient(135deg, #2563eb, #1e3a8a);
-  color: #fff; font-weight: 700; font-size: 26px;
-  display: flex; align-items: center; justify-content: center;
-  flex: none;
+  width: 46px; height: 46px; flex: none;
+  display: block; object-fit: contain;
+}
+@media (prefers-color-scheme: dark) {
+  /* 深色底上墨牌与背景同色系 ⇒ 一圈细线把牌面托出来。 */
+  .shell-logo { border-radius: 12px; box-shadow: 0 0 0 1px var(--line); }
 }
 .shell-head h1 { margin: 0; font-size: 21px; letter-spacing: .2px; }
 .shell-sub { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
