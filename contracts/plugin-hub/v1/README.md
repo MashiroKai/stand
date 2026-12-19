@@ -103,8 +103,13 @@
   "tags": ["docx", "office", "pptx", "xlsx"],
   "screenshots": [],                       // [{ "url": "...", "caption": "..." }]；M2 可先空数组，后补真实截图
   "changelog": null,                       // 可选：字符串或条目数组
-  "links": { "repo": "https://github.com/MashiroKai/stand/...", "homepage": null, "issues": "https://github.com/MashiroKai/stand/issues" },
-  "license": "MIT",                        // 可选；来自包 manifest license（缺省 null——现役 10 个 seed 包未声明 license，见对账）
+  "links": {
+    "repo": "https://github.com/MashiroKai/stand/tree/TBD-PIN-AFTER-STAND-PUSH/examples/office-viewers",
+    "homepage": null,
+    "issues": "https://github.com/MashiroKai/stand/issues",
+    "note": "待 stand 推送后重钉：TBD-PIN-AFTER-STAND-PUSH 为占位符，推送后替换为远端可达 commit SHA"
+  },
+  "license": "MIT",                        // 可选；来自包 manifest license（12 个官方包均为 MIT，见对账）
   "permissionsSummary": ["file.read"],     // viewer 权限并集；agent 包为 []
   "extensions": [".pptx", ".docx", ".xlsx"], // viewer 扩展名并集；agent 包为 []
   "thirdParty": [                          // 随包第三方代码声明
@@ -128,6 +133,7 @@
 
 **必填**：`schema`、`id`、`title`、`summary`、`description`、`kind`、`categories`、`tags`、`publisher`（`id`/`displayName`/`class`）、`updatedAt`、`status`。
 **可选**：`icon`、`screenshots`、`changelog`、`links`、`license`、`permissionsSummary`、`extensions`、`thirdParty`、`minEngine`、`sizeBytes`、`installs`。
+**`links.repo` 占位约定（首推前）**：目录仓先于 stand 代码推送发布，禁止写入本地才有、远端不可达的 commit SHA；`links.repo` 的统一占位符为 `TBD-PIN-AFTER-STAND-PUSH`，并在 `links.note` 注明「待 stand 推送后重钉」，推送完成后替换为可达 commit SHA（`links` 允许附加说明字段，读端忽略未知字段）。
 **`kind` 一致性**：`kind` 含 `canvas` ⇒ 包内必须存在 ≥1 个带 `entry` 的 viewer 贡献；含 `agent` ⇒ 包内必须有 `skills/` 或 `mcp.json`（SPEC §2.1，属于 T1 CI 上架校验；本契约层只校验取值集合）。
 
 ## 5. digest / sha256 规则（与 `PluginRegistry.computeDigest` 逐字节一致）
@@ -154,16 +160,56 @@ digest = hex_lower( sha.finalize() )
 ```
 
 - 参考实现（stand）：`PluginHubContract.digestOfFiles(files)` / `digestOfDir(dir)`；运行期真源仍为 `PluginRegistry.computeDigest`，单测逐字节比对两者。
-- **golden fixtures**：
+- **golden fixtures**（2026-12-19 重生成，补 LICENSE + seed README 后的最终期望值）：
   - `fixtures/office-viewers/`：真实包 `examples/office-viewers` 的 `expected.json`（digest / fileCount / sizeBytes / zip sha256 / 规范化 manifest+viewers）与 `office-viewers-0.1.0.zip`。
+    - **T1 验收 4 期望值**：`digest = 3c9111fb6e9748ac122b2f93bc37f3fc3ebc0f0106a70d23a2a0aebe6cee05c0`、`sha256 = 51443ae5914cbb37b69e0e35b00197011f41bc385a0b2b12fdf16dcdd96a5e56`（fileCount=11，sizeBytes=1586874，zipSizeBytes=475940）。
   - `fixtures/minimal/`：最小合成包 `minimal-viewer@1.0.0`（`$schema` = Stand 1.1.0，内联 `contributes.viewers`），含包目录、`minimal-viewer-1.0.0.zip` 与 `expected.json`（digest / sha256 / 规范化 manifest+viewers）。
-  - T1 CI 与 stand 单测各自计算一次 digest，必须与 `expected.json` 相等。
+    - 期望值：`digest = 6c8b9174863e25a46d286ffe2ec262d8eebeee4d8f6df5219bb41eb287cf2ec0`、`sha256 = 2b127fcca6501f59ac95bb067c5201adeab88111f7731e133870483f63de7d56`（fileCount=4，sizeBytes=1154，zipSizeBytes=1083）。
+  - T1 CI 与 stand 单测各自计算一次 digest，必须与 `expected.json` 相等。golden 不保留旧值双轨；`expected.json` 与重新生成的 fixtures 为唯一真源。
 
-## 6. 安装包 zip 规则
+## 6. 安装包 zip 规则与跨平台字节一致性配方
 
 - zip 根 = 包根（解压后根目录直接含 `plugin.json`）；不得有单一顶层包裹目录。
 - 建议的确定性打包配方（供 CI 参考）：条目按路径字典序；mtime 固定 1980-01-01 00:00:00；无目录条目；排除 `.git`、`node_modules`、临时文件。**sha256 是产物字节的哈希**：T1 以 CI 实际生成的 zip 为准写入 manifest，不要求跨压缩实现逐字节复现。
 - 现有围栏（`PluginSourceInstall`）：条目 ≤4096、解压总字节 ≤256MB、zip ≤256MB、禁止绝对路径/`..`/反斜杠/NUL/盘符段、禁止符号链接。
+
+### 6.1 跨平台字节一致性（Windows 工作树 ↔ Linux CI 必须逐字节一致）
+
+**结论**：digest / zip sha256 的唯一字节来源是 **git 已提交树（committed blob）**，打包/生成器**不得读取工作树文件**；导出用固定的 `git archive` 命令并显式中和调用方行尾配置：
+
+```bash
+git -c core.autocrlf=false -c core.eol=lf archive --format=tar <ref> -- <subdir>
+```
+
+用 Python `tarfile` 解包到临时目录（只接受普通文件；拒绝 symlink / hardlink、绝对路径、`..`、反斜杠、NUL）后再按 §5/§6 计算 digest 与打包 zip。这样：
+
+1. **不依赖本机 `core.autocrlf` / `core.eol`**：实测 `git archive` 默认会跟随调用方配置（`core.autocrlf=true` 时普通文本输出 CRLF）；加上 `-c core.autocrlf=false -c core.eol=lf` 后，输出只由 blob 与仓库自身的 `.gitattributes` 决定；
+2. **`.gitattributes` 是唯一行尾决定者**：普通文本输出 LF（= blob）；仓库 `.gitattributes` 的 `*.cmd` / `*.bat eol=crlf`（如 visual-report 两个 `setup.cmd`）在 Windows 与 Linux 上同样输出 CRLF，跨平台一致；
+3. **不泄漏未跟踪/ignored 文件**：工作树里的 `__pycache__`、临时文件等不会进入 archive（`git archive` 只导出已提交树）；`minimal-viewer/package/viewers/demo.html` 必须入库（`.gitignore` 已有例外）；
+4. **契约目录 byte-exact**：`.gitattributes` 追加 `contracts/plugin-hub/v1/** -text`，golden fixtures 与生成的 JSON 永不做行尾转换；
+5. **合成 fixture 显式 LF**：`minimal-viewer` 的 `plugin.json` / `README.md` / `LICENSE` / `viewers/demo.html` 及全部输出 JSON 由脚本以 UTF-8 + LF 直接写字节（`write_bytes`），不使用会做平台换行翻译的文本模式；
+6. **目录仓同配方**：`scripts/hub.py` 远端路径 `git fetch --depth 1 origin <ref>` 后不 checkout，直接对 pinned `source.ref` 执行同样的 `git archive` 导出；dev 路径 `--local-source-root` 也改为从本地 git 仓 `HEAD` 做同样的 `git archive` 导出（不再直接读工作树）。
+
+### 6.2 本机可复现验证
+
+```bash
+# 在“污染”环境（模拟 core.autocrlf=true 的克隆）下重跑 generator：输出必须与干净环境逐字节相同
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true \
+  python contracts/plugin-hub/v1/tools/generate_fixtures.py
+git diff --exit-code -- contracts/plugin-hub/v1
+# 再跑一次确认幂等（无新 diff）
+python contracts/plugin-hub/v1/tools/generate_fixtures.py
+git diff --exit-code -- contracts/plugin-hub/v1
+
+# 目录仓自检 + 打包：simulated autocrlf=true / false 两轮的 digest/sha256 表必须完全一致
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true \
+  python scripts/hub.py build --local-source-root <stand-worktree> --out <tmpA>
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false \
+  python scripts/hub.py build --local-source-root <stand-worktree> --out <tmpB>
+# 比较两份 build table（id/version/zipBytes/sha256/digest）逐行相等
+```
+
+反证（说明为何不能裸用 `git archive`/工作树）：`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true git archive --format=tar HEAD -- examples/office-viewers` 会把 `LICENSE` 等文本输出成 CRLF，digest 随本机设置漂移。
 
 ## 7. 校验代码与测试
 

@@ -17,19 +17,29 @@ import json
 import os
 import re
 import subprocess
+import tarfile
+import tempfile
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONTRACT_DIR = HERE.parent                      # contracts/plugin-hub/v1
 REPO = CONTRACT_DIR.parents[2]                  # repo root
-SEED_DIR = REPO / "src" / "main" / "resources" / "seed" / "plugins"
-EXAMPLES_DIR = REPO / "examples"
 OBS_BASE = "https://nebflow-releases.oss-cn-hangzhou.aliyuncs.com"
 REPO_URL = "https://github.com/MashiroKai/stand"
 ISSUES_URL = "https://github.com/MashiroKai/stand/issues"
 PUBLISHER_OFFICIAL = {"id": "stand", "displayName": "Stand", "class": "official", "verified": True}
-BASE_COMMIT = subprocess.check_output(["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip()
+
+# Cross-platform byte-consistency recipe (README §6): committed blobs + the
+# repository's own .gitattributes are the only line-ending authority. All git
+# reads go through `git archive` with an explicit neutral config so the output
+# never depends on the caller's core.autocrlf/core.eol or a working tree.
+GIT_NEUTRAL_EOL = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"]
+# links.repo must not point at a commit that exists only locally — the catalog
+# is published before the stand push, so use a clearly-marked placeholder.
+PIN_PLACEHOLDER = "TBD-PIN-AFTER-STAND-PUSH"
+PIN_NOTE = "待 stand 推送后重钉：TBD-PIN-AFTER-STAND-PUSH 为占位符，推送后替换为远端可达 commit SHA"
 
 # Curated category seeds (draft quality; each is grounded in the package's real
 # skills/engine-tools/viewers — T1 CI/审核 may refine before publishing).
@@ -51,6 +61,70 @@ CATEGORIES_BY_ID = {
 
 def posix_rel(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
+
+
+def git_out(args: list[str]) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(REPO), *args], text=True, stderr=subprocess.PIPE
+    ).strip()
+
+
+def git_head_has_path(rel_path: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "-C", str(REPO), "cat-file", "-e", f"HEAD:{rel_path}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
+
+
+def git_subdirs(rel_dir: str) -> list[str]:
+    out = git_out(["ls-tree", "-d", "--name-only", f"HEAD:{rel_dir}"])
+    return sorted(line for line in out.splitlines() if line)
+
+
+@contextmanager
+def export_git_subdir(rel_dir: str, ref: str = "HEAD"):
+    """Export a committed subdirectory as a neutral temporary tree.
+
+    `git archive` is invoked with `-c core.autocrlf=false -c core.eol=lf`, so
+    the bytes depend only on committed blobs and the repo's `.gitattributes`
+    (e.g. `*.cmd eol=crlf` stays CRLF on every platform). Untracked/ignored
+    files in the working tree (e.g. `__pycache__`) can never leak in.
+    """
+    rel_dir = rel_dir.strip("/")
+    cmd = [
+        "git", "-C", str(REPO), *GIT_NEUTRAL_EOL,
+        "archive", "--format=tar", ref, "--", rel_dir,
+    ]
+    try:
+        tar_bytes = subprocess.check_output(cmd, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        msg = exc.stderr.decode("utf-8", "replace").strip() if exc.stderr else str(exc)
+        raise SystemExit(f"git archive failed for {rel_dir!r}@{ref}: {msg}")
+    prefix = rel_dir + "/"
+    with tempfile.TemporaryDirectory(prefix="hub-export-") as td:
+        root = Path(td)
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tf:
+            for m in tf.getmembers():
+                if m.issym() or m.islnk():
+                    raise SystemExit(f"refusing symlink in export: {m.name}")
+                if m.isdir():
+                    continue
+                if not m.isfile():
+                    continue
+                if not m.name.startswith(prefix):
+                    raise SystemExit(f"unexpected archive member outside {rel_dir!r}: {m.name}")
+                rel = m.name[len(prefix):]
+                parts = rel.split("/")
+                if not rel or rel.startswith("/") or "\\" in rel or any(p in ("", ".", "..") for p in parts):
+                    raise SystemExit(f"unsafe archive member path: {m.name!r}")
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(tf.extractfile(m).read())
+        yield root
 
 
 def tree_files(root: Path) -> list[tuple[str, Path]]:
@@ -244,9 +318,10 @@ def build_listing(pkg: Path, rel_dir: str, pkg_id: str) -> dict:
         "screenshots": [],
         "changelog": None,
         "links": {
-            "repo": f"{REPO_URL}/tree/{BASE_COMMIT}/{rel_dir}",
+            "repo": f"{REPO_URL}/tree/{PIN_PLACEHOLDER}/{rel_dir}",
             "homepage": None,
             "issues": ISSUES_URL,
+            "note": PIN_NOTE,
         },
         "license": manifest.get("license"),
         "permissionsSummary": perms,
@@ -288,9 +363,14 @@ def build_manifest_entry(pkg: Path, pkg_id: str, listing: dict, manifest: dict, 
     }
 
 
-def write_json(path: Path, obj: dict) -> None:
+def write_text_lf(path: Path, text: str) -> None:
+    """Write UTF-8 with LF line endings on every platform (never os.linesep)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def write_json(path: Path, obj: dict) -> None:
+    write_text_lf(path, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
 
 
 def normalize_manifest_snapshot(pkg_id: str, manifest: dict) -> dict:
@@ -338,16 +418,16 @@ def main() -> None:
             },
         },
     )
-    (minimal_dir / "viewers" / "demo.html").write_text(
+    write_text_lf(
+        minimal_dir / "viewers" / "demo.html",
         "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Demo Viewer</title></head>\n"
         "<body><pre id=\"out\">minimal-viewer fixture</pre></body></html>\n",
-        encoding="utf-8",
     )
-    (minimal_dir / "README.md").write_text(
+    write_text_lf(
+        minimal_dir / "README.md",
         "# minimal-viewer\n\nGolden fixture for the Plugin Hub v1 contract (schema 1.1.0, inline `contributes.viewers`).\n",
-        encoding="utf-8",
     )
-    (minimal_dir / "LICENSE").write_text("MIT License\n\nCopyright (c) 2026 Stand\n", encoding="utf-8")
+    write_text_lf(minimal_dir / "LICENSE", "MIT License\n\nCopyright (c) 2026 Stand\n")
 
     minimal_zip = zip_of_dir(minimal_dir)
     minimal_digest, minimal_files = digest_of_dir(minimal_dir)
@@ -386,7 +466,12 @@ def main() -> None:
         "tags": ["demo"],
         "screenshots": [],
         "changelog": None,
-        "links": {"repo": f"{REPO_URL}/tree/{BASE_COMMIT}/contracts/plugin-hub/v1/fixtures/minimal/package", "homepage": None, "issues": ISSUES_URL},
+        "links": {
+            "repo": f"{REPO_URL}/tree/{PIN_PLACEHOLDER}/contracts/plugin-hub/v1/fixtures/minimal/package",
+            "homepage": None,
+            "issues": ISSUES_URL,
+            "note": PIN_NOTE,
+        },
         "license": "MIT",
         "permissionsSummary": ["file.read"],
         "extensions": [".demo"],
@@ -401,48 +486,57 @@ def main() -> None:
     minimal_manifest_wire = build_manifest_entry(minimal_dir, "minimal-viewer", minimal_listing, minimal_manifest, minimal_zip, minimal_digest)
     write_json(CONTRACT_DIR / "fixtures" / "minimal" / "manifest.json", minimal_manifest_wire)
 
-    # ── 2. office-viewers real fixture ─────────────────────────────────
-    office_pkg = EXAMPLES_DIR / "office-viewers"
-    office_listing, office_manifest, office_viewers, office_min = build_listing(office_pkg, "examples/office-viewers", "office-viewers")
-    office_digest, office_files = digest_of_dir(office_pkg)
-    office_zip = zip_of_dir(office_pkg)
+    # ── 2. office-viewers real fixture (read from the committed tree) ──
+    with export_git_subdir("examples/office-viewers") as office_pkg:
+        office_listing, office_manifest, office_viewers, office_min = build_listing(
+            office_pkg, "examples/office-viewers", "office-viewers"
+        )
+        office_digest, office_files = digest_of_dir(office_pkg)
+        office_zip = zip_of_dir(office_pkg)
+        office_size = sum(p.stat().st_size for _, p in tree_files(office_pkg))
+        office_file_list = [rel for rel, _ in tree_files(office_pkg)]
+        office_expected = {
+            "contract": "plugin-hub/v1",
+            "id": "office-viewers",
+            "version": office_manifest["version"],
+            "source": "examples/office-viewers",
+            "digest": office_digest,
+            "sha256": sha256_bytes(office_zip),
+            "fileCount": office_files,
+            "sizeBytes": office_size,
+            "zipSizeBytes": len(office_zip),
+            "files": office_file_list,
+            "manifestNormalized": normalize_manifest_snapshot("office-viewers", office_manifest),
+            "viewerSource": "org.nebflow/viewers.json",
+            "viewers": office_viewers,
+        }
+        office_manifest_wire = build_manifest_entry(
+            office_pkg, "office-viewers", office_listing, office_manifest, office_zip, office_digest
+        )
     (CONTRACT_DIR / "fixtures" / "office-viewers").mkdir(parents=True, exist_ok=True)
     (CONTRACT_DIR / "fixtures" / "office-viewers" / "office-viewers-0.1.0.zip").write_bytes(office_zip)
-    office_expected = {
-        "contract": "plugin-hub/v1",
-        "id": "office-viewers",
-        "version": office_manifest["version"],
-        "source": "examples/office-viewers",
-        "digest": office_digest,
-        "sha256": sha256_bytes(office_zip),
-        "fileCount": office_files,
-        "sizeBytes": sum(p.stat().st_size for _, p in tree_files(office_pkg)),
-        "zipSizeBytes": len(office_zip),
-        "files": [rel for rel, _ in tree_files(office_pkg)],
-        "manifestNormalized": normalize_manifest_snapshot("office-viewers", office_manifest),
-        "viewerSource": "org.nebflow/viewers.json",
-        "viewers": office_viewers,
-    }
     write_json(CONTRACT_DIR / "fixtures" / "office-viewers" / "expected.json", office_expected)
     write_json(CONTRACT_DIR / "fixtures" / "office-viewers" / "listing.json", office_listing)
-    office_manifest_wire = build_manifest_entry(office_pkg, "office-viewers", office_listing, office_manifest, office_zip, office_digest)
     write_json(CONTRACT_DIR / "fixtures" / "office-viewers" / "manifest.json", office_manifest_wire)
 
-    # ── 3. 12 official listing drafts ─────────────────────────────────
-    packages: list[tuple[str, str, Path]] = []
-    for d in sorted(SEED_DIR.iterdir()):
-        if d.is_dir() and (d / "plugin.json").is_file():
-            packages.append((d.name, f"src/main/resources/seed/plugins/{d.name}", d))
-    for d in sorted(EXAMPLES_DIR.iterdir()):
-        if d.is_dir() and (d / "plugin.json").is_file():
-            packages.append((d.name, f"examples/{d.name}", d))
+    # ── 3. 12 official listing drafts (committed packages only) ────────
+    package_specs: list[tuple[str, str]] = []
+    for name in git_subdirs("src/main/resources/seed/plugins"):
+        rel = f"src/main/resources/seed/plugins/{name}"
+        if git_head_has_path(f"{rel}/plugin.json"):
+            package_specs.append((name, rel))
+    for name in git_subdirs("examples"):
+        rel = f"examples/{name}"
+        if git_head_has_path(f"{rel}/plugin.json"):
+            package_specs.append((name, rel))
 
     index_entries = []
     updated_dates = []
     listing_dir = CONTRACT_DIR / "listings"
     listing_dir.mkdir(parents=True, exist_ok=True)
-    for pkg_id, rel_dir, pkg in packages:
-        listing, manifest, _viewers, min_engine = build_listing(pkg, rel_dir, pkg_id)
+    for pkg_id, rel_dir in package_specs:
+        with export_git_subdir(rel_dir) as pkg:
+            listing, manifest, _viewers, min_engine = build_listing(pkg, rel_dir, pkg_id)
         updated_dates.append(listing["updatedAt"])
         write_json(listing_dir / f"{pkg_id}.json", listing)
         index_entries.append(
@@ -467,7 +561,7 @@ def main() -> None:
         "plugins": index_entries,
     }
     write_json(CONTRACT_DIR / "fixtures" / "index.json", fixture_index)
-    print(f"generated {len(packages)} listings; minimal digest={minimal_digest}; office digest={office_digest}")
+    print(f"generated {len(package_specs)} listings; minimal digest={minimal_digest}; office digest={office_digest}")
     print(f"minimal sha256={sha256_bytes(minimal_zip)}; office sha256={sha256_bytes(office_zip)}")
 
 

@@ -22,22 +22,23 @@
   "screenshots": [],
   "changelog": null,
   "links": {
-    "repo": "https://github.com/MashiroKai/stand/tree/ecd4b475dde0720b21e8978bd04afc7e26adc5af/src/main/resources/seed/plugins/browser-use",
+    "repo": "https://github.com/MashiroKai/stand/tree/TBD-PIN-AFTER-STAND-PUSH/src/main/resources/seed/plugins/browser-use",
     "homepage": null,
-    "issues": "https://github.com/MashiroKai/stand/issues"
+    "issues": "https://github.com/MashiroKai/stand/issues",
+    "note": "待 stand 推送后重钉：TBD-PIN-AFTER-STAND-PUSH 为占位符，推送后替换为远端可达 commit SHA"
   },
-  "license": null,
+  "license": "MIT",
   "permissionsSummary": [],
   "extensions": [],
   "thirdParty": [],
   "minEngine": null,
-  "sizeBytes": 156403,
+  "sizeBytes": 159237,
   "publisher": {
     "id": "stand",
     "displayName": "Stand",
     "class": "official",
     "verified": true
   },
-  "updatedAt": "2026-12-17T01:16:32+08:00",
+  "updatedAt": "2026-12-19T19:54:33+08:00",
   "status": "published"
 }

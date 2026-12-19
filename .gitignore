@@ -94,6 +94,8 @@ test-envs.sh
 /CHANGELOG.md
 /CODEBASE.md
 *demo*.html
+# Golden fixture page: tracked on purpose (digest input of minimal-viewer).
+!contracts/plugin-hub/v1/fixtures/minimal/package/viewers/demo.html
 /nebflow
 nul
 cloud/**/node_modules/
