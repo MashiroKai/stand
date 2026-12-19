@@ -1469,7 +1469,8 @@
 .bg-task-row.bg-task-ended:hover { opacity: 1; }
 /* 行状态位（含 done/error 两档）在上方「行状态位（三行结构批）」块单点给色；
    本处原 #bg-dropdown 的圆点式覆写（背景色 + animation:none）随圆点退役。 */
-/* History pagination indicators */
+/* History pagination indicators —— #5519 批 1b 单源（chat/historyStatus.js 共享组件）：
+   主聊天 / 好友会话 / 群聊会话 / 子代理弹窗同一套 DOM 与样式，别处禁再写一份。 */
 .history-loader {
   display: flex;
   align-items: center;
@@ -1480,6 +1481,7 @@
   color: #999;
   height: 36px;
   box-sizing: border-box;
+  flex: 0 0 auto;
 }
 .history-loader .history-spinner {
   width: 14px; height: 14px;
@@ -1512,6 +1514,13 @@
   flex: 1;
   height: 1px;
   background: var(--color-border, rgba(255, 255, 255, 0.12));
+}
+/* 失败态（同族文字 + 行内「重试」）：整行可点重试，行内重试字带下划线。 */
+.history-end[role="button"] { cursor: pointer; }
+.history-end .history-retry {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 /* ---------- Initial-load placeholder（audit ②27，2026-10-25）→ 已整件退役
    （作者令 2026-11-05 12:28「进来就应该是加载好的 这个占位逻辑多余了」；实拍

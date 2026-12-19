@@ -8,13 +8,12 @@
 // 旧快照/空白永久滞留。主会话补页腿（fetchPrimaryHistory 既有语义，#4962）不变。
 
 import state from '../state.js';
-import { t } from '../i18n.js';
 import { showHistoryLoader, showHistoryLoadFailed } from '../main/historyIndicators.js';
 import { sendTrackedGetHistory } from './historyPagination.js';
 
 export function showPrimaryHistoryFailure(view, sid, retryOpts) {
   if (!view || !view.pagination || view.sessionId !== sid) return;
-  showHistoryLoadFailed(t('bgagent.historyLoadFailed'), () => {
+  showHistoryLoadFailed(() => {
     if (view.sessionId !== sid) return;
     view.pagination.retryCount = 0;
     view.pagination.loading = true;

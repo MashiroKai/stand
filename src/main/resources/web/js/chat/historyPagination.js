@@ -4,6 +4,10 @@
 
 import { sendWs } from '../ws.js';
 import { matchHistoryResponseState } from './historyMatch.js';
+// #5519 批 1b（2026-12-19）：保留窗常量与 historyEndKind 单一源迁到共享组件
+// `chat/historyStatus.js`；这里只做 re-export 兼容（既有调用方/文档引用不变）。
+import { HISTORY_RETENTION_WINDOW, historyEndKind } from './historyStatus.js';
+export { HISTORY_RETENTION_WINDOW, historyEndKind };
 
 let _historyReqSeq = 0;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;

@@ -1,61 +1,31 @@
-// main.js 抽取(FE组件化批次七 2026-09-28):history 指示器族 模块(行为保持)。
+// main/historyIndicators.js — 主聊天容器的历史状态指示入口。
+// #5519 批 1b（2026-12-19）：指示器族（DOM / CSS 单源 / 保留窗判据）整体收口到
+// `chat/historyStatus.js` 共享组件（主聊天 / 好友 / 群聊 / 子代理弹窗同一份）。
+// 本文件只剩「主聊天容器寻址 + 既有导出名兼容」这一层薄封装 —— 禁第二份 DOM/样式。
 import { chatViews, activeView } from '../chatView.js';
-import { t } from '../i18n.js';
+import {
+  ensureHistoryStatusIn,
+  showHistoryLoadingIn,
+  showHistoryFailedIn,
+  showHistoryEndIn as showHistoryEndStatusIn,
+  hideHistoryStatusIn,
+} from '../chat/historyStatus.js';
 
 function targetPrimaryChat() {
   return chatViews.primary?.dom?.chat || activeView?.dom?.chat;
 }
 
-// --- History pagination indicators ---
-function setLoaderContent(loader) {
-  const spinner = document.createElement('div');
-  spinner.className = 'history-spinner';
-  const label = document.createElement('span');
-  label.textContent = t('chat.loading');
-  loader.replaceChildren(spinner, label);
-}
-
-function ensureHistoryLoader(chat) {
-  let loader = chat.querySelector(':scope > .history-loader');
-  if (!loader) {
-    loader = document.createElement('div');
-    loader.className = 'history-loader';
-    setLoaderContent(loader);
-    loader.style.visibility = 'hidden';
-    chat.prepend(loader);
-  }
-  return loader;
-}
-
-// ── 面向**任意聊天容器**的同一条指示器（delegate 窗口显示批 2026-12-14）────────
+// ── 面向任意聊天容器的同一条指示器（delegate 窗口显示批 2026-12-14）────────
 // 作者令：「上滑加载消息的时候 不要做第二套设计，和主会话的spinner保持一致」。
-// 主会话的这一条 = `.history-loader` + `.history-spinner`（本文件 setLoaderContent）。
-// 子代理弹窗此前自画了一支按钮文案（`.bgagent-load-more-btn`「正在加载更早的消息…」），
-// 那是第二套设计。这里把**同一份 DOM 与同一个函数**开到容器入参上：弹窗传入自己的
-// 聊天容器即得同一枚 spinner —— 不复制 DOM、不复制样式、不另起组件。
+// 现在这同一份 DOM 也开到好友 / 群聊会话（`js/messages.js` 直接调共享组件）。
 /** 在指定聊天容器里显示「加载更早消息」的等待指示（与主会话同一枚 spinner）。 */
 export function showHistoryLoaderIn(chat) {
-  if (!chat) return;
-  const loader = ensureHistoryLoader(chat);
-  setLoaderContent(loader);
-  loader.dataset.nfHistoryState = 'loading';
-  loader.style.visibility = 'visible';
+  showHistoryLoadingIn(chat, { position: 'keep' });
 }
 
 /** 在指定聊天容器里收起等待指示（保留可见的「没有更多」面）。 */
 export function hideHistoryLoaderIn(chat) {
-  if (!chat) return;
-  const loader = chat.querySelector(':scope > .history-loader');
-  if (!(loader instanceof HTMLElement)) return;
-  // 只保留「没有更多」终态面（state=end）；失败态面（state=failed，同样带
-  // `.history-end` 文本）应能被收起 —— 迟到帧放行后由主处理器收面并落新行。
-  if (loader.dataset.nfHistoryState === 'end') return;
-  loader.dataset.nfHistoryState = 'idle';
-  loader.style.visibility = 'hidden';
-  // #5250：初载/对账窗把同一条 loader 暂挂到流尾（见 showInitialHistoryLoadingIn）；
-  // 收起时归位到规范位（首个子节点），否则后续 append 的行会排在隐藏的 36px loader
-  // 之后留一条空档。
-  if (chat.firstElementChild !== loader) chat.prepend(loader);
+  hideHistoryStatusIn(chat);
 }
 
 /**
@@ -65,61 +35,29 @@ export function hideHistoryLoaderIn(chat) {
  * 只用于「已有内容」的初载/对账窗；空线程仍走顶部 showHistoryLoader()。
  */
 export function showInitialHistoryLoadingIn(chat) {
-  if (!chat) return;
-  const loader = ensureHistoryLoader(chat);
-  if (chat.lastElementChild !== loader) chat.append(loader);
-  setLoaderContent(loader);
-  loader.dataset.nfHistoryState = 'loading';
-  loader.style.visibility = 'visible';
+  showHistoryLoadingIn(chat, { position: 'last' });
 }
 
 /**
- * 失败面：同一条 `.history-loader` 行，只把内容换成「加载失败 · 点击重试」文本
- * （零第二套版式：仍是这一行、这个字号、这个位置），点整行重试。
+ * 失败面：同一条 `.history-loader` 行，同族文字 + 行内「重试」（共享组件单源），
+ * 点整行重试。`label` 入参随批 1b 退役（文案由组件统一取 locale）。
  */
-export function showHistoryLoadFailedIn(chat, label, onRetry) {
-  if (!chat) return;
-  const loader = ensureHistoryLoader(chat);
-  const text = document.createElement('span');
-  text.className = 'history-end';
-  text.textContent = label;
-  text.setAttribute('role', 'button');
-  text.tabIndex = 0;
-  const retry = () => { if (typeof onRetry === 'function') onRetry(); };
-  text.addEventListener('click', retry);
-  text.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); retry(); }
-  });
-  loader.replaceChildren(text);
-  loader.dataset.nfHistoryState = 'failed';
-  loader.style.visibility = 'visible';
+export function showHistoryLoadFailedIn(chat, onRetry) {
+  showHistoryFailedIn(chat, onRetry);
 }
 
-// 到顶文案三态（裁定 ⑧）：无缺口 → 现有「— 没有更多消息 —」；更早被裁 → N 条；
-// 上线前已裁且无法推算 → 数量未知（不编造精确数字）。旧帧无字段 = 旧文案。
-function historyEndText(meta) {
-  if (meta && meta.lostBeforeUnknown === true) return t('chat.historyLostUnknown');
-  const lost = meta && meta.lostBefore;
-  if (typeof lost === 'number' && lost > 0) return t('chat.historyLostBefore', { n: lost });
-  return t('chat.noMoreMessages');
-}
-
-/** 在指定聊天容器里显示「已加载全部消息」（主会话同一 `.history-end` 面）。 */
+/**
+ * 在指定聊天容器里显示到顶面（共享组件同一 `.history-end` 面，禁第二份 DOM/样式）。
+ * `meta`（可选）= 分页元数据对象（#5529 归档三态裁定：lostBefore / lostBeforeUnknown
+ * 优先）或纯 total 数字（#5519 批 1 historyEndKind 启发式）；判据单源在
+ * chat/historyStatus.js showHistoryEndIn。
+ */
 export function showHistoryEndIn(chat, meta) {
-  if (!chat) return;
-  const loader = ensureHistoryLoader(chat);
-  const end = document.createElement('span');
-  end.className = 'history-end';
-  end.textContent = historyEndText(meta);
-  if (meta && meta.lostBeforeUnknown === true) end.dataset.lostBeforeUnknown = '1';
-  else if (meta && typeof meta.lostBefore === 'number') end.dataset.lostBefore = String(meta.lostBefore);
-  loader.replaceChildren(end);
-  loader.dataset.nfHistoryState = 'end';
-  loader.style.visibility = 'visible';
+  showHistoryEndStatusIn(chat, meta);
 }
 
 export function showHistoryLoader() {
-  showHistoryLoaderIn(targetPrimaryChat());
+  showHistoryLoadingIn(targetPrimaryChat(), { position: 'keep' });
 }
 
 /**
@@ -129,27 +67,23 @@ export function showHistoryLoader() {
  * （showInitialHistoryLoadingIn），补页入口必须先归位，不能把旧页接到流尾。
  */
 export function showHistoryLoaderAtTop() {
-  const chat = targetPrimaryChat();
-  if (!chat) return;
-  const loader = ensureHistoryLoader(chat);
-  if (chat.firstElementChild !== loader) chat.prepend(loader);
-  setLoaderContent(loader);
-  loader.dataset.nfHistoryState = 'loading';
-  loader.style.visibility = 'visible';
+  showHistoryLoadingIn(targetPrimaryChat(), { position: 'first' });
 }
 
-/** 主会话容器可见失败态（P1-1：超时/重试耗尽后显示「加载失败 · 点击重试」）。 */
-export function showHistoryLoadFailed(label, onRetry) {
-  showHistoryLoadFailedIn(targetPrimaryChat(), label, onRetry);
+/** 主会话容器可见失败态（P1-1：超时/重试耗尽后显示同族失败面 + 行内重试）。 */
+export function showHistoryLoadFailed(onRetry) {
+  showHistoryFailedIn(targetPrimaryChat(), onRetry);
 }
 
 export function hideHistoryLoader() {
   // 收窄批（delegate 窗口显示批 2026-12-14）：指示器现在也存在于子代理弹窗自己的
   // 聊天容器里，主会话的「收指示器」不能顺手动它 —— 改为主会话容器定向。
-  hideHistoryLoaderIn(targetPrimaryChat());
+  hideHistoryStatusIn(targetPrimaryChat());
 }
 
 export function showHistoryEnd(meta) {
+  // #5529 合入：调用方可显式传分页元数据（含归档三态字段）；缺省时取主会话 /
+  // 当前视图的 pagination —— 纯数字 total（旧调用方）同样兼容。
   const pv = chatViews.primary;
   showHistoryEndIn(targetPrimaryChat(), meta || pv?.pagination || activeView?.pagination);
 }
@@ -158,7 +92,7 @@ export function clearHistoryIndicators() {
   const chat = targetPrimaryChat();
   if (!chat) return;
   chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
-  ensureHistoryLoader(chat);
+  ensureHistoryStatusIn(chat);
 }
 
 // --- 初载骨架卡（audit ②27，2026-10-25）→ 已整件退役（作者令 2026-11-05 12:28）---
