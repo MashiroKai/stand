@@ -103,13 +103,28 @@ class PermissionGateParitySpec extends CatsEffectSuite:
   private def isAllow(d: ExecUnderTest.PermissionDecision): Boolean =
     d == ExecUnderTest.PermissionDecision.Allow
 
-  private def writeCall = ToolCall("w", "Write", JsonObject("file_path" -> s"$tmp/plain.txt".asJson, "content" -> "x".asJson))
-  private def editCall = ToolCall("e", "Edit", JsonObject("file_path" -> s"$tmp/plain.txt".asJson, "old_string" -> "a".asJson, "new_string" -> "b".asJson))
-  private def askEditCall = ToolCall("ae", "ask_edit", JsonObject("path" -> s"$tmp/doc.md".asJson, "old_str" -> "a".asJson, "new_str" -> "b".asJson))
-  private def askWriteCall = ToolCall("aw", "ask_write", JsonObject("path" -> s"$tmp/doc.md".asJson, "content" -> "b".asJson))
+  private def writeCall =
+    ToolCall("w", "Write", JsonObject("file_path" -> s"$tmp/plain.txt".asJson, "content" -> "x".asJson))
+
+  private def editCall = ToolCall(
+    "e",
+    "Edit",
+    JsonObject("file_path" -> s"$tmp/plain.txt".asJson, "old_string" -> "a".asJson, "new_string" -> "b".asJson)
+  )
+
+  private def askEditCall = ToolCall(
+    "ae",
+    "ask_edit",
+    JsonObject("path" -> s"$tmp/doc.md".asJson, "old_str" -> "a".asJson, "new_str" -> "b".asJson)
+  )
+
+  private def askWriteCall =
+    ToolCall("aw", "ask_write", JsonObject("path" -> s"$tmp/doc.md".asJson, "content" -> "b".asJson))
   private def bashSafeCall = ToolCall("bs", "Bash", JsonObject("command" -> "ls -la".asJson))
   private def bashDangerCall = ToolCall("bd", "Bash", JsonObject("command" -> "rm -rf /tmp/5151-probe".asJson))
-  private def curlPostCall = ToolCall("cp", "Curl", JsonObject("url" -> "https://example.com".asJson, "method" -> "POST".asJson))
+
+  private def curlPostCall =
+    ToolCall("cp", "Curl", JsonObject("url" -> "https://example.com".asJson, "method" -> "POST".asJson))
   private def readCall = ToolCall("r", "Read", JsonObject("file_path" -> s"$tmp/plain.txt".asJson))
   private def grepCall = ToolCall("g", "Grep", JsonObject("pattern" -> "x".asJson))
 
@@ -119,12 +134,14 @@ class PermissionGateParitySpec extends CatsEffectSuite:
       case SafetyMode.ConfirmEdits =>
         call.name match
           case "Write" | "Edit" | "ask_edit" | "ask_write" | "Bash" => true
-          case "Curl" => call.input("method").flatMap(_.asString).exists(m => !Set("GET", "HEAD", "OPTIONS").contains(m.toUpperCase))
+          case "Curl" =>
+            call.input("method").flatMap(_.asString).exists(m => !Set("GET", "HEAD", "OPTIONS").contains(m.toUpperCase))
           case _ => false
       case SafetyMode.AutoEdits =>
         call.name match
           case "Bash" => true
-          case "Curl" => call.input("method").flatMap(_.asString).exists(m => !Set("GET", "HEAD", "OPTIONS").contains(m.toUpperCase))
+          case "Curl" =>
+            call.input("method").flatMap(_.asString).exists(m => !Set("GET", "HEAD", "OPTIONS").contains(m.toUpperCase))
           case _ => false
       case SafetyMode.AutoAll => false
 

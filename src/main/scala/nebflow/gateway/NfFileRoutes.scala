@@ -77,9 +77,8 @@ object NfFileRoutes:
       val norm = path.replace('\\', '/')
       val segs = norm.split('/').filter(_.nonEmpty).toList
       val base = segs.lastOption.getOrElse("")
-      val externalHit = NfExternalCredentialEntries.exists(e =>
-        norm == e || norm.endsWith("/" + e) || norm.contains("/" + e + "/")
-      )
+      val externalHit =
+        NfExternalCredentialEntries.exists(e => norm == e || norm.endsWith("/" + e) || norm.contains("/" + e + "/"))
       if externalHit ||
         segs.exists(NfCredentialPathSegments.contains) ||
         NfCredentialNamePattern.matches(base)

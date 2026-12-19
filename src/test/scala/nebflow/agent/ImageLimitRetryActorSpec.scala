@@ -16,7 +16,8 @@ import nebflow.shared.*
 
 import scala.concurrent.duration.*
 
-/** Task #5251 (a): main-loop actor path uses the wrapped LLM handle — an
+/**
+ * Task #5251 (a): main-loop actor path uses the wrapped LLM handle — an
  *  image-limit 400 strips the OLDEST image(s) request-side, retries, the turn
  *  answers, and the PERSISTED history keeps all original images untouched
  *  (request-body-only rule). Tool pairing stays legal.

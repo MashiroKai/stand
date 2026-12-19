@@ -1,7 +1,7 @@
 package nebflow.core.plugin
 
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 
 import scala.collection.mutable
 
@@ -93,8 +93,10 @@ end ViewerContribution
 
 object PluginViewerSpec:
 
-  /** v1 permission enum (SPEC §3.4 / §8.2). `network` is declarable but v1 the host
-   *  still enforces CSP `connect-src 'none'` (author ruling Q8). */
+  /**
+   * v1 permission enum (SPEC §3.4 / §8.2). `network` is declarable but v1 the host
+   *  still enforces CSP `connect-src 'none'` (author ruling Q8).
+   */
   val KnownPermissions: Set[String] =
     Set("file.read", "export", "openExternal", "network", "largeFile")
 
@@ -166,8 +168,7 @@ object PluginViewerSpec:
             case (Some(id), Some(name)) =>
               if !IdPattern.matches(id) then
                 warnings += s"viewers[$idx] id '$id' is illegal (allowed: A-Z a-z 0-9 . _ -, max 64 chars) — viewer skipped"
-              else if !seen.add(id) then
-                warnings += s"viewers[$idx] duplicate id '$id' — viewer skipped"
+              else if !seen.add(id) then warnings += s"viewers[$idx] duplicate id '$id' — viewer skipped"
               else
                 val extensions = normalizeList(obj, "extensions").flatMap { raw =>
                   normalizeExtension(raw) match
@@ -279,9 +280,7 @@ object PluginViewerSpec:
       val candidate =
         try Some(dir / os.SubPath(stripped))
         catch case _: Exception => None
-      val inside = candidate.exists(p =>
-        PluginRegistry.containedUnder(dir, p) && os.isFile(p)
-      )
+      val inside = candidate.exists(p => PluginRegistry.containedUnder(dir, p) && os.isFile(p))
       if !inside then
         val err = s"entry '$rawEntry' does not exist under the plugin root"
         warnings += s"viewer '$viewerId' $err — viewer unavailable (declaration kept, not executable)"

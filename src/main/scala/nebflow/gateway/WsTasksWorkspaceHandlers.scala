@@ -576,7 +576,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
     BotStore.default.list.handleError(_ => Nil)
 
   private def frameScopeSid(hc: io.circe.HCursor): Option[String] =
-    hc.get[String]("sessionId").toOption
+    hc.get[String]("sessionId")
+      .toOption
       .orElse(hc.get[String]("targetSessionId").toOption)
       .map(_.trim)
       .filter(_.nonEmpty)

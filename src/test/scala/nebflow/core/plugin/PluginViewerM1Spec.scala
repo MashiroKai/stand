@@ -52,7 +52,11 @@ class PluginViewerM1Spec extends CatsEffectSuite:
     os.makeDir.all(dir / "org.nebflow")
     os.write.over(dir / "org.nebflow" / "viewers.json", body)
 
-  private def writeEntry(dir: os.Path, rel: String, body: String = "<!doctype html><html><body>viewer</body></html>"): Unit =
+  private def writeEntry(
+    dir: os.Path,
+    rel: String,
+    body: String = "<!doctype html><html><body>viewer</body></html>"
+  ): Unit =
     val p = dir / os.RelPath(rel)
     os.makeDir.all(p / os.up)
     os.write.over(p, body)
@@ -68,6 +72,7 @@ class PluginViewerM1Spec extends CatsEffectSuite:
   private val canvasOnly = pluginDir("canvas-only")
   writeManifest(canvasOnly, "canvas-only")
   writeEntry(canvasOnly, "viewers/vcd.html")
+
   writeViewersJson(
     canvasOnly,
     """{"schema":1,"viewers":[{"id":"vcd","name":"vcd","label":{"en":"VCD Waveform","zh":"VCD 波形"},
@@ -79,6 +84,7 @@ class PluginViewerM1Spec extends CatsEffectSuite:
   private val gdsViewer = pluginDir("gds-viewer")
   writeManifest(gdsViewer, "gds-viewer")
   writeEntry(gdsViewer, "viewers/gds.html")
+
   writeViewersJson(
     gdsViewer,
     """{"schema":1,"viewers":[{"id":"gds","name":"gds","extensions":["GDS"],"binary":true,
@@ -90,6 +96,7 @@ class PluginViewerM1Spec extends CatsEffectSuite:
   writeManifest(both, "both-faces")
   writeSkill(both, "s1")
   writeEntry(both, "viewers/both.html")
+
   writeViewersJson(
     both,
     """{"schema":1,"viewers":[{"id":"both","name":"both","extensions":[".both"],"entry":"viewers/both.html"}]}"""
@@ -99,6 +106,7 @@ class PluginViewerM1Spec extends CatsEffectSuite:
   private val broken = pluginDir("broken-entry")
   writeManifest(broken, "broken-entry")
   writeSkill(broken, "s1")
+
   writeViewersJson(
     broken,
     """{"schema":1,"viewers":[
@@ -112,6 +120,7 @@ class PluginViewerM1Spec extends CatsEffectSuite:
   writeManifest(minEngines, "min-engines")
   writeEntry(minEngines, "viewers/new.html")
   writeEntry(minEngines, "viewers/old.html")
+
   writeViewersJson(
     minEngines,
     """{"schema":1,"viewers":[
@@ -124,6 +133,7 @@ class PluginViewerM1Spec extends CatsEffectSuite:
   private val normalized = pluginDir("normalized")
   writeManifest(normalized, "normalized")
   writeEntry(normalized, "viewers/n.html")
+
   writeViewersJson(
     normalized,
     """{"schema":1,"viewers":[
@@ -136,6 +146,7 @@ class PluginViewerM1Spec extends CatsEffectSuite:
   private val wave = pluginDir("wave")
   writeManifest(wave, "wave")
   writeEntry(wave, "viewers/wave.html")
+
   writeViewersJson(
     wave,
     """{"schema":1,"viewers":[
@@ -157,6 +168,7 @@ class PluginViewerM1Spec extends CatsEffectSuite:
   private val blockedOne = pluginDir("blocked-one")
   writeManifest(blockedOne, "blocked-one")
   writeEntry(blockedOne, "viewers/v.html")
+
   writeViewersJson(
     blockedOne,
     """{"schema":1,"viewers":[{"id":"v","name":"v","extensions":[".blk"],"entry":"viewers/v.html"}]}"""
@@ -216,7 +228,10 @@ class PluginViewerM1Spec extends CatsEffectSuite:
       assertEquals(p.kindDeclared, Nil)
       assert(p.warnings.exists(w => w.contains("kind") && w.contains("tool")), s"kind warning missing: ${p.warnings}")
       assertEquals(p.engines, Map("stand" -> ">=2026.12.0"))
-      assert(p.warnings.exists(w => w.contains("engines") && w.contains("other")), s"engines warning missing: ${p.warnings}")
+      assert(
+        p.warnings.exists(w => w.contains("engines") && w.contains("other")),
+        s"engines warning missing: ${p.warnings}"
+      )
     }
   }
 
@@ -249,7 +264,10 @@ class PluginViewerM1Spec extends CatsEffectSuite:
       val p = defOf(loaded, "min-engines")
       val byId = p.viewers.map(v => v.id -> v).toMap
       assert(!byId("too-new").executable)
-      assert(byId("too-new").entryError.exists(_.contains("requires Stand >= 9999.0.0")), byId("too-new").entryError.toString)
+      assert(
+        byId("too-new").entryError.exists(_.contains("requires Stand >= 9999.0.0")),
+        byId("too-new").entryError.toString
+      )
       assert(byId("ok").executable, byId("ok").entryError.toString)
       assert(p.warnings.exists(_.contains("too-new")), s"minEngine warning missing: ${p.warnings}")
     }
@@ -265,8 +283,14 @@ class PluginViewerM1Spec extends CatsEffectSuite:
       assertEquals(n1.extensions, List(".xyz"))
       assertEquals(n1.permissions, List("file.read"), "unknown permission must be dropped")
       assertEquals(n1.label, Json.obj("en" -> "N1".asJson))
-      assert(p.warnings.exists(w => w.contains("unknown permission") && w.contains("root")), s"perm warning missing: ${p.warnings}")
-      assert(p.warnings.exists(w => w.contains("duplicate id") && w.contains("n1")), s"dup warning missing: ${p.warnings}")
+      assert(
+        p.warnings.exists(w => w.contains("unknown permission") && w.contains("root")),
+        s"perm warning missing: ${p.warnings}"
+      )
+      assert(
+        p.warnings.exists(w => w.contains("duplicate id") && w.contains("n1")),
+        s"dup warning missing: ${p.warnings}"
+      )
       val n2 = p.viewers(1)
       assertEquals(n2.permissions, List("file.read"), "missing permissions default to ['file.read']")
     }
@@ -385,7 +409,11 @@ class PluginViewerM1Spec extends CatsEffectSuite:
         trusted.hcursor.downField("viewers").downArray.downField("fullId").as[String].toOption,
         Some("canvas-only/vcd")
       )
-      assertEquals(blocked.hcursor.downField("viewers").focus, Some(Json.Null), "blocked package must inline null viewers")
+      assertEquals(
+        blocked.hcursor.downField("viewers").focus,
+        Some(Json.Null),
+        "blocked package must inline null viewers"
+      )
       assert(restored.hcursor.downField("viewers").focus.exists(!_.isNull))
   }
 

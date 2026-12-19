@@ -1,7 +1,7 @@
 package nebflow.agent
 
 import cats.effect.IO
-import cats.effect.{Ref}
+import cats.effect.Ref
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import fs2.Stream
@@ -123,7 +123,11 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
   test("#5431 现场三（工具参数截断）：ToolCallChunk(截断 args) + max_tokens ⇒ 整批不执行 + 截断错误结果"):
     val truncatedCall = List(
       StreamChunk.ToolCallChunk(
-        nebflow.shared.ToolCall("c-trunc", "Write", JsonObject("__nebflow_raw_args__" -> Json.fromString("{\"file_path\":\"a.txt\"")))
+        nebflow.shared.ToolCall(
+          "c-trunc",
+          "Write",
+          JsonObject("__nebflow_raw_args__" -> Json.fromString("{\"file_path\":\"a.txt\""))
+        )
       ),
       StreamChunk.Done(Some("max_tokens"), None)
     )
@@ -135,7 +139,8 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
           val turnEnded = evs.collect { case LoopEvent.TurnEnded(_, _, tr, o) => (tr, o) }
           assertEquals(turnEnded(0)._2, TurnEndOutcome.Truncated)
           assert(
-            turnEnded(0)._1.exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length"))
+            turnEnded(0)._1
+              .exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length"))
           )
           assert(
             reqs(1).messages.exists(m =>
@@ -161,7 +166,8 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
           val turnEnded = evs.collect { case LoopEvent.TurnEnded(_, _, tr, o) => (tr, o) }
           assertEquals(turnEnded(0)._2, TurnEndOutcome.Truncated)
           assert(
-            turnEnded(0)._1.exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length"))
+            turnEnded(0)._1
+              .exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length"))
           )
           assert(out.isInstanceOf[RunOutcome.Completed])
         }
@@ -174,12 +180,15 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
     val calls: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
     val requests: Ref[IO, Vector[LlmRequest]] = Ref.unsafe[IO, Vector[LlmRequest]](Vector.empty)
     def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
+
     def sendStream(
       req: LlmRequest,
       onAttempt: Option[FallbackAttempt => IO[Unit]] = None
     ): Stream[IO, StreamChunk] =
       Stream.eval(requests.update(_ :+ req)) *> Stream.eval(calls.modify(n => (n + 1, n))).flatMap { n =>
-        Stream.eval(streams.get).flatMap(_.lift(n).getOrElse(Stream.raiseError[IO](new RuntimeException(s"no stream #$n"))))
+        Stream
+          .eval(streams.get)
+          .flatMap(_.lift(n).getOrElse(Stream.raiseError[IO](new RuntimeException(s"no stream #$n"))))
       }
 
   private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 25.millis)(cond: IO[Boolean]): IO[Unit] =
@@ -213,7 +222,9 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
 
   private val agentDef = AgentDef(name = "Tester", description = "test", tools = List("Read"), systemPrompt = "")
 
-  private def runRootTurn(name: String, llm: LlmHandle[IO], sid: String)(testBody: (ActorSystem, SharedResources, Ref[IO, Vector[Json]]) => IO[Unit]): IO[Unit] =
+  private def runRootTurn(name: String, llm: LlmHandle[IO], sid: String)(
+    testBody: (ActorSystem, SharedResources, Ref[IO, Vector[Json]]) => IO[Unit]
+  ): IO[Unit] =
     for
       (system, _, resources) <- setupEnv(name, llm)
       frames <- Ref.of[IO, Vector[Json]](Vector.empty)
@@ -347,10 +358,12 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
               val types = fs.flatMap(_.hcursor.get[String]("type").toOption)
               assertEquals(calls, 2, s"expected exactly one auto-continuation (2 calls), got $calls")
               assertEquals(reqs.size, 2)
-              val secondHasReminder = reqs(1).messages.exists(_.content.fold(
-                s => s.contains(Defaults.ThinkingBurnContinueReminder),
-                _ => false
-              ))
+              val secondHasReminder = reqs(1).messages.exists(
+                _.content.fold(
+                  s => s.contains(Defaults.ThinkingBurnContinueReminder),
+                  _ => false
+                )
+              )
               assert(
                 secondHasReminder,
                 s"second request must carry the direct-text continuation reminder; messages=${reqs(1).messages.map(_.role)}"
@@ -359,7 +372,9 @@ class MaxTokensThinkingBurnSpec extends CatsEffectSuite:
               assert(types.contains("done"))
               resources.sessionStore
                 .loadMessagesForSession(sid)
-                .map(msgs => assert(!msgs.exists(_.content.fold(identity, _.mkString).contains(Defaults.MaxTokensStubText))))
+                .map(msgs =>
+                  assert(!msgs.exists(_.content.fold(identity, _.mkString).contains(Defaults.MaxTokensStubText)))
+                )
             }
           }
         }

@@ -87,7 +87,8 @@ class AutoCompactEscapeSpec extends FunSuite:
     val out2 = CompactUtils.shrinkVolumeHog(toolOnly, targetTokens = 5_000)
     assert(out2.shrunk >= 1, s"detail=${out2.detail}")
     assert(TokenEstimator.estimate(out2.messages) <= 5_000)
-    val trs2 = out2.messages.flatMap(_.content.toOption.toList.flatten).collect { case tr: ContentBlock.ToolResult => tr }
+    val trs2 =
+      out2.messages.flatMap(_.content.toOption.toList.flatten).collect { case tr: ContentBlock.ToolResult => tr }
     assertEquals(trs2.map(_.toolUseId), List("t1"))
     assert(
       trs2.head.content.startsWith("[Tool output removed by auto-compaction"),

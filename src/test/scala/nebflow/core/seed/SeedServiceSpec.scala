@@ -428,7 +428,9 @@ class SeedServiceSpec extends FunSuite:
     driftTarget("web-search-toolkit")
     val lines = SeedService.defaultSetDriftLines()
     assert(
-      lines.exists(l => l.startsWith("[seed-drift] web-search-toolkit:") && l.contains("seed ") && l.contains("vs runtime ")),
+      lines.exists(l =>
+        l.startsWith("[seed-drift] web-search-toolkit:") && l.contains("seed ") && l.contains("vs runtime ")
+      ),
       s"漂移包被点名一行：$lines"
     )
     // 其余四包不在行内（低噪声：一行一名）

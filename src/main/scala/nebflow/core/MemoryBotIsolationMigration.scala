@@ -57,22 +57,24 @@ object MemoryBotIsolationMigration:
     botStore: BotStore = BotStore.default,
     dataRoot: => os.Path = PathUtil.dataRoot
   ): IO[Unit] =
-    botStore.list.attempt.flatMap { listed =>
-      val warnIO = listed match
-        case Left(err) => log.warn(s"MemoryBotIsolationMigration: bot list failed (non-fatal): ${err.getMessage}")
-        case Right(_) => IO.unit
-      val ids = listed.toOption.getOrElse(Nil).map(_.id)
-      warnIO *> IO.blocking(run(dataRoot, ids)).flatMap {
-        case Outcome.DefaultCopied(bytes) =>
-          log.info(
-            s"MemoryBotIsolationMigration: copied global Memory.md to bots/${MemoryPaths.DefaultBotId}/Memory.md ($bytes bytes); global kept read-only"
-          )
-        case Outcome.DefaultEmptyCreated =>
-          log.info(s"MemoryBotIsolationMigration: created empty bots/${MemoryPaths.DefaultBotId}/Memory.md")
-        case Outcome.DefaultAlreadyExists => IO.unit
+    botStore.list.attempt
+      .flatMap { listed =>
+        val warnIO = listed match
+          case Left(err) => log.warn(s"MemoryBotIsolationMigration: bot list failed (non-fatal): ${err.getMessage}")
+          case Right(_) => IO.unit
+        val ids = listed.toOption.getOrElse(Nil).map(_.id)
+        warnIO *> IO.blocking(run(dataRoot, ids)).flatMap {
+          case Outcome.DefaultCopied(bytes) =>
+            log.info(
+              s"MemoryBotIsolationMigration: copied global Memory.md to bots/${MemoryPaths.DefaultBotId}/Memory.md ($bytes bytes); global kept read-only"
+            )
+          case Outcome.DefaultEmptyCreated =>
+            log.info(s"MemoryBotIsolationMigration: created empty bots/${MemoryPaths.DefaultBotId}/Memory.md")
+          case Outcome.DefaultAlreadyExists => IO.unit
+        }
       }
-    }.handleErrorWith { err =>
-      log.warn(s"MemoryBotIsolationMigration failed (non-fatal): ${err.getMessage}")
-    }
+      .handleErrorWith { err =>
+        log.warn(s"MemoryBotIsolationMigration failed (non-fatal): ${err.getMessage}")
+      }
 
 end MemoryBotIsolationMigration

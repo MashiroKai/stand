@@ -354,7 +354,7 @@ X-GNOME-Autostart-enabled=true
     os.write.over(launchAgentPlist, plist)
     try s"launchctl unload ${launchAgentPlist}".!
     catch case _: Exception => ()
-    // 品牌统一迁移：清掉历史 label 的 plist，防两条 LaunchAgent 登录双起。
+      // 品牌统一迁移：清掉历史 label 的 plist，防两条 LaunchAgent 登录双起。
     if os.exists(legacyLaunchAgentPlist) then
       try s"launchctl unload ${legacyLaunchAgentPlist}".!
       catch case _: Exception => ()
@@ -437,8 +437,8 @@ X-GNOME-Autostart-enabled=true
           // 品牌统一迁移：新任务登记成功后删掉历史任务，防登录时双起。
           try ChildProcOutput.runAndDecode(Seq("schtasks", "/delete", "/tn", RestartHelper.LegacyWinTaskName, "/f"))
           catch case _: Exception => ()
-          // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
-          // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
+            // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
+            // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
           val guardLine = installGuardIfEnabled(launcherOpt, jar)
           OpResult(
             ok = true,

@@ -59,7 +59,14 @@ class AccountCloudSyncDeletionGuardSpec extends CatsEffectSuite:
           lock.synchronized {
             val etag = s"\"v$rev\""
             val items = blobs.values.filter(i => family.forall(_ == i.family)).toList.sortBy(_.revision)
-            Right(CloudSyncPullResult(notModified = false, etag = Some(etag), serverTime = System.currentTimeMillis(), items = items))
+            Right(
+              CloudSyncPullResult(
+                notModified = false,
+                etag = Some(etag),
+                serverTime = System.currentTimeMillis(),
+                items = items
+              )
+            )
           }
     }
 
@@ -81,7 +88,11 @@ class AccountCloudSyncDeletionGuardSpec extends CatsEffectSuite:
             applied += 1
         }
         Right(
-          CloudSyncPushResult(etag = Some(s"\"v$rev\""), serverTime = System.currentTimeMillis(), appliedCount = applied)
+          CloudSyncPushResult(
+            etag = Some(s"\"v$rev\""),
+            serverTime = System.currentTimeMillis(),
+            appliedCount = applied
+          )
         )
       }
     }
@@ -458,9 +469,11 @@ class AccountCloudSyncDeletionGuardSpec extends CatsEffectSuite:
         frames.exists(j =>
           j.hcursor.downField("type").as[String].toOption.contains("accountSyncNotice") &&
             j.hcursor.downField("code").as[String].toOption.contains("remote-secrets-deleted-backed-up") &&
-            j.hcursor.downField("text").as[String].toOption.exists(t =>
-              t.contains("删除了 1 个密钥，已备份") && t.contains("dev-A")
-            )
+            j.hcursor
+              .downField("text")
+              .as[String]
+              .toOption
+              .exists(t => t.contains("删除了 1 个密钥，已备份") && t.contains("dev-A"))
         ),
         s"expected backup banner notice, got: $frames"
       )

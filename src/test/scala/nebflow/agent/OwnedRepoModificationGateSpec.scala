@@ -139,7 +139,11 @@ class OwnedRepoModificationGateSpec extends CatsEffectSuite:
     assert(writePaths.exists(p => p.replace('\\', '/').endsWith("owned/a.txt")), writePaths.toString)
 
     val editCall =
-      ToolCall("e1", "Edit", JsonObject("file_path" -> file.toString.asJson, "old_string" -> "a".asJson, "new_string" -> "b".asJson))
+      ToolCall(
+        "e1",
+        "Edit",
+        JsonObject("file_path" -> file.toString.asJson, "old_string" -> "a".asJson, "new_string" -> "b".asJson)
+      )
     assert(OwnedRepoModificationGate.writtenPaths(editCall, Some(tmp.toString)).nonEmpty)
 
     val bashRedirect = OwnedRepoModificationGate.writtenPaths(

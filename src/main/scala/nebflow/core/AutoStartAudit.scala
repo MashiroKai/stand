@@ -276,7 +276,8 @@ object AutoStartAudit:
 
   /** 产品登记任务快照：现行任务名优先，缺失时回退 legacy 名（schtasks /query /xml；不存在/失败 ⇒ None）。 */
   def productTaskSnapshotWithName: Option[(String, TaskSnapshot)] =
-    taskSnapshotOf(RestartHelper.WinTaskName).map(RestartHelper.WinTaskName -> _)
+    taskSnapshotOf(RestartHelper.WinTaskName)
+      .map(RestartHelper.WinTaskName -> _)
       .orElse(taskSnapshotOf(RestartHelper.LegacyWinTaskName).map(RestartHelper.LegacyWinTaskName -> _))
 
   def productTaskSnapshot: Option[TaskSnapshot] = productTaskSnapshotWithName.map(_._2)

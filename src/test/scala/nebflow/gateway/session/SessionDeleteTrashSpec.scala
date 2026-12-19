@@ -254,8 +254,8 @@ class SessionDeleteTrashSpec extends CatsEffectSuite:
         filesGone <- IO.blocking {
           val s = PathUtil.dataRoot / "sessions"
           !os.exists(s / s"${botSess.id}.json") &&
-            !os.exists(s / s"${botSess.id}.ui.json") &&
-            !os.exists(PathUtil.dataRoot / "uploads" / botSess.id)
+          !os.exists(s / s"${botSess.id}.ui.json") &&
+          !os.exists(PathUtil.dataRoot / "uploads" / botSess.id)
         }
       yield
         assertEquals(purged, List(botSess.id))

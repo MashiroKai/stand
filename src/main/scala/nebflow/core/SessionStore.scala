@@ -1027,7 +1027,14 @@ class SessionStore(
               val id = UUID.randomUUID().toString
               val now = System.currentTimeMillis()
               val meta =
-                SessionMeta(id, MainBotIdentity.Name, now, now, hasUnread = false, agentName = Some(MainBotIdentity.Name))
+                SessionMeta(
+                  id,
+                  MainBotIdentity.Name,
+                  now,
+                  now,
+                  hasUnread = false,
+                  agentName = Some(MainBotIdentity.Name)
+                )
               indexRef.set((id, meta :: allSessions, recoveredFolders)) *> activeMessagesRef.set(Nil) *>
                 AtomicJson.write(sessionFile(id), "[]") *> saveIndex
             case None => createDefaultSession

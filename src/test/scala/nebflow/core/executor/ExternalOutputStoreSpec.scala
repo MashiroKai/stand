@@ -48,20 +48,20 @@ class ExternalOutputStoreSpec extends CatsEffectSuite:
     val runningId = freshId()
     val doneId = freshId()
     (for
-        _ <- ExternalOutputStore.open(runningId)
-        _ <- ExternalOutputStore.open(doneId)
-        before <- ExternalOutputStore.liveIds
-        _ <- ExternalOutputStore.finalizeTask(doneId, "cancelled")
-        after <- ExternalOutputStore.liveIds
-        live <- ExternalOutputStore.isLive(runningId)
-        dead <- ExternalOutputStore.isLive(doneId)
-      yield
-        assert(before.contains(runningId))
-        assert(before.contains(doneId))
-        assert(after.contains(runningId))
-        assert(!after.contains(doneId))
-        assertEquals(live, true)
-        assertEquals(dead, false)
+      _ <- ExternalOutputStore.open(runningId)
+      _ <- ExternalOutputStore.open(doneId)
+      before <- ExternalOutputStore.liveIds
+      _ <- ExternalOutputStore.finalizeTask(doneId, "cancelled")
+      after <- ExternalOutputStore.liveIds
+      live <- ExternalOutputStore.isLive(runningId)
+      dead <- ExternalOutputStore.isLive(doneId)
+    yield
+      assert(before.contains(runningId))
+      assert(before.contains(doneId))
+      assert(after.contains(runningId))
+      assert(!after.contains(doneId))
+      assertEquals(live, true)
+      assertEquals(dead, false)
     ).unsafeRunSync()
   }
 

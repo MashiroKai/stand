@@ -4,8 +4,8 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import nebflow.actor.*
-import nebflow.core.{AgentRuntimePort, EventSink, LlmRuntimePort}
 import nebflow.core.tools.{AgentControlTool, BgTaskRegistry}
+import nebflow.core.{AgentRuntimePort, EventSink, LlmRuntimePort}
 import nebflow.shared.NebflowLogger
 
 import scala.concurrent.duration.{FiniteDuration, *}
@@ -3283,7 +3283,9 @@ object TaskStuckWatcher:
         s"tool=${assessment.toolName.getOrElse("-")}, attempts=$attempts): $cause; " +
         s"recovery actions tried: ${if actions.isEmpty then "none (not recoverable)" else actions.mkString(" → ")}. " +
         s"The engine suspended (not killed) the session and could not revive it from the on-disk transcript; $settlement"
-    logger.error(s"TaskStuckWatcher: $text — no node engine runtime owns the session; report recorded as event/log only") *>
+    logger.error(
+      s"TaskStuckWatcher: $text — no node engine runtime owns the session; report recorded as event/log only"
+    ) *>
       WatchdogEventLog.append(
         io.circe.Json.obj(
           "ts" -> io.circe.Json.fromLong(System.currentTimeMillis()),

@@ -4,9 +4,7 @@ import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 import nebflow.shared.MemoryPaths
 
-/**
- * M1a (2026-12-19): boot-time idempotent per-bot Memory.md isolation migration.
- */
+/** M1a (2026-12-19): boot-time idempotent per-bot Memory.md isolation migration. */
 class MemoryBotIsolationMigrationSpec extends FunSuite:
 
   test("copies global Memory.md verbatim to bot-default and leaves global untouched"):
@@ -14,7 +12,10 @@ class MemoryBotIsolationMigrationSpec extends FunSuite:
     val globalContent = "- 场景 → stand profile user.K1\n"
     os.write(root / "Memory.md", globalContent)
     val outcome = MemoryBotIsolationMigration.run(root, List("bot-default", "bot-beta"))
-    assertEquals(outcome, MemoryBotIsolationMigration.Outcome.DefaultCopied(globalContent.getBytes("UTF-8").length.toLong))
+    assertEquals(
+      outcome,
+      MemoryBotIsolationMigration.Outcome.DefaultCopied(globalContent.getBytes("UTF-8").length.toLong)
+    )
     assertEquals(os.read(root / "bots" / "bot-default" / "Memory.md"), globalContent)
     assertEquals(os.read(root / "Memory.md"), globalContent, "global old file kept read-only backup")
     val beta = root / "bots" / "bot-beta" / "Memory.md"
@@ -51,7 +52,10 @@ class MemoryBotIsolationMigrationSpec extends FunSuite:
     val globalContent = "- 场景 → stand profile user.K1\n"
     os.write(root / "Memory.md", globalContent)
     val first = MemoryBotIsolationMigration.run(root, List("bot-default", "bot-beta"))
-    assertEquals(first, MemoryBotIsolationMigration.Outcome.DefaultCopied(globalContent.getBytes("UTF-8").length.toLong))
+    assertEquals(
+      first,
+      MemoryBotIsolationMigration.Outcome.DefaultCopied(globalContent.getBytes("UTF-8").length.toLong)
+    )
     val defaultPath = root / "bots" / "bot-default" / "Memory.md"
     val betaPath = root / "bots" / "bot-beta" / "Memory.md"
     val defaultMtime = os.mtime(defaultPath)

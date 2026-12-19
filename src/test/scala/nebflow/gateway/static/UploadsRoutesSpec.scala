@@ -167,7 +167,11 @@ class UploadsRoutesSpec extends CatsEffectSuite:
       for
         cred <- sessionCred
         jpeg = Array[Byte](0xff.toByte, 0xd8.toByte, 0xff.toByte, 0xe0.toByte, 0, 16, 'J', 'F', 'I', 'F', 0, 1)
-        _ = os.write.over(PathUtil.dataRoot / "uploads" / "sess-1" / "legacy-mislabeled.png", jpeg, createFolders = true)
+        _ = os.write.over(
+          PathUtil.dataRoot / "uploads" / "sess-1" / "legacy-mislabeled.png",
+          jpeg,
+          createFolders = true
+        )
         resp = get("/uploads/sess-1/legacy-mislabeled.png", cookie = Some(cred)).get
         _ = assertEquals(resp.status, Status.Ok)
         ct = resp.headers.get(org.typelevel.ci.CIString("Content-Type")).map(_.head.value)

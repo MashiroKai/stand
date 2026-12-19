@@ -144,8 +144,7 @@ object MemoryDirectWriteGuard:
         val bytes = preSizeBytes(pathStr)
         val indexCaseCount =
           if target == "index" then
-            Try(new String(Files.readAllBytes(Paths.get(pathStr)), StandardCharsets.UTF_8))
-              .toOption
+            Try(new String(Files.readAllBytes(Paths.get(pathStr)), StandardCharsets.UTF_8)).toOption
               .map(MemoryBudget.indexCaseCount)
               .getOrElse(0)
           else 0

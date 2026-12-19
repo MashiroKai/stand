@@ -320,7 +320,7 @@ class UploadRoutesSpec extends CatsEffectSuite:
         assertEquals(saved.getFileName.toString.endsWith(".jpg"), true)
         assert(Files.isRegularFile(saved))
         assertEquals(sha256Hex(Files.readAllBytes(saved)), sha)
-    ).unsafeRunSync()
+      ).unsafeRunSync()
     finally
       PathUtil.setDataRoot(original)
       os.remove.all(tmp)
@@ -349,7 +349,7 @@ class UploadRoutesSpec extends CatsEffectSuite:
         val text = singleUpload(api, sid, acc.sessionId, "notes.txt", Some("text/plain"), magicBytes("text"))
         assertEquals(text.hcursor.downField("name").as[String], Right("notes.txt"))
         assertEquals(text.hcursor.downField("mimeType").as[String], Right("text/plain"))
-    ).unsafeRunSync()
+      ).unsafeRunSync()
     finally
       PathUtil.setDataRoot(original)
       os.remove.all(tmp)

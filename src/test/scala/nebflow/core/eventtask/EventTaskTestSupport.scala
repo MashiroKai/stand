@@ -69,8 +69,8 @@ object EventTaskTestSupport:
       def dropboxService: Option[nebflow.core.DropboxServicePort[?]] = None
       def friendService: Option[nebflow.core.FriendServicePort] = None
       def healthMonitor: nebflow.core.ProviderHealthPort = ???
-      def interactionHubRef
-        : cats.effect.Ref[IO, Option[nebflow.actor.ActorRef[nebflow.actor.InteractionHubCommand]]] = ???
+      def interactionHubRef: cats.effect.Ref[IO, Option[nebflow.actor.ActorRef[nebflow.actor.InteractionHubCommand]]] =
+        ???
       def spawnAgentActor(
         system: nebflow.actor.ActorSystem,
         p: nebflow.core.node.NodeRunner.SpawnParams

@@ -5535,7 +5535,9 @@ object WebSocketRoutes:
               (-mtime, path.toString.length)
             }
             val chosen = sorted.head._1.toString
-            NebflowLogger.forName("stand.ws").info(s"Attachment '$name': ${multiple.size} local copies with same hash, chose: $chosen")
+            NebflowLogger
+              .forName("stand.ws")
+              .info(s"Attachment '$name': ${multiple.size} local copies with same hash, chose: $chosen")
             Some(chosen)
       end if
     end if

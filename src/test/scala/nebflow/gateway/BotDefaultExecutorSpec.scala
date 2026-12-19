@@ -45,7 +45,8 @@ class BotDefaultExecutorSpec extends CatsEffectSuite:
     PathUtil.setDataRoot(dataDir)
     sessionStore = new SessionStore(dataDir / "sessions", dataDir / "tasks")
     sessionStore.load.unsafeRunSync()
-    configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty)))
+    configRef =
+      Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty)))
     resources = SharedResources(
       llm = null,
       dispatcher = null,
@@ -99,7 +100,9 @@ class BotDefaultExecutorSpec extends CatsEffectSuite:
   private def newBot(name: String): IO[BotRecord] =
     BotStore.default.create(name = name).map(_.toOption.get)
 
-  test("PUT /api/bots/:id defaultExecutor: valid accepted (canonicalized), unknown/unavailable rejected, absent keeps, null clears") {
+  test(
+    "PUT /api/bots/:id defaultExecutor: valid accepted (canonicalized), unknown/unavailable rejected, absent keeps, null clears"
+  ) {
     val store = BotStore.default
     for
       bot <- newBot("ExecBot")
@@ -129,7 +132,11 @@ class BotDefaultExecutorSpec extends CatsEffectSuite:
       assert(unknownBody.hcursor.downField("error").as[String].toOption.exists(_.contains("Unknown executor")))
       assertEquals(pending.status, Status.BadRequest)
       assert(pendingBody.hcursor.downField("error").as[String].toOption.exists(_.contains("adapter pending")))
-      assertEquals(afterReject.flatMap(_.defaultExecutor), Some("stand"), "rejected writes must not change the stored value")
+      assertEquals(
+        afterReject.flatMap(_.defaultExecutor),
+        Some("stand"),
+        "rejected writes must not change the stored value"
+      )
 
       assertEquals(renamed.status, Status.Ok)
       assertEquals(afterRename.map(_.name), Some("ExecBotRenamed"))
@@ -182,7 +189,9 @@ class BotDefaultExecutorSpec extends CatsEffectSuite:
       assertEquals(afterClear.flatMap(_.defaultExecutor), None)
   }
 
-  test("DelegateTool.resolveBotDefaultExecutor: bot session default, subagent falls back to rootSessionId, unknown ⇒ None") {
+  test(
+    "DelegateTool.resolveBotDefaultExecutor: bot session default, subagent falls back to rootSessionId, unknown ⇒ None"
+  ) {
     val store = BotStore.default
     for
       bot <- newBot("DispatchBot")

@@ -863,8 +863,10 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     assert(toolIds.contains("call_ok"), s"paired tool result must stay on the wire: $toolIds")
     assert(!toolIds.contains("call_ghost"), s"orphan tool result must never reach the wire: $toolIds")
     assert(
-      !wire.exists(m => m.hcursor.downField("role").as[String].toOption.contains("tool") &&
-        m.hcursor.downField("tool_call_id").as[String].toOption.contains("call_ghost")),
+      !wire.exists(m =>
+        m.hcursor.downField("role").as[String].toOption.contains("tool") &&
+          m.hcursor.downField("tool_call_id").as[String].toOption.contains("call_ghost")
+      ),
       s"no role=tool message for the orphan id: ${wire.map(_.noSpaces)}"
     )
     // toOpenAiMessages must keep its raw serialisation contract (existing tests pin it).

@@ -404,8 +404,7 @@ private[gateway] object WsMemoryFoldersHandlers:
           "message" -> s"saveMemory failed: $detail".asJson
         )
         val errorFrame =
-          if scope == "memory" then
-            baseErrorFrame.deepMerge(MemoryIndexPayload.rejectedFields(content, code, detail))
+          if scope == "memory" then baseErrorFrame.deepMerge(MemoryIndexPayload.rejectedFields(content, code, detail))
           else baseErrorFrame
         logger.warn(s"saveMemory error [$code]: $detail") *> wsSend(errorFrame)
       }

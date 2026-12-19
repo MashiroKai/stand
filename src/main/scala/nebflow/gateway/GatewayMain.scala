@@ -1461,7 +1461,9 @@ object GatewayMain extends IOApp:
                                                 .purgeExpiredDeleted()
                                                 .flatMap { ids =>
                                                   if ids.nonEmpty then
-                                                    logger.info(s"Deleted session TTL sweep purged ${ids.size} session(s)").void
+                                                    logger
+                                                      .info(s"Deleted session TTL sweep purged ${ids.size} session(s)")
+                                                      .void
                                                   else IO.unit
                                                 }
                                                 .handleErrorWith(e =>
@@ -1709,7 +1711,8 @@ object GatewayMain extends IOApp:
                                             // ── #5336-M2：交付队列驱动接线（P1 队列驱动 / P3 四步 / P4 启动对账）──
                                             // 作者确认卡通道：复用权限卡通道（InteractionKind.Permission）；
                                             // 作者点确认后走 DeliveryQueueDriver.confirmAuthor 落线。
-                                            val deliveryCardSink: nebflow.core.project.DeliveryQueueDriver.MergeCardSink =
+                                            val deliveryCardSink
+                                              : nebflow.core.project.DeliveryQueueDriver.MergeCardSink =
                                               new nebflow.core.project.DeliveryQueueDriver.MergeCardSink:
                                                 def requestAuthorConfirmation(
                                                   req: nebflow.core.project.DeliveryQueueDriver.MergeCardRequest
@@ -1720,7 +1723,8 @@ object GatewayMain extends IOApp:
                                                       new RuntimeException("interaction hub offline")
                                                     )
                                                     deferred <- Deferred[IO, Boolean]
-                                                    rid = s"change-land-${req.changeId}-${java.util.UUID.randomUUID().toString.take(8)}"
+                                                    rid =
+                                                      s"change-land-${req.changeId}-${java.util.UUID.randomUUID().toString.take(8)}"
                                                     rootId <- sharedResources.agentRegistry.get.map(
                                                       _.values
                                                         .find(_.kind == nebflow.actor.AgentKind.Root)
@@ -1743,7 +1747,8 @@ object GatewayMain extends IOApp:
                                                         requestId = rid,
                                                         kind = nebflow.actor.InteractionKind.Permission,
                                                         payload = cardPayload,
-                                                        reply = nebflow.actor.InteractionReply.PermissionReply(deferred),
+                                                        reply =
+                                                          nebflow.actor.InteractionReply.PermissionReply(deferred),
                                                         rootSessionId = rootId,
                                                         sourceAgent = "delivery-queue",
                                                         sourceSession = "delivery"
@@ -1757,14 +1762,18 @@ object GatewayMain extends IOApp:
                                                             req.changeId,
                                                             approvedBy = "author"
                                                           )
-                                                        ).void.handleErrorWith(e =>
-                                                          logger.warn(s"change land confirm failed: ${Option(e.getMessage).getOrElse(e.toString)}")
-                                                        )
+                                                        ).void
+                                                          .handleErrorWith(e =>
+                                                            logger.warn(
+                                                              s"change land confirm failed: ${Option(e.getMessage).getOrElse(e.toString)}"
+                                                            )
+                                                          )
                                                       else IO.unit
                                                     }.start
-                                                  yield rid).attempt.unsafeRunSync().left.map(e =>
-                                                    Option(e.getMessage).getOrElse(e.toString)
-                                                  )
+                                                  yield rid).attempt
+                                                    .unsafeRunSync()
+                                                    .left
+                                                    .map(e => Option(e.getMessage).getOrElse(e.toString))
                                             // 启动对账（P4，fire-and-forget 不拖 HTTP boot）：逐项目先收口对账再取 round。
                                             val deliveryQueueBoot: IO[Unit] =
                                               nebflow.core.project.DeliveryWatchdog
@@ -2755,13 +2764,16 @@ object GatewayMain extends IOApp:
                                                       .purgeExpiredDeleted()
                                                       .flatMap(ids =>
                                                         if ids.nonEmpty then
-                                                          logger.info(
-                                                            s"Deleted session TTL sweep purged ${ids.size} session(s)"
-                                                          ).void
+                                                          logger
+                                                            .info(
+                                                              s"Deleted session TTL sweep purged ${ids.size} session(s)"
+                                                            )
+                                                            .void
                                                         else IO.unit
                                                       )
                                                       .handleErrorWith(e =>
-                                                        logger.warn(s"Deleted session TTL sweep failed: ${e.getMessage}")
+                                                        logger
+                                                          .warn(s"Deleted session TTL sweep failed: ${e.getMessage}")
                                                       ) *> IO.sleep(1.hour)).foreverM.start.void
                                                   )
                                                   // Scheduled VACUUM INTO backup of social.db (alongside memory-backups)

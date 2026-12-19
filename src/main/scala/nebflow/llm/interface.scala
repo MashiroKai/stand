@@ -235,8 +235,7 @@ object LlmInterface extends LlmRuntime:
         )
       )
     noProgressTimeoutOverride = noProgressSec.map(_.seconds)
-    firstTokenWallClockCapOverride =
-      firstTokenWallClockCapSec.map(s => resolveFirstTokenWallClockCap(Some(s)))
+    firstTokenWallClockCapOverride = firstTokenWallClockCapSec.map(s => resolveFirstTokenWallClockCap(Some(s)))
 
   // ── In-flight LLM request registry (shutdown abort, Task 2 2026-08-19) ──
   // Every active sendStream registers an abort signal here; a JVM shutdown

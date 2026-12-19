@@ -364,7 +364,9 @@ class PingpongCompactSpec extends FunSuite:
 
   test("#5110: compactComplete mode=pingpong is carried only when defined (old payloads byte-stable)") {
     import nebflow.actor.AgentStreamEvent
-    val plain = AgentStreamEvent.CompactComplete(282, 21, emergency = true).toJson("neb", isSubagent = false, sessionId = Some("s1"))
+    val plain = AgentStreamEvent
+      .CompactComplete(282, 21, emergency = true)
+      .toJson("neb", isSubagent = false, sessionId = Some("s1"))
     assert(plain.hcursor.downField("mode").focus.isEmpty, "None ⇒ no mode key (byte-stable legacy payload)")
     val pp = AgentStreamEvent
       .CompactComplete(282, 21, emergency = true, mode = Some("pingpong"))

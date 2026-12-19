@@ -2,10 +2,11 @@ package nebflow.llm
 
 import cats.effect.IO
 import fs2.Stream
-import java.util.concurrent.ConcurrentHashMap
-import java.util.regex.Pattern
 import nebflow.core.compact.CompactUtils
 import nebflow.shared.*
+
+import java.util.concurrent.ConcurrentHashMap
+import java.util.regex.Pattern
 
 /**
  * Request-level image-limit 400 recovery (task #5251; author ruling 2026-12-17

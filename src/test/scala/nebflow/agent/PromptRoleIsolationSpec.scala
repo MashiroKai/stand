@@ -208,7 +208,9 @@ class PromptRoleIsolationSpec extends FunSuite:
       assert(!blocks(mainRootCtx).contains(eventTaskGuide), "Nebula root is not a Bot session")
     }
 
-  test("#5138/#5222 temp role (normal / pet / bound-doc) holds SendMessage+Pop and receives the SendMessage scope boundary; other main-bot sections stay off"):
+  test(
+    "#5138/#5222 temp role (normal / pet / bound-doc) holds SendMessage+Pop and receives the SendMessage scope boundary; other main-bot sections stay off"
+  ):
     withIsolatedDataRoot {
       List("temp" -> tempCtx, "temp-pet" -> tempPetCtx, "temp-doc" -> tempDocCtx).foreach { case (role, ctx) =>
         val b = blocks(ctx)
@@ -232,7 +234,9 @@ class PromptRoleIsolationSpec extends FunSuite:
       }
     }
 
-  test("#5222 canvas document temp session (ask-*) holds SendMessage but not Pop — SendMessage scope boundary stays off"):
+  test(
+    "#5222 canvas document temp session (ask-*) holds SendMessage but not Pop — SendMessage scope boundary stays off"
+  ):
     withIsolatedDataRoot {
       assert(
         tempCanvasDocCtx.availableTools.contains("SendMessage") && !tempCanvasDocCtx.availableTools.contains("Pop"),
@@ -244,7 +248,9 @@ class PromptRoleIsolationSpec extends FunSuite:
       )
     }
 
-  test("#5138/#5222 executor, worker and canvas-doc roles never receive SendMessage scope / user-facing / main-bot sections"):
+  test(
+    "#5138/#5222 executor, worker and canvas-doc roles never receive SendMessage scope / user-facing / main-bot sections"
+  ):
     withIsolatedDataRoot {
       List(
         "delegate" -> delegateCtx,

@@ -550,7 +550,9 @@ class PromptSectionsSpec extends munit.FunSuite:
   // 同款存在性保证机制（原 order-375 report 段已随 PR B 删除）。
   // ============================================================
 
-  test("SendMessage scope section injected for sessions holding BOTH SendMessage and Pop (order 376, verbatim SendMessageScopeRule)"):
+  test(
+    "SendMessage scope section injected for sessions holding BOTH SendMessage and Pop (order 376, verbatim SendMessageScopeRule)"
+  ):
     withIsolatedDataRoot {
       val rootCtx = PromptContext(isMainBot = true, availableTools = Set("SendMessage", "Pop"))
       val tempCtx = PromptContext(
@@ -572,7 +574,9 @@ class PromptSectionsSpec extends munit.FunSuite:
       )
     }
 
-  test("SendMessage scope section NOT injected for sessions lacking either tool (SendMessage-only canvas doc / Pop-only / dispatcher/node / delegate)"):
+  test(
+    "SendMessage scope section NOT injected for sessions lacking either tool (SendMessage-only canvas doc / Pop-only / dispatcher/node / delegate)"
+  ):
     withIsolatedDataRoot {
       val sendMessageOnly = PromptContext(isMainBot = true, availableTools = Set("SendMessage"))
       assert(

@@ -103,8 +103,7 @@ class DeepseekDirectLiveE2ESpec extends CatsEffectSuite:
         messages = List(Message(MessageRole.User, Left("Reply with the single word: pong"))),
         sessionId = "live-e2e-fake-down",
         agentId = "live-e2e-fake-down",
-        agentModel =
-          Some(AgentModelConfig(preferred = Some("deadprov/m1")))
+        agentModel = Some(AgentModelConfig(preferred = Some("deadprov/m1")))
       )
       resp <- handle.send(req)
       totalMs <- IO(System.currentTimeMillis() - t0)

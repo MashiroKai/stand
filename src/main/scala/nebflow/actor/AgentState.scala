@@ -1466,6 +1466,7 @@ extension (s: AgentState)
   def withEmptyResponseRetries(count: Int): AgentState =
     s.copy(execution = s.execution.copy(emptyResponseRetries = count))
   def thinkingBurnRetries: Int = s.execution.thinkingBurnRetries
+
   def withThinkingBurnRetries(count: Int): AgentState =
     s.copy(execution = s.execution.copy(thinkingBurnRetries = count))
   def llmFailRetries: Int = s.execution.llmFailRetries

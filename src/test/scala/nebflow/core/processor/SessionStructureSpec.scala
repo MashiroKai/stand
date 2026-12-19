@@ -109,7 +109,9 @@ class SessionStructureSpec extends FunSuite:
     assertEquals(SessionStructure.fromWire("nonsense"), SessionStructure.Kind.Root)
   }
 
-  test("12-03 replay pin: bot / temp (incl. canvas doc sessions) never freeze (Freeze → Warn with a trace line); root unchanged") {
+  test(
+    "12-03 replay pin: bot / temp (incl. canvas doc sessions) never freeze (Freeze → Warn with a trace line); root unchanged"
+  ) {
     val freeze = LoopGuard.Verdict.Freeze("loop guard suspected a loop (2012-12-03 shape)")
     SessionStructure.ProtectedKinds.foreach { k =>
       val (v, note) = SessionStructure.clampVerdict(k, freeze)

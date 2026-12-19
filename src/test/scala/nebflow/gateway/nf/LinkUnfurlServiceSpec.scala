@@ -96,7 +96,10 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
       val f1 = svc.unfurl(url).start.unsafeRunSync()
       assert(handlerEntered.await(10, java.util.concurrent.TimeUnit.SECONDS), "first fetch did not reach server")
       val f2 = svc.unfurl(url).start.unsafeRunSync()
-      assert(joinedInFlight.await(10, java.util.concurrent.TimeUnit.SECONDS), "second request did not coalesce in flight")
+      assert(
+        joinedInFlight.await(10, java.util.concurrent.TimeUnit.SECONDS),
+        "second request did not coalesce in flight"
+      )
       releaseHandler.countDown()
       val r1 = f1.joinWithNever.unsafeRunSync()
       val r2 = f2.joinWithNever.unsafeRunSync()

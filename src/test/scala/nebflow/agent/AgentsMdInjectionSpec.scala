@@ -342,7 +342,11 @@ class AgentsMdInjectionSpec extends CatsEffectSuite:
     } *> ProjectStore.load("am-mig-steady").flatMap { pdOpt =>
       assert(pdOpt.isDefined)
       IO {
-        assertEquals(os.isLink(ws / ".stand" / "Agent.md"), true, "steady-state link preserved after state-dir migration")
+        assertEquals(
+          os.isLink(ws / ".stand" / "Agent.md"),
+          true,
+          "steady-state link preserved after state-dir migration"
+        )
         assertEquals(os.read(ws / "AGENTS.md"), "# migrated root\n")
       }
     }

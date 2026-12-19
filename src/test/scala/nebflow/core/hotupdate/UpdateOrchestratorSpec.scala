@@ -553,7 +553,9 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
 
   // ── ⑤ 排空 = 中止（无强制档）────────────────────────────────────────
 
-  test("⑤ drain never forces: RejectIfBusy on in-flight subtask → Left, and the running entry stays untouched (no forced tier)") {
+  test(
+    "⑤ drain never forces: RejectIfBusy on in-flight subtask → Left, and the running entry stays untouched (no forced tier)"
+  ) {
     val tasksDir = tempRoot / "subagent-tasks"
     val taskJson =
       """[{"taskId":"task-1","parentSessionId":"parent-1","agentName":"a","prompt":"p","description":"d",
@@ -586,7 +588,10 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
       phases <- frames.progressPhases.get
       _ = assertEquals(phases, List("checking", "preparing", "freezing", "aborted"), phases.toString)
       stillRunning <- IO(os.read(tasksDir / "parent-1.json"))
-      _ = assert(stillRunning.contains("\"status\":\"running\""), "aborted update path must leave running work untouched")
+      _ = assert(
+        stillRunning.contains("\"status\":\"running\""),
+        "aborted update path must leave running work untouched"
+      )
     yield ()
     end for
   }

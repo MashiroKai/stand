@@ -7,13 +7,7 @@ import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.{ActorRef, ActorSystem, AgentDef, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SubAgentTaskStore}
-import nebflow.core.project.{
-  ProjectActor,
-  ProjectDef,
-  ProjectRuntime,
-  ProjectRuntimeRegistry,
-  TaskLedgerStore
-}
+import nebflow.core.project.{ProjectActor, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry, TaskLedgerStore}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate

@@ -213,7 +213,10 @@ class LoopRuntimeSpec extends CatsEffectSuite:
     }
 
   test("#5431 Length 正文截断：截断正文原样保留 + TurnEnded(Truncated)（与 mapped ToolUse/Stop 的区别只在 outcome）"):
-    runWith(Vector(textTurn("partial answer", reason = StopReason.Length)), executor = ToolExecutor.failing[IO]("no-executor"))
+    runWith(
+      Vector(textTurn("partial answer", reason = StopReason.Length)),
+      executor = ToolExecutor.failing[IO]("no-executor")
+    )
       .map { (out, evs, _) =>
         assertEquals(
           out,
@@ -240,7 +243,8 @@ class LoopRuntimeSpec extends CatsEffectSuite:
           val turnEnded = evs.collect { case LoopEvent.TurnEnded(_, _, tr, o) => (tr, o) }
           assertEquals(turnEnded(0)._2, TurnEndOutcome.Truncated)
           assert(
-            turnEnded(0)._1.exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length")),
+            turnEnded(0)._1
+              .exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length")),
             s"expected synthesized truncated result, got ${turnEnded(0)._1}"
           )
           // 次轮请求携带截断失败结果（模型可见）
@@ -266,7 +270,8 @@ class LoopRuntimeSpec extends CatsEffectSuite:
           val turnEnded = evs.collect { case LoopEvent.TurnEnded(_, _, tr, o) => (tr, o) }
           assertEquals(turnEnded(0)._2, TurnEndOutcome.Truncated)
           assert(
-            turnEnded(0)._1.exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length"))
+            turnEnded(0)._1
+              .exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length"))
           )
           assert(out.isInstanceOf[RunOutcome.Completed])
         }

@@ -56,13 +56,13 @@ object MemoryPaths:
   def isValidBotId(botId: String): Boolean =
     val clean = Option(botId).map(_.trim).getOrElse("")
     clean.nonEmpty &&
-      clean != "." &&
-      clean != ".." &&
-      !clean.contains("..") &&
-      !clean.contains("/") &&
-      !clean.contains("\\") &&
-      !clean.contains('\u0000') &&
-      clean.forall(c => c.isLetterOrDigit || c == '-' || c == '_' || c == '.')
+    clean != "." &&
+    clean != ".." &&
+    !clean.contains("..") &&
+    !clean.contains("/") &&
+    !clean.contains("\\") &&
+    !clean.contains('\u0000') &&
+    clean.forall(c => c.isLetterOrDigit || c == '-' || c == '_' || c == '.')
 
   private def botIdUnderBase(normalized: String, base: String): Option[String] =
     val prefix = s"$base/bots/"

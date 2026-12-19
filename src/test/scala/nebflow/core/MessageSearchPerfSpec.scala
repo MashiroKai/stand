@@ -113,7 +113,8 @@ class MessageSearchPerfSpec extends FunSuite:
     val cfg = new org.sqlite.SQLiteConfig()
     cfg.setReadOnly(true)
     val conn =
-      java.sql.DriverManager.getConnection("jdbc:sqlite:" + (root / "memory-db" / "memory.db").toString, cfg.toProperties)
+      java.sql.DriverManager
+        .getConnection("jdbc:sqlite:" + (root / "memory-db" / "memory.db").toString, cfg.toProperties)
     try
       val st = conn.createStatement()
       try
@@ -191,7 +192,10 @@ class MessageSearchPerfSpec extends FunSuite:
       val sentinel = RecallEngine.queryChatSearch(root, q = "旧库迁移篡改哨兵", kinds = List("message")).toOption.get
       assertEquals(sentinel.hits, Nil, "迁移水位不应重读旧压缩快照")
       val att = RecallEngine.queryChatSearch(root, q = "迁移附件-v3", kinds = List("file"), sid = Some(Sid)).toOption.get
-      assert(att.hits.exists(h => h.sid == Sid && h.extra.contains("迁移附件-v3.pdf")), s"stream attachment missing: ${att.hits}")
+      assert(
+        att.hits.exists(h => h.sid == Sid && h.extra.contains("迁移附件-v3.pdf")),
+        s"stream attachment missing: ${att.hits}"
+      )
     finally os.remove.all(root)
   }
 

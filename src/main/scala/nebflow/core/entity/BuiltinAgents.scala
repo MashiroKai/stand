@@ -113,18 +113,23 @@ object BuiltinAgents:
     val fallback = "Stand"
     try
       val botsFile = PathUtil.dataRoot / "bots" / "bots.json"
-      val fromBots = if !os.isFile(botsFile) then None
-      else
-        io.circe.parser.parse(os.read(botsFile)).toOption
-          .flatMap(_.hcursor.downField("bots").as[List[io.circe.Json]].toOption)
-          .flatMap { bots =>
-            bots
-              .find(j => j.hcursor.downField("id").as[String].toOption.contains(nebflow.shared.MemoryPaths.DefaultBotId))
-              .orElse(bots.find(j => j.hcursor.downField("isDefault").as[Boolean].toOption.contains(true)))
-          }
-          .flatMap(_.hcursor.downField("name").as[String].toOption)
-          .map(_.trim)
-          .filter(_.nonEmpty)
+      val fromBots =
+        if !os.isFile(botsFile) then None
+        else
+          io.circe.parser
+            .parse(os.read(botsFile))
+            .toOption
+            .flatMap(_.hcursor.downField("bots").as[List[io.circe.Json]].toOption)
+            .flatMap { bots =>
+              bots
+                .find(j =>
+                  j.hcursor.downField("id").as[String].toOption.contains(nebflow.shared.MemoryPaths.DefaultBotId)
+                )
+                .orElse(bots.find(j => j.hcursor.downField("isDefault").as[Boolean].toOption.contains(true)))
+            }
+            .flatMap(_.hcursor.downField("name").as[String].toOption)
+            .map(_.trim)
+            .filter(_.nonEmpty)
       fromBots
         .orElse {
           val p = PathUtil.dataRoot / "agents" / nebflow.actor.MainBotIdentity.Name / "agent.json"

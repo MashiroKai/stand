@@ -207,7 +207,9 @@ object DelegateTerminal:
           Right(ack)
     }.handleErrorWith(e =>
       val msg = s"SUBMIT_EXCEPTION: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
-      IO.blocking(nebflow.core.project.DeliveryQueueDriver.recordSubmitFailure(ws, rec.id, msg)).attempt.void
+      IO.blocking(nebflow.core.project.DeliveryQueueDriver.recordSubmitFailure(ws, rec.id, msg))
+        .attempt
+        .void
         .as(Left(msg): Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck])
     ).flatMap {
       case Right(ack) if !ack.idempotentReplay =>

@@ -20,7 +20,12 @@ class EventTaskBotIsolationSpec extends CatsEffectSuite:
 
   override def afterAll(): Unit = PathUtil.setDataRoot(originalRoot)
 
-  private final case class Env(store: EventTaskStore, sessions: SessionStore, sr: nebflow.core.AgentRuntimePort, dir: os.Path)
+  private final case class Env(
+    store: EventTaskStore,
+    sessions: SessionStore,
+    sr: nebflow.core.AgentRuntimePort,
+    dir: os.Path
+  )
 
   private def newEnv(name: String): IO[Env] =
     val dir = root / name

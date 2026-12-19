@@ -31,6 +31,7 @@ object ToolRegistryIsolation:
     private val prevTools: Map[String, Tool],
     private val prevAssembly: Boolean
   ):
+
     def restore(): Unit =
       try
         ToolRegistry.TOOL_MAP.keys.foreach { name =>
@@ -59,8 +60,7 @@ object ToolRegistryIsolation:
     val prevTools = ToolRegistry.TOOL_MAP
     // 配置开关与注册态都对齐到装配决策（一次态快照 = 真源），修复先前 suite 的
     // syncImageGenTool() 按各自 dataRoot 造成的错位。
-    if !assembly then
-      os.write.over(root / Branding.configFileName, """{"imagegen":{"enabled":false}}""")
+    if !assembly then os.write.over(root / Branding.configFileName, """{"imagegen":{"enabled":false}}""")
     if assembly then
       ToolRegistry.imageGenTools(ImageGenSeal.CompiledIn, panelEnabled = true).values.foreach(ToolRegistry.registerTool)
     else ToolRegistry.unregisterTool("GenerateImage")

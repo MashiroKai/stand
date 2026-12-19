@@ -40,6 +40,7 @@ object OwnedRepoModificationGate:
 
   private val FileWriteTools: Set[String] = Set("Write", "Edit", "ask_edit", "ask_write")
   private val PathKeys: List[String] = List("file_path", "path", "target", "notebook_path")
+
   private val GitWriteSubcommands: Set[String] =
     Set(
       "add",

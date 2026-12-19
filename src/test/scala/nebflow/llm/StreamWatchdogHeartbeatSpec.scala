@@ -183,7 +183,13 @@ class StreamWatchdogHeartbeatSpec extends CatsEffectSuite:
     // Heartbeat-only stream (no Done) records no usage at all.
     CacheAttribution.resetForTest()
     CacheAttribution
-      .accountStream(fs2.Stream.emits(List[StreamChunk](StreamChunk.Heartbeat)).covary[IO], "s", "p", "m", Some("hb-only"))
+      .accountStream(
+        fs2.Stream.emits(List[StreamChunk](StreamChunk.Heartbeat)).covary[IO],
+        "s",
+        "p",
+        "m",
+        Some("hb-only")
+      )
       .compile
       .drain
       .unsafeRunSync()

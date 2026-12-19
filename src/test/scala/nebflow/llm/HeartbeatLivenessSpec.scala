@@ -38,8 +38,10 @@ class HeartbeatLivenessSpec extends CatsEffectSuite:
   private val messageStart =
     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_mock\",\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n"
   private val keepAlive = ": keep-alive\n\n"
+
   private def textDelta(t: String): String =
     s"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"$t\"}}\n\n"
+
   private val okTail =
     Seq(
       "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
@@ -146,10 +148,10 @@ class HeartbeatLivenessSpec extends CatsEffectSuite:
             val done = new CountDownLatch(heartbeatCount)
             try
               pump.scheduleAtFixedRate(
-                () => {
+                () =>
                   write(os, keepAlive)
                   done.countDown()
-                },
+                ,
                 100L,
                 100L,
                 TimeUnit.MILLISECONDS

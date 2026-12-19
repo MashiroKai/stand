@@ -210,6 +210,7 @@ object TaskLedgerDueReminder:
   given Encoder[AlertRecord] = deriveEncoder
   given Decoder[AlertRecord] = deriveDecoder
   given Encoder[ReminderState] = deriveEncoder
+
   // 手写解码以兼容新增 retryAttempts 之前的旧状态文件（缺字段 ⇒ 空表）。
   given Decoder[ReminderState] = Decoder.instance { c =>
     val records =

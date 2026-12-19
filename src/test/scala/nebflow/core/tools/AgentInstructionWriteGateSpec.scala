@@ -419,6 +419,7 @@ class AgentInstructionWriteGateSpec extends FunSuite:
         .walk(tmp)
         .sorted(java.util.Comparator.reverseOrder())
         .forEach(p => java.nio.file.Files.deleteIfExists(p))
+
   test("post-write fallback guard: per-bot Memory.md tamper is rolled back and reported"):
     import cats.effect.unsafe.implicits.global
     val dataRoot = java.nio.file.Files.createTempDirectory("auth-guard-perbot-")
