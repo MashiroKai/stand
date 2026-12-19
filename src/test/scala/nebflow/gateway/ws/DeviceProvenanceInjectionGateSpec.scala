@@ -91,7 +91,9 @@ class DeviceProvenanceInjectionGateSpec extends FunSuite:
   private val ImmDeviceStamp =
     new scala.util.matching.Regex("""fromUser\s*=\s*true,\s*device\b""")
 
-  test("①a dispatchUserTextTail: the UiMessage display row stays BARE content (marker can never leak to the chat stream)") {
+  test(
+    "①a dispatchUserTextTail: the UiMessage display row stays BARE content (marker can never leak to the chat stream)"
+  ) {
     // 判据收在 dispatchUserTextTail **体内**（不是全文件任意一处同名行）：
     // 4d6603b96（group-bot 批2）把 dispatchUserText 拆成只读闸壳 + 正文尾段
     // dispatchUserTextTail（裸正文行原样移入尾段，逐字未动）；裸正文行的语义

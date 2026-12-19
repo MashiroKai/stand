@@ -34,6 +34,7 @@ class PermissionEnforcementMatrixSpec extends FunSuite:
   private val injectionBash = JsonObject("command" -> """echo '\x00'""".asJson)
   private val curlGet = JsonObject("url" -> "https://example.com".asJson, "method" -> "GET".asJson)
   private val curlPost = JsonObject("url" -> "https://example.com".asJson, "method" -> "POST".asJson)
+
   private val writeInput =
     JsonObject("file_path" -> "/tmp/5151.txt".asJson, "content" -> "x".asJson)
 

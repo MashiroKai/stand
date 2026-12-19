@@ -214,3 +214,25 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 ## Evidence
 - `../../tmp/task-4670-b380bace/evidence/`（门禁 19 项、负控 12/12、三批测试实数）、
   `../../tmp/task-4670-b380bace/delivery/P2 回报__*.md`。
+
+---
+
+## 文档 C：`fix/account-sync-deletion-guard-20261219`（2026-12-19 账号云同步删除事故客户端修复）
+
+- Branch: `fix/account-sync-deletion-guard-20261219`
+- Base: `49792a288` (local `feat/base`), worktree `.stand/worktrees/fix-account-sync-deletion-guard-20261219`
+- Task: 2026-12-19 账号云同步删除事故（86 条 secrets 墓碑）客户端修复 O1–O6（**未合入 feat/base、未 push，等作者核**）
+- Scope: 空库/半库保护、单次 >5 条 secrets 墓碑整次拒绝、secrets 墓碑仅显式删除、隔离实例保护、拉取端删除前备份+中文横幅、登录过期提示+中文横幅
+- Modified / Added Files:
+  - `src/main/scala/nebflow/gateway/AccountCloudSyncService.scala`：O1–O3/O5/O6 主逻辑 + registry `noticeSink` / 隔离拒绝注入
+  - `src/main/scala/nebflow/gateway/AccountSyncIsolationGuard.scala`（新增）：O4 隔离实例保护（纯函数矩阵 + 凭证指纹读取）
+  - `src/main/scala/nebflow/gateway/AccountCloudSyncRoutes.scala`：`statusJson.pausedNotice` + `configureNoticeSink`（wsHub 广播 `accountSyncNotice`）
+  - `src/main/scala/nebflow/core/secrets/AccountCloudSyncHooks.scala`：新增 `onSecretExplicitDelete` 通知面
+  - `src/main/scala/nebflow/core/secrets/SecretsStore.scala`：`delete` 成功路径调用 `notifySecretExplicitlyDeleted`
+  - `src/main/resources/web/js/main.js`：`accountSyncNotice` → `addNotification('account-sync', …)` 中文横幅
+  - `src/test/scala/nebflow/gateway/rest/AccountCloudSyncDeletionGuardSpec.scala`（新增）：O1–O6 共 9 用例
+- Verification:
+  - `sbt -batch "testOnly nebflow.gateway.rest.AccountCloudSyncDeletionGuardSpec nebflow.gateway.rest.AccountCloudSyncSpec nebflow.gateway.rest.AccountCloudSyncHttpE2ESpec"` → **29 passed / 0 failed**（证据 `.stand/tmp/fix-account-sync-deletion-guard-20261219/evidence/sbt-targeted-final.log`）
+  - `sbt -batch scalafmtOnly src/main/scala/nebflow/gateway/AccountCloudSyncService.scala` 已格式化（全仓 `scalafmtCheckAll` 基线已有 26+51 个未格式化文件，非本批）
+  - 全量门：未跑（许可制；定向全绿后回报「待全量门」）
+- Evidence: `.stand/tmp/fix-account-sync-deletion-guard-20261219/evidence/`（sbt-targeted-final.log、sbt-deletion-guard.log、sbt-scalafmt.log）、`delivery/account-sync-incident-report-and-recovery-runbook__20261219_151500.md`

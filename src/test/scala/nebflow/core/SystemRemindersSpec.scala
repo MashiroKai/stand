@@ -224,7 +224,8 @@ class SystemRemindersSpec extends FunSuite:
         sessionBotId = Some("bot-default")
       )
       .unsafeRunSync()
-    val content = scoped.find(_.category == "schedule").map(_.content).getOrElse(fail(s"expected schedule reminder: $scoped"))
+    val content =
+      scoped.find(_.category == "schedule").map(_.content).getOrElse(fail(s"expected schedule reminder: $scoped"))
     assert(content.contains("t-default"), content)
     assert(content.contains("t-legacy"), content)
     assert(!content.contains("t-b"), s"foreign bot task leaked into reminder: $content")

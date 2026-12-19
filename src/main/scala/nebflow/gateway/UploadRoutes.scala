@@ -132,7 +132,8 @@ private[gateway] object UploadRoutes:
           val trimmed = Option(rawName).map(_.trim).filter(_.nonEmpty).getOrElse("file")
           val dotIdx = trimmed.lastIndexOf('.')
           val (stem, ext) =
-            if dotIdx > 0 && dotIdx < trimmed.length - 1 then (trimmed.substring(0, dotIdx), trimmed.substring(dotIdx + 1))
+            if dotIdx > 0 && dotIdx < trimmed.length - 1 then
+              (trimmed.substring(0, dotIdx), trimmed.substring(dotIdx + 1))
             else (trimmed, "")
           val correctedName =
             if ImageInject.extensionMatchesMime(ext, actualMime) then trimmed

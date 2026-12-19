@@ -27,10 +27,13 @@ class CompactUtilsPairingSpec extends FunSuite:
 
   private def userText(t: String) = Message(MessageRole.User, Left(t))
   private def asstText(t: String) = Message(MessageRole.Assistant, Left(t))
+
   private def toolUse(id: String): ContentBlock.ToolUse =
     ContentBlock.ToolUse(id, "Read", JsonObject.empty)
+
   private def toolUseMsg(ids: String*): Message =
     Message(MessageRole.Assistant, Right(ids.toList.map(toolUse)))
+
   private def toolResultMsg(id: String, content: String = "out"): Message =
     Message(MessageRole.User, Right(List(ContentBlock.ToolResult(id, content, Some(false)))))
 
@@ -54,12 +57,18 @@ class CompactUtilsPairingSpec extends FunSuite:
           case _ => ()
       }
     }
-    val uses = msgs.flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.ToolUse(id, _, _, _) =>
-      id
-    }.toSet
-    val results = msgs.flatMap(_.content.toOption.toList.flatten).collect {
-      case ContentBlock.ToolResult(id, _, _) => id
-    }.toSet
+    val uses = msgs
+      .flatMap(_.content.toOption.toList.flatten)
+      .collect { case ContentBlock.ToolUse(id, _, _, _) =>
+        id
+      }
+      .toSet
+    val results = msgs
+      .flatMap(_.content.toOption.toList.flatten)
+      .collect { case ContentBlock.ToolResult(id, _, _) =>
+        id
+      }
+      .toSet
     assertEquals(uses -- results, Set.empty[String], s"dangling tool_use ($where): $msgs")
     assertEquals(results -- uses, Set.empty[String], s"orphan tool_result ($where): $msgs")
 
@@ -86,8 +95,8 @@ class CompactUtilsPairingSpec extends FunSuite:
     )
     val (cleaned, _) = CompactUtils.emergencyClean(msgs, keepAtEnd = 6)
     assertPairsLegal(cleaned, "phase2")
-    val useIds = cleaned.flatMap(_.content.toOption.toList.flatten).collect {
-      case ContentBlock.ToolUse(id, _, _, _) => id
+    val useIds = cleaned.flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.ToolUse(id, _, _, _) =>
+      id
     }
     val resultIds = cleaned.flatMap(_.content.toOption.toList.flatten).collect {
       case ContentBlock.ToolResult(id, _, _) => id

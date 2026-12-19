@@ -633,7 +633,11 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
           assert(payload.contains("其余 50 条已合并计入本次冷却周期"))
           val state =
             decode[TaskLedgerDueReminder.ReminderState](os.read(tempRoot / "task-ledger-due-state.json")).toOption.get
-          assertEquals(state.records.size, 60, "all coalesced alerts (including hidden ones) must be recorded after delivery")
+          assertEquals(
+            state.records.size,
+            60,
+            "all coalesced alerts (including hidden ones) must be recorded after delivery"
+          )
         }
     finally os.remove.all(tempRoot)
 

@@ -94,7 +94,9 @@ class PingpongCompactActorSpec extends FunSuite:
       }
     go(System.currentTimeMillis() + 10_000L)
 
-  test("A1: S ready during a tool loop swaps in BEFORE the next dispatch — no hard guard, no card, user message answered") {
+  test(
+    "A1: S ready during a tool loop swaps in BEFORE the next dispatch — no hard guard, no card, user message answered"
+  ) {
     val system = ActorSystem("pp-predispatch-swap-test")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
@@ -301,7 +303,9 @@ class PingpongCompactActorSpec extends FunSuite:
     end try
   }
 
-  test("A2: pingpong-mode emergency path tags frame mode=pingpong, repairs orphan tool_result, and continues to answer") {
+  test(
+    "A2: pingpong-mode emergency path tags frame mode=pingpong, repairs orphan tool_result, and continues to answer"
+  ) {
     val system = ActorSystem("pp-emergency-mode-test")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
@@ -360,17 +364,27 @@ class PingpongCompactActorSpec extends FunSuite:
         captured <- frames.get
       yield
         val body = msgs.map(_.content.fold(identity, _ => "")).mkString("\n")
-        assert(body.contains("ANSWER-AFTER-EMERGENCY"), s"session must auto-continue after emergency clean:\n${body.take(800)}")
+        assert(
+          body.contains("ANSWER-AFTER-EMERGENCY"),
+          s"session must auto-continue after emergency clean:\n${body.take(800)}"
+        )
         assert(reqs.nonEmpty, "at least one LLM request must be dispatched after the emergency clean")
         val ghostRequest = reqs.find(_.messages.exists(_.content.toOption.exists(_.exists {
           case ContentBlock.ToolResult(id, _, _) => id == "ghost"
           case _ => false
         })))
-        assert(ghostRequest.isEmpty, s"orphan tool_result must be dropped before every wire request: ${ghostRequest.map(_.messages)}")
+        assert(
+          ghostRequest.isEmpty,
+          s"orphan tool_result must be dropped before every wire request: ${ghostRequest.map(_.messages)}"
+        )
         val compactFrames = captured.filter(j => j.hcursor.get[String]("type").toOption.contains("compactComplete"))
         assertEquals(compactFrames.size, 1, s"expected one compactComplete frame, got: ${captured.map(_.noSpaces)}")
         val frame = compactFrames.head
-        assertEquals(frame.hcursor.get[String]("mode").toOption, Some("pingpong"), s"pingpong frame must carry mode: ${frame.noSpaces}")
+        assertEquals(
+          frame.hcursor.get[String]("mode").toOption,
+          Some("pingpong"),
+          s"pingpong frame must carry mode: ${frame.noSpaces}"
+        )
         assertEquals(frame.hcursor.get[Boolean]("emergency").toOption, Some(true))
       program.unsafeRunSync()
     finally

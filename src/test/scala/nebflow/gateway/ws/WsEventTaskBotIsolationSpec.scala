@@ -6,7 +6,14 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
 import nebflow.core.SessionStore
-import nebflow.core.eventtask.{EventTask, EventTaskKind, EventTaskSource, EventTaskStatus, EventTaskStore, EventTriggerSpec}
+import nebflow.core.eventtask.{
+  EventTask,
+  EventTaskKind,
+  EventTaskSource,
+  EventTaskStatus,
+  EventTaskStore,
+  EventTriggerSpec
+}
 import nebflow.core.task.FileTaskStore
 import nebflow.gateway.{GatewaySessionStore, WebSocketRoutes}
 import nebflow.llm.ModelCandidate
@@ -36,6 +43,7 @@ class WsEventTaskBotIsolationSpec extends CatsEffectSuite:
     tasks: EventTaskStore,
     frames: Ref[IO, List[Json]]
   ):
+
     def send(frame: Json): IO[Unit] =
       routes.handleMessagePublic(frame.noSpaces, j => frames.update(_ :+ j))
 
@@ -123,7 +131,9 @@ class WsEventTaskBotIsolationSpec extends CatsEffectSuite:
       botId = botId
     )
 
-  test("createEventTask attributes to target session's bot, rejects bot/session mismatch, and reroutes unknown target inside the bot"):
+  test(
+    "createEventTask attributes to target session's bot, rejects bot/session mismatch, and reroutes unknown target inside the bot"
+  ):
     val now = System.currentTimeMillis()
     for
       h <- newHarness("create-scope")
@@ -172,7 +182,8 @@ class WsEventTaskBotIsolationSpec extends CatsEffectSuite:
       reroutedFrames <- h.frames.get
       stored <- h.tasks.listAll()
     yield
-      val created = taskFrame(createdFrames, "eventTaskCreated").getOrElse(fail(s"missing eventTaskCreated: $createdFrames"))
+      val created =
+        taskFrame(createdFrames, "eventTaskCreated").getOrElse(fail(s"missing eventTaskCreated: $createdFrames"))
       assertEquals(created.hcursor.get[String]("botId").toOption, Some("bot-a"))
       assertEquals(created.hcursor.get[String]("targetSessionId").toOption, Some("sess-a"))
       val err = errorFrame(mismatchFrames, "createEventTask").getOrElse(fail(s"mismatch must error: $mismatchFrames"))
@@ -192,13 +203,19 @@ class WsEventTaskBotIsolationSpec extends CatsEffectSuite:
       _ <- h.tasks.create(mkTask("t-b", "B task", "sess-b", Some("bot-b"), now))
       _ <- h.tasks.create(mkTask("t-d", "Default task", "sess-default", Some("bot-default"), now))
       // bot-a view with its own session
-      _ <- h.send(Json.obj("type" -> "listEventTasks".asJson, "sessionId" -> "sess-a".asJson, "botId" -> "bot-a".asJson))
+      _ <- h.send(
+        Json.obj("type" -> "listEventTasks".asJson, "sessionId" -> "sess-a".asJson, "botId" -> "bot-a".asJson)
+      )
       fA <- h.frames.get
       // forged botId=bot-b on a bot-a session -> session wins, still only bot-a tasks
-      _ <- h.send(Json.obj("type" -> "listEventTasks".asJson, "sessionId" -> "sess-a".asJson, "botId" -> "bot-b".asJson))
+      _ <- h.send(
+        Json.obj("type" -> "listEventTasks".asJson, "sessionId" -> "sess-a".asJson, "botId" -> "bot-b".asJson)
+      )
       fForged <- h.frames.get
       // bot-b view
-      _ <- h.send(Json.obj("type" -> "listEventTasks".asJson, "sessionId" -> "sess-b".asJson, "botId" -> "bot-b".asJson))
+      _ <- h.send(
+        Json.obj("type" -> "listEventTasks".asJson, "sessionId" -> "sess-b".asJson, "botId" -> "bot-b".asJson)
+      )
       fB <- h.frames.get
       // default bot view
       _ <- h.send(Json.obj("type" -> "listEventTasks".asJson, "sessionId" -> "sess-default".asJson))
@@ -318,9 +335,16 @@ class WsEventTaskBotIsolationSpec extends CatsEffectSuite:
       assert(errorFrame(crossFrames, "deleteEventTask").isDefined, s"cross-bot delete must error: $crossFrames")
       assert(errorFrame(crossFrames, "fireEventTaskNow").isDefined, s"cross-bot fire must error: $crossFrames")
       assertEquals(afterCross.map(_.title), Some("A task"), "cross-bot update must not change title")
-      assertEquals(afterCross.map(_.status), Some(EventTaskStatus.Running), "cross-bot mutations must not change status")
+      assertEquals(
+        afterCross.map(_.status),
+        Some(EventTaskStatus.Running),
+        "cross-bot mutations must not change status"
+      )
       assertEquals(afterCross.flatMap(_.lastFiredAt), None, "cross-bot fire must not stamp lastFiredAt")
-      assertEquals(taskFrame(updateFrames, "eventTaskUpdated").flatMap(_.hcursor.get[String]("title").toOption), Some("renamed"))
+      assertEquals(
+        taskFrame(updateFrames, "eventTaskUpdated").flatMap(_.hcursor.get[String]("title").toOption),
+        Some("renamed")
+      )
       assertEquals(afterPause.map(_.status), Some(EventTaskStatus.Paused))
       assertEquals(afterResume.map(_.status), Some(EventTaskStatus.Running))
       assert(taskFrame(pauseFrames, "eventTaskUpdated").isDefined)

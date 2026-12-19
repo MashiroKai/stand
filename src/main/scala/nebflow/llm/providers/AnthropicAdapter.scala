@@ -22,6 +22,7 @@ import sttp.client4.*
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
+
 import scala.concurrent.duration.*
 
 class AnthropicAdapter(

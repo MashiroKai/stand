@@ -130,6 +130,7 @@ object Defaults:
    * 都不得静默；随 maxTokens 提示帧（同既有提示卡样式）发往前端。
    */
   val EmptyTurnNoticeCode: String = "emptyTurn"
+
   val EmptyTurnNoticeText: String =
     "The model ended this turn without any visible reply (no text and no tool call)."
 

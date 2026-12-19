@@ -6,8 +6,8 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
-import nebflow.core.{BotRecord, BotStore, BotTaskIsolation, InjectionChannel, SessionStorePort}
 import nebflow.core.project.TaskEntry
+import nebflow.core.{BotRecord, BotStore, BotTaskIsolation, InjectionChannel, SessionStorePort}
 import nebflow.shared.{NebflowLogger, UiMessage}
 
 import java.time.format.DateTimeFormatter
@@ -152,7 +152,14 @@ class EventTaskService(
           metadata = dispatch.scheduleMeta.asObject.getOrElse(JsonObject.empty),
           correlationId = Some(dispatch.correlationId)
         )
-        deliverInjection(sid, dispatch.payload, event, dispatch.scheduleMeta, nowMs, routeEvenWhenInjectionFailed = false)
+        deliverInjection(
+          sid,
+          dispatch.payload,
+          event,
+          dispatch.scheduleMeta,
+          nowMs,
+          routeEvenWhenInjectionFailed = false
+        )
           .flatMap { outcome =>
             if outcome.injected && outcome.routed then
               logger.info(
@@ -570,7 +577,11 @@ class EventTaskService(
         activeMeta <-
           if active.isEmpty then IO.pure(None) else sessionStore.getSessionMeta(active).handleError(_ => None)
         activeOwner = if active.isEmpty then None else Some(ownerOfSession(active, activeMeta.flatMap(_.botId)))
-        ownerBotSession = botList.find(_.id == owner).map(BotTaskIsolation.effectiveSessionId).map(_.trim).filter(_.nonEmpty)
+        ownerBotSession = botList
+          .find(_.id == owner)
+          .map(BotTaskIsolation.effectiveSessionId)
+          .map(_.trim)
+          .filter(_.nonEmpty)
         ownerFallback <- ownerBotSession.filter(_ != target) match
           case Some(s) =>
             sessionStore
@@ -712,12 +723,13 @@ class EventTaskService(
               s"appendFailed=$appendFailed broadcastFailed=$broadcastFailed"
           )
         case _ => IO.unit
-      routed <- if injected || routeEvenWhenInjectionFailed then
-        routeToAgent(resolvedSessionId, event).attempt.flatMap {
-          case Right(_) => IO.pure(true)
-          case Left(e) => logger.warn(s"Failed to route event task to agent: ${e.getMessage}").as(false)
-        }
-      else IO.pure(false)
+      routed <-
+        if injected || routeEvenWhenInjectionFailed then
+          routeToAgent(resolvedSessionId, event).attempt.flatMap {
+            case Right(_) => IO.pure(true)
+            case Left(e) => logger.warn(s"Failed to route event task to agent: ${e.getMessage}").as(false)
+          }
+        else IO.pure(false)
       _ <- broadcast(Json.obj("type" -> "eventTasksUpdated".asJson, "timestamp" -> now.asJson)).handleError(_ => ())
     yield InjectionOutcome(injected, routed)
 

@@ -69,6 +69,7 @@ import { createRequire } from 'node:module';
 // （tests/mobile-overlay-glass.spec.mjs 的 NEB_OVERLAY_STRICT_GLASS）与本闸的 R1
 // 共用这一份实现；阈值来自设计规范 §9 的机器可读块。本文件不再自带任何数字拷贝。
 import { CRITERIA, glassSampleVerdict, alphaOf as criteriaAlphaOf, SPEC_PATH } from './glass-runtime-criteria.mjs';
+import { NAMED_EXCEPTIONS, createViolationRouter } from './glass-runtime-exceptions.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const argOf = (f, d = null) => { const i = process.argv.indexOf(f); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
@@ -88,6 +89,8 @@ if (!existsSync(join(WEB, 'index.html'))) {
 }
 
 // ── 具名例外（每条必须带理由 + 证据；未登记者一律判红）─────────────────────
+// 登记与命中的**单源** = scripts/glass-runtime-exceptions.mjs（纯模块，可由单测 import；
+// 负控见 scripts/tests/check-glass-runtime-exceptions.test.mjs）。
 // glass-desktop-header 批（2026-11-18）：唯一的旧例外
 // `desktop-canvas-header-under-panel-backdrop-root` 已**撤除** —— 真缺陷已修，
 // 不再需要豁免。修法 = 把壳的模糊从 `#canvas-panel` 挪到 `#canvas-panel::before`
@@ -97,7 +100,8 @@ if (!existsSync(join(WEB, 'index.html'))) {
 //（R2 × 6 条 violation 指 `#canvas-panel`），改后树 exit 0。
 // 注意：本闸的 desktop-canvas 腿自本批起渲染正文并把首行滚到表头之下 —— 空面板的
 // 背板近乎平色，量的只是边缘噪声（改前实测 Δpx 1.202，抓不到玻璃纸）。
-const NAMED_EXCEPTIONS = [];
+// 2026-12-19 新增：`header-actions-pill-under-header-backdrop-root`（作者裁定 10:58，
+// 见 glass-runtime-exceptions.mjs 与 design-language/references/frontend/glass-spec.md §9.2）。
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.map': 'application/json', '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.pdf': 'application/pdf' };
 const SID = 'glass-runtime-session';
@@ -354,13 +358,7 @@ catch { try { browser = await chromium.launch(); engine = 'chromium(headless-she
 const report = { ok: true, web: WEB, engine, criteria: CRITERIA, criteriaSource: SPEC_PATH, scenes: {}, violations: [], exceptions: [], exemptions: [] };
 const allExemptions = [];
 const addViolation = (rule, v) => { report.ok = false; report.violations.push({ rule, ...v }); };
-const exceptFor = (v) => NAMED_EXCEPTIONS.find((x) => x.rules.includes(v.rule) && x.match(v));
-const exceptionHits = new Map();
-const routeViolation = (rule, v) => {
-  const ex = exceptFor({ rule, ...v });
-  if (ex) { exceptionHits.set(ex.id, (exceptionHits.get(ex.id) || 0) + 1); return; }
-  addViolation(rule, v);
-};
+const { routeViolation, exceptionHits } = createViolationRouter(NAMED_EXCEPTIONS, addViolation);
 
 for (const theme of THEMES) {
   for (const [sceneName, scene] of Object.entries(SCENES)) {

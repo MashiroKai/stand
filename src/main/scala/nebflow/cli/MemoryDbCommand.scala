@@ -247,7 +247,9 @@ object MemoryDbCommand extends CliCommand:
                     if ctx.json then CliResult.Json(res.toJson)
                     else
                       CliResult.Text(
-                        List(s"Approved #${res.caseId} (${if res.dryRun then "DRY-RUN" else "APPLIED"}): ${res.caseLine}")
+                        List(
+                          s"Approved #${res.caseId} (${if res.dryRun then "DRY-RUN" else "APPLIED"}): ${res.caseLine}"
+                        )
                       )
     }
 

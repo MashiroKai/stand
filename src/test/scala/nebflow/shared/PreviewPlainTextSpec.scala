@@ -42,7 +42,10 @@ class PreviewPlainTextSpec extends FunSuite:
     assertEquals(PreviewPlainText.toPlainPreview("```mermaid\ngraph TD\n```"), "[图表]")
     assertEquals(PreviewPlainText.toPlainPreview("```uicard\n{}\n```"), "[卡片]")
     // 对话可视化 P1-A：diff/patch 统一差异围栏在文本/预览渠道一律降级为 [差异]（不再漏首行 ---）。
-    assertEquals(PreviewPlainText.toPlainPreview("```diff\n--- a/x.scala\n+++ b/x.scala\n@@ -1 +1 @@\n-old\n+new\n```"), "[差异]")
+    assertEquals(
+      PreviewPlainText.toPlainPreview("```diff\n--- a/x.scala\n+++ b/x.scala\n@@ -1 +1 @@\n-old\n+new\n```"),
+      "[差异]"
+    )
     assertEquals(PreviewPlainText.toPlainPreview("```patch\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n```"), "[差异]")
     assertEquals(PreviewPlainText.toPlainPreview("# 标题\n- 项1\n1. 项2"), "标题 项1 项2")
   }

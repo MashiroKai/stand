@@ -999,13 +999,14 @@ private[gateway] object PresenceRoutes:
               .flatMap { case (taskRows, statuses) =>
                 nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap { adopted =>
                   nebflow.core.executor.ExternalOutputStore.liveIds.flatMap { externalLiveIds =>
-                    ChainsReadFace.rowsJson(reg, archived, statuses, taskRows, adopted, externalLiveIds).flatMap { body =>
-                      // M2 缓存语义小刀（v2 §3.1 ① · 链集合行）：ETag = 载荷内容寻址。
-                      // 行投影由不可变事实流组成（DelegateRegistry 落盘记录 × 台账判词行 ×
-                      // 任务状态读数）——`live` 只是 {status:"running"}|null 的活性提示位
-                      // （ChainsReadFace delegateJson 同源），无逐秒漂移字段 ⇒ 内容 hash
-                      // 稳定（服务端本无 gen 计数器——flowMapTab.bumpGen 是前端概念）。
-                      HttpCache.conditionalOk(req, body, HttpCache.ofJson(body))
+                    ChainsReadFace.rowsJson(reg, archived, statuses, taskRows, adopted, externalLiveIds).flatMap {
+                      body =>
+                        // M2 缓存语义小刀（v2 §3.1 ① · 链集合行）：ETag = 载荷内容寻址。
+                        // 行投影由不可变事实流组成（DelegateRegistry 落盘记录 × 台账判词行 ×
+                        // 任务状态读数）——`live` 只是 {status:"running"}|null 的活性提示位
+                        // （ChainsReadFace delegateJson 同源），无逐秒漂移字段 ⇒ 内容 hash
+                        // 稳定（服务端本无 gen 计数器——flowMapTab.bumpGen 是前端概念）。
+                        HttpCache.conditionalOk(req, body, HttpCache.ofJson(body))
                     }
                   }
                 }
@@ -2718,19 +2719,22 @@ private[gateway] object PresenceRoutes:
           req.as[Json].attempt.flatMap { body =>
             val jsonOpt = body.toOption
             val ext = jsonOpt.flatMap(_.hcursor.get[String]("ext").toOption).map(_.trim).filter(_.nonEmpty)
-            val viewerOpt = jsonOpt.flatMap(_.hcursor.get[Option[String]]("viewer").toOption.flatten).map(_.trim).filter(_.nonEmpty)
+            val viewerOpt =
+              jsonOpt.flatMap(_.hcursor.get[Option[String]]("viewer").toOption.flatten).map(_.trim).filter(_.nonEmpty)
             val clear = jsonOpt.exists(_.hcursor.get[Boolean]("clear").toOption.contains(true))
-            nebflow.core.plugin.PluginViewerPrefs.setOpenWith(ext.getOrElse(""), if clear then None else viewerOpt).flatMap {
-              case Left(err) => BadRequest(Json.obj("ok" -> false.asJson, "error" -> err.asJson))
-              case Right(choice) =>
-                Ok(
-                  Json.obj(
-                    "ok" -> true.asJson,
-                    "ext" -> ext.getOrElse("").asJson,
-                    "openWith" -> choice.asJson
+            nebflow.core.plugin.PluginViewerPrefs
+              .setOpenWith(ext.getOrElse(""), if clear then None else viewerOpt)
+              .flatMap {
+                case Left(err) => BadRequest(Json.obj("ok" -> false.asJson, "error" -> err.asJson))
+                case Right(choice) =>
+                  Ok(
+                    Json.obj(
+                      "ok" -> true.asJson,
+                      "ext" -> ext.getOrElse("").asJson,
+                      "openWith" -> choice.asJson
+                    )
                   )
-                )
-            }
+              }
           }
         }
 

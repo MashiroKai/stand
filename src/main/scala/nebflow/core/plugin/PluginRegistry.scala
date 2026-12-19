@@ -1326,7 +1326,10 @@ object PluginRegistry:
               warnings += s"manifest field 'kind' has unknown value '$v' — ignored (allowed: agent, canvas)"
               Nil
           case Some(j) if j.isArray =>
-            val vals = j.asArray.toList.flatten.flatMap(_.asString).map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty)
+            val vals = j.asArray.toList.flatten
+              .flatMap(_.asString)
+              .map(_.trim.toLowerCase(java.util.Locale.ROOT))
+              .filter(_.nonEmpty)
             val bad = vals.filterNot(KnownKinds.contains)
             if bad.nonEmpty then
               warnings += s"manifest field 'kind' has unknown value(s) ${bad.mkString(", ")} — ignored (allowed: agent, canvas)"

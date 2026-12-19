@@ -21,8 +21,10 @@ class FormatRepairSpec extends FunSuite:
   private val openAiOrphan =
     "messages.[16].tool_call_id: 'call_5978c5fb216ccfaac595a9dd' not found in the 'tool_calls' of messages.[14]"
   private val anthropicOrphan1 = "unexpected tool_use_id found in tool_result blocks"
+
   private val anthropicOrphan2 =
     "tool_result block for 'call_abc' without corresponding tool_use in the previous message"
+
   private val imageLimit10 =
     "Invalid multimodal request: the request carries 11 image items, above this model's limit of 10"
 
@@ -81,8 +83,8 @@ class FormatRepairSpec extends FunSuite:
       case ContentBlock.ToolResult(id, _, _) => id
     }
     assertEquals(allResultIds, List("call_a", "call_b"))
-    val allUseIds = out.flatMap(_.content.toOption.toList.flatten).collect {
-      case ContentBlock.ToolUse(id, _, _, _) => id
+    val allUseIds = out.flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.ToolUse(id, _, _, _) =>
+      id
     }
     assertEquals(allUseIds, List("call_a", "call_b"))
     // text survives in the message that carried the orphan result
@@ -108,7 +110,11 @@ class FormatRepairSpec extends FunSuite:
         timestamp = 1L
       ),
       Message(MessageRole.User, Right(List(img(5), img(6), img(7))), timestamp = 2L),
-      Message(MessageRole.User, Right(List(ContentBlock.Text("tail"), img(8), img(9), img(10), img(11))), timestamp = 3L)
+      Message(
+        MessageRole.User,
+        Right(List(ContentBlock.Text("tail"), img(8), img(9), img(10), img(11))),
+        timestamp = 3L
+      )
     )
     val fault = FormatRepair.FormatFault.ImageLimitExceeded(carried = 11, limit = 10)
     val rep = FormatRepair.repair(msgs, fault).getOrElse(fail("image repair must produce a change"))

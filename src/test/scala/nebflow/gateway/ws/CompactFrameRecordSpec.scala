@@ -60,7 +60,12 @@ class CompactFrameRecordSpec extends FunSuite:
     assertEquals(params.hcursor.downField("emergency").as[Boolean].toOption, Some(true))
     // legacy/ordinary frames carry no mode key (byte-stable assertion above)
     val legacy = WebSocketRoutes.compactCompleteRowFromFrame(
-      Json.obj("type" -> "compactComplete".asJson, "before" -> 10.asJson, "after" -> 5.asJson, "emergency" -> true.asJson)
+      Json.obj(
+        "type" -> "compactComplete".asJson,
+        "before" -> 10.asJson,
+        "after" -> 5.asJson,
+        "emergency" -> true.asJson
+      )
     )
     assert(legacy.params.get.hcursor.downField("mode").as[String].isLeft)
   }

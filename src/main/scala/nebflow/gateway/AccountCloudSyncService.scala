@@ -56,13 +56,24 @@ final class AccountCloudSyncService(
    * ⇒ 单设备 ≤4 次/小时；且 403 的根因在服务端鉴权面（重试改不了它），高频重试无收益
    * 只会造噪。单飞（同时只有一个待发重试）+ 成功即清零 ⇒ 不叠加、不风暴。
    */
-  val retryDelaysMs: Vector[Long] = AccountCloudSyncService.DefaultRetryDelaysMs
+  val retryDelaysMs: Vector[Long] = AccountCloudSyncService.DefaultRetryDelaysMs,
+  /** 界面横幅出口（WS 帧 `accountSyncNotice`；缺省 no-op，生产由 registry 注入 wsHub 广播）。 */
+  val noticeSink: Json => Unit = _ => (),
+  /**
+   * 隔离实例保护（事故修复 O4）：返回 `Some(拒绝理由)` ⇒ 账号同步直接拒绝启用
+   * （`syncNow` 返回 Left、状态 `enabled=false`、后台触发全部短路）。缺省 None（测试面）。
+   */
+  val isolationRefusalProvider: () => Option[String] = () => None,
+  /** 单次同步允许产生的 secrets 墓碑上限（超过 ⇒ 整次同步拒绝并告警，事故修复 O2）。 */
+  val maxSecretsTombstonesPerSync: Int = AccountCloudSyncService.MaxSecretsTombstonesPerSync
 ):
 
   import AccountCloudSyncService.*
 
   private val logger = NebflowLogger.forName("stand.account-sync")
   private val lock = new ReentrantLock()
+  private val isolationRefusal: Option[String] = isolationRefusalProvider()
+  if isolationRefusal.isDefined then logger.warnSync(s"[account-sync] ${isolationRefusal.get}")
 
   private val scheduler = Executors.newSingleThreadScheduledExecutor { r =>
     val t = new Thread(r, "stand-account-sync")
@@ -83,6 +94,32 @@ final class AccountCloudSyncService(
   private def writeState(st: SyncState): Unit =
     AtomicJson.writeSyncRestricted(stateFile, encodeState(st))
 
+  /**
+   * 用户显式删除密钥（`SecretsStore.delete` 成功路径经
+   * [[AccountCloudSyncHooks.notifySecretExplicitlyDeleted]] 到达）：在同步状态里把
+   * 该密钥对应条目标记为 `pendingDelete=true`（事故修复 O3）。下一次同步只对带此
+   * 标记的 secrets 条目生成墓碑——同步推断（本地文件不在）永不产生 secrets 墓碑。
+   * 无对应活跃条目（从未同步过的密钥）时忽略（本机删除已落盘，无需上行）。
+   */
+  def markExplicitSecretDeleted(name: String): Unit =
+    if isolationRefusal.isEmpty then
+      try
+        lock.lock()
+        try
+          val st = readState()
+          val localDevId = localDeviceIdProvider()
+          val keys = List(s"account:$name", s"device:$localDevId:$name")
+          val hits = keys.filter(k => st.entries.get(k).exists(e => e.family == FamilySecrets && !e.deleted))
+          if hits.nonEmpty then
+            val nextEntries = hits.foldLeft(st.entries) { (m, k) =>
+              m.updated(k, m(k).copy(pendingDelete = true))
+            }
+            writeState(st.copy(entries = nextEntries))
+        finally lock.unlock()
+      catch
+        case NonFatal(e) =>
+          logger.warnSync(s"[account-sync] markExplicitSecretDeleted failed: ${e.getClass.getSimpleName}")
+
   def status(): IO[SyncStatus] = IO.defer {
     val st = readState()
     val devId = localDeviceIdProvider()
@@ -93,89 +130,147 @@ final class AccountCloudSyncService(
     val panelCount = st.entries.values.count(e => !e.deleted && e.family == FamilyPanel)
     IO.pure(
       SyncStatus(
-        enabled = true,
+        enabled = isolationRefusal.isEmpty,
         mode = CloudSyncCodec.SyncModeManaged,
         connected = transportProvider().isDefined,
         deviceId = devId,
         deviceName = devName,
         lastSyncAt = st.lastSyncAt,
-        lastError = st.lastError,
+        lastError = st.lastError.orElse(isolationRefusal),
         syncedLlmCount = llmCount,
         syncedSecretCount = secCount,
         syncedFavoriteCount = favCount,
-        syncedPanelCount = panelCount
+        syncedPanelCount = panelCount,
+        pausedNotice = st.pausedNotice
       )
     )
   }
 
   /** 执行一次完整的双向静默同步（Pull + 设备作用域过滤 + LWW 合并 + Push 本地增量/墓碑）。 */
   def syncNow(): IO[Either[String, SyncStatus]] = IO.defer {
-    transportProvider() match
-      case None => IO.pure(Left("NebLink cloud transport is not available"))
-      case Some(tr) =>
-        val st0 = readState()
-        for
-          pullRes <- tr.syncPull(since = st0.lastCursor, ifNoneMatch = st0.lastEtag)
-          res <- pullRes match
-            case Left(err) => settleFailure(err)
-            case Right(pulled) =>
-              IO.blocking {
-                lock.lock()
-                try
-                  val currentSt = readState()
-                  val afterPull = applyPulledItems(currentSt, pulled)
-                  // 收藏物化回本机档（前端读的那一份）；失败与成功都已在 applyPulledItems 内落盘。
-                  val (pushItems, afterCollect) = collectLocalDelta(afterPull)
-                  (afterPull, afterCollect, pushItems)
-                finally lock.unlock()
-              }.flatMap { case (stAfterPull, stCollected, pushItems) =>
-                if pushItems.isEmpty then
+    isolationRefusal match
+      case Some(refusal) => IO.pure(Left(refusal))
+      case None =>
+        transportProvider() match
+          case None => IO.pure(Left("NebLink cloud transport is not available"))
+          case Some(tr) =>
+            val st0 = readState()
+            for
+              pullRes <- tr.syncPull(since = st0.lastCursor, ifNoneMatch = st0.lastEtag)
+              res <- pullRes match
+                case Left(err) => settleFailure(err)
+                case Right(pulled) =>
                   IO.blocking {
                     lock.lock()
                     try
-                      val finalSt = stCollected.copy(
-                        lastSyncAt = Some(pulled.serverTime),
-                        lastEtag = pulled.etag.orElse(stCollected.lastEtag),
-                        lastError = None
-                      )
-                      writeState(finalSt)
+                      val currentSt = readState()
+                      val afterPull = applyPulledItems(currentSt, pulled)
+                      // 收藏物化回本机档（前端读的那一份）；失败与成功都已在 applyPulledItems 内落盘。
+                      val delta = collectLocalDelta(afterPull)
+                      (afterPull, delta)
                     finally lock.unlock()
-                  } *> clearRetry() *> status().map(Right(_))
-                else
-                  tr.syncPush(pushItems).flatMap {
-                    case Left(pushErr) =>
-                      // 🔴 推送失败的条目必须保持「待推送」：回写**收集前**的档（stAfterPull），
-                      // 只叠 lastError。否则 contentHash 已被记成新值 ⇒ 重试与后续同步都会
-                      // 判为「已同步」而永不上行（无声卡死的另一半）。
-                      IO.blocking {
-                        lock.lock()
-                        try writeState(stAfterPull.copy(lastError = Some(pushErr)))
-                        finally lock.unlock()
-                      } *> IO.delay(scheduleRetry()) *> IO.pure(Left(pushErr))
-                    case Right(pushed) =>
-                      IO.blocking {
-                        lock.lock()
-                        try
-                          val finalSt = stCollected.copy(
-                            lastSyncAt = Some(pushed.serverTime),
-                            lastEtag = pushed.etag.orElse(pulled.etag).orElse(stCollected.lastEtag),
-                            lastError = None
-                          )
-                          writeState(finalSt)
-                        finally lock.unlock()
-                      } *> clearRetry() *> status().map(Right(_))
+                  }.flatMap { case (stAfterPull, delta) =>
+                    delta.refusal match
+                      case Some(reason) =>
+                        // 批量删除保护（事故修复 O2）：整次同步拒绝，不推任何条目、不安排重试
+                        // （重试只会重复告警；待本机状态变化/用户再次触发时再评估）。
+                        IO.blocking {
+                          lock.lock()
+                          try writeState(stAfterPull.copy(lastError = Some(reason)))
+                          finally lock.unlock()
+                        } *> IO.pure(Left(reason))
+                      case None =>
+                        val stCollected = delta.state
+                        val pushItems = delta.items
+                        if pushItems.isEmpty then
+                          IO.blocking {
+                            lock.lock()
+                            try
+                              val finalSt = stCollected.copy(
+                                lastSyncAt = Some(pulled.serverTime),
+                                lastEtag = pulled.etag.orElse(stCollected.lastEtag),
+                                lastError = None,
+                                pausedNotice = None
+                              )
+                              writeState(finalSt)
+                            finally lock.unlock()
+                          } *> clearRetry() *> status().map(Right(_))
+                        else
+                          tr.syncPush(pushItems).flatMap {
+                            case Left(pushErr) =>
+                              // 🔴 推送失败的条目必须保持「待推送」：回写**收集前**的档（stAfterPull），
+                              // 只叠 lastError。否则 contentHash 已被记成新值 ⇒ 重试与后续同步都会
+                              // 判为「已同步」而永不上行（无声卡死的另一半）。
+                              writePushFailure(stAfterPull, pushErr) *> IO.delay(scheduleRetry()) *>
+                                IO.pure(Left(pushErr))
+                            case Right(pushed) =>
+                              IO.blocking {
+                                lock.lock()
+                                try
+                                  val finalSt = stCollected.copy(
+                                    lastSyncAt = Some(pushed.serverTime),
+                                    lastEtag = pushed.etag.orElse(pulled.etag).orElse(stCollected.lastEtag),
+                                    lastError = None,
+                                    pausedNotice = None
+                                  )
+                                  writeState(finalSt)
+                                finally lock.unlock()
+                              } *> clearRetry() *> status().map(Right(_))
+                          }
                   }
-              }
-        yield res
+            yield res
   }
 
-  /** 失败收口：把服务端给的原因记进档（诊断路由可见）+ 安排一次低频重试。 */
+  /**
+   * 失败收口：把服务端给的原因记进档（诊断路由可见）+ 安排一次低频重试。
+   * 登录过期（HTTP 401 / Invalid or expired token / Not logged in）额外落 `pausedNotice`
+   * 并推一条中文横幅（事故修复 O6；只在首次进入过期态时推，避免重试刷屏）。
+   */
   private def settleFailure(err: String): IO[Either[String, SyncStatus]] =
     IO.blocking {
       lock.lock()
-      try writeState(readState().copy(lastError = Some(err)))
+      try
+        val st = readState()
+        val expired = isLoginExpiredError(err)
+        val next = st.copy(
+          lastError = Some(err),
+          pausedNotice = if expired then Some(LoginExpiredNoticeText) else st.pausedNotice
+        )
+        writeState(next)
+        expired && st.pausedNotice.forall(_ != LoginExpiredNoticeText)
       finally lock.unlock()
+    }.flatMap { firstTime =>
+      if firstTime then IO.delay(emitNotice(NoticeCodeLoginExpired, "warn", LoginExpiredNoticeText)) else IO.unit
     } *> IO.delay(scheduleRetry()) *> IO.pure(Left(err))
+
+  /** 推送失败收口：回写收集前状态（保持待推送）+ lastError + 登录过期提示。 */
+  private def writePushFailure(base: SyncState, err: String): IO[Unit] =
+    IO.blocking {
+      lock.lock()
+      try
+        val expired = isLoginExpiredError(err)
+        val next = base.copy(
+          lastError = Some(err),
+          pausedNotice = if expired then Some(LoginExpiredNoticeText) else base.pausedNotice
+        )
+        writeState(next)
+        expired && base.pausedNotice.forall(_ != LoginExpiredNoticeText)
+      finally lock.unlock()
+    }.flatMap { firstTime =>
+      if firstTime then IO.delay(emitNotice(NoticeCodeLoginExpired, "warn", LoginExpiredNoticeText)) else IO.unit
+    }
+
+  /** 界面横幅出口（WS 帧 `accountSyncNotice`）；sink 异常绝不打断同步。 */
+  private def emitNotice(code: String, level: String, text: String): Unit =
+    val frame = Json.obj(
+      "type" -> "accountSyncNotice".asJson,
+      "code" -> code.asJson,
+      "level" -> level.asJson,
+      "text" -> text.asJson,
+      "timestamp" -> System.currentTimeMillis().asJson
+    )
+    try noticeSink(frame)
+    catch case NonFatal(e) => logger.warnSync(s"[account-sync] notice sink failed: ${e.getClass.getSimpleName}")
 
   /**
    * 失败后安排一次低频重试（单飞：重复失败只留最新的一个待发任务，不叠加）。
@@ -207,7 +302,7 @@ final class AccountCloudSyncService(
 
   /** 账号登录态就绪后非阻塞触发静默拉取+合并同步（新触发 = 重试阶梯从头算）。 */
   def triggerLoginSync(): Unit =
-    if transportProvider().isDefined then
+    if isolationRefusal.isEmpty && transportProvider().isDefined then
       try
         pendingRetryRef.getAndSet(None).foreach(_.cancel(false))
         retryAttemptRef.set(0)
@@ -216,7 +311,7 @@ final class AccountCloudSyncService(
 
   /** 本地写钩子触发的防抖静默推送（多次连续写入合并为单次远端同步）。 */
   def triggerBackgroundPush(): Unit =
-    if transportProvider().isDefined then
+    if isolationRefusal.isEmpty && transportProvider().isDefined then
       try
         val prev = pendingPushRef.getAndSet(None)
         prev.foreach(_.cancel(false))
@@ -248,6 +343,12 @@ final class AccountCloudSyncService(
 
   // ── Pull 解码 + 设备作用域隔离 + LWW 合并 ─────────────────────────────────
 
+  /** 拉取侧删除本地密钥前的备份跟踪器（一次同步一份；备份目录惰性创建）。 */
+  private final class PullSecretBackupTracker:
+    var dir: Option[os.Path] = None
+    var count: Int = 0
+    val deviceIds: scala.collection.mutable.Set[String] = scala.collection.mutable.Set.empty[String]
+
   private def applyPulledItems(state: SyncState, pulled: CloudSyncPullResult): SyncState =
     if pulled.notModified || pulled.items.isEmpty then state
     else
@@ -256,6 +357,8 @@ final class AccountCloudSyncService(
       // 收藏物化缓冲：一次同步里所有收藏变更合并成一次本机档写入（少一次 atomic move）。
       val favUpserts = scala.collection.mutable.ListBuffer.empty[Json]
       val favRemovals = scala.collection.mutable.Set.empty[String]
+      // 拉取侧 secrets 墓碑删除前的备份（事故修复 O5）：本地文件存在 ⇒ 先备份再删。
+      val backupTracker = new PullSecretBackupTracker
       // 🔴 落盘次序：`secrets` 族必须先于 `panel` 族合并——配置载荷只带 apiKey 引用
       // 指针（`secret:config-<uuid>`），引用目标（secrets/config-<uuid>）及
       // imagegen 的 keyRef 密钥文件都在同一批 secrets 条目里；先落密钥再物化
@@ -267,7 +370,8 @@ final class AccountCloudSyncService(
             case Some((scope, targetDevIdOpt, secretName)) =>
               // 🔴 设备作用域强隔离：非本机 device 专属密钥绝不落地本机
               val allowedForThisDevice = scopeAllowed(scope, targetDevIdOpt, localDevId)
-              if allowedForThisDevice then st = mergeRemoteSecret(st, item, secretName, scope, targetDevIdOpt)
+              if allowedForThisDevice then
+                st = mergeRemoteSecret(st, item, secretName, scope, targetDevIdOpt, backupTracker)
             case None =>
               logger.warnSync(s"[account-sync] skipping unknown secret itemKey: ${item.itemKey}")
         else if item.family == FamilyLlmConfig then
@@ -291,18 +395,66 @@ final class AccountCloudSyncService(
             case None =>
               logger.warnSync(s"[account-sync] skipping unknown panel itemKey: ${item.itemKey}")
       }
+      if backupTracker.count > 0 then
+        val dirPath = backupTracker.dir.map(_.toString).getOrElse("")
+        val devLabel =
+          if backupTracker.deviceIds.size == 1 then
+            val d = backupTracker.deviceIds.head
+            s"设备 ${if d.length > 8 then d.take(8) else d} "
+          else "其他设备"
+        val text = s"${devLabel}删除了 ${backupTracker.count} 个密钥，已备份至 $dirPath"
+        logger.warnSync(
+          s"[account-sync] $text（远端 deviceIds=${backupTracker.deviceIds.mkString(",")}）"
+        )
+        emitNotice(NoticeCodeRemoteSecretsDeletedBackedUp, "warn", text)
       if favUpserts.nonEmpty || favRemovals.nonEmpty then
         AccountCloudSyncHooks.withSuppressed {
           CanvasFavoritesRoutes.materializeSynced(dataRoot, favUpserts.toVector, favRemovals.toSet)
         }
       st
 
+  /**
+   * 远端 secrets 墓碑删除本地文件前的备份（事故修复 O5）：本地文件存在 ⇒ 复制到
+   * `<dataRoot>/secrets-backup-<时间戳>/`（0600 限权）再删。备份失败 ⇒ 返回 false，
+   * 调用方**不删**本地文件（fail-closed，下次同步再试）。
+   */
+  private def backupLocalSecretBeforeDelete(
+    tracker: PullSecretBackupTracker,
+    secretName: String,
+    remoteDeviceId: String
+  ): Boolean =
+    val src = (dataRoot / "secrets" / secretName).toNIO
+    if !Files.isRegularFile(src) then true
+    else
+      try
+        val dir = tracker.dir.getOrElse {
+          val stamp = java.time.format.DateTimeFormatter
+            .ofPattern("yyyyMMdd-HHmmss")
+            .format(java.time.LocalDateTime.now())
+          val d = dataRoot / s"secrets-backup-$stamp"
+          Files.createDirectories(d.toNIO)
+          CredentialFileAcl.restrictDirectory(d.toNIO)
+          tracker.dir = Some(d)
+          d
+        }
+        val dst = dir.toNIO.resolve(secretName)
+        Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING)
+        CredentialFileAcl.restrict(dst)
+        tracker.count += 1
+        if remoteDeviceId.nonEmpty then tracker.deviceIds += remoteDeviceId
+        true
+      catch
+        case NonFatal(e) =>
+          logger.warnSync(s"[account-sync] secrets 拉取删除前备份失败: ${e.getClass.getSimpleName}")
+          false
+
   private def mergeRemoteSecret(
     st: SyncState,
     item: CloudSyncItem,
     secretName: String,
     scope: String,
-    targetDevIdOpt: Option[String]
+    targetDevIdOpt: Option[String],
+    backupTracker: PullSecretBackupTracker
   ): SyncState =
     val existingOpt = st.entries.get(item.itemKey)
     val cmp = existingOpt
@@ -321,20 +473,26 @@ final class AccountCloudSyncService(
         )
         .getOrElse(Vector.empty)
       if item.deleted then
-        AccountCloudSyncHooks.withSuppressed {
-          deleteLocalSecret(secretName)
-        }
-        val entry = LocalSyncEntry(
-          family = FamilySecrets,
-          itemKey = item.itemKey,
-          updatedAt = item.updatedAt,
-          deviceId = item.deviceId,
-          idem = item.idem,
-          deleted = true,
-          contentHash = "",
-          history = history
-        )
-        st.copy(entries = st.entries.updated(item.itemKey, entry))
+        // 事故修复 O5：远端 secrets 墓碑落地前先把本地文件备份到
+        // `<dataRoot>/secrets-backup-<时间戳>/` 再删；备份失败则保留本地文件（fail-closed）。
+        if backupLocalSecretBeforeDelete(backupTracker, secretName, item.deviceId) then
+          AccountCloudSyncHooks.withSuppressed {
+            deleteLocalSecret(secretName)
+          }
+          val entry = LocalSyncEntry(
+            family = FamilySecrets,
+            itemKey = item.itemKey,
+            updatedAt = item.updatedAt,
+            deviceId = item.deviceId,
+            idem = item.idem,
+            deleted = true,
+            contentHash = "",
+            history = history
+          )
+          st.copy(entries = st.entries.updated(item.itemKey, entry))
+        else
+          logger.warnSync(s"[account-sync] 拉取删除前备份失败，保留本地密钥 ${item.itemKey}")
+          st
       else
         item.payload.flatMap(decodeSecretPayload) match
           case None =>
@@ -542,7 +700,7 @@ final class AccountCloudSyncService(
 
   // ── Push 本地增量收集 ─────────────────────────────────────────────────────
 
-  private def collectLocalDelta(state: SyncState): (List[CloudSyncPushItem], SyncState) =
+  private def collectLocalDelta(state: SyncState): LocalDelta =
     val localDevId = localDeviceIdProvider()
     val localDevName = localDeviceNameProvider()
     val now = System.currentTimeMillis()
@@ -607,9 +765,13 @@ final class AccountCloudSyncService(
             idem,
             deleted = false,
             hash,
-            prev.map(_.history).getOrElse(Vector.empty)
+            prev.map(_.history).getOrElse(Vector.empty),
+            pendingDelete = false
           )
         )
+      else if prev.exists(_.pendingDelete) then
+        // 本地文件还在（重新建回 / 未真正删掉）⇒ 撤销「待删」标记，不产生墓碑。
+        entries = entries.updated(itemKey, prev.get.copy(pendingDelete = false))
     }
 
     // 4. 收集本地收藏（物化档 = 前端读的那一份；按 path 归一键做条目键）
@@ -650,20 +812,69 @@ final class AccountCloudSyncService(
     }
 
     // 5. 检测本地已删除项 → 发送墓碑（仅针对之前在本机活跃且属于本机作用域的条目）
+    //    🔴 2026-12-19 删除事故修复：
+    //      O3  secrets 族的墓碑只能由用户显式删除产生（`SecretsStore.delete` →
+    //          `pendingDelete=true`）；同步推断（本地文件不在）永不生成 secrets 墓碑。
+    //      O1  空库/半库保护：本地 secrets 条目数为 0 或低于账户已知活跃条目数的一半 ⇒
+    //          丢弃全部 secrets 墓碑并记 WARN（只影响 secrets；其它族照旧）。
+    //      O2  批量删除保护：单次同步将产生超过 `maxSecretsTombstonesPerSync` 条 secrets
+    //          墓碑 ⇒ 整次同步拒绝（不推任何条目）+ WARN + 界面横幅。
     val activeAll = activePanelKeys ++ activeLlmKeys ++ activeSecretKeys ++ activeFavKeys
+    val pendingSecretTombstones = scala.collection.mutable.ListBuffer.empty[(String, LocalSyncEntry)]
     entries.foreach { case (k, e) =>
       if !e.deleted && !activeAll.contains(k) then
         if ownedByThisDevice(e.family, k, localDevId) then
-          val ts = math.max(now, e.updatedAt + 1L)
-          val idem = java.util.UUID.randomUUID().toString.take(12)
-          out += CloudSyncPushItem(e.family, k, None, deleted = true, ts, localDevId, idem)
-          entries = entries.updated(
-            k,
-            e.copy(updatedAt = ts, deviceId = localDevId, idem = idem, deleted = true, contentHash = "")
-          )
+          if e.family == FamilySecrets then
+            if e.pendingDelete then pendingSecretTombstones += (k -> e)
+          else
+            val ts = math.max(now, e.updatedAt + 1L)
+            val idem = java.util.UUID.randomUUID().toString.take(12)
+            out += CloudSyncPushItem(e.family, k, None, deleted = true, ts, localDevId, idem)
+            entries = entries.updated(
+              k,
+              e.copy(updatedAt = ts, deviceId = localDevId, idem = idem, deleted = true, contentHash = "")
+            )
     }
 
-    (out.toList, state.copy(entries = entries))
+    val secretsBatchRefusal: Option[LocalDelta] =
+      if pendingSecretTombstones.nonEmpty then
+        val knownActiveSecrets = state.entries.values.count(e => e.family == FamilySecrets && !e.deleted)
+        val localSecretCount = localSecrets.size
+        val belowHalfSecrets =
+          knownActiveSecrets > 0 && localSecretCount.toLong * 2L < knownActiveSecrets.toLong
+        if localSecretCount == 0 || belowHalfSecrets then
+          logger.warnSync(
+            s"[account-sync] 本地 secrets 条目数=$localSecretCount，账户已知活跃=$knownActiveSecrets — " +
+              s"禁止推送 secrets 墓碑（丢弃 ${pendingSecretTombstones.size} 条；pendingDelete 保留，待本机密钥恢复后评估）"
+          )
+          None
+        else if pendingSecretTombstones.size > maxSecretsTombstonesPerSync then
+          val text =
+            s"账号同步已拒绝：本次同步将删除 ${pendingSecretTombstones.size} 个密钥（单次上限 $maxSecretsTombstonesPerSync）"
+          logger.warnSync(s"[account-sync] $text")
+          emitNotice(NoticeCodeSecretsDeleteBatchRefused, "warn", text)
+          Some(LocalDelta(Nil, state, Some(text)))
+        else
+          pendingSecretTombstones.foreach { case (k, e) =>
+            val ts = math.max(now, e.updatedAt + 1L)
+            val idem = java.util.UUID.randomUUID().toString.take(12)
+            out += CloudSyncPushItem(FamilySecrets, k, None, deleted = true, ts, localDevId, idem)
+            entries = entries.updated(
+              k,
+              e.copy(
+                updatedAt = ts,
+                deviceId = localDevId,
+                idem = idem,
+                deleted = true,
+                contentHash = "",
+                pendingDelete = false
+              )
+            )
+          }
+          None
+      else None
+
+    secretsBatchRefusal.getOrElse(LocalDelta(out.toList, state.copy(entries = entries)))
 
   // ── 本地磁盘读写助手 ─────────────────────────────────────────────────────
 
@@ -1333,6 +1544,33 @@ object AccountCloudSyncService:
   val DefaultRetryDelaysMs: Vector[Long] = Vector(60_000L, 300_000L, 900_000L)
   val MaxHistory: Int = 8
 
+  /** 单次同步允许产生的 secrets 墓碑上限（超过 ⇒ 整次同步拒绝并告警；事故修复 O2）。 */
+  val MaxSecretsTombstonesPerSync: Int = 5
+
+  /** 登录过期时界面横幅文本（事故修复 O6）。 */
+  val LoginExpiredNoticeText: String = "账号同步已暂停：登录过期"
+
+  /** 界面横幅码（WS 帧 `accountSyncNotice` 的 `code` 字段）。 */
+  val NoticeCodeLoginExpired: String = "login-expired"
+  val NoticeCodeRemoteSecretsDeletedBackedUp: String = "remote-secrets-deleted-backed-up"
+  val NoticeCodeSecretsDeleteBatchRefused: String = "secrets-delete-batch-refused"
+
+  /**
+   * 登录过期判据（事故修复 O6）：服务端鉴权拒绝的报文形态——
+   * `HTTP 401...` / `Invalid or expired token` / `Not logged in`。
+   * 注意不能误伤业务 403（如 `Account sync not authorized for this device`）。
+   */
+  def isLoginExpiredError(err: String): Boolean =
+    val l = Option(err).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+    l.startsWith("http 401") || l.contains("invalid or expired token") || l.contains("not logged in")
+
+  /** [[AccountCloudSyncService.collectLocalDelta]] 的结果：待推条目 + 新状态 + 整次拒绝理由。 */
+  final case class LocalDelta(
+    items: List[CloudSyncPushItem],
+    state: SyncState,
+    refusal: Option[String] = None
+  )
+
   final case class SyncHistoryEntry(
     updatedAt: Long,
     deviceId: String,
@@ -1349,7 +1587,9 @@ object AccountCloudSyncService:
     idem: String,
     deleted: Boolean,
     contentHash: String,
-    history: Vector[SyncHistoryEntry] = Vector.empty
+    history: Vector[SyncHistoryEntry] = Vector.empty,
+    /** 仅 secrets 族有意义：`true` = 用户显式删除（唯一允许生成 secrets 墓碑的来源）。 */
+    pendingDelete: Boolean = false
   ):
 
     def withHistory(row: SyncHistoryEntry): LocalSyncEntry =
@@ -1360,7 +1600,9 @@ object AccountCloudSyncService:
     lastEtag: Option[String] = None,
     lastCursor: Option[String] = None,
     lastError: Option[String] = None,
-    entries: Map[String, LocalSyncEntry] = Map.empty
+    entries: Map[String, LocalSyncEntry] = Map.empty,
+    /** 账号同步暂停提示（登录过期）；成功同步即清。 */
+    pausedNotice: Option[String] = None
   )
 
   final case class SyncStatus(
@@ -1374,7 +1616,8 @@ object AccountCloudSyncService:
     syncedLlmCount: Int,
     syncedSecretCount: Int,
     syncedFavoriteCount: Int = 0,
-    syncedPanelCount: Int = 0
+    syncedPanelCount: Int = 0,
+    pausedNotice: Option[String] = None
   )
 
   final case class SecretSyncPayload(
@@ -1871,6 +2114,7 @@ object AccountCloudSyncService:
           "idem" -> e.idem.asJson,
           "deleted" -> e.deleted.asJson,
           "contentHash" -> e.contentHash.asJson,
+          "pendingDelete" -> e.pendingDelete.asJson,
           "history" -> Json.arr(
             e.history.map { h =>
               Json.obj(
@@ -1891,6 +2135,7 @@ object AccountCloudSyncService:
         "lastEtag" -> st.lastEtag.asJson,
         "lastCursor" -> st.lastCursor.asJson,
         "lastError" -> st.lastError.asJson,
+        "pausedNotice" -> st.pausedNotice.asJson,
         "entries" -> entriesJson
       )
       .spaces2
@@ -1925,7 +2170,8 @@ object AccountCloudSyncService:
             idem = ec.downField("idem").as[String].toOption.getOrElse(""),
             deleted = ec.downField("deleted").as[Boolean].toOption.getOrElse(false),
             contentHash = ec.downField("contentHash").as[String].toOption.getOrElse(""),
-            history = hist
+            history = hist,
+            pendingDelete = ec.downField("pendingDelete").as[Boolean].toOption.getOrElse(false)
           )
       }
       SyncState(
@@ -1933,7 +2179,8 @@ object AccountCloudSyncService:
         lastEtag = c.downField("lastEtag").as[String].toOption.filter(_.nonEmpty),
         lastCursor = c.downField("lastCursor").as[String].toOption.filter(_.nonEmpty),
         lastError = c.downField("lastError").as[String].toOption.filter(_.nonEmpty),
-        entries = entries
+        entries = entries,
+        pausedNotice = c.downField("pausedNotice").as[String].toOption.filter(_.nonEmpty)
       )
     }
 
@@ -1947,11 +2194,16 @@ private[gateway] object AccountCloudSyncRegistry:
 
   private val instances = new ConcurrentHashMap[String, AccountCloudSyncService]()
   private val transportRef = new AtomicReference[() => Option[CloudSyncTransport]](() => None)
+  private val noticeSinkRef = new AtomicReference[Json => Unit](_ => ())
   @volatile private var hooksRegistered = false
 
   def configureTransport(provider: () => Option[CloudSyncTransport]): Unit =
     transportRef.set(provider)
     ensureHooksRegistered()
+
+  /** 界面横幅出口（WS 广播；由路由层在装配时注入）。 */
+  def configureNoticeSink(sink: Json => Unit): Unit =
+    noticeSinkRef.set(sink)
 
   def ensureHooksRegistered(): Unit =
     if !hooksRegistered then
@@ -1960,7 +2212,10 @@ private[gateway] object AccountCloudSyncRegistry:
         onSecretChange = (root, _) => Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush()),
         onConfigChange = root => Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush()),
         // 收藏（`/api/canvas-favorites` 的 mutate / PUT 写成功后）走同一条防抖推送腿。
-        onFavoritesChange = root => Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush())
+        onFavoritesChange = root => Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush()),
+        // 用户显式删除密钥（SecretsStore.delete）⇒ 记 pendingDelete（唯一 secrets 墓碑来源）。
+        onSecretExplicitDelete =
+          (root, name) => Option(instances.get(root.toString)).foreach(_.markExplicitSecretDeleted(name))
       )
       AccountCloudSyncHooks.registerSessionCallbacks(
         onReady = () => instances.values().forEach(_.triggerLoginSync()),
@@ -1976,11 +2231,15 @@ private[gateway] object AccountCloudSyncRegistry:
     instances.computeIfAbsent(
       root.toString,
       _ =>
+        val devIdProvider: () => String =
+          () => DeviceIdentity.readDeviceIdOnly.getOrElse(DeviceIdentity.selfDeviceNameOrHost)
         new AccountCloudSyncService(
           dataRoot = root,
           transportProvider = () => transportRef.get()(),
-          localDeviceIdProvider = () => DeviceIdentity.readDeviceIdOnly.getOrElse(DeviceIdentity.selfDeviceNameOrHost),
-          localDeviceNameProvider = () => DeviceIdentity.selfDeviceNameOrHost
+          localDeviceIdProvider = devIdProvider,
+          localDeviceNameProvider = () => DeviceIdentity.selfDeviceNameOrHost,
+          noticeSink = json => noticeSinkRef.get()(json),
+          isolationRefusalProvider = () => AccountSyncIsolationGuard.currentRefusal(devIdProvider())
         )
     )
 

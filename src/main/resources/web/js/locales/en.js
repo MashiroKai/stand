@@ -1922,6 +1922,16 @@ export default {
   // question derives per verb; allow button names the action class explicitly.
   'chat.allowToolWrite': 'Allow this desktop {action}?',
   'chat.allowExecute': 'Allow execution',
+  // Decision-card answerable batch (2026-12-14): fallback "Continue" label for
+  // HumanDecision cards — backend options win when present; this key only covers
+  // legacy frames without options (same text as the engine default option).
+  'chat.decisionContinue': 'Continue (do not interrupt this turn)',
+  // Decision-card plain copy (author ruling 2026-12-14 19:51, user tone): mechanism
+  // details (empty-burn detection / freeze / worktree / gate names) go to logs only.
+  'chat.decisionTitle': 'This task is stuck — it needs your decision',
+  'chat.decisionContinueRun': 'Continue',
+  'chat.decisionAbandon': 'Abandon task',
+  'chat.decisionStuck': 'It has made no progress for {n} turns in a row, so it has stopped and is waiting for you. Continue picks up right where it stopped; Abandon task ends it — files it already wrote are kept.',
   // cardguard (author ruling 2026-09-17 · #687①): a tool result carrying the
   // card sentinel is no longer dumped through the <pre> fallback ⇒ it takes the
   // card path, and this placeholder when extraction fails (raw text never in DOM).

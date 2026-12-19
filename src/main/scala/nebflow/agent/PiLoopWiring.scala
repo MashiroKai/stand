@@ -376,10 +376,12 @@ object PiLoopWiring:
   def chunkJson(kind: String, delta: String): Json =
     Json.obj("kind" -> kind.asJson, "delta" -> delta.asJson)
 
-  /** stopReason 字符串→pilogic StopReason 映射（adapter 实测值域；未识别→Stop 保守档）。
-    * #5431：智谱/Anthropic 面的 `max_tokens` 与 OpenAI 面的 `length` 同为输出上限，
-    * 必须落 Length——否则 LoopRuntime 的截断保护（整批工具调用判失败、TurnEnded(Truncated)）
-    * 不触发，且纯思考空烧会按 Stop/ToolUse 收尾。 */
+  /**
+   * stopReason 字符串→pilogic StopReason 映射（adapter 实测值域；未识别→Stop 保守档）。
+   * #5431：智谱/Anthropic 面的 `max_tokens` 与 OpenAI 面的 `length` 同为输出上限，
+   * 必须落 Length——否则 LoopRuntime 的截断保护（整批工具调用判失败、TurnEnded(Truncated)）
+   * 不触发，且纯思考空烧会按 Stop/ToolUse 收尾。
+   */
   def mapStopReason(stopReason: Option[String], hasToolCalls: Boolean): StopReason =
     stopReason match
       case Some("tool_use") => StopReason.ToolUse

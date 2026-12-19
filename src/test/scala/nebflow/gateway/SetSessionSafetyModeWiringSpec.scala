@@ -82,7 +82,8 @@ class SetSessionSafetyModeWiringSpec extends CatsEffectSuite:
     yield (c, f, l)
 
   test("set safetyMode: 走统一写路径 Some(mode) 并回推会话列表，不回 error"):
-    val msg = Json.obj("type" -> "setSessionSafetyMode".asJson, "sessionId" -> "s1".asJson, "safetyMode" -> "auto-all".asJson)
+    val msg =
+      Json.obj("type" -> "setSessionSafetyMode".asJson, "sessionId" -> "s1".asJson, "safetyMode" -> "auto-all".asJson)
     for (calls, frames, lists) <- runHandler(msg.noSpaces)
     yield
       assertEquals(calls, List("s1" -> Some(SafetyMode.AutoAll)))
@@ -98,7 +99,8 @@ class SetSessionSafetyModeWiringSpec extends CatsEffectSuite:
       assertEquals(lists, 1)
 
   test("unknown safetyMode: 拒绝（error 帧），不写覆盖、不推列表"):
-    val msg = Json.obj("type" -> "setSessionSafetyMode".asJson, "sessionId" -> "s1".asJson, "safetyMode" -> "yolo".asJson)
+    val msg =
+      Json.obj("type" -> "setSessionSafetyMode".asJson, "sessionId" -> "s1".asJson, "safetyMode" -> "yolo".asJson)
     for (calls, frames, lists) <- runHandler(msg.noSpaces)
     yield
       assertEquals(calls, Nil)
@@ -106,7 +108,8 @@ class SetSessionSafetyModeWiringSpec extends CatsEffectSuite:
       assertEquals(frames.headOption.flatMap(_.hcursor.downField("type").as[String].toOption), Some("error"))
 
   test("empty sessionId: 忽略（不写覆盖、不发帧）"):
-    val msg = Json.obj("type" -> "setSessionSafetyMode".asJson, "sessionId" -> "".asJson, "safetyMode" -> "auto-all".asJson)
+    val msg =
+      Json.obj("type" -> "setSessionSafetyMode".asJson, "sessionId" -> "".asJson, "safetyMode" -> "auto-all".asJson)
     for (calls, frames, lists) <- runHandler(msg.noSpaces)
     yield
       assertEquals(calls, Nil)

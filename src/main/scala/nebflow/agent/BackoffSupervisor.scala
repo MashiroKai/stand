@@ -1291,21 +1291,57 @@ object BackoffSupervisor:
                     // 耗尽」属本档；工作现场/分支/worktree 全在，人可以继续或放弃），并落一张卡告诉人
                     // 「它连续几轮空转、卡在哪」。subtask 轨保留既有 failed 终态（重派成本低、无留态
                     // 价值），但同样弹卡——两条轨道都不再是「静默吞」。
-                    nebflow.core.processor.HumanDecision
-                      .raise(
-                        nebflow.core.processor.HumanDecision.Request(
-                          gate = "BackoffSupervisor.emptyBurn",
-                          sessionId = subagentId,
-                          rootSessionId = parentSessionId,
-                          segment = s"empty-burn:$subagentId",
-                          title = s"「$description」连续空转，需要你裁决",
-                          question = s"$maxRestarts 次同形重试都没有新进展（末轮既无文本也无工具调用 = 空烧）",
-                          detail = "按作者裁定 O-4：引擎不再自动判失败，交给你。delegate 轨会话已就地冻结" +
-                            "（状态/分支/worktree 全保留），点继续即同 id 复活；subtask 轨按既有契约报" +
-                            "`empty-final-turn`（retryable）并可从卡片重派。"
-                        )
-                      )
-                      .void *>
+                    // 裁决卡可答批（2026-12-14）：卡按轨道分型——delegate 轨（冻结生效）
+                    // = `delegate-life` 生死裁决卡（继续 = 唤醒同 id 复活 / 放弃 = 取消，
+                    // 答复由装配层 [[DelegateDecisionActions]] 消费）；其余（subtask 轨 /
+                    // 冻结关闭）= 既有 `notify` 告知卡（答复仅留痕，语义零变化）。
+                    // 段纪元：去重段键带上**上一次冻结**的 `frozenSince`（本拍冻结尚未写槽
+                    // ⇒ 读到的是上一轮冻结的时间戳；首烧 = 0）。同 delegate 复活后再烧 ⇒
+                    // 纪元必然不同 ⇒ 新卡不被进程级去重台账吞掉（修前固定段键 = 一辈子
+                    // 一张卡，唤醒→再烧后卡再不出现，裁决闭环断裂）。纪元随
+                    // `DelegateRegistry` 冻结槽落盘，跨监督者重建（复活腿）仍成立。
+                    IO.blocking(nebflow.core.delegate.DelegateRegistry.find(subagentId))
+                      .map(_.flatMap(_.frozenSince).getOrElse(0L))
+                      .handleError(_ => 0L)
+                      .flatMap { priorFreezeSince =>
+                        val delegateTrack = source == "delegate" && Defaults.DelegateFreezeEnabled
+                        val cardRequest =
+                          if delegateTrack then
+                            nebflow.core.processor.HumanDecision.Request(
+                              gate = "BackoffSupervisor.emptyBurn",
+                              sessionId = subagentId,
+                              rootSessionId = parentSessionId,
+                              segment = s"empty-burn:$subagentId@$priorFreezeSince",
+                              // 卡面文案（作者 2026-12-14 19:51 裁定「改成用户口吻」）：
+                              // 标题/问句/选项只讲发生了什么、两个选择的后果；空烧判定、
+                              // 冻结机制、worktree、段键、gate 名等机制词语只进日志面
+                              // （本 Request 的 detail 落 HumanDecision 审计行）。
+                              title = "这个任务卡住了，需要你决定",
+                              question = s"它连续 $maxRestarts 次没有任何进展，已先停下来等你决定。" +
+                                "继续运行会从它停下的地方接着做；放弃任务会结束它，已写出的文件保留。",
+                              detail = s"空烧判定：连续 $maxRestarts 次同形重试，末轮既无文本也无工具调用" +
+                                "（isEmptyBurnCompletion）。delegate 已就地冻结" +
+                                "（DelegateFreeze.Reason.EngineFault），状态/分支/worktree 全保留；" +
+                                s"段键 empty-burn:$subagentId@$priorFreezeSince。" +
+                                "答复消费 = DelegateDecisionActions（true 唤醒 / false 取消）。",
+                              kind = nebflow.core.processor.HumanDecision.Kind.DelegateLife,
+                              options = List("继续运行", "放弃任务"),
+                              taskName = description,
+                              retryCount = maxRestarts
+                            )
+                          else
+                            nebflow.core.processor.HumanDecision.Request(
+                              gate = "BackoffSupervisor.emptyBurn",
+                              sessionId = subagentId,
+                              rootSessionId = parentSessionId,
+                              segment = s"empty-burn:$subagentId@$priorFreezeSince",
+                              title = s"「$description」连续空转，需要你裁决",
+                              question = s"$maxRestarts 次同形重试都没有新进展（末轮既无文本也无工具调用 = 空烧）",
+                              detail = "按作者裁定 O-4：引擎不再自动判失败，交给你。subtask 轨已按既有契约报" +
+                                "`empty-final-turn`（retryable），可从任务面板重派。"
+                            )
+                        nebflow.core.processor.HumanDecision.raise(cardRequest).void
+                      } *>
                     (if source == "delegate" && Defaults.DelegateFreezeEnabled then
                        freezeAndHold(
                          s"the agent burned $maxRestarts turns with an empty final turn " +

@@ -270,7 +270,9 @@ class MemoryWriteGateSpec extends FunSuite:
     assertEquals(snapshotDirsFor(MemorySnapshot.backupFileName(path)).size, snapshotsBefore, "被拒 ⇒ 不快照")
   }
 
-  test("M1a per-bot index budget: >4KB case growth refused (Code.Budget, zero write); within budget saves with snapshot") {
+  test(
+    "M1a per-bot index budget: >4KB case growth refused (Code.Budget, zero write); within budget saves with snapshot"
+  ) {
     val small = "- 新场景 → stand profile user.K1\n"
     MemoryStore.saveBotMemoryIndex("bot-beta", small).unsafeRunSync()
     val path = home / "bots" / "bot-beta" / "Memory.md"
@@ -295,7 +297,9 @@ class MemoryWriteGateSpec extends FunSuite:
     assertEquals(MemoryStore.loadBotMemoryIndex("bot-b"), Some("- B 的场景 → stand profile user.K2"))
     assertEquals(MemoryStore.loadBotMemoryIndex("bot-c"), None)
     assert(
-      intercept[IllegalArgumentException](MemoryStore.saveBotMemoryIndex("../evil", "- x → stand profile").unsafeRunSync()) != null
+      intercept[IllegalArgumentException](
+        MemoryStore.saveBotMemoryIndex("../evil", "- x → stand profile").unsafeRunSync()
+      ) != null
     )
   }
 

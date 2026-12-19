@@ -445,7 +445,9 @@ class SeedPluginReconcileSpec extends FunSuite:
     assert(os.exists(optDir / "USER-CUSTOM.md"), "user file in optional seed plugin preserved")
 
   // ── ⑩ 退役内置包兼容（#5125）：旧 slideblocks 已装保留/可装载，缺席不安装 ──
-  test("retired built-in slideblocks: an existing install is preserved and still resolvable, an absent one is not seeded"):
+  test(
+    "retired built-in slideblocks: an existing install is preserved and still resolvable, an absent one is not seeded"
+  ):
     makeIsolatedHome()
     val myproj = home / "projects" / "myproj"
     os.makeDir.all(myproj)
@@ -462,7 +464,10 @@ class SeedPluginReconcileSpec extends FunSuite:
       legacy / "plugin.json",
       """{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"slideblocks","version":"0.9.0-legacy","description":"legacy install","author":{"name":"User"}}"""
     )
-    os.write.over(legacy / "skills" / "slideblocks" / "SKILL.md", "---\nname: slideblocks\ndescription: legacy\n---\n\nLegacy body\n")
+    os.write.over(
+      legacy / "skills" / "slideblocks" / "SKILL.md",
+      "---\nname: slideblocks\ndescription: legacy\n---\n\nLegacy body\n"
+    )
     os.write.over(legacy / "USER-NOTE.md", "kept\n")
     val before = treeAsText(legacy)
 

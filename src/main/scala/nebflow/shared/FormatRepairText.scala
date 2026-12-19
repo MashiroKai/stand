@@ -27,10 +27,13 @@ object FormatRepairText:
 
   private val OpenAiToolCallIdNotFound =
     Pattern.compile("(?i)tool_call_id[^\\n]{0,200}?not\\s+found")
+
   private val AnthropicUnexpectedToolUseId =
     Pattern.compile("(?i)unexpected\\s+[`'\"]?tool_use_id[`'\"]?[^\\n]{0,80}?tool_result")
+
   private val AnthropicToolResultWithoutUse =
     Pattern.compile("(?i)tool_result[^\\n]{0,160}?without\\s+(?:a\\s+)?(?:corresponding\\s+)?tool_use")
+
   private val ToolUseIdMissing =
     Pattern.compile("(?i)tool_use_id[^\\n]{0,120}?(?:not\\s+found|without\\s+(?:a\\s+)?(?:corresponding\\s+)?tool_use)")
 

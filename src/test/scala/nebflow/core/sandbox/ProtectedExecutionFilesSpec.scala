@@ -24,29 +24,31 @@ class ProtectedExecutionFilesSpec extends CatsEffectSuite:
   test("existing non-symlink target is decided without platform attribute exceptions") {
     for
       root <- IO.blocking(os.temp.dir(prefix = "protected-existing-target-"))
-      _ <- (IO.blocking {
-        val engine = root / "engine"
-        val workspace = root / "workspace"
-        os.makeDir.all(engine)
-        os.makeDir.all(workspace)
-        os.write(engine / "state.json", "{}")
-        os.write(workspace / "existing.txt", "old")
-        val guard = ProtectedExecutionFiles(List(engine.toNIO))
-        val existing = workspace / "existing.txt"
-        assert(Files.exists(existing.toNIO, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-        assert(!Files.isSymbolicLink(existing.toNIO))
-        assert(
-          guard.checkWrite(existing.toNIO).isRight,
-          "writing an existing ordinary file must be allowed without throwing"
-        )
-        val engineFile = engine / "state.json"
-        val denied = guard.checkWrite(engineFile.toNIO)
-        assert(denied.isLeft, "existing engine-state file stays denied")
-        assert(
-          denied.swap.exists(_.startsWith("engine-state-write-denied")),
-          s"denial reason must be readable: $denied"
-        )
-      }).guarantee(IO.blocking(os.remove.all(root)))
+      _ <- (IO
+        .blocking {
+          val engine = root / "engine"
+          val workspace = root / "workspace"
+          os.makeDir.all(engine)
+          os.makeDir.all(workspace)
+          os.write(engine / "state.json", "{}")
+          os.write(workspace / "existing.txt", "old")
+          val guard = ProtectedExecutionFiles(List(engine.toNIO))
+          val existing = workspace / "existing.txt"
+          assert(Files.exists(existing.toNIO, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+          assert(!Files.isSymbolicLink(existing.toNIO))
+          assert(
+            guard.checkWrite(existing.toNIO).isRight,
+            "writing an existing ordinary file must be allowed without throwing"
+          )
+          val engineFile = engine / "state.json"
+          val denied = guard.checkWrite(engineFile.toNIO)
+          assert(denied.isLeft, "existing engine-state file stays denied")
+          assert(
+            denied.swap.exists(_.startsWith("engine-state-write-denied")),
+            s"denial reason must be readable: $denied"
+          )
+        })
+        .guarantee(IO.blocking(os.remove.all(root)))
     yield ()
   }
 

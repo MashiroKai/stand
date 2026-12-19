@@ -603,8 +603,7 @@ object ConfigService:
           val llm = root("llm").flatMap(_.asObject).getOrElse(JsonObject.empty)
           val nextLlm =
             if refs.isEmpty then llm.remove("default").remove("fallback")
-            else
-              llm.add("default", Json.obj("preferred" -> Json.fromString(refs.head))).remove("fallback")
+            else llm.add("default", Json.obj("preferred" -> Json.fromString(refs.head))).remove("fallback")
           root.add("llm", Json.fromJsonObject(nextLlm))
         }
         AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), updated.spaces2)
@@ -797,7 +796,8 @@ object ConfigService:
     else if values.isEmpty then IO.pure(Left("executor section write refused — no keys given"))
     else
       val badDefault = values.get("default").flatMap(_.asString).filterNot { id =>
-        nebflow.core.executor.ExecutorRegistry.defs.exists(_.id == nebflow.core.executor.ExecutorRegistry.canonicalId(id))
+        nebflow.core.executor.ExecutorRegistry.defs
+          .exists(_.id == nebflow.core.executor.ExecutorRegistry.canonicalId(id))
       }
       val disablesBuiltin = values.get("disabled").flatMap(_.asArray).exists { arr =>
         arr.exists(_.asString.exists(nebflow.core.executor.ExecutorRegistry.isBuiltinId))
@@ -805,7 +805,11 @@ object ConfigService:
       if badDefault.isDefined then
         IO.pure(Left(s"executor section write refused — unknown default '${badDefault.get}'"))
       else if disablesBuiltin then
-        IO.pure(Left(s"executor section write refused — the built-in executor '${nebflow.core.executor.ExecutorRegistry.DefaultId}' cannot be disabled"))
+        IO.pure(
+          Left(
+            s"executor section write refused — the built-in executor '${nebflow.core.executor.ExecutorRegistry.DefaultId}' cannot be disabled"
+          )
+        )
       else
         writeLocked {
           IO.blocking {

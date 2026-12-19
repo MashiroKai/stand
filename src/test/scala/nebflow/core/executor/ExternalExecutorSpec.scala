@@ -517,7 +517,10 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
       os.makeDir.all(tmp / "docs")
 
       val fresh = ExternalExecutor.QoderCn.launchArgs("do it", None)
-      assertEquals(fresh.take(6), List("-p", "do it", "--output-format", "stream-json", "--permission-mode", "accept_edits"))
+      assertEquals(
+        fresh.take(6),
+        List("-p", "do it", "--output-format", "stream-json", "--permission-mode", "accept_edits")
+      )
       assert(fresh.containsSlice(List("--disallowed-tools", "Bash(git push:*)")), fresh.mkString(" "))
       val allowIdx = fresh.indexOf("--allowed-tools")
       val allowed = if allowIdx >= 0 then fresh(allowIdx + 1) else ""
@@ -542,7 +545,10 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
 
   test("qoder-cn interactive resume command uses qoderclicn + --resume") {
     assertEquals(ExternalExecutor.QoderCn.interactiveResumeCommand(None), "qoderclicn")
-    assertEquals(ExternalExecutor.QoderCn.interactiveResumeCommand(Some("qoder-sess-7")), "qoderclicn --resume qoder-sess-7")
+    assertEquals(
+      ExternalExecutor.QoderCn.interactiveResumeCommand(Some("qoder-sess-7")),
+      "qoderclicn --resume qoder-sess-7"
+    )
   }
 
   test("Claude adapter preserves assistant identity and original content block indexes") {
@@ -711,7 +717,8 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
       )
       // 错误面带可用集（自纠错输入）——内置兜底恒在可用集里。
       ExecutorRegistry.resolveRequested(Some("claude-code"), pathEnv = "", probeDirs = Nil) match
-        case Left(msg) => assert(msg.contains(ExecutorRegistry.DefaultId), s"available-set line should list builtin: $msg")
+        case Left(msg) =>
+          assert(msg.contains(ExecutorRegistry.DefaultId), s"available-set line should list builtin: $msg")
         case other => fail(s"expected Left, got $other")
     }
   }

@@ -187,7 +187,9 @@ class SafetyModeDisplayParitySpec extends CatsEffectSuite:
   ): IO[Unit] =
     for
       stored <- f.sessionStore.listSessions
-      gate <- expected.keys.toList.traverse(sid => f.resources.effectiveSafetyModeFor(Some(sid)).map(m => sid -> SafetyMode.toString(m)))
+      gate <- expected.keys.toList.traverse(sid =>
+        f.resources.effectiveSafetyModeFor(Some(sid)).map(m => sid -> SafetyMode.toString(m))
+      )
       // 合成 meta 行用于非 corpus 角色（Delegate / Ask 不进 _index，但解析器/出口必须同样一致）
       synthExtra = expected.keys.toList
         .filterNot(sid => stored.exists(_.id == sid))

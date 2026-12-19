@@ -6,8 +6,8 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.actor.{AgentRecord, AgentStatus}
 import nebflow.agent.BotIdentityResolver
-import nebflow.core.plugin.PluginRegistry
 import nebflow.core.executor.ExecutorRegistry
+import nebflow.core.plugin.PluginRegistry
 import nebflow.core.{BotAvatar, BotOnboardingService, BotPetConfig, BotRecord, BotStore, SafetyMode}
 import nebflow.shared.{MemoryIndexPayload, MemoryStore, MemoryWriteGate, PathUtil, ThinkingConfig}
 import org.http4s.*

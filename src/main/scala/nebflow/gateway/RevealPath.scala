@@ -114,10 +114,12 @@ private[nebflow] object RevealPath:
       case "credential-path" | "credential-hardlink" => Refusal(d.status, "path-refused", d.message)
       case other => Refusal(d.status, other, d.message)
 
-  /** 跨平台绝对路径判据（与 [[nebflow.shared.PathUtil.isAbsolute]] 同族，并拒绝
+  /**
+   * 跨平台绝对路径判据（与 [[nebflow.shared.PathUtil.isAbsolute]] 同族，并拒绝
    *  盘符相对形态 `C:` / `C:foo`）：相对路径会被 `Paths.get` 按**引擎进程 cwd**
    *  解析 ⇒ 同名/同相对路径的文件会被定位到错位置（#5205）。故在进入 nf-file
-   *  阶梯**之前**显式拒绝，绝不把裸相对路径当成可定位目标。 */
+   *  阶梯**之前**显式拒绝，绝不把裸相对路径当成可定位目标。
+   */
   private def isAbsolutePath(s: String): Boolean =
     val driveRelative =
       s.length >= 2 && s.charAt(1) == ':' &&
@@ -134,8 +136,7 @@ private[nebflow] object RevealPath:
    */
   def resolvePath(rawPath: String): IO[Either[Refusal, Path]] =
     val trimmed = Option(rawPath).getOrElse("").trim
-    if trimmed.isEmpty then
-      IO.pure(Left(Refusal(Status.BadRequest, "missing-path", "Missing 'path' parameter")))
+    if trimmed.isEmpty then IO.pure(Left(Refusal(Status.BadRequest, "missing-path", "Missing 'path' parameter")))
     else
       val expanded = nebflow.shared.PathUtil.expandTilde(trimmed)
       if !isAbsolutePath(expanded) then

@@ -118,7 +118,9 @@ class AutoCompactLivelockSpec extends FunSuite:
       voiceMutedRef = voiceMuted
     )
 
-  private def waitUntil[A](deadlineMs: Long, interval: FiniteDuration = 50.millis)(check: IO[Option[A]]): IO[Option[A]] =
+  private def waitUntil[A](deadlineMs: Long, interval: FiniteDuration = 50.millis)(
+    check: IO[Option[A]]
+  ): IO[Option[A]] =
     def go(deadline: Long): IO[Option[A]] =
       check.flatMap {
         case some @ Some(_) => IO.pure(some)

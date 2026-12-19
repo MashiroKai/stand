@@ -110,9 +110,7 @@ object SystemReminders:
                 val wanted = BotTaskIsolation
                   .normalizeBotId(Some(bid))
                   .getOrElse(BotTaskIsolation.DefaultBotId)
-                sidTasks.filter(t =>
-                  t.botId.forall(b => BotTaskIsolation.normalizeBotId(Some(b)).contains(wanted))
-                )
+                sidTasks.filter(t => t.botId.forall(b => BotTaskIsolation.normalizeBotId(Some(b)).contains(wanted)))
               case None => sidTasks
           }
         )

@@ -421,6 +421,9 @@ class SecretsStore(
               val meta = SecretsCatalog.load(dataRoot)
               if meta.contains(name) then SecretsCatalog.save(dataRoot, meta - name)
               refreshCatalog()
+              // 显式删除 = 唯一允许生成 secrets 墓碑的来源（账号云同步事故修复 O3）：
+              // 先记下「这条删除是用户本意」，再走常规变更通知触发防抖推送。
+              AccountCloudSyncHooks.notifySecretExplicitlyDeleted(dataRoot, name)
               AccountCloudSyncHooks.notifySecretChanged(dataRoot, name)
               logger.info(s"Secret deleted: $name")
               Right(())

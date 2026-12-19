@@ -362,9 +362,42 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       )
       val burnCard = raised0.find(_.gate == "BackoffSupervisor.emptyBurn")
       assert(burnCard.isDefined, s"P4 A5 must raise a human card on the empty-burn trip, got: ${raised0.map(_.gate)}")
+      // 机制细节只进日志面（detail 落 HumanDecision 审计行：空烧判定 + 冻结机制）。
       assert(
-        burnCard.get.detail.contains("O-4"),
-        s"the card must cite the ruling (O-4) so the human knows why it stopped: ${burnCard.get.detail}"
+        burnCard.get.detail.contains("空烧") && burnCard.get.detail.contains("DelegateFreeze"),
+        s"the log-side detail must carry the mechanism facts: ${burnCard.get.detail}"
+      )
+      // 裁决卡可答批（2026-12-14）：delegate 轨（冻结生效）的空烧卡 = delegate-life
+      // 生死裁决卡——「继续运行 = 唤醒」「放弃任务 = 取消」。作者 2026-12-14 19:51
+      // 「改用户口吻」：卡面文案（title/question/options）只讲发生了什么与两个选择的
+      // 后果，机制词（空烧/冻结/worktree/gate 名）不上卡面。
+      assertEquals(
+        burnCard.get.kind,
+        nebflow.core.processor.HumanDecision.Kind.DelegateLife,
+        "the delegate-track empty-burn card must be a delegate-life decision card"
+      )
+      assertEquals(burnCard.get.title, "这个任务卡住了，需要你决定")
+      assert(
+        burnCard.get.question.startsWith("它连续 2 次没有任何进展，已先停下来等你决定。"),
+        s"the face question must be the plain-language sentence, got: ${burnCard.get.question}"
+      )
+      for word <- List("空烧", "isEmptyBurnCompletion", "DelegateFreeze", "worktree", "empty-burn:") do
+        assert(
+          !burnCard.get.title.contains(word) && !burnCard.get.question.contains(word),
+          s"mechanism word '$word' must not appear on the card face (title/question)"
+        )
+      assertEquals(
+        burnCard.get.options,
+        List("继续运行", "放弃任务"),
+        s"the card must carry the continue/abandon pair, got: ${burnCard.get.options}"
+      )
+      // 卡面「来自」走任务名（gate 名对用户无意义）；retryCount = maxRestarts（前端插值用）。
+      assertEquals(burnCard.get.taskName, "parrot bicycle loop")
+      assertEquals(burnCard.get.retryCount, 2)
+      // 段纪元：首烧（无先前冻结槽）⇒ 段键带 @0。
+      assert(
+        burnCard.get.segment.endsWith("@0"),
+        s"the first burn's segment must carry the @0 epoch (no prior freeze), got: ${burnCard.get.segment}"
       )
       // 红线（双发=事故）：ref 消息流零 ExternalEvent。
       assertEquals(
@@ -514,6 +547,126 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       assertEquals(mailed.count(_.event.eventType == "failed"), 0, "an empty burn must not be auto-failed")
       val task = tasks.find(_.taskId == childSid).get
       assert(task.status != "completed", s"the task row must not claim completion, got: ${task.status}")
+    end for
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // 裁决卡可答批（2026-12-14）：段键纪元判别——同 delegate 复活后再空烧，卡**必须
+  // 重新出现**（修前固定段键 = 进程级去重台账把第二张卡吞掉，唤醒→再烧后裁决闭环
+  // 断裂）。判别器 = 上一次冻结的 frozenSince（DelegateRegistry 冻结槽，跨监督者
+  // 重建成立）。本用例预置一次「先前冻结」，再跑空烧触顶 ⇒ 断言新卡的段键纪元 =
+  // 该时间戳（≠ 首烧的 @0）。
+  // ══════════════════════════════════════════════════════════════════════
+
+  test(
+    "empty-burn segment epoch: a prior freeze makes the re-burn card carry a NEW dedup segment (card re-raises after wake)"
+  ) {
+    val system = ActorSystem(s"bsup-eb-5-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-bsup-eb5-")
+    val parentSid = "eb-parent-5"
+    val childSid = "delegate-eb-5"
+    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
+    // 预置「上一轮冻结」：注册表行 + 冻结槽（parkFrozen 内部写 now = 上一轮冻结时刻）。
+    var priorSince = 0L
+    for
+      resources <- mkResources(system, tmp)
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "epoch test parent")
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid, "delegate"))
+      _ <- resources.sessionStore.saveMessagesForSession(childSid, thinkingOnlyMessages)
+      _ <- IO {
+        nebflow.core.delegate.DelegateRegistry.put(
+          nebflow.core.delegate.DelegateRegistry.Record(
+            id = childSid,
+            executor = "Worker",
+            cwd = tmp.toString,
+            project = None,
+            taskId = Some(childSid),
+            parentSessionId = parentSid,
+            title = "epoch test delegate",
+            createdAt = System.currentTimeMillis()
+          )
+        )
+        ()
+      }
+      _ <- IO {
+        nebflow.core.delegate.DelegateRegistry.parkFrozen(
+          childSid,
+          "engine-fault",
+          "prior freeze (simulated wake cycle)",
+          "failed-event"
+        ) match
+          case Right(ts) => priorSince = ts
+          case Left(err) => fail(s"parkFrozen must succeed for the seeded record, got: $err")
+      }
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkParentRecorder(parentEvents), "eb5-parent-rec")
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      spawned <- Ref.of[IO, Int](0)
+      firstChild <- system.spawn(mkRecordingChild(childCmds), "eb5-child-0")
+      cards <- Ref.of[IO, List[nebflow.core.processor.HumanDecision.Request]](Nil)
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
+      _ <- IO(
+        nebflow.core.processor.HumanDecision.install(
+          new nebflow.core.processor.HumanDecision.Face:
+            def raise(req: nebflow.core.processor.HumanDecision.Request): IO[String] =
+              cards.update(req :: _).as(s"card-${req.segment}")
+        )
+      )
+      _ <- resources.agentRegistry.update(
+        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef)))
+      )
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = firstChild,
+          childSpawnFn = (_, _) =>
+            spawned.update(_ + 1) *> system
+              .spawn(mkRecordingChild(childCmds), s"eb5-child-${scala.util.Random.nextInt(100000)}"),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "re-burn after wake",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "do it again",
+          source = "delegate",
+          minBackoff = 50.millis,
+          maxBackoff = 100.millis
+        ),
+        "eb5-supervisor"
+      )
+      // 空烧触顶（预算 2 次重启，第 3 次 trip ⇒ 冻结 + 卡）。
+      _ <- supervisor ! AgentEvent.Completed(childSid, thinkingOnlyMessages)
+      _ <- waitUntil(10.seconds)(spawned.get.map(_ == 1))
+      _ <- supervisor ! AgentEvent.Completed(childSid, stubMessages)
+      _ <- waitUntil(10.seconds)(spawned.get.map(_ == 2))
+      _ <- supervisor ! AgentEvent.Completed(childSid, stubMessages)
+      _ <- waitUntil(10.seconds)(
+        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "frozen"))
+      )
+      _ <- IO.sleep(200.millis)
+      raised <- cards.get
+      slot <- IO(nebflow.core.delegate.DelegateRegistry.find(childSid))
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
+      _ <- system.stopAll
+      _ <- IO {
+        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
+          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
+        )
+        ()
+      }
+    yield
+      val burnCard = raised.find(_.gate == "BackoffSupervisor.emptyBurn")
+      assert(burnCard.isDefined, s"the re-burn card must raise, got: ${raised.map(_.gate)}")
+      val expected = s"empty-burn:$childSid@$priorSince"
+      assertEquals(
+        burnCard.get.segment,
+        expected,
+        "the segment must carry the PRIOR freeze's frozenSince as the epoch — a fresh dedup key ⇒ " +
+          "the card re-raises after wake/re-burn (the fixed segment keyed it away forever)"
+      )
+      // 冻结槽在场（本轮真冻结也写了槽；纪元读的是触发卡时的**先前**值）。
+      assert(slot.isDefined, "the registry record must exist after the trip")
     end for
   }
 

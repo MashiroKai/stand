@@ -52,8 +52,7 @@ object MemoryStore:
    */
   def botMemoryPath(botId: String): os.Path =
     val clean = Option(botId).map(_.trim).getOrElse("")
-    if !MemoryPaths.isValidBotId(clean) then
-      throw new IllegalArgumentException(s"invalid botId '$botId'")
+    if !MemoryPaths.isValidBotId(clean) then throw new IllegalArgumentException(s"invalid botId '$botId'")
     PathUtil.dataRoot / "bots" / clean / "Memory.md"
 
   /** 旧位：`agents/<name>/memory.md`。双读过渡的回落腿 + 迁移源。 */
@@ -233,8 +232,7 @@ object MemoryStore:
   /** Per-bot `Memory.md` save (same index gate as the global path). */
   def saveBotMemoryIndex(botId: String, content: String): IO[Unit] =
     val clean = Option(botId).map(_.trim).getOrElse("")
-    if !MemoryPaths.isValidBotId(clean) then
-      IO.raiseError(new IllegalArgumentException(s"invalid botId '$botId'"))
+    if !MemoryPaths.isValidBotId(clean) then IO.raiseError(new IllegalArgumentException(s"invalid botId '$botId'"))
     else saveIndexAt(botMemoryPath(clean), content)
 
   /**

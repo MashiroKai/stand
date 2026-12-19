@@ -91,18 +91,29 @@ class ExecutorOptionsSpec extends CatsEffectSuite:
         val claude = rows.find(_.id == "claude-code").getOrElse(fail("missing claude-code row"))
         assertEquals(claude.installed, false)
         assertEquals(claude.unavailableReason, Some("disabled"))
-        assertEquals(ExecutorRegistry.installedSnapshot(pathEnv = dir.toString, probeDirs = Nil).map(_.id), List(builtin))
+        assertEquals(
+          ExecutorRegistry.installedSnapshot(pathEnv = dir.toString, probeDirs = Nil).map(_.id),
+          List(builtin)
+        )
       }
     }
   }
 
-  test("validateSelectableId: empty ⇒ follow global; known+available accepted (canonicalized); unknown/unavailable rejected") {
+  test(
+    "validateSelectableId: empty ⇒ follow global; known+available accepted (canonicalized); unknown/unavailable rejected"
+  ) {
     withTempDataRoot { _ =>
       assertEquals(ExecutorRegistry.validateSelectableId(None, pathEnv = "", probeDirs = Nil), Right(None))
       assertEquals(ExecutorRegistry.validateSelectableId(Some("  "), pathEnv = "", probeDirs = Nil), Right(None))
       // 内置执行器永远可选；历史别名归一为现行 id。
-      assertEquals(ExecutorRegistry.validateSelectableId(Some(builtin), pathEnv = "", probeDirs = Nil), Right(Some(builtin)))
-      assertEquals(ExecutorRegistry.validateSelectableId(Some("nebflow"), pathEnv = "", probeDirs = Nil), Right(Some(builtin)))
+      assertEquals(
+        ExecutorRegistry.validateSelectableId(Some(builtin), pathEnv = "", probeDirs = Nil),
+        Right(Some(builtin))
+      )
+      assertEquals(
+        ExecutorRegistry.validateSelectableId(Some("nebflow"), pathEnv = "", probeDirs = Nil),
+        Right(Some(builtin))
+      )
 
       val unknown = ExecutorRegistry.validateSelectableId(Some("no-such-cli"), pathEnv = "", probeDirs = Nil)
       assert(unknown.left.exists(_.contains("Unknown executor")), unknown.toString)

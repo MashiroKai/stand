@@ -42,7 +42,18 @@ object HumanDecision:
    * @param title      卡标题（人读）
    * @param question   卡问句（人读；一条命令/一次循环的**具体**事实，不是判据）
    * @param detail     补充事实（判据读数、失败原因、引擎本拍已采取的动作）
+   * @param kind       卡的动作语义档（[[Kind]]）：`notify` = 告知卡（缺省，答复只留痕）；
+   *                   `delegate-life` = 冻结 delegate 的生死裁决卡（「继续」= 唤醒同 id 复活 /
+   *                   「放弃」= 取消该 delegate——由装配层的答复消费钩子执行）。
+   *                   缺省 `notify` ⇒ 旧调用点逐字节不变；payload 键 `decisionKind` 随帧下发，
+   *                   旧前端忽略未知键按通用权限卡渲染（纯加法，旧卡兼容）。
    * @param options    可点的选项（缺省只有一个「继续」）
+   * @param taskName   卡面「来自」处显示的任务名（作者 2026-12-14 19:51「改用户口吻」：
+   *                   gate 名（`BackoffSupervisor.emptyBurn`）对用户无意义 ⇒ delegate-life
+   *                   卡改显任务名；空 = 回落 gate，旧调用点零变化）。只影响卡面显示，
+   *                   日志/段键/去重仍用 gate。
+   * @param retryCount 卡面白话里的次数（「它连续 N 次没有任何进展」）——前端 locale
+   *                   模板插值用；引擎中文原文（question）同源同数。缺省 0。
    */
   final case class Request(
     gate: String,
@@ -52,8 +63,19 @@ object HumanDecision:
     title: String,
     question: String,
     detail: String,
-    options: List[String] = List("继续（本拍不打断）")
+    kind: String = Kind.Notify,
+    options: List[String] = List("继续（本拍不打断）"),
+    taskName: String = "",
+    retryCount: Int = 0
   )
+
+  /** 卡的动作语义档（显式类型字段——两类 gate 在卡面上的动作集不同，靠它区分）。 */
+  object Kind:
+    /** 告知卡（缺省）：判定腿本拍结论已按自己的口径落地，卡只把事实送到人面前；答复仅留痕。 */
+    val Notify: String = "notify"
+
+    /** 冻结 delegate 的生死裁决卡：答复被装配层消费——`true` = 唤醒（同 id 复活），`false` = 取消该 delegate。 */
+    val DelegateLife: String = "delegate-life"
 
   /** 出卡端口（装配层装入）。实现**不得**抛错——失败折叠为空卡号。 */
   trait Face:

@@ -1879,6 +1879,15 @@ export default {
   // 问句按动词派生；允许键「允许执行」——写类是系统级动作，泛「允许」不足说明批的是什么。
   'chat.allowToolWrite': '允许这次桌面{action}吗？',
   'chat.allowExecute': '允许执行',
+  // 裁决卡可答批（2026-12-14）：HumanDecision 转人工卡的回落「继续」标签——后端
+  // options 在场时以载荷为准，本键只在旧帧无 options 时兜底（与引擎缺省选项同文）。
+  'chat.decisionContinue': '继续（本拍不打断）',
+  // 裁决卡白话（作者 2026-12-14 19:51「改用户口吻」批）：固定文案中英同处维护；
+  // 机制细节（空烧判定/冻结/worktree/gate 名）只进日志，不上卡面。
+  'chat.decisionTitle': '这个任务卡住了，需要你决定',
+  'chat.decisionContinueRun': '继续运行',
+  'chat.decisionAbandon': '放弃任务',
+  'chat.decisionStuck': '它连续 {n} 次没有任何进展，已先停下来等你决定。继续运行会从它停下的地方接着做；放弃任务会结束它，已写出的文件保留。',
   // cardguard（作者裁定 2026-09-17 · #687①）：含卡片哨兵的工具结果不再以 <pre>
   // 兜底渲染原文 ⇒ 走卡片路径，提取失败时显示本占位（🔴 原文不进 DOM）。
   'chat.toolCardUnavailable': '卡片内容不可用（未渲染原始数据）',

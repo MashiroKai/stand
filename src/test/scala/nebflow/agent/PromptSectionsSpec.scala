@@ -550,7 +550,9 @@ class PromptSectionsSpec extends munit.FunSuite:
   // 同款存在性保证机制（原 order-375 report 段已随 PR B 删除）。
   // ============================================================
 
-  test("SendMessage scope section injected for sessions holding BOTH SendMessage and Pop (order 376, verbatim SendMessageScopeRule)"):
+  test(
+    "SendMessage scope section injected for sessions holding BOTH SendMessage and Pop (order 376, verbatim SendMessageScopeRule)"
+  ):
     withIsolatedDataRoot {
       val rootCtx = PromptContext(isMainBot = true, availableTools = Set("SendMessage", "Pop"))
       val tempCtx = PromptContext(
@@ -572,7 +574,9 @@ class PromptSectionsSpec extends munit.FunSuite:
       )
     }
 
-  test("SendMessage scope section NOT injected for sessions lacking either tool (SendMessage-only canvas doc / Pop-only / dispatcher/node / delegate)"):
+  test(
+    "SendMessage scope section NOT injected for sessions lacking either tool (SendMessage-only canvas doc / Pop-only / dispatcher/node / delegate)"
+  ):
     withIsolatedDataRoot {
       val sendMessageOnly = PromptContext(isMainBot = true, availableTools = Set("SendMessage"))
       assert(
@@ -1089,6 +1093,11 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(blocks.contains("Requiring a modification is **not by itself** a handoff trigger"), blocks)
       assert(blocks.contains("Default Self-Handling (Everything the User Did Not Ask to Hand Off)"), blocks)
       assert(blocks.contains("`#<project>` Is Scoping Only, Not a Handoff Trigger"), blocks)
+      // 归属 Bot 仓库改动闸（作者令 2026-12-14 18:43:38；2026-12-19 改真闸）：条件段只做口径
+      // 衔接，规则本体在基础提示词（BotIdentityResolver.buildTempSessionSystemPrompt）。
+      assert(blocks.contains("Owned-Repo Modification Gate"), blocks)
+      assert(blocks.contains("「授权我直接改」") && blocks.contains("「转发给 <Bot名>」"), blocks)
+      assert(blocks.contains("the user's answer, not the ownership marker alone, decides"), blocks)
       assert(blocks.contains("SendMessage"), blocks)
       assert(!blocks.contains("HandoffToBot"), blocks)
       assert(!blocks.contains("2. The task requires"), "the modification-based auto-handoff clause must be gone")

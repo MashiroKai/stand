@@ -68,8 +68,7 @@ class MaxTokensDownshiftSpec extends FunSuite:
         SendMessageParams(messages = hi, model = model, thinking = thinking, contextWindow = Some(1000000)),
         streaming = false
       )
-    for
-      model <- List("glm-5.4", "glm-5.3-flash", "GLM-5.3", "zhipu/glm-5.4")
+    for model <- List("glm-5.4", "glm-5.3-flash", "GLM-5.3", "zhipu/glm-5.4")
     do
       val b = bodyOf(model, thinkingHigh)
       assertEquals(
@@ -198,12 +197,11 @@ class MaxTokensDownshiftSpec extends FunSuite:
         "OK"
       )
       assert(AnthropicAdapter.isMaxTokensDownshifted("p", "glm-5.4"), "model must be remembered in-process")
-      val bodies1 = {
+      val bodies1 =
         val it = captured.iterator()
         val buf = List.newBuilder[String]
         while it.hasNext do buf += it.next()
         buf.result()
-      }
       assertEquals(bodies1.size, 2, s"exactly one retry (2 wire requests), got ${bodies1.size}")
       assertEquals(maxTokensOf(bodies1(0)), Some(128000), "first request carries the released glm-5.x cap")
       assertEquals(maxTokensOf(bodies1(1)), Some(32768), "retry is downshifted to 32768")
@@ -214,12 +212,11 @@ class MaxTokensDownshiftSpec extends FunSuite:
         h.sendStream(llmRequest("glm-5.4", thinkingHigh, "e-downshift-stream-2")).compile.toList.attempt
       )
       assert(second.isRight, s"second turn must succeed directly, got $second")
-      val bodies2 = {
+      val bodies2 =
         val it = captured.iterator()
         val buf = List.newBuilder[String]
         while it.hasNext do buf += it.next()
         buf.result()
-      }
       assertEquals(bodies2.size, 3, "second turn sends once (no retry)")
       assertEquals(maxTokensOf(bodies2(2)), Some(32768), "learned downshift applies to later turns directly")
     finally
@@ -235,12 +232,11 @@ class MaxTokensDownshiftSpec extends FunSuite:
         h.send(llmRequest("claude-x", thinkingHigh, "e-downshift-nonstream")).attempt
       )
       assert(out.isRight, s"non-stream downshifted retry must succeed, got $out")
-      val bodies = {
+      val bodies =
         val it = captured.iterator()
         val buf = List.newBuilder[String]
         while it.hasNext do buf += it.next()
         buf.result()
-      }
       assertEquals(bodies.size, 2, s"exactly one retry (2 wire requests), got ${bodies.size}")
       assertEquals(maxTokensOf(bodies(0)), Some(160768), "first request carries the unclamped raised cap")
       assertEquals(budgetTokensOf(bodies(0)), Some(32768))
@@ -261,7 +257,8 @@ class MaxTokensDownshiftSpec extends FunSuite:
       captured,
       maxAllowed = 32768,
       streaming = true,
-      alwaysError = Some("""{"error":{"type":"invalid_request_error","message":"Model \"glm-5.4\" is not supported"}}""")
+      alwaysError =
+        Some("""{"error":{"type":"invalid_request_error","message":"Model \"glm-5.4\" is not supported"}}""")
     ).unsafeRunSync()
     try
       val out = withHandle(server, "glm-5.4")(h =>
@@ -270,18 +267,20 @@ class MaxTokensDownshiftSpec extends FunSuite:
       assert(out.isLeft, "non-max_tokens 400 must surface as an error")
       // 上层 interface 的既有 Format 重试（round 1/2、2/2）与本适配器自愈无关：
       // 关键判据是适配器没有降档重试——没有任何一条 wire 请求是 32768，也没记型号。
-      val bodies = {
+      val bodies =
         val it = captured.iterator()
         val buf = List.newBuilder[String]
         while it.hasNext do buf += it.next()
         buf.result()
-      }
       assert(bodies.nonEmpty, "stub must have recorded at least the original request")
       assert(
         bodies.forall(b => maxTokensOf(b).contains(128000)),
         s"adapter must NOT downshift-retry an unrelated 400 (all requests stay 128000): ${bodies.map(maxTokensOf)}"
       )
-      assert(!AnthropicAdapter.isMaxTokensDownshifted("p", "glm-5.4"), "must not remember a downshift for unrelated 400")
+      assert(
+        !AnthropicAdapter.isMaxTokensDownshifted("p", "glm-5.4"),
+        "must not remember a downshift for unrelated 400"
+      )
     finally
       server.stop(0)
       AnthropicAdapter.clearMaxTokensDownshifted()

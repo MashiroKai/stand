@@ -15,7 +15,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
-/** Task #5251 production-path E2E (stub HTTP provider, Anthropic protocol):
+/**
+ * Task #5251 production-path E2E (stub HTTP provider, Anthropic protocol):
  *  (a) real 400 → parse N/M → strip oldest → auto-retry succeeds on the SAME
  *      request through the production `LlmInterface` handle wrapper;
  *  (d) after learning M, the next request is pre-stripped to M−1 BEFORE sending
@@ -80,8 +81,7 @@ class ImageLimitRetryE2ESpec extends CatsEffectSuite:
             case None => Nil
             case Some(o) =>
               val isImage = o("type").flatMap(_.asString).contains("image")
-              if isImage then
-                o("source").flatMap(_.hcursor.get[String]("data").toOption).toList
+              if isImage then o("source").flatMap(_.hcursor.get[String]("data").toOption).toList
               else o.values.toList.flatMap(walk)
     walk(json)
 
@@ -179,7 +179,10 @@ class ImageLimitRetryE2ESpec extends CatsEffectSuite:
       yield
         val text1 = chunks1.collect { case StreamChunk.TextDelta(t) => t }.mkString
         assertEquals(text1, "IMG-OK", s"first request retries after stripping and succeeds; hits=${hitsAfterFirst}")
-        assert(hitsAfterFirst.exists(h => h.status == 400 && h.images.size == 4), s"must hit the 400 with 4 images: $hitsAfterFirst")
+        assert(
+          hitsAfterFirst.exists(h => h.status == 400 && h.images.size == 4),
+          s"must hit the 400 with 4 images: $hitsAfterFirst"
+        )
         val okHits = hitsAfterFirst.filter(_.status == 200)
         assert(okHits.nonEmpty, s"retry must succeed: $hitsAfterFirst")
         assertEquals(
@@ -197,7 +200,11 @@ class ImageLimitRetryE2ESpec extends CatsEffectSuite:
         // (d) second request with 4 images: pre-stripped to M−1=1 BEFORE sending; ONE 200 hit, no 400 round-trip
         val text2 = chunks2.collect { case StreamChunk.TextDelta(t) => t }.mkString
         assertEquals(text2, "IMG-OK")
-        assertEquals(hitsAfterSecond.size, 1, s"learned M must pre-strip before send (no 400 round-trip): $hitsAfterSecond")
+        assertEquals(
+          hitsAfterSecond.size,
+          1,
+          s"learned M must pre-strip before send (no 400 round-trip): $hitsAfterSecond"
+        )
         assertEquals(hitsAfterSecond.head.status, 200)
         assertEquals(
           hitsAfterSecond.head.images,

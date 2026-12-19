@@ -42,8 +42,7 @@ object PluginViewerPrefs:
   private def readRoot: Option[JsonObject] =
     val p = configPath
     if !os.exists(p) then None
-    else
-      io.circe.parser.parse(os.read(p)).toOption.flatMap(_.asObject)
+    else io.circe.parser.parse(os.read(p)).toOption.flatMap(_.asObject)
 
   private def viewerPrefsObj: Option[JsonObject] =
     readRoot
@@ -77,10 +76,12 @@ object PluginViewerPrefs:
       .flatMap(_.apply("openWith"))
       .flatMap(_.asObject)
       .map { obj =>
-        obj.toMap.collect {
-          case (ext, v) if v.isString && v.asString.exists(_.trim.nonEmpty) =>
-            normalizeExt(ext) -> v.asString.get.trim
-        }.collect { case (Some(k), v) => k -> v }
+        obj.toMap
+          .collect {
+            case (ext, v) if v.isString && v.asString.exists(_.trim.nonEmpty) =>
+              normalizeExt(ext) -> v.asString.get.trim
+          }
+          .collect { case (Some(k), v) => k -> v }
       }
       .getOrElse(Map.empty)
 
@@ -113,11 +114,12 @@ object PluginViewerPrefs:
           val nextEnabled = enabledObj.add(plugin, Json.fromJsonObject(nextViewer))
           Some(rp.add("enabled", Json.fromJsonObject(nextEnabled)))
         }.flatMap(_ => Right(target): Either[String, Boolean])
-    }.flatTap(_ => IO(PluginRegistry.invalidateCache())).flatTap {
-      case Right(b) =>
-        IO(logger.infoSync(s"viewer pref updated: $plugin/$viewerId enabled=$b"))
-      case Left(e) => IO(logger.warnSync(s"viewer pref update refused: $e"))
-    }
+    }.flatTap(_ => IO(PluginRegistry.invalidateCache()))
+      .flatTap {
+        case Right(b) =>
+          IO(logger.infoSync(s"viewer pref updated: $plugin/$viewerId enabled=$b"))
+        case Left(e) => IO(logger.warnSync(s"viewer pref update refused: $e"))
+      }
 
   /**
    * Remember "用其他方式打开" for an extension.
@@ -144,8 +146,9 @@ object PluginViewerPrefs:
 
   private def validFullId(s: String): Boolean =
     s.split('/').toList match
-      case List(p, v) => p.nonEmpty && v.nonEmpty && p.forall(c => c.isLetterOrDigit || c == '-' || c == '.' || c == '_') &&
-          v.forall(c => c.isLetterOrDigit || c == '-' || c == '.' || c == '_')
+      case List(p, v) =>
+        p.nonEmpty && v.nonEmpty && p.forall(c => c.isLetterOrDigit || c == '-' || c == '.' || c == '_') &&
+        v.forall(c => c.isLetterOrDigit || c == '-' || c == '.' || c == '_')
       case _ => false
 
   /** Mutate the `plugins.viewerPrefs` object atomically; `f` receives the current subtree. */
@@ -165,7 +168,8 @@ object PluginViewerPrefs:
           val plugins = root.hcursor.downField("plugins").focus.getOrElse(Json.obj())
           val existing = plugins.hcursor.downField("viewerPrefs").focus.flatMap(_.asObject)
           val nextPrefs = f(existing).getOrElse(JsonObject.empty)
-          val nextPlugins = plugins.asObject.getOrElse(JsonObject.empty).add("viewerPrefs", Json.fromJsonObject(nextPrefs))
+          val nextPlugins =
+            plugins.asObject.getOrElse(JsonObject.empty).add("viewerPrefs", Json.fromJsonObject(nextPrefs))
           val out = Json.fromJsonObject(
             root.asObject.getOrElse(JsonObject.empty).add("plugins", Json.fromJsonObject(nextPlugins))
           )

@@ -4724,6 +4724,30 @@ body.mobile-layer #notification-banner .notif-item {
   color: var(--ds-text-muted);
 }
 
+/* ===== 裁决卡事实面（裁决卡可答批 2026-12-14） =====
+   HumanDecision 转人工卡：标题占 .option-q 问句位，这句是**具体事实**（问题句）。
+   字号走正文档（不是 meta 小字——问句必须可读，不是脚注；作者报障点 = 「成排灰色
+   小字堆在卡面」），色 = 正文色，pre-wrap 保留载荷换行。 */
+.perm-decision-facts {
+  margin-bottom: var(--ds-space-2);
+  min-width: 0;
+}
+.perm-decision-question {
+  margin-bottom: var(--ds-space-1);
+  font-size: var(--ds-fs-body);
+  line-height: 1.55;
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 裁决卡详情 = 人话正文（不是命令行文本）：`.bubble.ai pre.perm-cmd` 的 nowrap
+   会把长详情横向裁在右缘（2026-12-14 实拍实证）。这里改折行——折叠语义不变
+   （仍走 `.perm-cmd` 的 6 行 max-height + mountCmdFold 溢出才给开关）。 */
+.perm-decision-facts .perm-cmd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 真实文件 diff 区块（authoritative-diff 批）：标题一行 + `.perm-cmd` 正文。
    无边框不加盒子 —— 与卡内其它事实行同语言，只有标题用小字弱化。 */
 .perm-realdiff {
