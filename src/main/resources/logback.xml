@@ -21,11 +21,13 @@
          non-Main JVMs (tests); the legacy-only fallback root (~/.nebflow)
          also travels via that bridge — logs never diverge from the data
          root. -->
-    <!-- #5401 ⑤ (2026-12-19): STAND_LOG_ROOT is written only by Main as a JVM
-         system property for the resolved machine root, so an inherited OS env
-         STAND_HOME can never redirect an explicit-home instance's log into
-         another root's logs/. Older/non-Main JVMs (tests) still fall back to
-         the STAND_HOME -> NEBFLOW_HOME -> ~/.stand chain unchanged. -->
+    <!-- #5401 ⑤ (2026-12-19) + P0 root normalization (2026-12-19):
+         STAND_LOG_ROOT is written only by Main as a JVM system property for the
+         resolved effective root (account root in the account layer, machine root
+         in the flat layer), so an inherited OS env STAND_HOME can never redirect
+         an explicit-home instance's log into another root's logs/. Older/non-Main
+         JVMs (tests) still fall back to the STAND_HOME -> NEBFLOW_HOME -> ~/.stand
+         chain unchanged. -->
     <file>${STAND_LOG_ROOT:-${STAND_HOME:-${NEBFLOW_HOME:-${user.home}/.stand}}}/logs/stand.log</file>
     <encoder>
       <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %replace(%msg){'\x1B\[[0-9;]*m', ''}%n</pattern>

@@ -206,18 +206,29 @@ private object MainBoot:
     //      account（指针⇒账号根）/ unauthenticated（layout.json+无指针⇒machineRoot/unauthenticated）
     //      / flat（无 layout.json 的平铺根 ⇒ 有效根 == 机器根 —— 老用户启动路径**逐字节不变**）
     //      显式 --home 平铺档钉死语义（paths.scala:272-273）不被本批破坏：--home 指向普通目录
-    //      ⇒ 平铺档；--home 同时接受账号根（阶梯第 0 档 profile.json 判别，不新增旗标）。
+    //      ⇒ 平铺档；--home 同时接受账号根（profile.json 判别，不新增旗标）。
     // 迁移触发点（契约 §4.1）：登录腿显式动作（NeblinkEnrollment.persistCredential ⇒
     // establishAccountRootAfterSignIn：平铺首登先 RootLayout.migrate 再写指针，失败 rollback），
     // **绝不在 boot 自动跑** —— 平铺根升级后第一次启动必须仍 flat + 零写盘（兼容红线）；
     // 启动序只负责把迁移产出（layout.json + 指针）经阶梯解析成账号档。
+    //
+    // # (P0 根归一化，2026-12-19) `--home <账号根>` 的机器根归一化：
+    // 入口目录自身是账号根（`profile.json` 在场）时，机器层根必须上提到宿主根
+    // （`RootLadder.machineRootOf`）并显式钉定有效根 = 该账号根（`setMachineRootAndAccount`）；
+    // 否则行为逐字不变（`setMachineRoot`）。不改这一步，`--home accounts/<sub>` 启动的实例
+    // 机器根 = 账号根，设备注册件 `device.json` 落进账号根、设备标识作用域变 `acct|<sub>|iso|hash`、
+    // 指针/布局/自启/日志全线走错。归一化判据与动作只在 [[Main.pinHomeRoot]] 一处。
     val machineRoot = homeOpt match
-      case Some(h) => os.Path(expandHome(h), os.pwd)
-      case None => PathUtil.machineRoot // dual-env read (Branding.env) + default resolution
+      case Some(h) => Main.pinHomeRoot(os.Path(expandHome(h), os.pwd))
+      case None =>
+        // dual-env read (Branding.env) + default resolution；环境/默认链入口不归一化
+        // （与 P0 前逐字一致：只钉机器层根，有效根交给阶梯）。
+        val mr = PathUtil.machineRoot
+        PathUtil.setMachineRoot(mr)
+        mr
     // 禁热切的自检（§0 总则 2）：定根前后各取一次 —— 阶梯绝不允许在定根过程中把机器层根换掉。
     // 两侧取的是同一个声明值，故正常启动恒 Right；Left 只可能来自实现被改坏。
     val declaredMachineRoot = machineRoot
-    PathUtil.setMachineRoot(machineRoot)
     nebflow.core.root.LoginGuard.checkHotSwitch(declaredMachineRoot, PathUtil.machineRoot) match
       case Right(_) => ()
       case Left(refusal) =>
@@ -229,7 +240,6 @@ private object MainBoot:
     // 换根只能改 JVM 内的数据根，日志仍落 logback 自身默认 ⇒「数据在
     // A、日志在 B」的分叉。本批起桥接**无条件**进行（含两 env 均未设的默认档）：
     // legacy-only 机器数据根回落 ~/.nebflow 时，日志必须跟着落 ~/.nebflow。
-    // 取值与本启动序定根完全同源（同一解析出的 `machineRoot`），不引入第二套 home 解析。
     // 先落系统属性，再定档：logback 在 LoggerContext 首次解析配置时就固化
     // FILE 路径，本行必须早于任何 `LoggerFactory.getLogger` 首用——Main.run
     // 之前只有 IOApp 引导（不碰 slf4j），parseGlobalFlags 亦不触 logger，故
@@ -248,10 +258,19 @@ private object MainBoot:
     // 目录、V7EUCHT 租户 home 无 stand.log）。改由只由本进程写入的 `STAND_LOG_ROOT`
     // 作第一优先级（logback 变量查系统属性/环境，非 Main JVM 仍走旧兜底链）；
     // `NEBFLOW_HOME` 保持原样，未改任何数据根语义。
-    Main.logRootSystemProps(machineRoot).foreach { case (k, v) => sys.props(k) = v }
+    //
+    // P0 根归一化（2026-12-19 · C7 Main 侧）：运行日志跟**有效根**走（裁定 5：运行日志落
+    // 各自有效根，生命周期日志仍是机器根 logs/）。桥接分两段：
+    //   ① 定档前先写 `NEBFLOW_HOME = machineRoot` 与 `STAND_LOG_ROOT = machineRoot`
+    //      （底线：定档期间的坏指针 WARN 属平铺档，有效根 == 机器根，此处即最终值）；
+    //   ② `val root = PathUtil.dataRoot` 定档之后，若 `root != machineRoot`
+    //      （账号档：有效根 = 账号根），把 `STAND_LOG_ROOT` 改写成 `root` —— 仍在任何
+    //      其它 logger 首用之前（`GatewayConfig.setNoBrowser` 之前，顺序硬约束同 #5401 ⑤）。
+    Main.logRootSystemProps(machineRoot, machineRoot).foreach { case (k, v) => sys.props(k) = v }
     // 有效根（账号层 / 未登录层 / 平铺根）—— 数据面从这里起全部走 dataRoot。
     // 首读即定档：PathUtil.resolvedLayer 的进程级快照（RootLadder.resolve 跑一次）。
     val root = PathUtil.dataRoot
+    if root != machineRoot then sys.props("STAND_LOG_ROOT") = root.toString
     val rootLayer = nebflow.core.root.RootLadder.current
     // [b2-owner 占位] → 已落地（b1-guards 批）：ownerGate 挂在 GatewayMain.runGateway 开头
     //   （真实 boot 面，即本占位自带的指引；全部启动臂经 bootGateway ⇒ GatewayMain.run(Nil)
@@ -677,15 +696,37 @@ end MainBoot
 object Main extends IOApp:
 
   /**
-   * logback 日志根桥接（#5401 ⑤，2026-12-19）：`STAND_LOG_ROOT` 是唯一由本进程写入的
-   * 第一优先级属性（不吃继承的环境变量）；`NEBFLOW_HOME` 系统属性保持既有语义。
-   * 纯函数：spec 直测属性对，不改进程全局态。
+   * logback 日志根桥接（#5401 ⑤ + P0 根归一化，2026-12-19）：`STAND_LOG_ROOT` 是唯一由
+   * 本进程写入的第一优先级属性（不吃继承的环境变量），取值 = **有效根**（账号档落账号根
+   * `logs/`，平铺档 == 机器根，逐字节不变）；`NEBFLOW_HOME` 系统属性保持既有语义
+   * （= 机器层根）。纯函数：spec 直测属性对，不改进程全局态。
    */
-  private[nebflow] def logRootSystemProps(machineRoot: os.Path): List[(String, String)] =
+  private[nebflow] def logRootSystemProps(machineRoot: os.Path, effectiveRoot: os.Path): List[(String, String)] =
     List(
       "NEBFLOW_HOME" -> machineRoot.toString,
-      "STAND_LOG_ROOT" -> machineRoot.toString
+      "STAND_LOG_ROOT" -> effectiveRoot.toString
     )
+
+  /**
+   * `--home` 定根（P0 根归一化，2026-12-19）：
+   *  - 入口目录自身是账号根（`profile.json` 在场）⇒ 机器层根上提到宿主根
+   *    （`RootLadder.machineRootOf`：`.../accounts/<dir>` ⇒ `parents(2)`，其余临时根原样），
+   *    并用 [[PathUtil.setMachineRootAndAccount]] 显式钉定有效根 = 该账号根（accountSub 保原文，
+   *    缺档案回落目录名，与 `RootLadder.resolve` 第 0 档同口径）；
+   *  - 否则逐字走 `PathUtil.setMachineRoot`（平铺档 / 指针档 / 任意临时根行为不变）。
+   *
+   * 返回归一化后的机器层根（与 `PathUtil.machineRoot` 同值）。`--home` 同时接受机器根与
+   * 账号根、不新增旗标（RootLadder 第 0 档既有语义）；P0 只把「机器根」这一侧的算错补上。
+   */
+  private[nebflow] def pinHomeRoot(homePath: os.Path): os.Path =
+    if nebflow.core.root.AccountRoot.isAccountRoot(homePath) then
+      val hostRoot = nebflow.core.root.RootLadder.machineRootOf(homePath)
+      val sub = nebflow.core.root.AccountRoot.readProfile(homePath).map(_.accountSub).getOrElse(homePath.last)
+      PathUtil.setMachineRootAndAccount(hostRoot, homePath, sub)
+      hostRoot
+    else
+      PathUtil.setMachineRoot(homePath)
+      homePath
 
   def run(args: List[String]): IO[ExitCode] = MainBoot.run(args)
 end Main
