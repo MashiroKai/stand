@@ -3038,6 +3038,13 @@ object GatewayMain extends IOApp:
                                                           Some((json: io.circe.Json) => wsHub.broadcast(json))
                                                         )
 
+                                                        // 跨设备 Bot 交办（SendMessage to=`bot:<name>@<device>`）收件面：
+                                                        // data channel handler 注册（kind=bot-deliver/bot-deliver-ack），与
+                                                        // DeviceDelegate 同缝同序；NebLink 未配置 ⇒ initialize 内 fail-soft 跳过。
+                                                        nebflow.core.device.RemoteBotDeliver.initialize(
+                                                          sharedResourcesFinal
+                                                        )
+
                                                         // identity-sync 批（2026-10-23）：智能体名称/头像
                                                         // 跨引擎收敛通道的收件面装配——数据通道 handler +
                                                         // peer 变化对账推。与 DeviceDelegate 同缝同序；

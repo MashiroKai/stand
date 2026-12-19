@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.*
+import nebflow.core.device.{DeviceRegistry, RemoteBotDeliver}
 import nebflow.neblink.core.SenderBotIdentity
 import nebflow.shared.*
 
@@ -121,16 +122,16 @@ object FriendMessageTool extends Tool:
 ## Scope (author ruling 2026-10-31)
 SendMessage reaches resident Bots, NebLink friends, NebLink groups, and the user's own devices — NOTHING else. Messages and files FOR THE USER over a social channel (WeChat / Feishu and the other channel legs) NEVER go through SendMessage: send text as a normal reply, and deliver files by Popping them (the channel legs carry Popped files/images out to the user's WeChat/Feishu automatically). A user-facing channel message or file routed through SendMessage is a boundary violation — do not use this tool to reach the user.
 
-1. A resident Bot (`bot:<name|botId>`) — hands off a task or sends a message to a configured Bot session (supports Bot ID, Bot sessionId, or Bot display name). Emits a unified Handoff receipt card; if multiple Bots match, returns a candidate list for user selection.
+1. A resident Bot (`bot:<name|botId>`) — hands off a task or sends a message to a configured Bot session (supports Bot ID, Bot sessionId, or Bot display name). Emits a unified Handoff receipt card; if multiple Bots match, returns a candidate list for user selection. Add `@<deviceName|deviceId>` (`bot:<name|botId>@<deviceName|deviceId>`) to hand off to a Bot on another paired/discovered device: this is a HANDOFF — the peer Bot is aware and starts a turn (unlike `device:`, pure transport where the peer's agent is NOT aware). The peer Bot sees `发件方地址：bot:<senderBot>@<device>` in the envelope and can reply with the same SendMessage tool (`to="bot:<name>@<device>"`). Delivery is online-only: frame accepted by the peer, then `bot-deliver-ack` confirms injection; offline / both channels failing / ack timeout is an explicit failure and nothing is queued.
 2. A NebLink friend (bare name, or `friend:<remark|username|email|displayName>`) — delivered as the user over established friend relationships; text and/or files. Files ride the server's attachment channel (create session → chunked upload with per-chunk checksum + whole-file SHA-256 → sent as attachment ids), and the receiver downloads them over an authenticated in-app route. Subject to permission tiers and rate limits, and (depending on configuration) a confirmation card. Before uploading, the client probes whether the server even has the attachment route (no capability self-report exists): unsupported or unverifiable ⇒ the send is refused outright with a readable reason — attachments are never dropped silently.
 3. Another of the user's own devices (`device:<deviceName|deviceId>`) — **PURE TRANSPORT: files and text reach the peer MACHINE, and the peer's AGENT is NOT aware of either** (nothing is injected into the peer's agent session or its LLM context — the peer's agent cannot read it and will not act on it; only the machine and its user-facing device panel show it). Files are chunked+streamed over the Dropbox device channel (per-chunk checksum, whole-file SHA-256 both sides, resume), never enter the LLM context, and land in the peer's Downloads (auto-accept, visible in their device panel); the message text appears in the peer's device panel. This target kind is the face that carries file transfer (`attachments`) — including files moved to another machine. Not subject to the friend permission tiers/rate limits; size/count gated and audited. Requires an active peer roster — an unknown device fails with the available list (no silent fallback).
 4. `local` — copy `attachments` into `targetDir` on this machine (no network, no message delivered).
 5. A NebLink group (`group:<groupName|groupId>`) — delivered as the user into a group conversation the user is a member of; every member of that group sees it (the sender is never counted as a new message for themselves). Text only in phase 1. The group is resolved against the groups the user is a member of: the exact group id (`grp-…`), then the exact group name, then a unique group-name prefix; a name that matches several groups, or none, comes back as a candidate list rather than a silent guess. A group that does not exist, has been disbanded, or that the user is not a member of fails with a readable reason (the decision is the server's; the tool never reports a send that did not happen). Subject to the same permission tiers, rate limits, and (depending on configuration) the confirmation card as friend sends.
 
-Target-kind prefixes are case-insensitive and MUST be one of `bot:`, `friend:`, `device:`, `group:`, or the literal word `local`; anything else — including an unknown word followed by a colon — is treated as a bare friend name (a friend's remark or username may legitimately contain a colon). Consequence of the `bot:` / `group:` prefixes: a friend whose bare remark/username literally begins with `bot:` or `group:` must be addressed with the explicit `friend:` prefix. (`local` has shadowed a friend of that name the same way since the beginning.)
+Two legs share the `bot:` prefix but differ in semantics: `bot:<name>@<device>` is a HANDOFF to another device's Bot (the peer Bot is aware and starts a turn; it sees the sender address in the envelope and can reply with the same tool); `device:<name>` is PURE TRANSPORT to the peer machine (the peer's agent is NOT aware and nothing enters its LLM context). Target-kind prefixes are case-insensitive and MUST be one of `bot:`, `friend:`, `device:`, `group:`, or the literal word `local`; anything else — including an unknown word followed by a colon — is treated as a bare friend name (a friend's remark or username may legitimately contain a colon). Consequence of the `bot:` / `group:` prefixes: a friend whose bare remark/username literally begins with `bot:` or `group:` must be addressed with the explicit `friend:` prefix. (`local` has shadowed a friend of that name the same way since the beginning.)
 
 ## Parameters
-- to (string, required): `bot:<name|botId>`, `friend:<remark|username|email|displayName>` (or a bare friend remark/username/email/displayName), `device:<deviceName|deviceId>`, `group:<groupName|groupId>`, or `local`.
+- to (string, required): `bot:<name|botId>` (local) or `bot:<name|botId>@<deviceName|deviceId>` (cross-device handoff: the peer Bot is aware and starts a turn, and sees the sender address for replying), `friend:<remark|username|email|displayName>` (or a bare friend remark/username/email/displayName), `device:<deviceName|deviceId>` (pure transport: the peer's agent is NOT aware), `group:<groupName|groupId>`, or `local`.
 - message (string, required): text/task detail sent to bot/friend/device/group targets, max 4000 characters, plain text. Ignored for `local`. May be EMPTY for a friend target **only when** `attachments` is non-empty (the server then generates the placeholder line the receiving client shows); bot and group targets always require non-empty text.
 - taskTitle (string, optional): `bot:` only — short summary/title for the handoff card (defaults to the first line of `message`).
 - contextRefs (array of string|object, optional): `bot:` only — supporting file paths or reference objects.
@@ -154,12 +155,12 @@ When the user's agent-messaging mode is `ask` (or the auto rate limit was hit), 
 ## Scope (author ruling 2026-10-31)
 SendMessage is the NebLink messaging tool — even unsealed it reaches NebLink friends, groups, and devices ONLY. Messages and files FOR THE USER over a social channel (WeChat / Feishu) never go through SendMessage: reply normally for text and Pop the files (the channel legs carry them out automatically). Never use this tool to reach the user.
 
-1. Another of the user's own devices (`device:<deviceName|deviceId>`) — **PURE TRANSPORT: files and text reach the peer MACHINE, and the peer's AGENT is NOT aware of either** (nothing is injected into the peer's agent session or its LLM context). Files are chunked+streamed over the Dropbox device channel (per-chunk checksum, whole-file SHA-256 both sides, resume), never enter the LLM context, and land in the peer's Downloads (auto-accept, visible in their device panel); the message text appears in the peer's device panel. Not subject to permission tiers/rate limits; size/count gated and audited. Requires an active peer roster — an unknown device fails with the available list (no silent fallback).
+1. Another of the user's own devices (`device:<deviceName|deviceId>`) — **PURE TRANSPORT: files and text reach the peer MACHINE, and the peer's AGENT is NOT aware of either** (nothing is injected into the peer's agent session or its LLM context). Files are chunked+streamed over the Dropbox device channel (per-chunk checksum, whole-file SHA-256 both sides, resume), never enter the LLM context, and land in the peer's Downloads (auto-accept, visible in their device panel); the message text appears in the peer's device panel. Not subject to permission tiers/rate limits; size/count gated and audited. Requires an active peer roster — an unknown device fails with the available list (no silent fallback). In contrast, `bot:<name|botId>@<deviceName|deviceId>` is a HANDOFF: the peer Bot IS aware and starts a turn, and sees `发件方地址：bot:<senderBot>@<device>` in the envelope so it can reply with the same SendMessage tool.
 
-The friend, group, and local targets this tool formerly offered are currently SEALED by configuration: calling any of them is an explicit `FRIENDS_SEALED` error (nothing is sent, nothing is queued) — do not retry them; the device target above is the only available kind. `to` must carry the `device:` prefix; anything else (a bare name, the literal `local`, or a `friend:`/`group:` prefix) is refused with `FRIENDS_SEALED`.
+The friend, group, and local targets this tool formerly offered are currently SEALED by configuration: calling any of them is an explicit `FRIENDS_SEALED` error (nothing is sent, nothing is queued) — do not retry them; the device target above is the only available kind. `to` must carry the `device:` prefix (or `bot:<name>@<device>` for a cross-device Bot handoff); anything else (a bare name, the literal `local`, or a `friend:`/`group:` prefix) is refused with `FRIENDS_SEALED`.
 
 ## Parameters
-- to (string, required): `device:<deviceName|deviceId>`.
+- to (string, required): `device:<deviceName|deviceId>` (pure transport, peer agent unaware) or `bot:<name|botId>@<deviceName|deviceId>` (cross-device handoff: the peer Bot is aware and starts a turn).
 - message (string, required): text shown in the peer's device panel, max 4000 characters, plain text; must be non-empty.
 - attachments (array of string, optional): ABSOLUTE paths of files on this machine, transferred over the device channel — max 9 files, each up to 1024 MB = 1 GiB (1,073,741,824 bytes), chunked with per-chunk checksum + whole-file SHA-256 on both sides.
 - targetDir (string, optional): a request only — the receiver decides (it accepts only directories on its own allow-list; anything else is rejected with a structured code and nothing is written). Sent only after the peer confirms support; if the peer does not, the request stays off the wire and the files land in the peer's Downloads (the result says so).
@@ -176,9 +177,10 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
       "to" -> Json.obj(
         "type" -> "string".asJson,
         "description" -> """The target, selected by an explicit prefix (case-insensitive; anything else is a bare friend name). SendMessage = Bot / NebLink targets ONLY — user-facing channel messages/files (WeChat / Feishu) go through a normal reply / Pop, never this tool (author ruling 2026-10-31):
-- `bot:<name|botId>` — a resident Bot session (hand off a task or send a message; emits a unified Handoff receipt card).
+- `bot:<name|botId>@<deviceName|deviceId>` — hand off to a Bot on another paired/discovered device: the peer Bot IS aware and starts a turn (unlike `device:`, pure transport, where the peer's agent is NOT aware); its envelope carries `发件方地址：bot:<senderBot>@<device>` so it can reply with this same SendMessage tool. Online-only: offline / transport failure / ack timeout is an explicit failure, nothing queued.
+- `bot:<name|botId>` — a resident Bot session on this machine (hand off a task or send a message; emits a unified Handoff receipt card).
 - `friend:<remark|username|email|displayName>` — one friend (a bare remark/username/email/displayName works too).
-- `device:<deviceName|deviceId>` — another of the user's own devices (pure transport: files land in the peer's Downloads, the text shows in the peer's device panel — the peer's agent is NOT aware of either).
+- `device:<deviceName|deviceId>` — another of the user's own devices (PURE TRANSPORT: files land in the peer's Downloads, the text shows in the peer's device panel — the peer's agent is NOT aware of either, nothing is injected into its session).
 - `group:<groupName|groupId>` — a group conversation the user is a member of. Resolved by exact group id (`grp-…`), then exact group name, then unique group-name prefix. A group that does not exist, was disbanded, or that the user is not a member of fails with a readable reason; several/none matching come back as a candidate list. Text only (no `attachments`) in this phase.
 - `local` — copy `attachments` into `targetDir` on this machine.""".asJson
       ),
@@ -224,7 +226,7 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     "properties" -> Json.obj(
       "to" -> Json.obj(
         "type" -> "string".asJson,
-        "description" -> "The target: `device:<deviceName|deviceId>` — another of the user's own devices (pure transport: files land in the peer's Downloads, the text shows in the peer's device panel — the peer's agent is NOT aware of either). The friend/group/local target kinds are sealed (FRIENDS_SEALED) and unavailable.".asJson
+        "description" -> "The target: `device:<deviceName|deviceId>` — another of the user's own devices (pure transport: files land in the peer's Downloads, the text shows in the peer's device panel — the peer's agent is NOT aware of either, nothing enters its session); or `bot:<name|botId>@<deviceName|deviceId>` — hand off to a Bot on another paired device (the peer Bot IS aware and starts a turn). The friend/group/local target kinds are sealed (FRIENDS_SEALED) and unavailable.".asJson
       ),
       "message" -> Json.obj(
         "type" -> "string".asJson,
@@ -733,6 +735,274 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
               }
   end copyLocal
 
+  // ===== 跨设备 Bot 交办（bot:<name>@<device>）=====
+
+  private def remoteBotReceipt(
+    targetId: String,
+    targetName: String,
+    targetSessionId: String,
+    botId: String,
+    botName: String,
+    botSessionId: String,
+    taskTitle: String,
+    taskDetail: String,
+    contextRefs: List[Json],
+    replyTo: String,
+    deviceId: String,
+    deviceName: String,
+    deliveryId: String,
+    peerSessionId: String,
+    remoteStatus: String
+  ): Json =
+    val statusLabel = if remoteStatus == "injected" then "已注入" else "对端已接受"
+    val now = System.currentTimeMillis()
+    Json.obj(
+      "targetKind" -> "bot".asJson,
+      "targetId" -> targetId.asJson,
+      "targetName" -> targetName.asJson,
+      "targetSessionId" -> targetSessionId.asJson,
+      "botId" -> botId.asJson,
+      "botName" -> botName.asJson,
+      "botSessionId" -> botSessionId.asJson,
+      "replyTo" -> replyTo.asJson,
+      "taskTitle" -> taskTitle.asJson,
+      "taskDetail" -> taskDetail.asJson,
+      "contextRefs" -> Json.arr(contextRefs*),
+      "deliveredAt" -> now.asJson,
+      "remote" -> Json.obj(
+        "deviceId" -> deviceId.asJson,
+        "deviceName" -> deviceName.asJson,
+        "deliveryId" -> deliveryId.asJson,
+        "peerSessionId" -> peerSessionId.asJson,
+        "status" -> remoteStatus.asJson,
+        "statusLabel" -> statusLabel.asJson
+      )
+    )
+
+  private def pushReceipt(ctx: ToolContext, receipt: Json): IO[Unit] =
+    ctx.wsSend match
+      case Some(send) =>
+        send(
+          Json.obj(
+            "type" -> "handoffReceipt".asJson,
+            "sessionId" -> ctx.sessionId.getOrElse("").asJson,
+            "receipt" -> receipt
+          )
+        ).handleError(_ => ())
+      case None => IO.unit
+
+  private def auditRemoteBotSend(
+    ctx: ToolContext,
+    sourceDeviceId: String,
+    deviceId: String,
+    deviceName: String,
+    botQuery: String,
+    deliveryId: String,
+    status: String,
+    peerSessionId: String
+  ): IO[Unit] =
+    RelayExecAudit
+      .record(
+        sourceDeviceId = sourceDeviceId,
+        targetDeviceId = deviceId,
+        via = "device-data",
+        action = "SendMessage.remoteBot",
+        command =
+          s"→ bot:$botQuery@$deviceName; deliveryId=$deliveryId; status=$status" +
+            (if peerSessionId.nonEmpty then s"; peerSessionId=$peerSessionId" else ""),
+        projectRoot = ctx.projectRoot,
+        cwd = Option(System.getProperty("user.dir")).getOrElse(""),
+        kind = "remote-bot-deliver"
+      )
+      .handleErrorWith(_ => IO.unit)
+
+  /**
+   * 跨设备 Bot 交办发起端：解析右段设备（只认已配对/已发现，解析不到显式报错、
+   * 不回落本机同名 Bot）→ 签 HMAC 组 `bot-deliver` 帧 → 双腿发一次（不排队）→
+   * 回执两段式（帧被接受推「对端已接受」，ack 后推「已注入」）→ 等 ack 超时显式失败。
+   */
+  private def sendRemoteBot(
+    botQuery: String,
+    deviceQuery: String,
+    taskTitle: String,
+    taskDetail: String,
+    contextRefs: List[Json],
+    ctx: ToolContext
+  ): IO[Either[ToolError, String]] =
+    val pairedIo = IO.blocking(DeviceRegistry.loadSync)
+    val nsIo = IO.delay(ctx.sharedResources.flatMap(r => r.neblinkService)).attempt
+    for
+      paired <- pairedIo
+      nsOpt <- nsIo.map(_.toOption.flatten)
+      peers <- nsOpt match
+        case Some(ns) => ns.peers.handleError(_ => Nil)
+        case None => IO.pure(Nil)
+      out <- RemoteBotDeliver.resolveDevice(deviceQuery, paired, peers) match
+        case Left(err) => IO.pure(Left(err))
+        case Right(dev) =>
+          paired.find(_.deviceId == dev.deviceId) match
+            case None =>
+              IO.pure(
+                Left(
+                  ToolError(
+                    s"Device '${dev.deviceName}' (${dev.deviceId}) is discovered but NOT paired with this device " +
+                      s"(no shared key in ${PathUtil.dataRoot}/neblink/devices.json) — pair both devices first. (DEVICE_NOT_PAIRED)"
+                  )
+                )
+              )
+            case Some(entry) if entry.sharedKey.trim.isEmpty =>
+              IO.pure(
+                Left(
+                  ToolError(
+                    s"Device '${dev.deviceName}' has an empty sharedKey in the pairing registry — re-pair both devices. (DEVICE_NOT_PAIRED)"
+                  )
+                )
+              )
+            case Some(entry) =>
+              nsOpt match
+                case None =>
+                  IO.pure(
+                    Left(
+                      ToolError(
+                        "Cross-device bot delivery is unavailable: NebLink is not configured on this host (DEVICE_ROUTE_UNAVAILABLE) — nothing was sent."
+                      )
+                    )
+                  )
+                case Some(_) =>
+                  for
+                    ident <- RemoteBotDeliver.resolveLocalIdentity(ctx.sharedResources)
+                    selfId = ident._1
+                    selfName = ident._2
+                    result <-
+                      if selfId.trim.isEmpty then
+                        IO.pure(
+                          Left(
+                            ToolError(
+                              "Cross-device bot delivery is unavailable: local device identity is missing (no device.json / NebLink identity) (DEVICE_ROUTE_UNAVAILABLE)."
+                            )
+                          )
+                        )
+                      else
+                        val senderBotNameIo =
+                          BotHandoff
+                            .resolveSenderBotName(ctx, BotStore.default)
+                            .handleError(_ => nebflow.actor.MainBotIdentity.Name)
+                        senderBotNameIo.flatMap { senderBotName =>
+                          val deliveryId = RemoteBotDeliver.newDeliveryId()
+                          val effSelfName = if selfName.trim.nonEmpty then selfName.trim else RemoteBotDeliver.localDeviceName
+                          val payload = RemoteBotDeliver.buildDeliverPayload(
+                            sharedKey = entry.sharedKey,
+                            fromDeviceId = selfId,
+                            fromDeviceName = effSelfName,
+                            fromBotName = senderBotName,
+                            fromSessionId = ctx.sessionId.getOrElse(""),
+                            deliveryId = deliveryId,
+                            toBot = botQuery,
+                            taskTitle = taskTitle,
+                            taskDetail = taskDetail,
+                            contextRefs = contextRefs
+                          )
+                          val pendingReceipt = remoteBotReceipt(
+                            targetId = botQuery,
+                            targetName = botQuery,
+                            targetSessionId = "",
+                            botId = botQuery,
+                            botName = botQuery,
+                            botSessionId = "",
+                            taskTitle = taskTitle,
+                            taskDetail = taskDetail,
+                            contextRefs = contextRefs,
+                            replyTo = ctx.sessionId.getOrElse(""),
+                            deviceId = entry.deviceId,
+                            deviceName = entry.deviceName,
+                            deliveryId = deliveryId,
+                            peerSessionId = "",
+                            remoteStatus = "frame_accepted"
+                          )
+                          RemoteBotDeliver
+                            .sendAndAwait(
+                              resources = ctx.sharedResources.orNull,
+                              deviceId = entry.deviceId,
+                              deviceName = entry.deviceName,
+                              payload = payload,
+                              deliveryId = deliveryId,
+                              timeout = RemoteBotDeliver.configuredAckTimeout,
+                              onFrameAccepted = pushReceipt(ctx, pendingReceipt)
+                            )
+                            .flatMap {
+                              case Left(err) =>
+                                auditRemoteBotSend(
+                                  ctx,
+                                  selfId,
+                                  entry.deviceId,
+                                  entry.deviceName,
+                                  botQuery,
+                                  deliveryId,
+                                  "failed",
+                                  ""
+                                ) *> IO.pure(Left(ToolError(err)))
+                              case Right(ack) =>
+                                val ok = ack.hcursor.downField("ok").as[Boolean].getOrElse(true)
+                                if !ok then
+                                  val peerErr = ack.hcursor.downField("error").as[String].getOrElse("rejected by peer")
+                                  val msg =
+                                    s"Remote bot delivery rejected by device '${entry.deviceName}': $peerErr (deliveryId=$deliveryId)"
+                                  auditRemoteBotSend(
+                                    ctx,
+                                    selfId,
+                                    entry.deviceId,
+                                    entry.deviceName,
+                                    botQuery,
+                                    deliveryId,
+                                    "rejected",
+                                    ""
+                                  ) *> IO.pure(Left(ToolError(msg)))
+                                else
+                                  val peerSid = ack.hcursor.downField("sessionId").as[String].getOrElse("")
+                                  val botId =
+                                    ack.hcursor.downField("botId").as[String].toOption.filter(_.nonEmpty).getOrElse(botQuery)
+                                  val botName =
+                                    ack.hcursor.downField("botName").as[String].toOption.filter(_.nonEmpty).getOrElse(botQuery)
+                                  val receipt = remoteBotReceipt(
+                                    targetId = botId,
+                                    targetName = botName,
+                                    targetSessionId = peerSid,
+                                    botId = botId,
+                                    botName = botName,
+                                    botSessionId = peerSid,
+                                    taskTitle = taskTitle,
+                                    taskDetail = taskDetail,
+                                    contextRefs = contextRefs,
+                                    replyTo = ctx.sessionId.getOrElse(""),
+                                    deviceId = entry.deviceId,
+                                    deviceName = entry.deviceName,
+                                    deliveryId = deliveryId,
+                                    peerSessionId = peerSid,
+                                    remoteStatus = "injected"
+                                  )
+                                  pushReceipt(ctx, receipt) *>
+                                    auditRemoteBotSend(
+                                      ctx,
+                                      selfId,
+                                      entry.deviceId,
+                                      entry.deviceName,
+                                      botQuery,
+                                      deliveryId,
+                                      "injected",
+                                      peerSid
+                                    ) *>
+                                    IO.pure(
+                                      Right(
+                                        BotHandoff.ReceiptSentinel + Json
+                                          .obj("status" -> "delivered".asJson, "handoffReceipt" -> receipt)
+                                          .noSpaces
+                                      )
+                                    )
+                            }
+                        }
+                  yield result
+    yield out
+
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val to = input("to").flatMap(_.asString)
     val message = input("message").flatMap(_.asString)
@@ -777,7 +1047,20 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
                     if firstLine.length > 80 then firstLine.take(77) + "..." else firstLine
                   }
                   val contextRefs = input("contextRefs").flatMap(_.asArray).getOrElse(Vector.empty).toList
-                  BotHandoff.executeHandoffByQuery(q, derivedTitle, m.trim, contextRefs, ctx)
+                  RemoteBotDeliver.parseBotTarget(q) match
+                    case Left(err) => IO.pure(Left(err))
+                    case Right(target) if target.deviceQuery.isEmpty =>
+                      // 无 `@`：本机 Bot 交办，行为与既有逐字一致。
+                      BotHandoff.executeHandoffByQuery(target.botQuery, derivedTitle, m.trim, contextRefs, ctx)
+                    case Right(target) =>
+                      sendRemoteBot(
+                        target.botQuery,
+                        target.deviceQuery.get,
+                        derivedTitle,
+                        m.trim,
+                        contextRefs,
+                        ctx
+                      )
           case Right(ToKind.Device(q)) =>
             message match
               case None => bad("Missing required parameter 'message'.")
