@@ -24,6 +24,7 @@ import { t, getLocale } from './i18n.js';
 import state from './state.js';
 import { authHeaders } from './flowHelpers.js';
 import { createIconsIn } from './utils.js';
+import { resolveBotAvatar } from './botAvatar.js';
 import { withFocusKey } from './focusTrap.js';
 import { createUiSegmentedBar } from './uiKit.js';
 import { createStandSelect } from './components/standSelect.js';
@@ -191,51 +192,20 @@ function botRecordOf(botId) {
 }
 
 const BOT_DEFAULT_ID = 'bot-default';
-const HEX_COLOR_RE = /^#([0-9a-f]{3,8})$/i;
 
 /**
- * Bot 头像节点（按 Bot 拆分批，2026-12-11）：有上传头像 ⇒
- * `<img src="/api/bots/:id/avatar">`；无头像 ⇒ `/api/bots` 的 `avatar` color/pattern
- * 首字块兜底（色块 + Bot 名首字），绝不留空位。
+ * Bot 头像节点（用量面板「按 Bot 拆分」）：走唯一解析器 `resolveBotAvatar`（静态场景，
+ * 动态头像取静态形象；无形象走上传图；最终回落 Bot 身份标识像素 SVG，不回落首字母）。
  */
 function botAvatarNode(botId, size = 20) {
   const id = String(botId || '');
-  const bot = botRecordOf(id);
+  const bot = botRecordOf(id) || { id, name: id };
   const wrap = el('span', 'ud-bot-avatar');
   wrap.style.width = size + 'px';
   wrap.style.height = size + 'px';
   wrap.style.flex = '0 0 ' + size + 'px';
-  const url = bot && typeof bot.avatarUrl === 'string' ? bot.avatarUrl.trim() : '';
-  if (url) {
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = (bot && bot.name) ? String(bot.name) : id;
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    img.width = size;
-    img.height = size;
-    img.addEventListener('error', () => {
-      img.replaceWith(botInitialBlock(bot, id, size));
-    }, { once: true });
-    wrap.appendChild(img);
-    return wrap;
-  }
-  wrap.appendChild(botInitialBlock(bot, id, size));
+  wrap.appendChild(resolveBotAvatar(bot, { mode: 'static', size, surface: 'usage-dashboard' }));
   return wrap;
-}
-
-/** 无上传头像时的首字块（颜色取自 `/api/bots` 的 `avatar.color`）。 */
-function botInitialBlock(bot, botId, size) {
-  const block = el('span', 'ud-bot-initial');
-  const raw = bot && bot.avatar && typeof bot.avatar.color === 'string' ? bot.avatar.color.trim() : '';
-  const color = HEX_COLOR_RE.test(raw) ? raw : '';
-  if (color) block.style.background = color;
-  block.style.width = size + 'px';
-  block.style.height = size + 'px';
-  block.style.fontSize = Math.max(9, Math.round(size * 0.5)) + 'px';
-  const name = (bot && bot.name) ? String(bot.name).trim() : String(botId || '');
-  block.textContent = (name.replace(/^bot:/, '').charAt(0) || 'B').toUpperCase();
-  return block;
 }
 
 /** 用量类别（第二维）显示名。 */

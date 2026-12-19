@@ -24,7 +24,8 @@
     原因（蓝本 17 号）；输出参数化、无绝对路径（18 号）。
 
 输出（`--out` 目录）：
-  sheet.png      RGBA，行 = 动作，列 = 帧，左对齐尾空透明
+  sheet.png      RGBA，行 = 动作，列 = 帧，左对齐尾空透明（动态头像精灵表）
+  static.png     RGBA，单帧静态形象（idle 动作首帧；转发 / footer / 通知等静态场景必用）
   pet.json       {version, kind, frameSize, baseline, cols, rows, actions[], stateMap}
   manifest.json  每张来源 prompt / 外观描述块 / 模型 provider / 生成时间 / 各闸读数
   preview.html   自包含（内嵌 base64 表），九态切换，暗色底下也要干净
@@ -797,6 +798,15 @@ def build(spec, out_dir, check_only):
         raise Reject("SHEET_TOO_BIG",
                      "精灵表压到 %d 字节仍超过上限 %d —— 请减少动作数或帧数。" % (size, SHEET_MAX_BYTES))
 
+    # 静态形象（2026-12-19 动态头像统一，作者令「必须要有一个静态形象 方便转发和footer等静态的时候使用」）：
+    # 从最终精灵表切 idle 动作首帧 = 与动态形象同一份像素、同一份版本（引擎 PUT 时 bump updatedAt）。
+    idle_action = next((a for a in pet["actions"] if a["name"] == "idle"), pet["actions"][0])
+    row_y = int(idle_action["row"]) * frame_size
+    static_img = sheet.crop((0, row_y, frame_size, row_y + frame_size))
+    static_path = os.path.join(out_dir, "static.png")
+    static_img.save(static_path, format="PNG", optimize=True)
+    static_size = os.path.getsize(static_path)
+
     pet_path = os.path.join(out_dir, "pet.json")
     with open(pet_path, "w", encoding="utf-8") as f:
         json.dump(pet, f, ensure_ascii=False, indent=2)
@@ -807,13 +817,15 @@ def build(spec, out_dir, check_only):
 
     manifest["output"].update({
         "sheet": sheet_path, "sheetBytes": size, "sheetSize": list(sheet.size),
+        "static": static_path, "staticBytes": static_size, "staticSize": list(static_img.size),
+        "staticAction": idle_action["name"],
         "petJson": pet_path, "preview": preview_path,
         "framesTotal": sum(p["count"] for p in pet["actions"]),
     })
     manifest_path = os.path.join(out_dir, "manifest.json")
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
-    return pet, manifest, {"sheet": sheet_path, "pet": pet_path,
+    return pet, manifest, {"sheet": sheet_path, "static": static_path, "pet": pet_path,
                            "manifest": manifest_path, "preview": preview_path}
 
 
@@ -822,7 +834,7 @@ def build(spec, out_dir, check_only):
 
 PREVIEW_TEMPLATE = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>宠物形象预览 · __TITLE__</title>
+<title>动态头像预览 · __TITLE__</title>
 <style>
   :root { --bg:#0f1115; --fg:#e6e8ee; --sub:#98a0b0; --line:#262c38; --acc:#5ac8fa; }
   * { box-sizing:border-box; }
@@ -853,7 +865,7 @@ PREVIEW_TEMPLATE = """<!DOCTYPE html>
   .tag { color:var(--sub); font-size:11px; border:1px solid var(--line); border-radius:6px; padding:2px 7px; }
   code { color:var(--acc); font-size:12px; }
 </style></head><body>
-<h1>宠物形象预览</h1>
+<h1>动态头像预览</h1>
 <div class="stage"><canvas id="c" width="384" height="384"></canvas></div>
 <div class="row"><span class="tag">状态（stateMap）</span><span id="stateBar" class="bar"></span></div>
 <div class="row"><span class="tag">动作</span><span id="actBar" class="bar"></span></div>

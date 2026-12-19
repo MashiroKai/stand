@@ -32,14 +32,15 @@ import java.util.Base64
  * - `GET    /api/bots/:id/avatar`  -> image bytes
  * - `PUT    /api/bots/:id/avatar`  -> `{ "bot": {...} }`
  * - `DELETE /api/bots/:id/avatar` -> `{ "bot": {...} }`
- * - `GET    /api/bots/:id/pet/<file>`     -> 精灵表字节（白名单 sheet.png / frames.json / actions.json）
- * - `PUT    /api/bots/:id/pet/sheet.png`  -> `{ "bot": {...} }`（JSON `{dataUrl}`，只收 PNG，≤4MB）
+ * - `GET    /api/bots/:id/pet/<file>`     -> 形象资源字节（白名单 sheet.png / static.png / frames.json / actions.json）
+ * - `PUT    /api/bots/:id/pet/sheet.png`  -> `{ "bot": {...} }`（动态精灵表，JSON `{dataUrl}`，只收 PNG，≤4MB）
+ * - `PUT    /api/bots/:id/pet/static.png` -> `{ "bot": {...} }`（静态形象，同形态，同版本 bump）
  */
 private[gateway] object BotRoutes:
 
   private val MaxAvatarBytes = 200 * 1024
   private val DataUrlPattern = """^data:image/(png|jpeg|jpg|webp);base64,(.+)$""".r
-  // 宠物形象 B1：精灵表写回（`PUT /api/bots/:id/pet/sheet.png`）—— 只收 PNG，上限 4MB。
+  // 动态头像 B1：精灵表写回（`PUT /api/bots/:id/pet/sheet.png`）—— 只收 PNG，上限 4MB。
   private val MaxPetSheetBytes = 4 * 1024 * 1024
   private val PetSheetDataUrlPattern = """^data:image/png;base64,(.+)$""".r
 
@@ -79,7 +80,7 @@ private[gateway] object BotRoutes:
       case _ => Left("Pet sheet must be a base64 data:image/png URL")
 
   /**
-   * 宠物形象 B1：`pet` 字段的存在性纪律 —— 缺席 = 不动存量；`null` = 清空；
+   * 动态头像 B1：`pet` 字段的存在性纪律 —— 缺席 = 不动存量；`null` = 清空；
    * 在场 = 解析 + `BotPetConfig.validate`（不合法由调用方回 400 可读原因）。
    */
   private def parseBotPet(c: io.circe.HCursor): Either[String, Option[Option[BotPetConfig]]] =
@@ -336,7 +337,7 @@ private[gateway] object BotRoutes:
         case Some(raw) => decodeAvatarDataUrl(raw).map(Some(_))
         case None => Right(None)
       val projectIds = parseProjectIds(c)
-      // 宠物形象 B1：字段在场才写（缺席 = 不动存量）；`null` = 清空形象。
+      // 动态头像 B1：字段在场才写（缺席 = 不动存量）；`null` = 清空形象。
       val parsedPet = parseBotPet(c)
       // #5146：Bot 默认执行器（缺席 = 不动存量；null = 清空跟随全局）。
       val parsedDefaultExecutor = parseBotDefaultExecutor(c)
@@ -653,7 +654,7 @@ private[gateway] object BotRoutes:
                   else None
                 val projectIds = parseProjectIds(c)
                 val soulOpt = c.downField("soul").as[Option[String]].toOption.flatten
-                // 宠物形象 B1：资料卡浮层也可能改形象 —— 与 PUT /api/bots/:id 同一条纪律。
+                // 动态头像 B1：资料卡浮层也可能改形象 —— 与 PUT /api/bots/:id 同一条纪律。
                 val parsedPet = parseBotPet(c)
                 // #5146：Bot 默认执行器（与 PUT /api/bots/:id 同一条校验/清空纪律）。
                 val parsedDefaultExecutor = parseBotDefaultExecutor(c)
@@ -767,7 +768,7 @@ private[gateway] object BotRoutes:
             )
         }
 
-      // 宠物形象系统 B1：精灵表资源。**只放行** `BotPetConfig.ServedFiles` 白名单
+      // 动态头像系统 B1：精灵表资源。**只放行** `BotPetConfig.ServedFiles` 白名单
       // （sheet.png / frames.json / actions.json）；白名单之外的一切形状（`../`、
       // 反斜杠、NUL、嵌套路径）一律 400。与 `GET .../avatar` 同口径：不带 auth
       // —— 前端 `<img>`/CSS 背景无法附 Authorization 头，字节靠不可猜的 botId 定位。
@@ -797,7 +798,7 @@ private[gateway] object BotRoutes:
       case req @ GET -> _ if isBotPetPath(req.pathInfo) =>
         BadRequest(Json.obj("error" -> s"Illegal pet path: ${req.pathInfo.renderString}".asJson))
 
-      // 宠物形象系统 B1：写回精灵表（pet-creator 插件用）。形态照头像 PUT：JSON
+      // 动态头像系统 B1：写回精灵表 / 静态形象（pet-creator 插件用）。形态照头像 PUT：JSON
       // `{dataUrl}`（非 multipart），只收 PNG，上限 4MB。
       case req @ PUT -> Root / "bots" / botId / "pet" / "sheet.png" =>
         withAuth(req) {
@@ -810,6 +811,26 @@ private[gateway] object BotRoutes:
                   case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   case Right(bytes) =>
                     store.writeBotPetSheet(botId, bytes).flatMap {
+                      case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+                      case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                    }
+              }
+          }
+        }
+
+      // 动态头像统一（2026-12-19）：静态形象写回（转发 / footer / 通知 / 导出等静态场景）。
+      // 与 sheet.png 同一形态、同一份 updatedAt 版本 bump（`?v=<updatedAt>` 失效缓存）。
+      case req @ PUT -> Root / "bots" / botId / "pet" / "static.png" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(_) =>
+              req.as[Json].flatMap { body =>
+                val dataUrl = body.hcursor.downField("dataUrl").as[String].getOrElse("")
+                decodePetSheetDataUrl(dataUrl) match
+                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  case Right(bytes) =>
+                    store.writeBotPetStatic(botId, bytes).flatMap {
                       case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
                       case Left(err) => NotFound(Json.obj("error" -> err.asJson))
                     }

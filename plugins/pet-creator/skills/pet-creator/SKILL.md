@@ -1,12 +1,13 @@
 ---
 name: pet-creator
-description: 给某个 Bot 做一套会动的宠物形象（生图 → 切帧拼表 → 过闸 → 预览 → 写回 Bot）。用户想给 Bot 做/换/去掉形象、或问「怎么让 Bot 有个会动的宠物」时用；在 temp 会话里读本文件自己走完 0–5 步。
+description: 给某个 Bot 做一套动态头像（会动的 Bot 形象；2026-12-19 作者令统一改称动态头像；生图 → 切帧拼表 → 过闸 → 预览 → 写回 Bot，必须同时产出静态形象 static.png 供转发 / footer 等静态场景）。用户想给 Bot 做/换/去掉动态头像、或问「怎么让 Bot 有个会动的形象」时用；在 temp 会话里读本文件自己走完 0–5 步。
 ---
 
-# 宠物形象制作（pet-creator）
+# 动态头像制作（pet-creator）
 
-你现在是在替用户给**某个 Bot** 做一套会动的形象：生图模型画网格图 → 切帧拼成精灵表 →
-过闸 → 给用户看 → 写回这个 Bot 的形象配置（`pet`）。形象会落到**头像**和**语音气泡**上，
+你现在是在替用户给**某个 Bot** 做一套**动态头像**（会动的形象）：生图模型画网格图 → 切帧拼成精灵表 →
+过闸 → 给用户看 → 写回这个 Bot 的形象配置（`pet`）。同一份素材还要产出**静态形象** `static.png`
+（转发 / footer 等静态场景必用）。动态头像会落到**头像**和**语音气泡**上，
 按语音气泡的九个状态选行播放（渲染面由后续批次落地，本流程只负责把声明与素材写对）。
 
 用户口吻、中文、短句。不要解释工具链，只说他需要知道的（要不要发照片、画风对不对、哪个 Bot、什么时候能看见）。
@@ -27,7 +28,7 @@ description: 给某个 Bot 做一套会动的宠物形象（生图 → 切帧拼
 6. **闸不过就重生，不许绕过**：脚本非零退出时把那句中文原因**照实转述**给用户，并说明你会怎么改提示词。
    禁止改脚本阈值、禁止手改产物去凑合。
 7. **写回只走 REST**：用 `pet_apply.py`。绝不直写 `bots.json` / `Soul.md`。
-8. **回读自证**：`apply` 真写之后会打印 ① / ② / ③；没有 ③ 就是没成功（`--dry-run` 例外，它本来就不写）。
+8. **回读自证**：`apply` 真写之后会打印 ① / ② / ③ / ④；没有 ④ 就是没成功（`--dry-run` 例外，它本来就不写）。
 9. **重做最多两轮**，每轮只重生**被否的那个动作**。
 10. **不承诺渲染时间**：渲染面（头像/气泡播精灵）由后续批次落地；如实说「已经写进 Bot 配置，界面上看到要等渲染面那一批」。
 
@@ -268,7 +269,7 @@ mkdir -p "$PET_WORK"
 "<PET_EXE>" "<PET_ROOT>/scripts/pet_sheet.py" build --spec "$PET_WORK/job.json" --out "$PET_WORK/out"
 ```
 
-- 退出 0 ⇒ 看它打印的「动作 9 行、帧 72 个」与产物三件 + `preview.html`。
+- 退出 0 ⇒ 看它打印的「动作 9 行、帧 72 个」与产物四件（`sheet.png` 动态精灵表、`static.png` 静态形象、`pet.json`、`manifest.json`）+ `preview.html`。
 - 非零 ⇒ 按第 6 步处置（把中文原因转述用户 + 改提示词**只重生被拒的那个状态**）。
 - 想先只验不写文件：加 `--check-only`。
 
@@ -308,17 +309,17 @@ Pop <PET_WORK>/out/preview.html
 
 ```bash
 "<PET_EXE>" "<PET_ROOT>/scripts/pet_apply.py" apply \
-  --bot "$BOT_ID" --pet "$PET_WORK/out/pet.json" --sheet "$PET_WORK/out/sheet.png"
+  --bot "$BOT_ID" --pet "$PET_WORK/out/pet.json" --sheet "$PET_WORK/out/sheet.png" --static "$PET_WORK/out/static.png"
 ```
 
-- 脚本按契约顺序做：① `PUT /api/bots/<id>/pet/sheet.png`（先写字节）→ ② `PUT /api/bots/<id>`（再写 `pet` 声明）
-  → ③ 回读 `GET /api/bots/<id>` 与 `GET /api/bots/<id>/pet/sheet.png?v=<updatedAt>`。
+- 脚本按契约顺序做：① `PUT /api/bots/<id>/pet/sheet.png`（动态精灵表，先写字节）→ ② `PUT /api/bots/<id>/pet/static.png`（静态形象，同版本）
+  → ③ `PUT /api/bots/<id>`（再写 `pet` 声明）→ ④ 回读 `GET /api/bots/<id>` 与 `GET /api/bots/<id>/pet/{sheet,static}.png?v=<updatedAt>`。
 - 三条 `① / ② / ③` 都打印出来才算成功。
 - 想在真写之前先看一眼要发什么：`--dry-run` 是**全局参数，必须写在子命令前面**：
 
   ```bash
   "<PET_EXE>" "<PET_ROOT>/scripts/pet_apply.py" --dry-run apply --bot "$BOT_ID" \
-    --pet "$PET_WORK/out/pet.json" --sheet "$PET_WORK/out/sheet.png"
+    --pet "$PET_WORK/out/pet.json" --sheet "$PET_WORK/out/sheet.png" --static "$PET_WORK/out/static.png"
   ```
 
   它只打印两条要发的请求（`pet` 全文 + `dataUrl` 的字符数）与「未实际写入。」，
@@ -377,14 +378,15 @@ PET_EXE="<第 0 步打印的「当前解释器：」后面的绝对路径>"
 "$PET_EXE" "$PET_ROOT/scripts/pet_sheet.py" doctor                  # 只看 Python + Pillow（排障用）
 "$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" list                    # 既有 Bot（id/名字/有没有形象）
 "$PET_EXE" "$PET_ROOT/scripts/pet_sheet.py" build --spec job.json --out out [--check-only]
-"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" apply --bot <id> --pet out/pet.json --sheet out/sheet.png
-"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" --dry-run apply --bot <id> --pet out/pet.json --sheet out/sheet.png
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" apply --bot <id> --pet out/pet.json --sheet out/sheet.png --static out/static.png
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" --dry-run apply --bot <id> --pet out/pet.json --sheet out/sheet.png --static out/static.png
 "$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" clear --bot <id>
 ```
 
 （`--dry-run` 是全局参数，必须写在 `apply` / `clear` / `list` **前面**。）
 
-产物（`--out` 目录）：`sheet.png`（RGBA，行 = 动作、列 = 帧，左对齐尾空透明）·
+产物（`--out` 目录）：`sheet.png`（动态头像精灵表，RGBA，行 = 动作、列 = 帧，左对齐尾空透明）·
+`static.png`（静态形象：idle 首帧，转发 / footer 等静态场景必用，与动态形象同版本）·
 `pet.json`（`kind/frameSize/baseline/cols/rows/actions[]/stateMap`，**无 version**）·
 `manifest.json`（每张来源的 prompt / 外观描述块 / 模型 / 各闸读数 / 阈值 / 工具版本）·
 `preview.html`（自包含，九态切换，暗底看边缘）。

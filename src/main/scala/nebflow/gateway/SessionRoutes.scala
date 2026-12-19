@@ -310,7 +310,7 @@ private[gateway] object SessionRoutes:
             val name = rawName.getOrElse(
               boundTarget.map(_.displaySessionName).getOrElse("New Session")
             )
-            // 宠物形象 B1：可选**目标 Bot**。归属仍走 `SessionMeta.botId` 这一条既有
+            // 动态头像 B1：可选**目标 Bot**。归属仍走 `SessionMeta.botId` 这一条既有
             // 语义（写腿 = promoteToBotSession），不新造归属；`sessionKind` 原样保留
             // ⇒ `{"sessionKind":"temp","botId":"x"}` 得到 kind=temp + botId=x。
             val targetBotId =

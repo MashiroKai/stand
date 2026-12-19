@@ -4,8 +4,10 @@
 //   · `@` 触发统一补全列表（展示头像/设备图标、名字、类型徽标 Bot/好友/群聊/设备 与简要说明），选中插入 `@<名称> `；
 //   · 共享 Bot 快照（botMode.js getCachedBots / ensureBotsLoaded）、好友/群聊快照与设备花名册（deviceRoster.js）；
 //   · 图片头像加载失败走 capture-phase error 监听，自动退回首字圆形徽标，零内联 JS。
+//     （2026-12-19 动态头像统一：Bot 头像改走 `resolveBotAvatar`，失败回落 Bot 身份标识。）
 
-import { ensureBotsLoaded, getCachedBots, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
+import { ensureBotsLoaded, getCachedBots, openBotProfileModal } from './botMode.js';
+import { resolveBotAvatar } from './botAvatar.js';
 import { createAvatarElement } from './avatarRender.js';
 import { getDeviceRoster, getDeviceRosterSnapshot } from './deviceRoster.js';
 import { getFriends as fetchFriendsApi, getGroups as fetchGroupsApi, friendStateSnapshot } from './friendsApi.js';
@@ -196,44 +198,22 @@ export function onBotsArrival(cb) {
 }
 
 /**
- * 构建 Bot 首字兜底头像节点（当头像 URL 缺失或加载失败、且无有效像素头像时使用）。
- * @param {string} name
- * @param {number} [size]
- * @returns {HTMLSpanElement}
- */
-export function createBotInitialAvatar(name, size = 18) {
-  const span = document.createElement('span');
-  span.className = 'bot-mention-avatar-fallback';
-  span.style.width = `${size}px`;
-  span.style.height = `${size}px`;
-  span.style.fontSize = `${Math.max(9, Math.round(size * 0.56))}px`;
-  const ch = String(name || 'B').trim().charAt(0).toUpperCase() || 'B';
-  span.textContent = ch;
-  span.setAttribute('aria-hidden', 'true');
-  return span;
-}
-
-/**
- * 构建补全下拉 / 输入框芯片使用的 Bot 头像 DOM（优先图片/像素 SVG，异常时首字兜底）。
+ * 构建补全下拉 / 输入框芯片使用的 Bot 头像 DOM（走唯一解析器 `resolveBotAvatar`；
+ * 静态场景：动态头像取静态形象，无形象走上传图，最终回落 Bot 身份标识像素 SVG，
+ * **不回落首字母**）。
  * @param {any} bot
  * @param {number} [size]
  * @returns {HTMLElement}
  */
 export function createBotMentionAvatarElement(bot, size = 18) {
-  if (!bot) return createBotInitialAvatar('B', size);
-  const hasUrl = typeof bot.avatarUrl === 'string' && bot.avatarUrl.trim().length > 0;
-  const hasAvatar = bot.avatar && (Array.isArray(bot.avatar.pattern) && bot.avatar.pattern.length > 0 || bot.avatar.color);
-  if (hasUrl || hasAvatar) {
-    const node = renderBotAvatarNode(bot, size);
-    if (node instanceof HTMLImageElement) {
-      node.classList.add('bot-mention-avatar-img');
-      node.dataset.botName = String(bot.name || 'B');
-    } else {
-      node.classList.add('bot-mention-avatar-svg');
-    }
-    return /** @type {HTMLElement} */ (/** @type {unknown} */ (node));
+  const node = resolveBotAvatar(bot || {}, { mode: 'static', size, surface: 'mention-complete' });
+  if (node instanceof HTMLImageElement) {
+    node.classList.add('bot-mention-avatar-img');
+    node.dataset.botName = String((bot && bot.name) || 'B');
+  } else if (node instanceof SVGElement) {
+    node.classList.add('bot-mention-avatar-svg');
   }
-  return createBotInitialAvatar(bot.name || 'B', size);
+  return node;
 }
 
 /**
@@ -451,8 +431,9 @@ document.addEventListener('error', (e) => {
   if (!(target instanceof HTMLImageElement)) return;
   if (!target.classList.contains('bot-mention-avatar-img')) return;
   const size = target.width || parseInt(target.style.width || '18', 10) || 18;
-  const botName = target.dataset.botName || target.alt || 'B';
-  target.replaceWith(createBotInitialAvatar(botName, size));
+  const fallback = resolveBotAvatar({}, { mode: 'static', size, surface: 'mention-complete' });
+  fallback.classList.add('bot-mention-avatar-svg');
+  target.replaceWith(fallback);
 }, true);
 
 // ── 点击会话气泡里的 `@bot` 打开 Bot 资料卡 ────────────────────────────────

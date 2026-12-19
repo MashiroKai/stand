@@ -17,7 +17,7 @@ import org.typelevel.ci.CIString
 import java.util.Base64
 
 /**
- * 宠物形象系统 B1「引擎 / 配置契约」批的验收测试（报告 §I B1 的四条 + 两条加固）。
+ * 动态头像系统 B1「引擎 / 配置契约」批的验收测试（报告 §I B1 的四条 + 两条加固）。
  *
  * - ① 老 `bots.json`（无 `pet`）读入写出**字节等价**，绝不长出 `pet` 键。
  * - ② `PUT /api/bots/:id` 带 `pet` 后 `GET /api/bots/:id` 原样回读，且 `pet.sheet` 为 `null`（派生式，不落盘）。
@@ -354,6 +354,43 @@ class BotPetConfigSpec extends CatsEffectSuite:
 
     // 什么都没落盘（拒收不留半成品）
     assert(!os.exists(BotStore.default.botPetDir(bot.id) / "sheet.png"))
+  }
+
+  // ── ⑦ 静态形象（动态头像统一，2026-12-19）──────────────────────────────
+
+  test("B1-⑦ PUT/GET pet/static.png: static avatar served, PNG-only, bumps updatedAt version") {
+    val bot = newBot("StaticAvatarBot")
+    val before = BotStore.default.get(bot.id).unsafeRunSync().get.updatedAt
+    def putStatic(dataUrl: String): Response[IO] =
+      routes
+        .run(
+          authed(
+            Request[IO](Method.PUT, uri(s"/api/bots/${bot.id}/pet/static.png"))
+              .withEntity(Json.obj("dataUrl" -> dataUrl.asJson))
+          )
+        )
+        .unsafeRunSync()
+
+    val notPng = putStatic("data:image/png;base64," + Base64.getEncoder.encodeToString("not a png".getBytes("UTF-8")))
+    assertEquals(notPng.status, Status.BadRequest)
+    assert(!os.exists(BotStore.default.botPetDir(bot.id) / "static.png"))
+
+    val put = putStatic(pngDataUrl(tinyPng))
+    assertEquals(put.status, Status.Ok)
+    assertEquals(
+      os.read.bytes(BotStore.default.botPetDir(bot.id) / "static.png").toList,
+      tinyPng.toList
+    )
+    val after = BotStore.default.get(bot.id).unsafeRunSync().get.updatedAt
+    assert(after >= before, s"updatedAt must not go backwards ($before -> $after)")
+
+    val ok = routes
+      .run(Request[IO](Method.GET, uri(s"/api/bots/${bot.id}/pet/static.png?v=${after}")))
+      .unsafeRunSync()
+    assertEquals(ok.status, Status.Ok)
+    assertEquals(ok.headers.get(CIString("Cache-Control")).map(_.head.value), Some("private, no-cache"))
+    assertEquals(ok.headers.get(CIString("Content-Type")).map(_.head.value), Some("image/png"))
+    assertEquals(ok.as[Array[Byte]].unsafeRunSync().toList, tinyPng.toList)
   }
 
   // ── kind 枚举口子 ───────────────────────────────────────────────────────

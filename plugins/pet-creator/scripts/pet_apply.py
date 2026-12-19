@@ -8,15 +8,18 @@
     python3 pet_apply.py preflight                # 第 0 步唯一入口：运行时(Python+Pillow) + 生图一起查
     python3 pet_apply.py check-imagegen            # 只看生图配置（零成本，不产生 job）
     python3 pet_apply.py list                     # 列既有 Bot（id / 名字 / 有没有形象）
-    python3 pet_apply.py apply --bot <id> --pet pet.json --sheet sheet.png
+    python3 pet_apply.py apply --bot <id> --pet pet.json --sheet sheet.png --static static.png
     python3 pet_apply.py clear --bot <id>         # 清除形象（= 关闭形象的唯一方式）
     python3 pet_apply.py [--dry-run] apply ...    # --dry-run 是**全局**参数，必须写在子命令前
 
-写回分两步（与 B1 契约一致，顺序不可反：声明一落地前端就会去取图）：
-  1. `PUT /api/bots/<id>/pet/sheet.png`  body `{"dataUrl": "data:image/png;base64,…"}`（只收 PNG，≤4MB）
-  2. `PUT /api/bots/<id>`  body `{"pet": {kind,frameSize,baseline,cols,rows,actions[],stateMap}}`
-随后回读 `GET /api/bots/<id>` 与 `GET /api/bots/<id>/pet/sheet.png?v=<updatedAt>` 自证。
-`pet.sheet` 出参恒为 null（派生式：地址就是 `/api/bots/<id>/pet/sheet.png`）。
+写回分三步（与 B1 契约 + 动态头像统一一致，顺序不可反：声明一落地前端就会去取图）：
+  1. `PUT /api/bots/<id>/pet/sheet.png`   body `{"dataUrl": "data:image/png;base64,…"}`（动态精灵表，只收 PNG，≤4MB）
+  2. `PUT /api/bots/<id>/pet/static.png`  body 同形态（静态形象，转发 / footer / 通知等静态场景必用；
+                                         插件**必须产出**；`--static` 缺省取 sheet.png 同目录的 static.png）
+  3. `PUT /api/bots/<id>`  body `{"pet": {kind,frameSize,baseline,cols,rows,actions[],stateMap}}`
+随后回读 `GET /api/bots/<id>` 与 `GET /api/bots/<id>/pet/{sheet,static}.png?v=<updatedAt>` 自证。
+`pet.sheet` 出参恒为 null（派生式：地址就是 `/api/bots/<id>/pet/sheet.png`，静态形象同版本派生
+`/api/bots/<id>/pet/static.png?v=<updatedAt>`）。
 
 令牌与端口解析（与 `plugins/imagegen/scripts/*` 同一序）：
   数据根 `--data-root` > $STAND_HOME > $NEBFLOW_HOME > ~/.stand
@@ -176,6 +179,23 @@ def read_sheet(path):
     return raw
 
 
+def read_static(path):
+    """静态形象（dynamic-avatar 统一批）：pet_sheet.py 必须产出的 static.png。"""
+    if not os.path.isfile(path):
+        raise ApplyError(
+            "NO_STATIC",
+            "静态形象文件不存在：%s（pet_sheet.py 必须同时产出 static.png；"
+            "转发 / footer 等静态场景要用它）" % path,
+        )
+    with open(path, "rb") as f:
+        raw = f.read()
+    if len(raw) < 8 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ApplyError("NOT_PNG", "静态形象不是 PNG：%s" % path)
+    if len(raw) > SHEET_MAX_BYTES:
+        raise ApplyError("STATIC_TOO_BIG", "静态形象 %d 字节超过引擎上限 %d 字节（4MB）。" % (len(raw), SHEET_MAX_BYTES))
+    return raw
+
+
 # ── 第 0 步环境自检（一条命令同时查 运行时 + 生图；给 B5 对齐用的判定顺序与文案在下方） ──
 
 PILLOW_MIN = "3.8"
@@ -296,7 +316,7 @@ def cmd_preflight(args):
         ig, fatal = [("生图", False, "无法检查", [e.msg])], e.code
     items += ig
     rc = _print_report(items,
-                       "[preflight] 宠物形象制作 · 环境自检（一条命令同时查运行时与生图）\n"
+                       "[preflight] 动态头像制作 · 环境自检（一条命令同时查运行时与生图）\n"
                        "当前解释器：%s" % _current_interpreter())
     if rc == 2 and fatal:
         return 4
@@ -360,6 +380,8 @@ def cmd_apply(args):
     root = data_root(args.data_root)
     pet_doc, cfg = load_pet_json(args.pet)
     sheet = read_sheet(args.sheet)
+    static_path = args.static or os.path.join(os.path.dirname(os.path.abspath(args.sheet)), "static.png")
+    static = read_static(static_path)
     base = args.base_url or "http://127.0.0.1:%d" % resolve_port(args.port)
     cli = Client(base, read_token(root), args.dry_run)
 
@@ -369,12 +391,18 @@ def cmd_apply(args):
         raise ApplyError("NO_BOT", "引擎里没有 Bot「%s」（先用 `list` 看 id）" % args.bot)
     print("目标 Bot：%s（%s）" % (bot.get("name", ""), args.bot))
 
-    # 顺序照 B1 契约：**先写精灵表字节，再写形象声明**（声明一落地，前端就会按
-    # `/api/bots/<id>/pet/sheet.png?v=<updatedAt>` 去取图 —— 反序会有一个取不到图的窗口）。
+    # 顺序照 B1 契约 + 动态头像统一：**先写精灵表 / 静态形象字节，再写形象声明**
+    # （声明一落地，前端就会按 `/api/bots/<id>/pet/sheet.png?v=<updatedAt>` 与
+    #  `/api/bots/<id>/pet/static.png?v=<updatedAt>` 去取图 —— 反序会有一个取不到图的窗口）。
     data_url = "data:image/png;base64," + base64.b64encode(sheet).decode("ascii")
     r1 = cli.put("/api/bots/%s/pet/sheet.png" % args.bot, {"dataUrl": data_url})
     if r1 is not None:
-        print("  ① 精灵表已写入：%d 字节" % len(sheet))
+        print("  ① 动态精灵表已写入：%d 字节" % len(sheet))
+
+    static_url = "data:image/png;base64," + base64.b64encode(static).decode("ascii")
+    r1b = cli.put("/api/bots/%s/pet/static.png" % args.bot, {"dataUrl": static_url})
+    if r1b is not None:
+        print("  ② 静态形象已写入：%d 字节" % len(static))
 
     r2 = cli.put("/api/bots/" + args.bot, {"pet": cfg})
     if r2 is not None:
@@ -383,12 +411,12 @@ def cmd_apply(args):
             raise ApplyError("PET_NOT_STORED",
                              "PUT /api/bots/%s 返回了 2xx，但回读里没有 pet —— 引擎不认这个字段"
                              "（B1 契约批没合入这个实例？）。" % args.bot)
-        print("  ② 形象声明已写入：%d 个动作、%d 列 × %d 行、frameSize=%s、baseline=%s" %
+        print("  ③ 形象声明已写入：%d 个动作、%d 列 × %d 行、frameSize=%s、baseline=%s" %
               (len(got.get("actions") or []), got.get("cols"), got.get("rows"),
                got.get("frameSize"), got.get("baseline")))
 
     if args.dry_run:
-        print("[dry-run] 未实际写入（所以不会有 ③ 回读自证 —— 那一步只在真写时跑）。")
+        print("[dry-run] 未实际写入（所以不会有 ④ 回读自证 —— 那一步只在真写时跑）。")
         return 0
 
     # 回读自证（不靠"写成功"的口头承诺）
@@ -403,7 +431,7 @@ def cmd_apply(args):
     if int(pet.get("frameSize") or 0) != int(cfg["frameSize"]):
         raise ApplyError("READBACK_MISMATCH",
                          "回读 frameSize=%s ≠ 写入的 %s。" % (pet.get("frameSize"), cfg["frameSize"]))
-    # 破缓存取图：?v=<updatedAt>（与前端 consume 精灵表的同一手）
+    # 破缓存取图：?v=<updatedAt>（与前端 consume 精灵表 / 静态形象的同一手）
     ver = pet.get("updatedAt") or back.get("updatedAt") or ""
     q = ("?v=%s" % ver) if ver else ""
     sheet_back = cli.get_bytes("/api/bots/%s/pet/sheet.png%s" % (args.bot, q))
@@ -411,12 +439,17 @@ def cmd_apply(args):
     if len(b) != len(sheet) or b[:4] != b"\x89PNG":
         raise ApplyError("SHEET_READBACK",
                          "回读 sheet.png 不一致（%d 字节 vs 写入 %d 字节）。" % (len(b), len(sheet)))
-    print("  ③ 回读自证：pet 非空（%d 动作）、frameSize=%s、baseline=%s、pet.sheet=%s（派生式恒为 null）、"
-          "sheet.png %d 字节可取（Content-Type=%s）%s"
+    static_back = cli.get_bytes("/api/bots/%s/pet/static.png%s" % (args.bot, q))
+    sb = static_back["bytes"]
+    if len(sb) != len(static) or sb[:4] != b"\x89PNG":
+        raise ApplyError("STATIC_READBACK",
+                         "回读 static.png 不一致（%d 字节 vs 写入 %d 字节）。" % (len(sb), len(static)))
+    print("  ④ 回读自证：pet 非空（%d 动作）、frameSize=%s、baseline=%s、pet.sheet=%s（派生式恒为 null）、"
+          "sheet.png %d 字节可取（Content-Type=%s）、static.png %d 字节可取（Content-Type=%s）%s"
           % (len(acts), pet.get("frameSize"), pet.get("baseline"), pet.get("sheet"),
-             len(b), sheet_back["contentType"], q))
-    print("完成。这个 Bot 的头像与语音气泡会按这套帧播（头像面/气泡面由渲染批消费同一份 pet 声明；"
-          "渲染面没落地前，看到的仍是原头像）。")
+             len(b), sheet_back["contentType"], len(sb), static_back["contentType"], q))
+    print("完成。这个 Bot 的动态头像与语音气泡按这套帧播；转发 / footer 等静态场景显示同版本的静态形象"
+          "（静态地址 /api/bots/%s/pet/static.png?v=%s）。" % (args.bot, ver or ""))
     return 0
 
 
@@ -437,11 +470,12 @@ def cmd_clear(args):
     if back.get("pet"):
         raise ApplyError("CLEAR_FAILED", "回读里 pet 还在 —— 清除没落地。")
     print("形象已清除（这是关闭形象的唯一方式：没有形象配置 = 关）。头像回到原来的样子。")
+    print("（已写入的 static.png 字节不再被前端使用；有 pet 声明才显示动态头像/静态形象。）")
     return 0
 
 
 def main(argv):
-    p = argparse.ArgumentParser(prog="pet_apply.py", description="把宠物形象写回目标 Bot（走 REST）")
+    p = argparse.ArgumentParser(prog="pet_apply.py", description="把动态头像（动态精灵表 + 静态形象）写回目标 Bot（走 REST）")
     p.add_argument("--data-root", help="引擎数据根（缺省 $STAND_HOME/$NEBFLOW_HOME/~/.stand）")
     p.add_argument("--port", help="引擎端口（缺省 $STAND_GATEWAY_PORT/6138）")
     p.add_argument("--base-url", help="直接给 http://host:port（覆盖端口解析）")
@@ -457,10 +491,11 @@ def main(argv):
     s0 = sub.add_parser("check-imagegen", help="只看生图是否已配置（零成本、不产生生图 job）")
     s0.set_defaults(func=cmd_check_imagegen)
 
-    s2 = sub.add_parser("apply", help="把 pet.json + sheet.png 写回 Bot")
+    s2 = sub.add_parser("apply", help="把 pet.json + sheet.png + static.png 写回 Bot")
     s2.add_argument("--bot", required=True)
     s2.add_argument("--pet", required=True, help="pet_sheet.py 产出的 pet.json")
     s2.add_argument("--sheet", required=True, help="pet_sheet.py 产出的 sheet.png")
+    s2.add_argument("--static", help="pet_sheet.py 产出的 static.png（缺省 = sheet.png 同目录的 static.png）")
     s2.set_defaults(func=cmd_apply)
 
     s3 = sub.add_parser("clear", help="清除这个 Bot 的形象")

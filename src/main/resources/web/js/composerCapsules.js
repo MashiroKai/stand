@@ -301,7 +301,7 @@ export function petStateKeyForStatus(status) {
 
 /**
  * 指定会话当前状态（同 `sessionStatusSnapshot` 单源）→ 宠物九态键。
- * 供头像面（js/petAvatar.js 的两个挂载点）实时选动作。
+ * 供头像面（唯一解析器 js/botAvatar.js 的 `getStateKey` 注入点）实时选动作。
  * @param {string} sid
  * @returns {string}
  */
@@ -312,7 +312,7 @@ export function petStateKeyForSession(sid) {
   });
   return petStateKeyForStatus(snap.state);
 }
-// 头像面（js/petAvatar.js）的对话窗头挂载点在 botMode.js —— 静态 import 本模块会
+// 头像面（js/botAvatar.js 解析器）的对话窗头挂载点在 botMode.js —— 静态 import 本模块会
 // 闭合 botMode ↔ composerCapsules 的既有依赖环（askPending → chatView → … → botMode），
 // 故按既有桥面（uiBridge）注入读口，不新增静态边（check-circular 零新增 SCC）。
 /** @type {any} */ (uiBridge).petStateKeyForSession = petStateKeyForSession;

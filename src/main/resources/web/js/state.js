@@ -516,7 +516,6 @@ onDeviceSwitch(() => {
  *   getCachedBots?: () => any[],
  *   ensureBotsLoaded?: () => any,
  *   syncUpdatedBotCache?: (bot: any) => any,
- *   renderBotAvatarNode?: (...args: any[]) => any,
  *   openBotProfileModal?: (...args: any[]) => any,
  * }}
  */

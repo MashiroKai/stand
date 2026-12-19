@@ -216,10 +216,10 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   object-fit: cover;
 }
 
-/* 头像面宠物（#4868）：js/petAvatar.js 只在两个头像面（对话窗头 #bot-header-avatar /
-   消息列表 Bot 会话行）且「有合法 pet 且表 200」时把可回落头像节点换成这枚单帧盒；
-   帧位移/表总尺寸在 JS（列数/行号来自 pet 数据），这里管盒子与像素风渲染。无 pet /
-   表失败时节点不存在，原像素/图片头像原样保留。 */
+/* 动态头像（#4868；2026-12-19 统一）：js/botAvatar.js 的唯一解析器在有合法 pet 且资源
+   200 时把可回落头像节点换成这枚单帧盒（动态场景）/ 静态形象（静态场景，见
+   `.bot-avatar-static-img`）。帧位移/表总尺寸在 JS（列数/行号来自 pet 数据），这里管
+   盒子与像素风渲染。无 pet / 资源失败时节点不存在，原像素/图片头像原样保留。 */
 .bot-avatar-pet {
   box-sizing: border-box;
   display: block;

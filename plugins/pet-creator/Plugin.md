@@ -5,15 +5,16 @@
 
 ## 速览
 
-pet-creator 让一个 temp 会话端到端做完「给某个 Bot 做一套会动的形象」：
+pet-creator 让一个 temp 会话端到端做完「给某个 Bot 做一套动态头像」：
 
 ```
 问清想要什么宠物（可选看参考照片）→ 逐态生图（九态各一张 4×2 网格、纯色底，默认全态出齐）
 → 检测网格 + 抠底 + 切帧拼表 + 七道量化闸 → 预览给用户确认
-→ 写回该 Bot 的 pet 声明（头像 / 语音气泡共用同一份）
+→ 写回该 Bot 的 pet 声明（动态头像动画面 / 语音气泡共用同一份 + 静态形象供静态场景）
 ```
 
-产物三件：`sheet.png`（行 = 状态动作、列 = 帧）、`pet.json`（动作表 + 九态映射）、
+产物四件：`sheet.png`（动态头像精灵表：行 = 状态动作、列 = 帧）、`static.png`（**静态形象**：
+idle 首帧，转发 / footer / 通知等静态场景必用）、`pet.json`（动作表 + 九态映射）、
 `manifest.json`（每张来源 prompt / 外观描述块 / 模型 / 各闸读数）。
 外加 `preview.html`（自包含，暗底九态切换，用来肉眼验边缘）。
 
@@ -51,10 +52,12 @@ pet-creator 让一个 temp 会话端到端做完「给某个 Bot 做一套会动
 顺序照引擎 B1 契约 —— **先写字节，再写声明**（声明一落地前端就会去取图，反序有一个取不到图的窗口）：
 
 ```
-PUT /api/bots/<id>/pet/sheet.png      {"dataUrl": "data:image/png;base64,…"}   # 只收 PNG，解码后 ≤ 4MB
+PUT /api/bots/<id>/pet/sheet.png      {"dataUrl": "data:image/png;base64,…"}   # 动态精灵表，只收 PNG，解码后 ≤ 4MB
+PUT /api/bots/<id>/pet/static.png     {"dataUrl": "data:image/png;base64,…"}   # 静态形象（必产，同版本）
 PUT /api/bots/<id>                    {"pet": {kind,frameSize,baseline,cols,rows,actions[],stateMap}}
 GET /api/bots/<id>                    回读 pet（pet.sheet 恒为 null，派生式）
-GET /api/bots/<id>/pet/sheet.png?v=<updatedAt>   回读字节（带版本号破缓存）
+GET /api/bots/<id>/pet/sheet.png?v=<updatedAt>    回读动态精灵表字节（带版本号破缓存）
+GET /api/bots/<id>/pet/static.png?v=<updatedAt>   回读静态形象字节（同版本号破缓存）
 清除形象 = PUT /api/bots/<id> {"pet": null}      （缺 pet 键 = 不动存量）
 ```
 
