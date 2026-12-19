@@ -598,7 +598,7 @@ object AgentCore:
    */
   /**
    * Single source of truth for whether `GenerateImage` is enabled on user-facing
-   * tool faces (Spider / Bot / Temp): compile-time seal AND runtime `imagegen`
+   * tool faces (Main bot / Bot / Temp): compile-time seal AND runtime `imagegen`
    * settings toggle.
    */
   def isImageGenToolEnabled: Boolean =

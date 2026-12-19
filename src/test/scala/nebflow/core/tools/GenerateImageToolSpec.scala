@@ -171,7 +171,7 @@ class GenerateImageToolSpec extends munit.FunSuite:
     assert(!GenerateImageTool.isAuthorizedCaller(rootCtx().copy(depth = 1)))
   }
 
-  test("T5a-2 身份闸：Spider/root、Bot 与 Temp 主会话均放行") {
+  test("T5a-2 身份闸：主 Bot/root、Bot 与 Temp 主会话均放行") {
     val tempCtx = ToolContext(
       projectRoot = os.pwd.toString,
       agentDef = Some(AgentDef(name = "temp", description = "temp")),

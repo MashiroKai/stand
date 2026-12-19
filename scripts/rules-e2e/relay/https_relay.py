@@ -196,7 +196,7 @@ class Relay:
  def rejection_response(self,h,obj):
   identity=uuid.uuid4().hex; obj['record_id']=identity
   self.rejection_event(obj)
-  # Spider 裁定待作者确认：send_error 无异常仅表示响应写出，不代表客户端已接收。
+  # 主 Bot 裁定待作者确认：send_error 无异常仅表示响应写出，不代表客户端已接收。
   delivered=False
   try:
    h.send_error(429); delivered=True

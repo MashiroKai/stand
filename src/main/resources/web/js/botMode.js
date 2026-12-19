@@ -35,6 +35,7 @@ import { attachPetAvatar, syncPetAvatars } from './petAvatar.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
+import { rootGenericName } from './rootName.js';
 import { syncSessionLiveWatch } from './main/sessionLiveWatch.js';
 import { ensureVendorQr } from './vendorQr.js';
 // 作者令 2026-12-14 19:02「调整的时候也要问，是只是调整未来派发，还是全部一起换」：
@@ -3439,7 +3440,7 @@ export function returnToMainSession() {
       if (!botSession) {
         botSession = {
           id: sid,
-          name: defaultBot.name || 'Spider',
+          name: defaultBot.name || rootGenericName(),
           sessionKind: 'bot',
           botId: defaultBot.id,
           createdAt: defaultBot.createdAt || Date.now(),

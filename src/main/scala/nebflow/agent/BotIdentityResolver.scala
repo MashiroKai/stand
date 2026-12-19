@@ -304,7 +304,7 @@ object BotIdentityResolver:
   /**
    * 解析智能体归属 Bot ID：先查注册表祖先链的 `ownerBotId`，
    * 未命中时沿祖先链依次查 `SessionStore.getSessionMeta(sid).botId` 与 `BotStore.findBySessionId(sid)`。
-   * 绝不盲目回退为默认主控 Bot（Spider）。
+   * 绝不盲目回退为默认主控 Bot。
    */
   def resolveBotIdForHierarchy(
     sessionId: String,

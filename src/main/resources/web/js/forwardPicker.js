@@ -18,6 +18,7 @@ import { EVENTS } from './events.js';
 
 import { t } from './i18n.js';
 import state from './state.js';
+import { rootDisplayName } from './rootName.js';
 import * as api from './friendsApi.js';
 import { sendDeviceText } from './dropbox.js';
 import { makeReference } from './refModel.js';
@@ -115,7 +116,8 @@ function groupLabelFor(key) {
 
 function kindBadgeFor(item) {
   if (item.targetKind === 'bot') {
-    if (item.botSubKind === 'spider') return t('forwardPicker.kindSpider');
+    // Compat read: older rows carried the internal key 'spider'; new rows use 'main'.
+    if (item.botSubKind === 'main' || item.botSubKind === 'spider') return t('forwardPicker.kindMainBot');
     if (item.botSubKind === 'temp') return t('forwardPicker.kindTemp');
     return t('forwardPicker.kindBot');
   }
@@ -530,6 +532,7 @@ export async function openForwardPicker(input) {
       conversations,
       bots,
       sessions,
+      mainBotName: rootDisplayName(),
       currentConvId: (!allBot && originConvIds.length === 1) ? originConvIds[0] : null,
       currentSessionId: (allBot && originSessionIds.length === 1) ? originSessionIds[0] : null,
     });

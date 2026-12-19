@@ -328,7 +328,7 @@ class BotUnifyRoutesAndScopeSpec extends CatsEffectSuite:
 
   test("DELETE /api/bots/:id deletes custom bot, cleans botDir, and rejects default bot with 403") {
     val botStore = BotStore.default
-    val defaultBot = botStore.create(name = "Spider", isDefault = true).unsafeRunSync().toOption.get
+    val defaultBot = botStore.create(name = "TestBot", isDefault = true).unsafeRunSync().toOption.get
     val customBot = botStore.create(name = "TempHelper").unsafeRunSync().toOption.get
     botStore.writeBotAvatar(customBot.id, Array[Byte](1, 2, 3)).unsafeRunSync()
     assert(os.exists(botStore.botDir(customBot.id)))

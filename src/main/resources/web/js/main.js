@@ -2529,7 +2529,7 @@ onMessage('sessionList', (msg, view) => {
 
   // Preserve the user's current active session (especially custom bot / temp sessions
   // or any still-valid session) across WS reconnects and listSessions refreshes so a
-  // reconnect never forcibly kicks the user back to the default bot (Spider).
+  // reconnect never forcibly kicks the user back to the default bot.
   const curId = state.activeSessionId;
   const curMeta = curId && Array.isArray(state.sessions)
     ? state.sessions.find(s => s.id === curId)

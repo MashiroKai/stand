@@ -32,7 +32,7 @@ class BotDefaultSlotMigrationSpec extends FunSuite:
   private def legacyRootAgentJson: String =
     s"""{
        |  "name": "Nebula",
-       |  "displayName": "Spider",
+       |  "displayName": "TestBot",
        |  "identityUpdatedAt": 1792904866655,
        |  "enabled": true,
        |  "skills": ["plan", "review"],
@@ -111,7 +111,7 @@ class BotDefaultSlotMigrationSpec extends FunSuite:
     val identity = objOf(root / "agents" / "Nebula" / "agent.json")
     ModelFieldNames.foreach(f => assert(!identity.contains(f), s"root agent.json: '$f' must be stripped"))
     assertEquals(identity("name").flatMap(_.asString), Some("Nebula"))
-    assertEquals(identity("displayName").flatMap(_.asString), Some("Spider"))
+    assertEquals(identity("displayName").flatMap(_.asString), Some("TestBot"))
     assertEquals(identity("identityUpdatedAt").flatMap(_.asNumber).flatMap(_.toLong), Some(1792904866655L))
     assertEquals(identity("enabled").flatMap(_.asBoolean), Some(true))
     assertEquals(identity("skills").flatMap(_.asArray).map(_.flatMap(_.asString)), Some(Vector("plan", "review")))
@@ -306,7 +306,7 @@ class BotDefaultSlotMigrationSpec extends FunSuite:
         .flatMap(_.hcursor.downField("preferred").as[String].toOption),
       Some("legacy/model")
     )
-    assertEquals(objOf(root / "agents" / "Nebula" / "agent.json")("displayName").flatMap(_.asString), Some("Spider"))
+    assertEquals(objOf(root / "agents" / "Nebula" / "agent.json")("displayName").flatMap(_.asString), Some("TestBot"))
   }
 
 end BotDefaultSlotMigrationSpec
