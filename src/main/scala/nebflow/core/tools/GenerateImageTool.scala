@@ -31,9 +31,11 @@ import java.util.UUID
  * ImageGenJobs 台账保留（register/complete/fail）——REST `/api/imagegen` 路由面
  * 与 sidebar 状态投影仍消费它；仅 WS 推送与 agent 唤醒两回填腿退役。
  *
- * 授权面：Nebula 专属——`AgentCore.BotOrchestrationTools` 单点授能 +
- * `BotExclusiveTools` 防声明逃逸 + 本件 `ctx.isMainBot` 身份闸双保险
- * （PopTool POP_NEBULA_ONLY 同款纪律）。
+ * 授权面：Bot 会话与临时会话——`AgentCore.BotOrchestrationTools` 单点授能 +
+ * `BotExclusiveTools` 防声明逃逸 + 本件身份闸双保险（授权判据结构不变；
+ * 2026-12-18 v3 §6 #2 文案统一为「Bot 会话 / 临时会话」措辞）。
+ * 展示时入库（P4）：saveImage 后把图复制到 `uploads/<sid>/<sha256>.<ext>`
+ * （origin=generated），台账与 Pop 载荷使用稳定路径 + `mediaId`；原 imagegen/ 文件保留。
  */
 object GenerateImageTool extends Tool:
   private val logger = NebflowLogger.forName("stand.imagegen.tool")
@@ -105,7 +107,7 @@ object GenerateImageTool extends Tool:
       IO.pure(
         Left(
           ToolError(
-            "GenerateImage is only available in main/Bot/Temp sessions (IMAGEGEN_ROOT_ONLY) — delegates use the imagegen plugin instead."
+            "GenerateImage is only available in Bot and Temp sessions (IMAGEGEN_ROOT_ONLY) — background/delegate sessions use the imagegen plugin instead."
           )
         )
       )
@@ -151,12 +153,27 @@ object GenerateImageTool extends Tool:
               .attempt
               .flatMap {
                 case Right(path) =>
-                  IO.delay(ImageGenJobs.complete(jobId, path)) *>
+                  // P4：展示时入库（best-effort）。成功则台账 / Pop 载荷用稳定路径 + mediaId；
+                  // 失败或缺 sid 时保持原路径展示。原 imagegen/ 文件保留不删。
+                  val ingested =
+                    try
+                      ctx.sessionId.flatMap { sid =>
+                        nebflow.core.media.MediaIngest.ingestGeneratedImage(
+                          nebflow.shared.PathUtil.dataRoot,
+                          sid,
+                          java.nio.file.Paths.get(path),
+                          path.split("[/\\\\]").lastOption.getOrElse(s"$jobId.png")
+                        )
+                      }
+                    catch case _: Throwable => None
+                  val finalPath = ingested.map(_.stablePath).getOrElse(path)
+                  val mediaId = ingested.map(_.itemId)
+                  IO.delay(ImageGenJobs.complete(jobId, finalPath)) *>
                     logger.info(
-                      s"imagegen job $jobId completed -> $path",
+                      s"imagegen job $jobId completed -> $finalPath",
                       "sessionId" -> ctx.sessionId.getOrElse("")
                     ) *>
-                    IO.pure(Right(popResult(jobId, path)))
+                    IO.pure(Right(popResult(jobId, finalPath, mediaId, ingested.map(_.name))))
                 case Left(e) =>
                   val msg = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
                   failJob(jobId, ctx, s"save failed: $msg")
@@ -176,10 +193,10 @@ object GenerateImageTool extends Tool:
    * 前端 isPopPayload/buildPopArtifactRow 单点消费，不另造第二张卡的面。
    * 内联腿不走：字节刚落盘，nf-file 票据链按路径取数（Pop 票据腿同款）。
    */
-  private def popResult(jobId: String, path: String): String =
+  private def popResult(jobId: String, path: String, mediaId: Option[String] = None, displayName: Option[String] = None): String =
     // 文件名派生须吃双分隔符（debt-scala-final 批 2026-12-03）：Windows 实收路径是
     // `\`——split('/') 会把整条路径当 name 落进 Pop 载荷（前端卡片名/台账 jobId 双坏）。
-    val name = path.split("[/\\\\]").lastOption.getOrElse(jobId)
+    val name = displayName.filter(_.trim.nonEmpty).getOrElse(path.split("[/\\\\]").lastOption.getOrElse(jobId))
     val ext = name.split('.').lastOption.getOrElse("png")
     val size =
       try Files.size(java.nio.file.Paths.get(path))
@@ -200,7 +217,7 @@ object GenerateImageTool extends Tool:
           "path" -> path.asJson,
           "size" -> size.asJson,
           "ext" -> ext.asJson
-        )
+        ).deepMerge(mediaId.fold(Json.obj())(m => Json.obj("mediaId" -> m.asJson)))
       )
     )
     s"$PopSentinel${payload.noSpaces}"

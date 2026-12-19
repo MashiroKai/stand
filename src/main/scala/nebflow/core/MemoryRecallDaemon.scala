@@ -253,6 +253,7 @@ object MemoryRecallDaemon:
                 logLine *> state.set(st.copy(warnedNoTool = true)).as(TickOutcome.NoTool)
               case Some(tool) =>
                 fingerprintGate(dataRoot, state, st, now)(runUpdate(tool, dataRoot))
+                  .flatTap(_ => syncMedia(dataRoot))
             }
           else
             fingerprintGate(dataRoot, state, st, now) {
@@ -267,9 +268,31 @@ object MemoryRecallDaemon:
                   }
                   .map { st2 => (st2.messages.toLong, st2.totalMessages) }
               )
-            }
+            }.flatTap(_ => syncMedia(dataRoot))
         end if
     yield outcome
+
+  /**
+   * 媒体索引守护增量（P7，方案 v3 §8.1/§9）：按会话与 social.db 指纹增量
+   * （未变即跳过；归档只扫新增/变化快照），不阻塞启动、不预建全库。
+   * best-effort：失败只记 debug，绝不影响召回入库与主链路。
+   */
+  private def syncMedia(dataRoot: os.Path): IO[Unit] =
+    IO.blocking {
+      try
+        val st = nebflow.core.media.MediaIndexEngine.syncChanged(dataRoot)
+        if st.items > 0 || st.social > 0 then
+          Some(
+            s"[media-index] sync: sessions=${st.sessions} items=${st.items} archives=${st.archives} social=${st.social} (${st.durationMs}ms)"
+          )
+        else None
+      catch
+        case e: Throwable =>
+          Some(s"[media-index] sync failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
+    }.flatMap {
+      case Some(line) => logger.debug(line)
+      case None => IO.unit
+    }.handleError(_ => ())
 
   /** 脏探测门：NoData / CleanSkip 短路；有增量即占窗执行（先记后跑）。 */
   private def fingerprintGate(

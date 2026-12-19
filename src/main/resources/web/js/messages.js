@@ -4404,6 +4404,187 @@ function attachmentPreviewableOf(kind, src, name) {
       : canPreviewLocalPath(src.path)));
 }
 
+/** 社交三窗的媒体索引 scope（媒体查看器统一索引批 P5，定稿 §5.2）。 */
+function fmMediaScopeOf(conv) {
+  if (!conv) return '';
+  if (conv.kind === 'group') return 'group';
+  if (conv.kind === 'device') return 'device';
+  return 'friend';
+}
+
+/** 社交消息行上的媒体定位元数据（msg_key = social:<convId>:<msgId>，定稿 §2.3）。 */
+function fmDomMediaMeta(el, conv) {
+  const row = el && typeof el.closest === 'function' ? el.closest('[data-message-id]') : null;
+  const msgId = row && row.dataset ? String(row.dataset.messageId || '') : '';
+  const ts = Number(row && row.dataset ? (row.dataset.createdAt || 0) : 0) || 0;
+  const convId = conv && conv.conversationId ? String(conv.conversationId) : '';
+  return { msgId, ts, msgKey: (msgId && convId) ? `social:${convId}:${msgId}` : '', row };
+}
+
+/**
+ * 收集好友/群聊/设备会话窗当前 DOM 的媒体项（零延迟项，供 mediaCursor 合并 + 定位）。
+ * 与主会话 collectSessionMedia 同口径：只收已水合的图片/视频面，跳过引用块/隐藏项。
+ * @param {Element|null} anchorEl 被点元素
+ * @param {any} conv 当前会话
+ * @returns {{items: any[], index: number}|null}
+ */
+function collectFmSessionMedia(anchorEl, conv) {
+  const flow = modalEls && modalEls.flow ? modalEls.flow : null;
+  if (!flow) return null;
+  if (anchorEl && !flow.contains(anchorEl)) return null;
+  /** @type {Array<{item: any, raw: any, el: Element}>} */
+  const entries = [];
+  const nodes = flow.querySelectorAll('.pop-stack-area, .pop-media-flat, img.nf-zoom-img');
+  for (const el of nodes) {
+    if (el.closest('.option-box, .msg-quote, .quote-block, [hidden]')) continue;
+    if (el.classList.contains('pop-stack-area') || el.classList.contains('pop-media-flat')) {
+      const faces = /** @type {any} */ (el).popFaces;
+      if (!Array.isArray(faces)) continue;
+      const meta = fmDomMediaMeta(el, conv);
+      for (const face of faces) {
+        if (!face || !face.item) continue;
+        const k = face.item.kind === 'video' ? 'video' : 'image';
+        const els = Array.isArray(face.els) ? face.els : [];
+        const mediaEl = els.find((x) => x instanceof HTMLImageElement && x.complete && x.naturalWidth > 0 && (x.currentSrc || x.src))
+          || els.find((x) => (x instanceof HTMLImageElement || x instanceof HTMLVideoElement) && (x.currentSrc || x.src) && x.dataset.nfMediaFailed !== '1')
+          || null;
+        const src = mediaEl ? (mediaEl.currentSrc || mediaEl.src || '') : '';
+        if (!src) continue;
+        const itemName = face.item.name || (mediaEl && (mediaEl.alt || (mediaEl.dataset && mediaEl.dataset.nfName))) || '';
+        const rowWrap = meta.row;
+        const item = {
+          kind: k,
+          name: itemName,
+          src,
+          previewSrc: mediaEl instanceof HTMLImageElement ? src : '',
+          _anchorEl: mediaEl || el,
+          ...(meta.msgId ? { msgId: meta.msgId, messageId: meta.msgId } : {}),
+          ...(meta.msgKey ? { msgKey: meta.msgKey } : {}),
+          ...(meta.ts ? { ts: meta.ts } : {}),
+          ...(rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+            ? { onQuote: (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it) } : {}),
+        };
+        entries.push({ item, raw: face.item, el: mediaEl || el });
+      }
+      continue;
+    }
+    if (el.matches('img.nf-zoom-img')) {
+      if (el.closest('.pop-stack-area, .pop-media-flat')) continue;
+      const img = /** @type {HTMLImageElement} */ (el);
+      if (!(img.complete && img.naturalWidth > 0)) continue;
+      const src = img.currentSrc || img.src || '';
+      if (!src) continue;
+      const meta = fmDomMediaMeta(img, conv);
+      const dsPath = (img.dataset && img.dataset.nfMdPath) || '';
+      const rowWrap = meta.row;
+      const item = {
+        kind: 'image',
+        name: img.alt || '',
+        src,
+        path: dsPath,
+        previewSrc: src,
+        _anchorEl: img,
+        ...(meta.msgId ? { msgId: meta.msgId, messageId: meta.msgId } : {}),
+        ...(meta.msgKey ? { msgKey: meta.msgKey } : {}),
+        ...(meta.ts ? { ts: meta.ts } : {}),
+        ...(rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+          ? { onQuote: (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it) } : {}),
+      };
+      entries.push({ item, raw: null, el: img });
+    }
+  }
+  if (!entries.length) return null;
+  let idx = -1;
+  if (anchorEl) {
+    idx = entries.findIndex((e) => e.el === anchorEl);
+    if (idx < 0) idx = entries.findIndex((e) => e.el.contains(anchorEl) || anchorEl.contains(e.el));
+  }
+  if (idx < 0) return null;
+  return { items: entries.map((e) => e.item), index: idx };
+}
+
+/**
+ * 打开好友/群聊/设备媒体画廊：DOM 项零延迟出图 + mediaCursor 全历史游标
+ * （scope=friend|group|device，id=<convId>；定稿 §5.2 / §7.3）。接口失败/未就绪
+ * 时游标自动退化到 DOM 项（正常看图）。返回 { opened }。
+ * @param {any} conv @param {Element|null} anchorEl
+ * @param {any[]} fallbackItems @param {number} fallbackIndex
+ * @param {any} overrideItem 被点项的画廊侧增强（fetchOriginal 等，可选）
+ * @param {((it: any) => any)|null} quoteHandler
+ */
+function openFmMediaGallery(conv, anchorEl, fallbackItems, fallbackIndex, overrideItem, quoteHandler) {
+  const src = collectFmSessionMedia(anchorEl, conv);
+  let items = src ? src.items : fallbackItems;
+  let index = src ? src.index : fallbackIndex;
+  if (overrideItem && items[index]) {
+    items = items.slice();
+    items[index] = { ...items[index], ...overrideItem };
+  }
+  const scope = fmMediaScopeOf(conv);
+  const convId = conv && conv.conversationId ? String(conv.conversationId) : '';
+  return Promise.all([import('./lightbox.js'), import('./mediaCursor.js')]).then(([lb, mc]) => {
+    /** @type {any} */ const opts = {};
+    opts.onLocate = (it) => {
+      const mid = it && (it.messageId || it.msgId || (it.msgKey ? String(it.msgKey).split(':').pop() : ''));
+      return revealMessageAround(mid);
+    };
+    if (typeof quoteHandler === 'function') opts.onQuote = quoteHandler;
+    if (scope && convId) {
+      opts.cursor = mc.createMediaCursor({ scope, id: convId, domItems: items, index });
+    }
+    return { opened: lb.openImageGallery(items, index, opts) };
+  });
+}
+
+/** 行定位 + 闪烁（好友/群聊窗 around 跳转与既有 revealMessage 共用一脚）。 */
+function flashFmRow(node) {
+  if (!node) return;
+  node.scrollIntoView({ block: 'center' });
+  node.classList.add('fm-reveal-flash');
+  setTimeout(() => node.classList.remove('fm-reveal-flash'), 1700);
+}
+
+/**
+ * 好友/群聊「定位到消息」（媒体查看器统一索引批 P5，定稿 §5.4）：
+ *   · 目标已在当前 DOM → 滚动居中 + fm-reveal-flash；
+ *   · 不在窗口 → 调 `GET /api/conversations/{id}/messages?around=<msgId>&before=25&after=25`
+ *     （本地 social.db 窗口）→ 整窗替换/重载为目标附近消息 → 居中闪烁；
+ *   · 目标不在本地历史 → 明确提示「消息不在本地历史」，不空转。
+ * @param {string|number} messageId @returns {Promise<boolean>}
+ */
+export async function revealMessageAround(messageId) {
+  if (!modalEls) return false;
+  const id = String(messageId == null ? '' : messageId);
+  if (!id) { window.__showToast?.(t('media.locateNotFound'), 'info'); return false; }
+  const conv = currentConv();
+  if (!conv) return false;
+  cancelReadingRestore();
+  const flow = modalEls.flow;
+  const findNode = () => flow.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+  const already = findNode();
+  if (already) { flashFmRow(already); return true; }
+  let res = null;
+  let failed = false;
+  try {
+    res = await api.getMessagesAround(conv.conversationId, { around: id, before: 25, after: 25 });
+  } catch (e) { failed = true; }
+  if (!modalEls || currentConv() !== conv) return false;
+  const msgs = res && Array.isArray(res.messages) ? res.messages : (Array.isArray(res) ? res : []);
+  if (failed || !res || res.found === false || !msgs.length) {
+    window.__showToast?.(t(failed ? 'media.locateFailed' : 'media.locateNotFound'), 'info');
+    return false;
+  }
+  // 整窗替换为目标附近窗口（本地窗口；不触 #chat / 好友列表分页状态）。
+  chatMsgs = filterClearedMessages(conv.conversationId, msgs);
+  oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
+  hasMoreHistory = res.hasMore === true;
+  renderMessages(chatMsgs, { stickBottom: false });
+  const node = findNode();
+  if (!node) { window.__showToast?.(t('media.locateNotFound'), 'info'); return false; }
+  flashFmRow(node);
+  return true;
+}
+
 /** 叠卡媒体组（**≥2 件媒体**的标准形态，fm-att-component-lib 批 2026-11-02 · 作者令
  *  「多图/视频的叠卡形态没做——推翻上批『不做叠卡、保留逐卡』申报」）：标准组件
  *  `buildMediaStack` **逐字调用**（固定 220×280 卡面 + 扑克扇形展开 + 「展开 N」张数
@@ -4424,7 +4605,7 @@ function attachmentPreviewableOf(kind, src, name) {
  *     「展开钮位置与主会话不同」。组件默认几何 = 主会话逐字同款，宿主零覆盖。
  *  数据能力申报（非视觉）：好友/群视频字节腿 = 鉴权路由**整件**下载（`/api/friends/
  *  attachments/{id}` 无 Range 流式），设备 path 腿 = 票据 URL 流式——形态两腿同款。 */
-function buildMediaStackGroup(entrys) {
+function buildMediaStackGroup(entrys, conv) {
   const items = entrys.map(e => mediaItemOf(e.att, e.name));
   const area = buildMediaStack(items, {
     onOpen: (item, index) => {
@@ -4452,14 +4633,14 @@ function buildMediaStackGroup(entrys) {
           const single = () => Promise.resolve(previewAttachmentOf(e.att, clickedImg, e.kind, e.src))
             .then(need => { if (need) modalToast(t('messages.attachPreviewFailed')); })
             .catch(() => modalToast(t('messages.attachPreviewFailed')));
-          import('./lightbox.js')
-            .then((lb) => {
-              const rowWrap = area.closest('[data-message-id]');
-              const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
-                ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
-                : null;
-              if (!lb.openImageGallery(group, gi, onQuote ? { onQuote } : undefined)) single();
-            })
+          const rowWrap = area.closest('[data-message-id]');
+          const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+            ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
+            : null;
+          // 好友/群聊/设备画廊接 mediaCursor 全历史游标（定稿 §5.2 / §7.3）：DOM 项零延迟出图，
+          // 接口失败自动退化 DOM 项；失败/未开启退回既有单件预览腿。
+          openFmMediaGallery(conv || currentConv(), clickedImg, group, gi, null, onQuote)
+            .then((res) => { if (!res || !res.opened) single(); })
             .catch(single);
           return;
         }
@@ -4645,7 +4826,6 @@ export function previewAttachmentOf(att, card, kind, src) {
       const mr = await import('./mediaOpenRoute.js');
       const mediaType = mr.mediaKind({ name });
       const source = src || {};
-      const lb = await import('./lightbox.js');
       let item = { kind: mediaType, name };
       if (kind === 'device' && source.kind === 'blob' && source.file) item.blob = source.file;
       else if (kind === 'device' && source.kind === 'path' && source.path) item.path = source.path;
@@ -4681,10 +4861,11 @@ export function previewAttachmentOf(att, card, kind, src) {
       const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
         ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
         : null;
-      const quoteOpt = onQuote ? { onQuote } : undefined;
-      if (!lb.openImageGallery([item], 0, quoteOpt)) {
+      const conv = currentConv();
+      const res = await openFmMediaGallery(conv, thumb || card, [item], 0, item, onQuote);
+      if (!res || !res.opened) {
         if (!thumbUrl) throw new Error('No media source');
-        lb.openImageGallery([{ kind: mediaType, name, src: thumbUrl }], 0, quoteOpt);
+        await openFmMediaGallery(conv, thumb || card, [{ kind: mediaType, name, src: thumbUrl }], 0, null, onQuote);
       }
     })().catch(() => window.__showToast?.(t('messages.attachPreviewFailed'), 'error'));
     return false;
@@ -4700,9 +4881,8 @@ export function previewAttachmentOf(att, card, kind, src) {
         const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
           ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
           : null;
-        const quoteOpt = onQuote ? { onQuote } : undefined;
-        import('./lightbox.js')
-          .then((lb) => { if (!lb.openImageGallery([{ kind: 'image', name, src: url }], 0, quoteOpt)) fallBack(); })
+        openFmMediaGallery(currentConv(), img || card, [{ kind: 'image', name, src: url }], 0, null, onQuote)
+          .then((res) => { if (!res || !res.opened) fallBack(); })
           .catch(fallBack);
         return false;   // 画廊已开（或异步腿自兜底）：不给 attachPreviewFailed 降级
       }
@@ -5676,7 +5856,7 @@ function fmBodyParts(m, conv, atts) {
  *  「下载统一进 footer，多件走整组键」——卡尾恒为「在 Canvas 打开」，卡不再挂下载键）。
  *  媒体件 entry = {att, kind, name, src, itemKind, downloadable}（叠卡动作/字节腿
  *  按件闭包引用）。 */
-function attachmentCards(atts) {
+function attachmentCards(atts, conv) {
   const mediaEntrys = [];
   const fileEntrys = [];
   for (const att of atts) {
@@ -5695,7 +5875,7 @@ function attachmentCards(atts) {
   const cards = [];
   if (!mediaEntrys.length && !fileEntrys.length) return { cards, dlKeys: [] };
   if (mediaEntrys.length >= 2) {
-    const stack = buildMediaStackGroup(mediaEntrys);
+    const stack = buildMediaStackGroup(mediaEntrys, conv);
     if (stack) cards.push(stack);
   } else {
     mediaEntrys.forEach(e => cards.push(attachmentCard(e.att)));
@@ -6038,7 +6218,7 @@ function friendRowSpec(m, conv, getWrap) {
   const atts = Array.isArray(m.attachments) ? m.attachments : [];
   const timeMs = toEpochMs(m.createdAt);
   const parts = fmBodyParts(m, conv, atts);
-  const plan = attachmentCards(atts);
+  const plan = attachmentCards(atts, conv);
   const bot = senderBotOf(m);
   const actions = fmRowActions(getWrap, conv, m);
   // 文件下载键 = 行 footer 的一部分（作者令批2：下载统一进 footer，多件走整组键）：
@@ -6806,9 +6986,7 @@ export async function revealMessage(messageId) {
   }
   const node = modalEls.flow.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
   if (!node) return false;
-  node.scrollIntoView({ block: 'center' });
-  node.classList.add('fm-reveal-flash');
-  setTimeout(() => node.classList.remove('fm-reveal-flash'), 1700);
+  flashFmRow(node);
   return true;
 }
 

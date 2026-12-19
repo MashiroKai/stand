@@ -3085,6 +3085,17 @@ export default {
   'lightbox.originalLoaded': '原图',
   'lightbox.originalRetry': '查看原图 · 重试',
   'lightbox.originalProgress': '原图加载中 {pct}%',
+  // 媒体查看器统一索引批（2026-12-18）：定位到消息（P6）+ 社交 around 窗口（P5）。
+  'lightbox.locateMessage': '定位到消息',
+  'media.locateNotFound': '消息不在本地历史',
+  'media.locateFailed': '未能在会话中定位该消息',
+  'media.archiveBanner': '历史归档 · 只读片段 · 返回当前对话',
+  'media.archiveLoading': '正在读取归档…',
+  'media.archiveMissing': '归档中未找到这条消息',
+  'media.archiveError': '读取归档消息窗口失败',
+  'media.archiveBack': '返回当前对话',
+  'media.archiveMockTarget': '（开发模拟）归档窗口中的目标消息',
+  'media.archiveMockLine': '归档上下文消息 #{n}',
   // 媒体压缩批 P1（2026-12-16）：视频气泡/画廊的大小与 Phase 2 切换文案。
   'media.videoSize': '视频 {size}',
   'media.originalVideo': '原视频 {size}',

@@ -95,6 +95,8 @@ export const EVENTS = Object.freeze({
   NF_SESSION_RUNTIME_UPDATED: 'nf:session-runtime-updated',
   FILE_EXTERNAL_CHANGE: 'nf-file-external-change',
   NF_HISTORY_ANCHOR_RESULT: 'nf-history-anchor-result',
+  // 媒体查看器「定位到消息」P6：getArchivedMessageWindow 的归档窗口应答帧。
+  NF_ARCHIVE_WINDOW_RESULT: 'nf-archive-window-result',
   SESSION_COMPACTING: 'session-compacting',
   AGENT_IDENTITY_CHANGED: 'nebflow-agent-identity-changed',
   CONFIG_UPDATED: 'nf:config-updated',

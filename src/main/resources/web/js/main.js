@@ -3118,6 +3118,11 @@ onMessage('historyPage', (msg, view) => {
   }
 });
 
+// 媒体统一索引批 P6：只读归档窗口应答（chatArchiveWindow.js 监听 EVENTS.NF_ARCHIVE_WINDOW_RESULT）。
+onMessage('archivedMessageWindow', (msg) => {
+  window.dispatchEvent(new CustomEvent(EVENTS.NF_ARCHIVE_WINDOW_RESULT, { detail: msg || {} }));
+});
+
 onMessage('historyAnchorResult', (msg, view) => {
   const dispatchAnchor = (applied) => {
     window.dispatchEvent(new CustomEvent(EVENTS.NF_HISTORY_ANCHOR_RESULT, {

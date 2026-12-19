@@ -479,7 +479,9 @@ const TERMINAL_MSG_TYPES = new Set([
   'cancelAgentResult', // management panel stop action result (2026-08-23 upgrade)
   'historyPage', // flow agent popups receive historyPage with their own sessionId
   'historyPageError',
-  'historyAnchorResult'
+  'historyAnchorResult',
+  // 媒体统一索引批 P6：getArchivedMessageWindow 应答（±25 条只读归档窗口）。
+  'archivedMessageWindow'
 ]);
 const STREAM_MSG_TYPES = new Set([
   'thinkingDelta', 'textDelta', 'textDone', 'streamReset',

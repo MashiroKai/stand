@@ -225,6 +225,7 @@ private[gateway] object WsSessionChatHandlers:
     "getHeldReceipts" -> handleGetHeldReceipts,
     "getHistory" -> handleGetHistory,
     "locateHistoryAnchor" -> handleLocateHistoryAnchor,
+    "getArchivedMessageWindow" -> handleGetArchivedMessageWindow,
     "listAgents" -> handleListAgents,
     "listAgentSessions" -> handleListAgentSessions,
     "listSessions" -> handleListSessions,
@@ -2439,6 +2440,148 @@ private[gateway] object WsSessionChatHandlers:
         }
     end if
   end handleLocateHistoryAnchor
+
+  /**
+   * 媒体查看器 P6（方案 v3 §7.4）：只读归档窗口 `getArchivedMessageWindow` →
+   * `archivedMessageWindow`。目标 ±before/after 条（默认 25/25），跨段补齐 ≤100 条 /
+   * 512KB；媒体条目走 `/api/media/{itemId}`（media 数组给 itemId）。不写任何状态。
+   */
+  private def handleGetArchivedMessageWindow(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val c = json.hcursor
+    val sessionId = c.downField("sessionId").as[String].getOrElse("")
+    val requestId = c.downField("requestId").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val midOpt = c.downField("mid").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val tsOpt = c.downField("ts").as[Option[Long]].getOrElse(None).filter(_ > 0L)
+    val roleOpt = c.downField("role").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val beforeCount = math.max(0, math.min(c.downField("before").as[Int].getOrElse(25), 100))
+    val afterCount = math.max(0, math.min(c.downField("after").as[Int].getOrElse(25), 100))
+    def withRid(j: io.circe.Json): io.circe.Json =
+      requestId.fold(j)(rid => j.deepMerge(Json.obj("requestId" -> rid.asJson)))
+    def reply(j: io.circe.Json): IO[Unit] =
+      wsSend(withRid(Json.obj("type" -> "archivedMessageWindow".asJson, "sessionId" -> sessionId.asJson).deepMerge(j)))
+    if sessionId.isEmpty then IO.unit
+    else
+      IO.blocking {
+        val dataRoot = PathUtil.dataRoot
+        val compDir = dataRoot / "sessions" / sessionId / "compaction"
+        if !os.isDir(compDir) then None
+        else
+          val parsedTarget = midOpt.flatMap(nebflow.core.media.MediaArchiveWindow.parseTarget)
+          val targetTs = parsedTarget.map(_._1).orElse(tsOpt).getOrElse(0L)
+          val targetRole = parsedTarget.map(_._2).filter(_.nonEmpty).orElse(roleOpt.map { r =>
+            if r == "user" then "user" else "ai"
+          }).getOrElse("")
+          val tolerance = parsedTarget.map(_._3).getOrElse(2000L)
+          val files = os.list(compDir).toList
+            .filter(p => os.isFile(p) && p.last.endsWith("-before.json"))
+            .flatMap(p => nebflow.core.media.MediaArchiveWindow.snapshotTimeMs(p.last).map(t => (t, p)))
+          val ordered =
+            if targetTs > 0L then
+              val later = files.filter(_._1 >= targetTs).sortBy(_._1)
+              val earlier = files.filter(_._1 < targetTs).sortBy(-_._1)
+              later ++ earlier
+            else files.sortBy(-_._1)
+          val candidates = ordered.take(6)
+          def matchRow(row: nebflow.core.media.MediaArchiveWindow.ArchiveRow, exactMidOnly: Boolean): Boolean =
+            val byMid = midOpt.exists(m => row.mid == m)
+            if byMid then true
+            else if exactMidOnly then false
+            else
+              val tsOk = targetTs > 0L && math.abs(row.ts - targetTs) <= tolerance
+              val roleOk = targetRole.isEmpty || targetRole == row.role
+              tsOk && roleOk
+          var result: Option[(List[nebflow.core.media.MediaArchiveWindow.ArchiveRow], Int, Boolean)] = None
+          val it = candidates.iterator
+          while it.hasNext && result.isEmpty do
+            val (_, f) = it.next()
+            val rows = nebflow.core.media.MediaArchiveWindow.readArchiveRows(f)
+            val idxExact = rows.indexWhere(r => matchRow(r, exactMidOnly = true))
+            val idx = if idxExact >= 0 then idxExact else rows.indexWhere(r => matchRow(r, exactMidOnly = false))
+            if idx >= 0 then
+              val start0 = math.max(0, idx - beforeCount)
+              val end0 = math.min(rows.length, idx + afterCount + 1)
+              var ws = rows.slice(start0, end0)
+              var offset = idx - start0
+              val maxMsgs = math.min(100, beforeCount + afterCount + 1)
+              if ws.length > maxMsgs then
+                val half = maxMsgs / 2
+                val s = math.max(0, idx - half)
+                val e = math.min(rows.length, s + maxMsgs)
+                ws = rows.slice(s, e)
+                offset = idx - s
+              def rowBytes(r: nebflow.core.media.MediaArchiveWindow.ArchiveRow): Int =
+                r.mid.length + r.text.length + r.toolName.length + 64
+              var totalBytes = ws.map(rowBytes).sum
+              var from = 0
+              var to = ws.length
+              while totalBytes > 512 * 1024 && (to - from) > 1 do
+                if offset > (to - from) / 2 then
+                  totalBytes -= rowBytes(ws(from)); from += 1; offset -= 1
+                else
+                  to -= 1; totalBytes -= rowBytes(ws(to))
+              val finalWs = ws.slice(from, to)
+              val hasMore = (start0 > 0) || (end0 < rows.length)
+              result = Some((finalWs, offset, hasMore))
+          result match
+            case None => None
+            case Some((windowRows, _, hasMore)) =>
+              val mediaByKey = scala.util.Try {
+                nebflow.core.media.MediaIndexStore.withRead(dataRoot) { conn =>
+                  nebflow.core.media.MediaIndexStore
+                    .itemsByMsgKeys(conn, sessionId, windowRows.map(_.mid))
+                    .groupBy(_.msgKey)
+                }
+              }.toOption.flatten.getOrElse(Map.empty)
+              val msgsJson = windowRows.map { r =>
+                val media = mediaByKey.getOrElse(r.mid, Nil).map { it =>
+                  Json.obj(
+                    "itemId" -> it.itemId.asJson,
+                    "kind" -> it.mediaKind.asJson,
+                    "name" -> it.name.asJson
+                  )
+                }
+                val base = Json.obj(
+                  "mid" -> r.mid.asJson,
+                  "ts" -> r.ts.asJson,
+                  "role" -> r.role.asJson,
+                  "text" -> r.text.asJson
+                )
+                val withTool =
+                  if r.kind == "tool" then base.deepMerge(Json.obj("kind" -> "tool".asJson, "toolName" -> r.toolName.asJson))
+                  else base
+                if media.nonEmpty then withTool.deepMerge(Json.obj("media" -> Json.arr(media*))) else withTool
+              }
+              Some((msgsJson, hasMore))
+      }.attempt.flatMap {
+        case Right(Some((msgs, hasMore))) =>
+          reply(
+            Json.obj(
+              "found" -> true.asJson,
+              "hasMore" -> hasMore.asJson,
+              "archived" -> true.asJson,
+              "messages" -> Json.arr(msgs*)
+            )
+          )
+        case Right(None) =>
+          reply(Json.obj("found" -> false.asJson, "hasMore" -> false.asJson, "messages" -> Json.arr()))
+        case Left(e) =>
+          reply(
+            Json.obj(
+              "found" -> false.asJson,
+              "hasMore" -> false.asJson,
+              "messages" -> Json.arr(),
+              "error" -> Option(e.getMessage).getOrElse(e.getClass.getSimpleName).asJson
+            )
+          )
+      }
+  end handleGetArchivedMessageWindow
 
   private def handleListAgents(
     ctx: WsDispatchCtx,

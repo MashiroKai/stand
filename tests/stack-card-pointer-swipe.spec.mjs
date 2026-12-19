@@ -331,11 +331,12 @@ try {
       await page.waitForSelector('.nf-lightbox.on .nf-lightbox-img.loaded', { timeout: 10000 });
       const lbState = await page.evaluate(() => ({
         alt: document.querySelector('.nf-lightbox-img')?.getAttribute('alt') || '',
-        pager: document.querySelector('.nf-lightbox-pager')?.textContent || '',
+        index: document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') || '',
+        pagerEl: !!document.querySelector('.nf-lightbox-pager'),
       }));
       const expectedName = target.kind === 'ask' ? 'stack-a2.png' : 'pop-p2.png';
       assert.ok(
-        lbState.alt.includes(expectedName) && lbState.pager.includes('2 /'),
+        lbState.alt.includes(expectedName) && lbState.index === '1' && lbState.pagerEl === false,
         `${target.name}/${theme}: click opens current front card (index 1, got ${JSON.stringify(lbState)})`
       );
       await page.locator('.nf-lightbox-close').click();

@@ -796,6 +796,55 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
           SocialMessageWindow(raw.take(boundedLimit).reverse, hasBefore = hasBefore, hasAfter = false)
     }.map(_.map(_.getOrElse(SocialMessageWindow(Nil, hasBefore = false, hasAfter = false))))
 
+  /**
+   * 媒体查看器统一索引批 P5（定稿 §5.4）：`around=<messageId>&before=25&after=25`
+   * 本地 keyset 窗口（带完整附件载荷）——一次请求到位，绕过前端逐页翻。
+   * 返回 (记录, 前有更多, 后有更多, 目标是否存在)。
+   */
+  def listMessagesAroundWithMedia(
+    conversationId: String,
+    aroundId: Long,
+    beforeCount: Int = 25,
+    afterCount: Int = 25
+  ): IO[Either[SocialStoreError, (List[StoredMessageRecord], Boolean, Boolean, Boolean)]] =
+    val bCount = math.max(0, math.min(beforeCount, 200))
+    val aCount = math.max(0, math.min(afterCount, 200))
+    val cols =
+      "message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, media_path, mentions_json"
+    withRead { conn =>
+      def query(sql: String, setup: PreparedStatement => Unit): List[StoredMessageRecord] =
+        val ps = conn.prepareStatement(sql)
+        try
+          setup(ps)
+          val rs = ps.executeQuery()
+          try
+            val buf = List.newBuilder[StoredMessageRecord]
+            while rs.next() do buf += readStoredMessageRecord(conversationId, rs)
+            buf.result()
+          finally rs.close()
+        finally ps.close()
+
+      val anchor = query(
+        s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id = ? LIMIT 1",
+        ps => { ps.setString(1, conversationId); ps.setLong(2, aroundId) }
+      )
+      if anchor.isEmpty then (Nil, false, false, false)
+      else
+        val beforeRows = query(
+          s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id < ? ORDER BY message_id DESC LIMIT ?",
+          ps => { ps.setString(1, conversationId); ps.setLong(2, aroundId); ps.setInt(3, bCount + 1) }
+        )
+        val hasBefore = beforeRows.size > bCount
+        val beforeMsgs = beforeRows.take(bCount).reverse
+        val afterRows = query(
+          s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id > ? ORDER BY message_id ASC LIMIT ?",
+          ps => { ps.setString(1, conversationId); ps.setLong(2, aroundId); ps.setInt(3, aCount + 1) }
+        )
+        val hasAfter = afterRows.size > aCount
+        val afterMsgs = afterRows.take(aCount)
+        (beforeMsgs ++ anchor ++ afterMsgs, hasBefore, hasAfter, true)
+    }.map(_.map(_.getOrElse((Nil, false, false, false))))
+
   def searchMessages(
     query: String,
     scope: String = "all",
