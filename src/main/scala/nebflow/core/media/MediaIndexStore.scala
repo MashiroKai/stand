@@ -637,6 +637,17 @@ object MediaIndexStore:
     }
     n
 
+  /**
+   * 删除侧媒体行清理（P7 会话删除/清空历史的对账半边）：media.db 尚未存在时
+   * **纯 no-op**——绝不因删除而物化一个只有媒体四表的 memory.db。该半成品库会把
+   * `/api/search/chat` 的引擎分支（ChatSearchRoutes 按 `os.isFile(dbPathOf)` 选边）
+   * 翻到 RecallEngine 半边，而其 `sessions` 表未初始化（只读连接不建表）⇒ 全量 503，
+   * 直到 recall 侧可写初始化为止。删除一个无媒体的会话不该留下任何副作用。
+   */
+  def deleteSessionMediaIfPresent(dataRoot: os.Path, sessionKey: String): Int =
+    if os.isFile(dbPathOf(dataRoot)) then withWriteTx(dataRoot)(deleteSessionMedia(_, sessionKey))
+    else 0
+
   /** 孤儿 asset/location 清理（P7）：返回清理行数。 */
   def cleanupOrphans(conn: Connection): Int =
     val locs = execUpdate(

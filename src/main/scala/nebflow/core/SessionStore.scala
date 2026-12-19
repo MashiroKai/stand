@@ -2354,10 +2354,10 @@ class SessionStore(
             val ud = PathUtil.dataRoot / "uploads" / id
             if os.exists(ud) then os.remove.all(ud)
             // 媒体查看器统一索引（P7）：同步清理该会话的媒体出现行 / 位置 / 水位。
-            try
-              nebflow.core.media.MediaIndexStore.withWriteTx(PathUtil.dataRoot) { conn =>
-                nebflow.core.media.MediaIndexStore.deleteSessionMedia(conn, id)
-              }
+            // #6354 门禁回归（train2 整合尖端）：删除侧媒体清理绝不物化 memory.db——
+            // 半成品库会把 /api/search/chat 翻到 RecallEngine 半边 ⇒ 503（详见
+            // MediaIndexStore.deleteSessionMediaIfPresent 注释）。
+            try nebflow.core.media.MediaIndexStore.deleteSessionMediaIfPresent(PathUtil.dataRoot, id)
             catch case _: Throwable => ()
               // #38 Layer C (2026-09-01): tool-results 目录（M3 落盘的超大结果
               // 全文）随会话删除——此前残留，重启后 recoverOrphans 无从知道，
@@ -2484,10 +2484,10 @@ class SessionStore(
             val ud = PathUtil.dataRoot / "uploads" / id
             if os.exists(ud) then os.remove.all(ud)
             // 媒体查看器统一索引（P7）：清空历史同步清媒体行。
-            try
-              nebflow.core.media.MediaIndexStore.withWriteTx(PathUtil.dataRoot) { conn =>
-                nebflow.core.media.MediaIndexStore.deleteSessionMedia(conn, id)
-              }
+            // #6354 门禁回归（train2 整合尖端）：删除侧媒体清理绝不物化 memory.db——
+            // 半成品库会把 /api/search/chat 翻到 RecallEngine 半边 ⇒ 503（详见
+            // MediaIndexStore.deleteSessionMediaIfPresent 注释）。
+            try nebflow.core.media.MediaIndexStore.deleteSessionMediaIfPresent(PathUtil.dataRoot, id)
             catch case _: Throwable => ()
             val trd = PathUtil.dataRoot / "tool-results" / id
             if os.exists(trd) then os.remove.all(trd)
