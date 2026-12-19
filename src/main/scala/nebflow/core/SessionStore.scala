@@ -456,6 +456,11 @@ class SessionStore(
   private val inFlightUiLoads: Ref[IO, Map[String, cats.effect.Deferred[IO, Either[Throwable, List[UiMessage]]]]] =
     Ref.unsafe[IO, Map[String, cats.effect.Deferred[IO, Either[Throwable, List[UiMessage]]]]](Map.empty)
 
+  // Per-session single-flight for asynchronous `.ui.idx` healing (invalid/missing sidecar
+  // recovered through the tail-scan path). Values are completion signals for tests.
+  private val sidecarHeals: Ref[IO, Map[String, cats.effect.Deferred[IO, Unit]]] =
+    Ref.unsafe[IO, Map[String, cats.effect.Deferred[IO, Unit]]](Map.empty)
+
   // ── OOM 根因修复（2026-12-16）：目录扫描/预览有界并发 + 隔离索引 + 预览缓存 ──
 
   /** 观测/测试：sessions 目录流式扫描实际执行次数。 */
@@ -901,7 +906,7 @@ class SessionStore(
                 IO.pure(List((f.last, oldSize, oldSize, total, reduced.length)))
               case Right((total, reduced, _)) =>
                 for
-                  _ <- writeUiMessagesStreamingToDisk(id, reduced)
+                  _ <- writeUiMessagesToDisk(id, reduced)
                   // Boot-migration hygiene: sessions touched only by this pass are
                   // (by definition) not being viewed — evict so the migration leaves
                   // no long-lived copies behind (cache repopulates on real access).
@@ -3031,36 +3036,66 @@ class SessionStore(
   /**
    * Write messages to disk only (no cache change). Reads current cache via the
    * provided list so callers control what gets persisted.
+   *
+   * 批2（会话历史冷读）：每一条消息的 UTF-8 字节区间在写盘的同一次流式序列化里
+   * 顺手记下，原子替换 `.ui.json` 之后随即原子写 `.ui.idx` 侧车（v2：带 size+mtime+
+   * 首尾采样 hash）。旧实现的 `removeUiIdxQuietly` 让每次追加/刷盘都删掉侧车，下一次
+   * 冷读只能全文件扫描重建；现在侧车随写同步维护（首次追加即惰性补建）。写盘顺序
+   * 仍是「ui.json 先 durable 原子替换，再侧车原子替换」——中途崩溃只会留下与文件
+   * size/mtime 对不上的旧侧车，读侧判无效回退扫描重建，绝不返回错页。
    */
-  private def removeUiIdxQuietly(id: String): IO[Unit] =
-    IO.blocking {
-      val idx = uiIdxFile(id)
-      if os.exists(idx) then os.remove(idx)
-    }.handleErrorWith(_ => IO.unit)
-
   private def writeUiMessagesToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
     // db 接线第一阶（C8）：单点写穿影子（saveUiMessages 直写路与 scheduleFlush
     // debounce 路都过这里）。消费裁剪前入队的增量帧 ⇒ 真正 append-only；db 故障 WARN 不拦主写。
-    AtomicJson.writeDurable(uiFile(id), msgs.asJson.noSpaces) *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    IO.blocking(writeUiMessagesToDiskSync(id, msgs)) *> shadowUiAppend(id)
 
-  /**
-   * Streaming equivalent of [[writeUiMessagesToDisk]] for the startup shrink pass
-   * (2026-12-16 OOM 批): each message is serialized and written one at a time into
-   * the durable temp file, so no whole-file JSON string is materialized. Output
-   * bytes are identical (`[msg,msg,...]`), and the sidecar index + db shadow
-   * bookkeeping match the normal write path.
-   */
-  private def writeUiMessagesStreamingToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
-    AtomicJson.writeStreamingDurable(uiFile(id)) { w =>
-      w.write("[")
-      var first = true
-      msgs.foreach { m =>
-        if !first then w.write(",")
-        first = false
-        w.write(m.asJson.noSpaces)
-      }
-      w.write("]")
-    } *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+  private def writeUiMessagesToDiskSync(id: String, msgs: List[UiMessage]): Unit =
+    val count = msgs.size
+    val starts = new Array[Long](count)
+    val ends = new Array[Long](count)
+    var pos = 0L
+    AtomicJson.writeSyncStreamingBytesDurable(uiFile(id)) { out =>
+      val utf8 = java.nio.charset.StandardCharsets.UTF_8
+      out.write('[')
+      pos = 1L
+      var idx = 0
+      val it = msgs.iterator
+      while it.hasNext do
+        val m = it.next()
+        if idx > 0 then
+          out.write(',')
+          pos += 1L
+        val bytes = m.asJson.noSpaces.getBytes(utf8)
+        starts(idx) = pos
+        out.write(bytes)
+        pos += bytes.length.toLong
+        ends(idx) = pos
+        idx += 1
+      out.write(']')
+    }
+    val nio = uiFile(id).toNIO
+    try
+      val attrs = java.nio.file.Files.readAttributes(
+        nio,
+        classOf[java.nio.file.attribute.BasicFileAttributes]
+      )
+      val size = attrs.size()
+      val mtime = attrs.lastModifiedTime().toMillis
+      val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+      val hash =
+        try uiSampleHash(ch, size)
+        finally ch.close()
+      writeUiSidecarAtomic(
+        uiIdxFile(id).toNIO,
+        UiSidecarData(size, mtime, hash, starts, ends, count)
+      )
+    catch
+      case _: Throwable =>
+        // 侧车是派生缓存：写失败时移除旧索引（避免旧索引残留），下次冷读回退扫描重建。
+        try
+          val idx = uiIdxFile(id)
+          if os.exists(idx) then os.remove(idx)
+        catch case _: Exception => ()
 
   /**
    * Eager cache update + immediate disk write. Used by paths that need the
@@ -3623,124 +3658,236 @@ class SessionStore(
           Some((out, total))
 
   private val UiSidecarMagic: Int = 0x4e464958
-  private val UiSidecarVersion: Int = 1
+  private val UiSidecarVersionV1: Int = 1
+  private val UiSidecarVersionV2: Int = 2
+  private val UiSidecarSampleBytes: Int = 256
+
+  private final case class UiSidecarData(
+    fileSize: Long,
+    fileMtime: Long,
+    hash: Long,
+    starts: Array[Long],
+    ends: Array[Long],
+    count: Int
+  )
+
+  private final case class UiPageReadOutcome(
+    page: Option[(List[UiMessage], Int, Int, Boolean)] = None,
+    syncSidecar: Option[UiSidecarData] = None,
+    healRequested: Boolean = false,
+    healData: Option[UiSidecarData] = None
+  )
+
+  private def readFullyAt(
+    ch: java.nio.channels.FileChannel,
+    buf: java.nio.ByteBuffer,
+    pos: Long
+  ): Boolean =
+    var p = pos
+    var ok = true
+    while ok && buf.hasRemaining do
+      val n = ch.read(buf, p)
+      if n < 0 then ok = false else p += n.toLong
+    ok && !buf.hasRemaining
+
+  private def readFullyAtOrThrow(
+    ch: java.nio.channels.FileChannel,
+    dst: Array[Byte],
+    pos: Long
+  ): Unit =
+    val bb = java.nio.ByteBuffer.wrap(dst)
+    if !readFullyAt(ch, bb, pos) then throw new java.io.EOFException(s"unexpected EOF reading $pos + ${dst.length}")
 
   /**
-   * Streaming JSON array element-offset scanner: reads `path` in 64KB chunks
-   * without loading the entire file into a single byte array.
+   * Cheap content tie for a sidecar: CRC32 over the first/last 256 bytes plus file size.
+   * A replaced file of coincidentally identical size+mtime is still rejected; validating
+   * costs two tiny positional reads instead of re-reading the whole `.ui.json`.
    */
-  private[nebflow] def scanJsonArrayAllRangesStream(
-    path: java.nio.file.Path
+  private def uiSampleHash(ch: java.nio.channels.FileChannel, fileSize: Long): Long =
+    if fileSize <= 0L then 0L
+    else
+      val n = math.min(UiSidecarSampleBytes.toLong, fileSize).toInt
+      val crc = new java.util.zip.CRC32()
+      val head = new Array[Byte](n)
+      readFullyAtOrThrow(ch, head, 0L)
+      crc.update(head)
+      if fileSize > n.toLong then
+        val tail = new Array[Byte](n)
+        readFullyAtOrThrow(ch, tail, fileSize - n.toLong)
+        crc.update(tail)
+      crc.update((fileSize >>> 32).toInt)
+      crc.update(fileSize.toInt)
+      crc.getValue
+
+  /**
+   * Tail-anchored JSON array scanner: walks the file from its last byte backwards in
+   * bounded chunks (1 MiB window), counts every top-level array element and records
+   * each element's exact `[start, end)` byte range without loading the file into the
+   * heap or decoding any message. Runs against the already-open snapshot channel so a
+   * concurrent atomic replace/append cannot tear the snapshot being scanned.
+   */
+  private[nebflow] def scanJsonArrayAllRangesReverse(
+    ch: java.nio.channels.FileChannel,
+    fileSize: Long
   ): Option[(Array[Long], Array[Long], Int)] =
-    val in = new java.io.BufferedInputStream(java.nio.file.Files.newInputStream(path), 65536)
-    try
-      val buf = new Array[Byte](65536)
-      var bufLen = 0
-      var bufPos = 0
-      var fileOffset = 0L
-
-      def refill(): Boolean =
-        bufLen = in.read(buf)
-        bufPos = 0
-        bufLen > 0
-
-      def nextByte(): Int =
-        if bufPos >= bufLen && !refill() then -1
-        else
-          val b = buf(bufPos) & 0xff
-          bufPos += 1
-          fileOffset += 1L
-          b
-
+    if fileSize <= 0L then None
+    else
+      val Chunk = 1 << 20
+      val buf = new Array[Byte](Chunk)
+      val one = java.nio.ByteBuffer.allocate(1)
+      var chunkStart = 0L
+      var chunkEnd = 0L
       inline def isWs(b: Int): Boolean = b == ' ' || b == '\n' || b == '\r' || b == '\t'
 
-      var cap = 256
-      var starts = new Array[Long](cap)
-      var ends = new Array[Long](cap)
-      var total = 0
-
-      def appendRange(s: Long, e: Long): Unit =
-        if total == cap then
-          cap *= 2
-          starts = java.util.Arrays.copyOf(starts, cap)
-          ends = java.util.Arrays.copyOf(ends, cap)
-        starts(total) = s
-        ends(total) = e
-        total += 1
-
-      var b = nextByte()
-      while b >= 0 && isWs(b) do b = nextByte()
-      if b != '[' then None
-      else
-        b = nextByte()
-        while b >= 0 && isWs(b) do b = nextByte()
-        if b < 0 then None
-        else if b == ']' then
-          b = nextByte()
-          while b >= 0 && isWs(b) do b = nextByte()
-          if b < 0 then Some((starts, ends, 0)) else None
+      def byteAtAbs(pos: Long): Int =
+        if pos < 0L || pos >= fileSize then -1
+        else if pos >= chunkStart && pos < chunkEnd then buf((pos - chunkStart).toInt) & 0xff
         else
-          var invalid = false
-          var done = false
-          while !done && !invalid do
-            while b >= 0 && isWs(b) do b = nextByte()
-            if b < 0 then invalid = true
-            else
-              val elemStart = fileOffset - 1L
-              var depth = 0
-              var inString = false
-              var escaped = false
-              var elemDone = false
-              var lastNonWs = elemStart
-              if !isWs(b) then lastNonWs = fileOffset
-              while b >= 0 && !elemDone && !invalid do
-                if inString then
-                  if escaped then escaped = false
-                  else if b == '\\' then escaped = true
-                  else if b == '"' then inString = false
-                  lastNonWs = fileOffset
-                  b = nextByte()
-                else if b == '"' then
-                  inString = true
-                  lastNonWs = fileOffset
-                  b = nextByte()
-                else if b == '{' || b == '[' then
-                  depth += 1
-                  lastNonWs = fileOffset
-                  b = nextByte()
-                else if b == '}' || b == ']' then
-                  if depth == 0 then
-                    if b == ']' then elemDone = true
-                    else invalid = true
-                  else
-                    depth -= 1
-                    lastNonWs = fileOffset
-                    b = nextByte()
-                else if b == ',' && depth == 0 then elemDone = true
-                else
-                  if !isWs(b) then lastNonWs = fileOffset
-                  b = nextByte()
-              if !elemDone then invalid = true
-              else
-                val elemEnd = lastNonWs
-                if elemEnd <= elemStart then invalid = true
-                else
-                  appendRange(elemStart, elemEnd)
-                  if b == ',' then b = nextByte()
-                  else if b == ']' then
-                    b = nextByte()
-                    while b >= 0 && isWs(b) do b = nextByte()
-                    if b < 0 then done = true
-                    else invalid = true
-                  else invalid = true
-          if invalid then None else Some((starts, ends, total))
-    finally in.close()
+          one.clear()
+          val n = ch.read(one, pos)
+          if n == 1 then one.array()(0) & 0xff else -1
 
-  private def readValidUiSidecar(
+      def skipWsRight(from: Long, limit: Long): Long =
+        var q = from
+        var b = 0
+        while q < limit && { b = byteAtAbs(q); isWs(b) } do q += 1L
+        if q < limit then q else -1L
+
+      def isEscapedAt(pos: Long): Boolean =
+        var q = pos - 1L
+        var backslashes = 0
+        var go = true
+        while go && q >= 0L do
+          if byteAtAbs(q) == '\\' then
+            backslashes += 1
+            q -= 1L
+          else go = false
+        (backslashes & 1) == 1
+
+      var revStarts = new Array[Long](64)
+      var revEnds = new Array[Long](64)
+      var count = 0
+      def push(s: Long, e: Long): Unit =
+        if count == revStarts.length then
+          val nextCap = math.max(64, revStarts.length * 2)
+          revStarts = java.util.Arrays.copyOf(revStarts, nextCap)
+          revEnds = java.util.Arrays.copyOf(revEnds, nextCap)
+        revStarts(count) = s
+        revEnds(count) = e
+        count += 1
+
+      // phase 0: skip trailing ws, consume ']'; 1: skip ws, '[' (empty) or last elem end;
+      // 2: scan one element backwards; 3: skip ws left after comma to next elem end;
+      // 4: validate remaining leading ws after '['.
+      var phase = 0
+      var inString = false
+      var depth = 0
+      var elemEnd = -1L
+      var invalid = false
+      var chunkEndPos = fileSize
+      while !invalid && chunkEndPos > 0L do
+        val cStart = math.max(0L, chunkEndPos - Chunk.toLong)
+        val cLen = (chunkEndPos - cStart).toInt
+        val bb = java.nio.ByteBuffer.wrap(buf, 0, cLen)
+        var rpos = cStart
+        var readOk = true
+        while readOk && bb.hasRemaining do
+          val n = ch.read(bb, rpos)
+          if n < 0 then readOk = false else rpos += n.toLong
+        if !readOk then invalid = true
+        else
+          chunkStart = cStart
+          chunkEnd = chunkEndPos
+          var p = cLen - 1
+          while p >= 0 && !invalid do
+            if phase == 2 && inString then
+              // Tight backward scan for the next quote inside a string; large message
+              // bodies spend almost all their bytes here.
+              var q = p
+              while q >= 0 && buf(q) != '"' do q -= 1
+              if q < 0 then p = -1
+              else
+                if !isEscapedAt(cStart + q.toLong) then inString = false
+                p = q - 1
+            else
+              val c = buf(p) & 0xff
+              val abs = cStart + p.toLong
+              phase match
+                case 0 =>
+                  if isWs(c) then p -= 1
+                  else if c == ']' then
+                    phase = 1
+                    p -= 1
+                  else invalid = true
+                case 1 =>
+                  if isWs(c) then p -= 1
+                  else if c == '[' then
+                    phase = 4
+                    p -= 1
+                  else
+                    elemEnd = abs + 1L
+                    phase = 2
+                    // reprocess this byte as the element's last byte
+                case 2 =>
+                  if c == '"' then
+                    inString = true
+                    p -= 1
+                  else if c == '}' || c == ']' then
+                    depth += 1
+                    p -= 1
+                  else if c == '{' then
+                    if depth > 0 then
+                      depth -= 1
+                      p -= 1
+                    else invalid = true
+                  else if c == '[' then
+                    if depth > 0 then
+                      depth -= 1
+                      p -= 1
+                    else
+                      val start = skipWsRight(abs + 1L, elemEnd)
+                      if start < 0L || start >= elemEnd then invalid = true
+                      else
+                        push(start, elemEnd)
+                        phase = 4
+                        p -= 1
+                  else if c == ',' && depth == 0 then
+                    val start = skipWsRight(abs + 1L, elemEnd)
+                    if start < 0L || start >= elemEnd then invalid = true
+                    else
+                      push(start, elemEnd)
+                      phase = 3
+                      p -= 1
+                  else p -= 1
+                case 3 =>
+                  if isWs(c) then p -= 1
+                  else if c == ',' || c == '[' then invalid = true
+                  else
+                    elemEnd = abs + 1L
+                    depth = 0
+                    inString = false
+                    phase = 2
+                    // reprocess this byte as the previous element's last byte
+                case _ =>
+                  if isWs(c) then p -= 1 else invalid = true
+          chunkEndPos = cStart
+      if invalid || phase != 4 then None
+      else
+        val starts = new Array[Long](count)
+        val ends = new Array[Long](count)
+        var k = 0
+        while k < count do
+          starts(k) = revStarts(count - 1 - k)
+          ends(k) = revEnds(count - 1 - k)
+          k += 1
+        Some((starts, ends, count))
+
+  private def readUiSidecar(
     idxPath: java.nio.file.Path,
     expectedSize: Long,
-    expectedMtime: Long
-  ): Option[(Array[Long], Array[Long], Int)] =
+    expectedMtime: Long,
+    snapshotHash: Long
+  ): Option[UiSidecarData] =
     if !java.nio.file.Files.isRegularFile(idxPath) then None
     else
       scala.util
@@ -3754,43 +3901,52 @@ class SessionStore(
             val fSize = bb.getLong()
             val fMtime = bb.getLong()
             val count = bb.getInt()
-            if magic != UiSidecarMagic || ver != UiSidecarVersion ||
-              fSize != expectedSize || fMtime != expectedMtime ||
-              count < 0 || raw.length != 28 + count * 16
+            if magic != UiSidecarMagic ||
+              (ver != UiSidecarVersionV1 && ver != UiSidecarVersionV2) ||
+              fSize != expectedSize || fMtime != expectedMtime || count < 0
             then None
             else
-              val starts = new Array[Long](count)
-              val ends = new Array[Long](count)
-              var i = 0
-              while i < count do
-                starts(i) = bb.getLong()
-                ends(i) = bb.getLong()
-                i += 1
-              Some((starts, ends, count))
+              val hasHash = ver == UiSidecarVersionV2
+              val storedHash = if hasHash then bb.getLong() else -1L
+              val headerLen = if hasHash then 36 else 28
+              if hasHash && storedHash != snapshotHash then None
+              else if raw.length.toLong != headerLen.toLong + count.toLong * 16L then None
+              else
+                val starts = new Array[Long](count)
+                val ends = new Array[Long](count)
+                var i = 0
+                var ok = true
+                var prevEnd = -1L
+                while i < count && ok do
+                  val s = bb.getLong()
+                  val e = bb.getLong()
+                  if s < 0L || e <= s || e > expectedSize || (i > 0 && s <= prevEnd) then ok = false
+                  else
+                    starts(i) = s
+                    ends(i) = e
+                    prevEnd = e
+                    i += 1
+                if !ok then None
+                else if count > 0 && (starts(0) < 1L || ends(count - 1) >= expectedSize) then None
+                else Some(UiSidecarData(fSize, fMtime, storedHash, starts, ends, count))
         }
         .toOption
         .flatten
 
-  private def writeUiSidecarBestEffort(
-    idxPath: java.nio.file.Path,
-    fileSize: Long,
-    fileMtime: Long,
-    starts: Array[Long],
-    ends: Array[Long],
-    count: Int
-  ): Unit =
+  private def writeUiSidecarAtomic(idxPath: java.nio.file.Path, data: UiSidecarData): Unit =
     scala.util
       .Try {
-        val bb = java.nio.ByteBuffer.allocate(28 + count * 16)
+        val bb = java.nio.ByteBuffer.allocate(36 + data.count * 16)
         bb.putInt(UiSidecarMagic)
-        bb.putInt(UiSidecarVersion)
-        bb.putLong(fileSize)
-        bb.putLong(fileMtime)
-        bb.putInt(count)
+        bb.putInt(UiSidecarVersionV2)
+        bb.putLong(data.fileSize)
+        bb.putLong(data.fileMtime)
+        bb.putInt(data.count)
+        bb.putLong(data.hash)
         var i = 0
-        while i < count do
-          bb.putLong(starts(i))
-          bb.putLong(ends(i))
+        while i < data.count do
+          bb.putLong(data.starts(i))
+          bb.putLong(data.ends(i))
           i += 1
         val tmp =
           idxPath.resolveSibling(idxPath.getFileName.toString + s".tmp-${java.util.UUID.randomUUID().toString.take(8)}")
@@ -3803,6 +3959,187 @@ class SessionStore(
         )
       }
       .recover { case _ => () }
+
+  private def readUiPageFromSnapshot(
+    ch: java.nio.channels.FileChannel,
+    idxPath: java.nio.file.Path,
+    fSize: Long,
+    fMtime: Long,
+    limit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int]
+  ): UiPageReadOutcome =
+    val snapshotHash = uiSampleHash(ch, fSize)
+    val idxExists = java.nio.file.Files.isRegularFile(idxPath)
+    readUiSidecar(idxPath, fSize, fMtime, snapshotHash) match
+      case Some(sc) =>
+        decodePageFromRanges(ch, fSize, sc.starts, sc.ends, sc.count, limit, beforeIndex, maxBytes) match
+          case Some(page) => UiPageReadOutcome(Some(page))
+          case None =>
+            scanUiPageFallback(ch, fSize, fMtime, snapshotHash, limit, beforeIndex, maxBytes, asyncHeal = true)
+      case None if idxExists =>
+        // Existing sidecar is half-written / stale / corrupt: never trust it; serve this
+        // request from the scan path and heal the sidecar in the background.
+        scanUiPageFallback(ch, fSize, fMtime, snapshotHash, limit, beforeIndex, maxBytes, asyncHeal = true)
+      case None =>
+        // Missing sidecar on a legacy session: lazy-build it from this very scan (written
+        // synchronously after the snapshot check so the first cold read heals the file).
+        scanUiPageFallback(ch, fSize, fMtime, snapshotHash, limit, beforeIndex, maxBytes, asyncHeal = false)
+
+  private def scanUiPageFallback(
+    ch: java.nio.channels.FileChannel,
+    fSize: Long,
+    fMtime: Long,
+    snapshotHash: Long,
+    limit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int],
+    asyncHeal: Boolean
+  ): UiPageReadOutcome =
+    scanJsonArrayAllRangesReverse(ch, fSize) match
+      case None => UiPageReadOutcome(None)
+      case Some((starts, ends, total)) =>
+        decodePageFromRanges(ch, fSize, starts, ends, total, limit, beforeIndex, maxBytes) match
+          case None => UiPageReadOutcome(None)
+          case Some(page) =>
+            val data = UiSidecarData(fSize, fMtime, snapshotHash, starts, ends, total)
+            if asyncHeal then UiPageReadOutcome(Some(page), healRequested = true, healData = Some(data))
+            else UiPageReadOutcome(Some(page), syncSidecar = Some(data))
+
+  private def decodePageFromRanges(
+    ch: java.nio.channels.FileChannel,
+    fSize: Long,
+    starts: Array[Long],
+    ends: Array[Long],
+    total: Int,
+    limit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int]
+  ): Option[(List[UiMessage], Int, Int, Boolean)] =
+    val safeLimit = Math.max(0, limit)
+    val (rawOffset, rawEnd) = beforeIndex match
+      case None => (Math.max(0, total - safeLimit), total)
+      case Some(before) =>
+        val clamped = Math.max(0, Math.min(before, total))
+        (Math.max(0, clamped - safeLimit), clamped)
+    if rawEnd <= rawOffset then Some((Nil, total, rawOffset, rawOffset > 0))
+    else if rawOffset < 0 || rawEnd > starts.length || rawEnd > ends.length then None
+    else
+      val cap = maxBytes.filter(_ > 0)
+      var bytes = 0
+      var i = rawEnd - 1
+      var keepFrom = rawEnd
+      var stop = false
+      var ok = true
+      var acc = List.empty[UiMessage]
+      while i >= rawOffset && !stop && ok do
+        val s = starts(i)
+        val e = ends(i)
+        val lenLong = e - s
+        if lenLong <= 0L || lenLong > Int.MaxValue.toLong || e > fSize then ok = false
+        else
+          val rawBuf = new Array[Byte](lenLong.toInt)
+          val bb = java.nio.ByteBuffer.wrap(rawBuf)
+          if !readFullyAt(ch, bb, s) then ok = false
+          else
+            val sliceStr = new String(rawBuf, java.nio.charset.StandardCharsets.UTF_8)
+            decode[UiMessage](sliceStr) match
+              case Right(msg) =>
+                cap match
+                  case Some(c) if (rawEnd - rawOffset) > 1 =>
+                    val projected = msg match
+                      case u: UiMessage.User if u.fileChanges.isDefined =>
+                        u.copy(fileChanges =
+                          u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary)
+                        )
+                      case other => other
+                    val sz = projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                    if i == rawEnd - 1 || bytes + sz <= c then
+                      bytes += sz
+                      acc = msg :: acc
+                      keepFrom = i
+                      i -= 1
+                    else stop = true
+                  case _ =>
+                    acc = msg :: acc
+                    keepFrom = i
+                    i -= 1
+              case Left(_) => ok = false
+      if ok then Some((acc, total, keepFrom, keepFrom > 0)) else None
+
+  private def writeUiSidecarIfUnchanged(id: String, data: UiSidecarData): IO[Unit] =
+    getAppendSemaphore(id)
+      .flatMap(_.permit.use { _ =>
+        IO.blocking {
+          val f = uiFile(id)
+          if os.exists(f) then
+            val nio = f.toNIO
+            val attrs =
+              java.nio.file.Files.readAttributes(nio, classOf[java.nio.file.attribute.BasicFileAttributes])
+            if attrs.isRegularFile &&
+              attrs.size() == data.fileSize &&
+              attrs.lastModifiedTime().toMillis == data.fileMtime
+            then
+              val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+              try
+                if uiSampleHash(ch, attrs.size()) == data.hash then writeUiSidecarAtomic(uiIdxFile(id).toNIO, data)
+              finally ch.close()
+        }
+      })
+      .handleErrorWith(e => logger.warn(s"UI sidecar write failed for $id: ${e.getMessage}"))
+
+  private def scheduleUiSidecarHeal(id: String, prebuilt: Option[UiSidecarData]): IO[Unit] =
+    cats.effect.Deferred[IO, Unit].flatMap { done =>
+      sidecarHeals
+        .modify { m =>
+          if m.contains(id) then (m, false) else (m.updated(id, done), true)
+        }
+        .flatMap { launch =>
+          if !launch then IO.unit
+          else
+            healUiSidecarSync(id, prebuilt)
+              .handleErrorWith(e => logger.warn(s"UI sidecar heal failed for $id: ${e.getMessage}"))
+              .guarantee(sidecarHeals.update(_ - id) *> done.complete(()).void)
+              .start
+              .void
+        }
+    }
+
+  private[nebflow] def awaitUiSidecarHealForTest(id: String): IO[Unit] =
+    sidecarHeals.get.flatMap(_.get(id) match
+      case Some(done) => done.get
+      case None => IO.unit)
+
+  private def healUiSidecarSync(id: String, prebuilt: Option[UiSidecarData]): IO[Unit] =
+    getAppendSemaphore(id).flatMap(_.permit.use { _ =>
+      IO.blocking {
+        val f = uiFile(id)
+        if os.exists(f) then
+          val nio = f.toNIO
+          val idxPath = uiIdxFile(id).toNIO
+          val attrsBefore =
+            java.nio.file.Files.readAttributes(nio, classOf[java.nio.file.attribute.BasicFileAttributes])
+          val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+          try
+            val snapSize = ch.size()
+            val attrsAfter =
+              java.nio.file.Files.readAttributes(nio, classOf[java.nio.file.attribute.BasicFileAttributes])
+            if attrsBefore.isRegularFile && attrsAfter.isRegularFile &&
+              attrsBefore.size() == snapSize && attrsAfter.size() == snapSize &&
+              attrsBefore.lastModifiedTime().toMillis == attrsAfter.lastModifiedTime().toMillis
+            then
+              val fMtime = attrsAfter.lastModifiedTime().toMillis
+              val hash = uiSampleHash(ch, snapSize)
+              val data = prebuilt match
+                case Some(p) if p.fileSize == snapSize && p.fileMtime == fMtime && p.hash == hash => Some(p)
+                case _ =>
+                  scanJsonArrayAllRangesReverse(ch, snapSize).map { case (starts, ends, count) =>
+                    UiSidecarData(snapSize, fMtime, hash, starts, ends, count)
+                  }
+              data.foreach(d => writeUiSidecarAtomic(idxPath, d))
+          finally ch.close()
+      }
+    })
 
   private def loadUiPageFromSidecar(
     id: String,
@@ -3823,104 +4160,80 @@ class SessionStore(
               Left(
                 SessionStore.HistoryReadUnconfirmedException(id, "ui.json missing with quarantined corrupt evidence")
               )
-            else Right(Some((Nil, 0, 0, false)))
+            else Right(UiPageReadOutcome(Some((Nil, 0, 0, false))))
           else
             scala.util.Try {
               val nioPath = f.toNIO
-              val attrs =
-                java.nio.file.Files.readAttributes(nioPath, classOf[java.nio.file.attribute.BasicFileAttributes])
-              val fSize = attrs.size()
-              val fMtime = attrs.lastModifiedTime().toMillis
               val idxPath = uiIdxFile(id).toNIO
-              val rangesOpt = readValidUiSidecar(idxPath, fSize, fMtime).orElse {
-                scanJsonArrayAllRangesStream(nioPath).map { case (starts, ends, count) =>
-                  writeUiSidecarBestEffort(idxPath, fSize, fMtime, starts, ends, count)
-                  (starts, ends, count)
-                }
-              }
-              rangesOpt.flatMap { case (starts, ends, total) =>
-                val safeLimit = Math.max(0, limit)
-                val (rawOffset, rawEnd) = beforeIndex match
-                  case None =>
-                    val off = Math.max(0, total - safeLimit)
-                    (off, total)
-                  case Some(before) =>
-                    val clamped = Math.max(0, Math.min(before, total))
-                    val off = Math.max(0, clamped - safeLimit)
-                    (off, clamped)
-                if rawEnd <= rawOffset then Some((Nil, total, rawOffset, rawOffset > 0))
-                else
-                  val ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
-                  try
-                    import io.circe.syntax.*
-                    val cap = maxBytes.filter(_ > 0)
-                    var bytes = 0
-                    var i = rawEnd - 1
-                    var keepFrom = rawEnd
-                    var stop = false
-                    var ok = true
-                    var acc = List.empty[UiMessage]
-                    while i >= rawOffset && !stop && ok do
-                      val len = (ends(i) - starts(i)).toInt
-                      if len <= 0 then ok = false
-                      else
-                        val rawBuf = new Array[Byte](len)
-                        val bb = java.nio.ByteBuffer.wrap(rawBuf)
-                        var pos = starts(i)
-                        while bb.hasRemaining do
-                          val n = ch.read(bb, pos)
-                          if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
-                          pos += n
-                        val sliceStr = new String(rawBuf, java.nio.charset.StandardCharsets.UTF_8)
-                        decode[UiMessage](sliceStr) match
-                          case Right(msg) =>
-                            cap match
-                              case Some(c) if (rawEnd - rawOffset) > 1 =>
-                                val projected = msg match
-                                  case u: UiMessage.User if u.fileChanges.isDefined =>
-                                    u.copy(fileChanges =
-                                      u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary)
-                                    )
-                                  case other => other
-                                val sz =
-                                  projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                                if i == rawEnd - 1 || bytes + sz <= c then
-                                  bytes += sz
-                                  acc = msg :: acc
-                                  keepFrom = i
-                                  i -= 1
-                                else stop = true
-                              case _ =>
-                                acc = msg :: acc
-                                keepFrom = i
-                                i -= 1
-                          case Left(_) => ok = false
-                    if ok then Some((acc, total, keepFrom, keepFrom > 0)) else None
-                  finally ch.close()
-              }
+              var outcome: UiPageReadOutcome = null
+              var attempt = 0
+              var lastErr: Throwable = null
+              while outcome == null && attempt < 4 do
+                attempt += 1
+                var ch: java.nio.channels.FileChannel = null
+                try
+                  val attrsBefore =
+                    java.nio.file.Files.readAttributes(nioPath, classOf[java.nio.file.attribute.BasicFileAttributes])
+                  if !attrsBefore.isRegularFile then outcome = UiPageReadOutcome(None)
+                  else
+                    ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
+                    val snapSize = ch.size()
+                    val attrsAfter =
+                      java.nio.file.Files.readAttributes(nioPath, classOf[java.nio.file.attribute.BasicFileAttributes])
+                    if attrsBefore.size() == snapSize && attrsAfter.size() == snapSize &&
+                      attrsBefore.lastModifiedTime().toMillis == attrsAfter.lastModifiedTime().toMillis
+                    then
+                      outcome = readUiPageFromSnapshot(
+                        ch,
+                        idxPath,
+                        snapSize,
+                        attrsAfter.lastModifiedTime().toMillis,
+                        limit,
+                        beforeIndex,
+                        maxBytes
+                      )
+                catch
+                  case _: java.nio.file.NoSuchFileException => outcome = UiPageReadOutcome(None)
+                  case scala.util.control.NonFatal(e) => lastErr = e
+                finally
+                  if ch != null then
+                    try ch.close()
+                    catch case _: Exception => ()
+              if outcome == null then
+                if lastErr != null then throw lastErr
+                else UiPageReadOutcome(None)
+              else outcome
             } match
               case scala.util.Failure(readErr) =>
                 Left(SessionStore.HistoryReadUnconfirmedException(id, s"read failed: ${readErr.getMessage}"))
               case scala.util.Success(res) => Right(res)
         }.flatMap {
           case Left(err) => IO.raiseError(err)
-          case Right(Some(page)) =>
-            (if beforeIndex.isEmpty && page._2 > 0 then uiCacheState.update(_.ensureRevision(id)) else IO.unit).as(page)
-          case Right(None) =>
-            loadUiMessagesStrict(id).map { all =>
-              val total = all.size
-              val safeLimit = Math.max(0, limit)
-              val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
-                case None =>
-                  val offset = Math.max(0, total - safeLimit)
-                  (offset, all.slice(offset, total), offset > 0)
-                case Some(before) =>
-                  val clampedBefore = Math.max(0, Math.min(before, total))
-                  val offset = Math.max(0, clampedBefore - safeLimit)
-                  val actualLimit = Math.min(safeLimit, clampedBefore)
-                  (offset, all.slice(offset, offset + actualLimit), offset > 0)
-              trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes)
-            }
+          case Right(outcome) =>
+            val sidecarIO = outcome.syncSidecar match
+              case Some(data) => writeUiSidecarIfUnchanged(id, data)
+              case None => IO.unit
+            val healIO =
+              if outcome.healRequested then scheduleUiSidecarHeal(id, outcome.healData) else IO.unit
+            (sidecarIO *> healIO) *> (outcome.page match
+              case Some(page) =>
+                (if beforeIndex.isEmpty && page._2 > 0 then uiCacheState.update(_.ensureRevision(id)) else IO.unit)
+                  .as(page)
+              case None =>
+                loadUiMessagesStrict(id).map { all =>
+                  val total = all.size
+                  val safeLimit = Math.max(0, limit)
+                  val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
+                    case None =>
+                      val offset = Math.max(0, total - safeLimit)
+                      (offset, all.slice(offset, total), offset > 0)
+                    case Some(before) =>
+                      val clampedBefore = Math.max(0, Math.min(before, total))
+                      val offset = Math.max(0, clampedBefore - safeLimit)
+                      val actualLimit = Math.min(safeLimit, clampedBefore)
+                      (offset, all.slice(offset, offset + actualLimit), offset > 0)
+                  trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes)
+                })
         }
     }
 

@@ -298,6 +298,10 @@ object AtomicJson:
   def writeStreamingDurable(path: os.Path)(write: java.io.Writer => Unit): IO[Unit] =
     IO.blocking(writeSyncStreamingDurable(path)(write))
 
+  /** Effectful binary/UTF-8 stream durable write — same contract as [[writeStreamingDurable]]. */
+  def writeStreamingBytesDurable(path: os.Path)(write: java.io.OutputStream => Unit): IO[Unit] =
+    IO.blocking(writeSyncStreamingBytesDurable(path)(write))
+
   /**
    * [[writeSyncDurable]] for content produced incrementally (streaming JSON array
    * writers — 2026-12-16 OOM 批): the caller writes element by element through a
@@ -306,6 +310,21 @@ object AtomicJson:
    * caller's per-element buffer instead of the whole serialized document.
    */
   def writeSyncStreamingDurable(path: os.Path)(write: java.io.Writer => Unit): Unit =
+    writeSyncStreamingBytesDurable(path) { out =>
+      val writer = new java.io.BufferedWriter(
+        new java.io.OutputStreamWriter(out, java.nio.charset.StandardCharsets.UTF_8),
+        64 * 1024
+      )
+      write(writer)
+      writer.flush()
+    }
+
+  /**
+   * Raw OutputStream variant of [[writeSyncStreamingDurable]]. Used by the UI
+   * history writer so it can record exact UTF-8 byte offsets of each JSON element
+   * while streaming the same bytes to the durable temp file (`.ui.idx` sidecar).
+   */
+  def writeSyncStreamingBytesDurable(path: os.Path)(write: java.io.OutputStream => Unit): Unit =
     val tmp = path / os.up / s"${path.last}.tmp.${java.util.UUID.randomUUID()}"
     val lock = lockFor(path)
     lock.lock()
@@ -313,16 +332,13 @@ object AtomicJson:
       Option(path.toNIO.getParent).foreach(java.nio.file.Files.createDirectories(_))
       val fos = new java.io.FileOutputStream(tmp.toNIO.toFile)
       try
-        val writer = new java.io.BufferedWriter(
-          new java.io.OutputStreamWriter(fos, java.nio.charset.StandardCharsets.UTF_8),
-          64 * 1024
-        )
+        val out = new java.io.BufferedOutputStream(fos, 64 * 1024)
         try
-          write(writer)
-          writer.flush()
+          write(out)
+          out.flush()
           fos.getFD.sync()
         finally
-          try writer.close()
+          try out.close()
           catch case _: java.io.IOException => ()
       catch
         case e: Throwable =>
@@ -357,7 +373,7 @@ object AtomicJson:
         throw e
     finally lock.unlock()
     end try
-  end writeSyncStreamingDurable
+  end writeSyncStreamingBytesDurable
 
   // ── Append journal + periodic checkpoint (perf-481 A3) ────────────────────
   //
