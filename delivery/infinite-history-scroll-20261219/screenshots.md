@@ -29,8 +29,9 @@
 ## Fixture or command
 
 ```bash
-# 截图脚本（隔离零端口装置：page.route 静态挂载 web + routeWebSocket 喂 historyPage）
-node D:/stand/stand/.stand/tmp/infinite-history-scroll-20261219/shoot.mjs
+# 截图脚本（隔离零端口装置：page.route 静态挂载 web + routeWebSocket 喂 historyPage；
+# 仓库内副本 delivery/infinite-history-scroll-20261219/evidence/shoot.mjs）
+node delivery/infinite-history-scroll-20261219/evidence/shoot.mjs
 # 单组重拍：node shoot.mjs mobile,light    （参数：size,scheme[,scenario]）
 # 基线 before.png：SHOOT_WEB=<49792a288 的 web 树> SHOOT_OUT=<tmp before-shots> \
 #   node shoot.mjs mobile,light,retention
