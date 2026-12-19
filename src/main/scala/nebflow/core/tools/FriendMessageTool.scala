@@ -614,7 +614,7 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
         // U-2：一条审计行（每次逻辑下发一次，首次网络尝试前；失败绝不影响发送）。
         auditAttachSend(ns, peer, attachments, ctx) *>
           dbx
-            .sendLocalFiles(peer.deviceId, attachments, targetDir, origin = nebflow.shared.DropboxMessage.OriginAgent, bot)
+            .sendLocalFiles(peer.deviceId, attachments, targetDir, origin = nebflow.shared.DropboxMessage.OriginAgent, senderBot = bot)
             .map {
               case Left(err) =>
                 Left(ToolError(s"Text was delivered, but the attachments were rejected: ${err.render}"))

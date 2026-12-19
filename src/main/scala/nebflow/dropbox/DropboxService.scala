@@ -374,11 +374,10 @@ final class DropboxService private (
   private def senderBotJson(msg: DropboxMessage): Json =
     if msg.senderBotId.isEmpty then Json.obj()
     else
-      Json.obj(
-        "senderBot" -> Json.obj(
-          ("id" -> msg.senderBotId.asJson) :: (if msg.senderBotName.nonEmpty then List("name" -> msg.senderBotName.asJson) else Nil): _*
-        )
-      )
+      val fields: List[(String, Json)] =
+        ("id" -> msg.senderBotId.asJson) ::
+          (if msg.senderBotName.nonEmpty then List("name" -> msg.senderBotName.asJson) else Nil)
+      Json.obj("senderBot" -> Json.obj(fields*))
 
   /** 帧内 `senderBot` 解码（缺席 / 非对象 / 空 id ⇒ ("","")；name 空串 ⇒ ""）。 */
   private def decodeSenderBotFrom(hc: io.circe.HCursor): (String, String) =
