@@ -135,19 +135,24 @@ try {
   await desktop.page.fill('.fm-modal-main .fm-input-bar textarea', '好友草稿测试');
   await settle(desktop.page, 150);
 
-  // Verify [草稿] badge on all 3 rows
+  // Verify [草稿] badge on the 2 non-active rows; the currently open conversation
+  // (Friend C) intentionally hides its tag — the draft is already visible in the
+  // composer (getActiveDraftKey/visibleDraftForKey, messages.js; b88ba9d92 2026-12-08).
   const dBot = await readConvRowSummary(desktop.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
   const dTemp = await readConvRowSummary(desktop.page, '.bot-conv-row[data-session-id="temp-1"]');
   const dFriend = await readConvRowSummary(desktop.page, '.fm-conv-row[data-conversation-id="c1"]');
   ok('Desktop: Bot A row shows [草稿] + flattened draft', dBot?.hasTag && dBot.tagText === '[草稿]' && dBot.text.includes('第一行草稿 第二行内容'), JSON.stringify(dBot));
   ok('Desktop: Bot A [草稿] tag uses danger color distinct from preview', dBot.tagColor !== dBot.sumColor, `${dBot.tagColor} vs ${dBot.sumColor}`);
   ok('Desktop: Temp B row shows [草稿] + draft', dTemp?.hasTag && dTemp.text.includes('临时会话草稿'), JSON.stringify(dTemp));
-  ok('Desktop: Friend C row shows [草稿] + draft', dFriend?.hasTag && dFriend.text.includes('好友草稿测试'), JSON.stringify(dFriend));
+  ok('Desktop: Friend C active row hides [草稿] tag (draft visible in composer)', !dFriend?.hasTag && !dFriend?.text.includes('好友草稿测试'), JSON.stringify(dFriend));
 
   // Switch back to Bot A -> restores multiline draft
   await desktop.page.click('.bot-conv-row[data-session-id="bot-sess-b1"]');
   await settle(desktop.page, 200);
   ok('Desktop: Bot A restores multiline draft', (await desktop.page.inputValue('#input')) === '第一行草稿\n第二行内容', JSON.stringify(await desktop.page.inputValue('#input')));
+  // Leaving Friend C makes its draft tag visible again (persisted, not lost).
+  const dFriendLeft = await readConvRowSummary(desktop.page, '.fm-conv-row[data-conversation-id="c1"]');
+  ok('Desktop: Friend C shows [草稿] once it is no longer active', dFriendLeft?.hasTag && dFriendLeft.text.includes('好友草稿测试'), JSON.stringify(dFriendLeft));
 
   // Reload page -> drafts persist in localStorage
   await desktop.page.reload({ waitUntil: 'domcontentloaded' });
@@ -163,12 +168,14 @@ try {
   await settle(desktop.page, 250);
   const dBotAfter = await readConvRowSummary(desktop.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
   const dFriendAfter = await readConvRowSummary(desktop.page, '.fm-conv-row[data-conversation-id="c1"]');
-  ok('Desktop: [草稿] persists in list after reload (Bot A)', dBotAfter?.hasTag && dBotAfter.text.includes('第一行草稿 第二行内容'), JSON.stringify(dBotAfter));
+  ok('Desktop: active Bot A row hides [草稿] tag after reload (draft restored in composer)', !dBotAfter?.hasTag && !dBotAfter?.text.includes('第一行草稿 第二行内容'), JSON.stringify(dBotAfter));
   ok('Desktop: [草稿] persists in list after reload (Friend C)', dFriendAfter?.hasTag && dFriendAfter.text.includes('好友草稿测试'), JSON.stringify(dFriendAfter));
 
-  // Clear Bot A draft -> [草稿] disappears and original summary returns
+  // Clear Bot A draft -> once inactive, no [草稿] tag and original preview returns
   await desktop.page.fill('#input', '   ');
   await settle(desktop.page, 150);
+  await desktop.page.click('.bot-conv-row[data-session-id="temp-1"]');
+  await settle(desktop.page, 200);
   const dBotCleared = await readConvRowSummary(desktop.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
   ok('Desktop: clearing Bot A draft restores original preview', !dBotCleared?.hasTag && dBotCleared.text.includes('Bot原摘要内容'), JSON.stringify(dBotCleared));
 
