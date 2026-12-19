@@ -555,7 +555,12 @@ object PathUtil:
   /** Suffix the doctor command uses when it backs up a corrupt config before reset. */
   val configMigrationBackupSuffix: String = ".bak"
 
-  private val configCompatLog = NebflowLogger.forName("stand.config.migrate")
+  // #5401 ⑤（2026-12-19）**lazy 硬约束**：本对象在 Main.run 早期（`PathUtil.machineRoot`
+  // / `setMachineRoot`，早于 logback 根桥接 `STAND_LOG_ROOT` 写入）就被初始化；若这里是
+  // 严格 val，`NebflowLogger.forName` 会在那一刻初始化 logback ⇒ `<file>` 被固化到
+  // 继承的环境变量 `STAND_HOME` 上，`--home X` 实例的日志永远落不进 X（实测复现）。
+  // 改成 lazy val：只有真正要写这条日志时才触达 slf4j（此时桥接早已完成）。
+  private lazy val configCompatLog = NebflowLogger.forName("stand.config.migrate")
 
   /** Gates the legacy-name notice to once per process (the read face runs on hot paths). */
   private val legacyNoticeLogged = new java.util.concurrent.atomic.AtomicBoolean(false)

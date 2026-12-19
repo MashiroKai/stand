@@ -449,10 +449,16 @@ class NeblinkClient(
     endpoints: List[NeblinkEndpoint],
     allowRelogin: Boolean
   ): IO[Either[String, List[NeblinkPeerInfo]]] =
+    // 设备身份冲突闸（#5401 ①，2026-12-19 批）：复制来的生产身份 / 同机另一活实例
+    // 持有同一 deviceId ⇒ 任何自动登录（含心跳失效重登、API/隧道自愈）都在此拒绝，
+    // **零 HTTP 请求**。默认根恒放行；同 home successor / 陈旧声明放行。
     autoLoginBlocked("login").flatMap {
       case Some(refused) => IO.pure(Left(refused))
       case None =>
-        doLoginUnparked(deviceId, deviceName, platform, endpoints, allowRelogin)
+        DeviceIdentityConflict.check("login", deviceId).flatMap {
+          case Some(refused) => IO.pure(Left(refused))
+          case None => doLoginUnparked(deviceId, deviceName, platform, endpoints, allowRelogin)
+        }
     }
 
   /**

@@ -186,7 +186,8 @@ private object MainBoot:
       return IO.pure(ExitCode.Success)
     nebflow.cli.CliConsole.init()
     // Phase 1: Parse global flags before any dispatching
-    val (homeOpt, portOpt, succeedOpt, daemonChild, explicitForeground, remaining) = parseGlobalFlags(args)
+    val (homeOpt, portOpt, succeedOpt, daemonChild, explicitForeground, noBrowser, remaining) =
+      parseGlobalFlags(args)
 
     // 数据根解析（单一处）：CLI --home > STAND_HOME > NEBFLOW_HOME（legacy）>
     // 默认 ~/.stand（legacy-only 机器回落 ~/.nebflow + 一行提示，见
@@ -238,9 +239,16 @@ private object MainBoot:
     // 同理钉住日志位置）。
     //
     // ⚠️ 三层数据根批改一处（§8.1 第 5 步）：这里写**机器层根**，不是有效根 ——
-    // 账号根不可解析时必须仍能写生命周期日志；`sys.props("NEBFLOW_HOME")` 全仓只有
-    // logback 读（logback.xml:24/29），故对数据根解析零影响。
-    sys.props("NEBFLOW_HOME") = machineRoot.toString
+    // 账号根不可解析时必须仍能写生命周期日志；`NEBFLOW_HOME` / `STAND_LOG_ROOT` 两个
+    // 系统属性全仓只有 logback 读（logback.xml:24/29），故对数据根解析零影响。
+    //
+    // #5401 ⑤（2026-12-19）：父 shell 继承的 OS 环境变量 `STAND_HOME` 曾经压过只写
+    // `NEBFLOW_HOME` 系统属性的桥接（`logback.xml` 的 `${STAND_HOME:-${NEBFLOW_HOME}}`
+    // 先查 `STAND_HOME`）⇒ `--home` 实例把日志写进别人的根（:6201 隔离实例写进生产日志
+    // 目录、V7EUCHT 租户 home 无 stand.log）。改由只由本进程写入的 `STAND_LOG_ROOT`
+    // 作第一优先级（logback 变量查系统属性/环境，非 Main JVM 仍走旧兜底链）；
+    // `NEBFLOW_HOME` 保持原样，未改任何数据根语义。
+    Main.logRootSystemProps(machineRoot).foreach { case (k, v) => sys.props(k) = v }
     // 有效根（账号层 / 未登录层 / 平铺根）—— 数据面从这里起全部走 dataRoot。
     // 首读即定档：PathUtil.resolvedLayer 的进程级快照（RootLadder.resolve 跑一次）。
     val root = PathUtil.dataRoot
@@ -261,6 +269,12 @@ private object MainBoot:
       GatewayConfig.setPort(p)
     }
     portOpt.foreach(p => GatewayClient.setPort(p))
+    // #5401 ⑤（2026-12-19）**顺序硬约束**：`GatewayConfig.setNoBrowser` 触达
+    // `shared.Config` 对象初始化（其 `logger` 字段即 slf4j/logback 首触点）⇒ 若在
+    // `parseGlobalFlags` 里调它，logback 会在上面 `STAND_LOG_ROOT` 桥接**之前**固化
+    // `<file>`（实测：`--no-browser --home X` + 继承 `STAND_HOME` ⇒ 日志仍落 STAND_HOME）。
+    // 故 `--no-browser` 只借出纯布尔值，触达 `Config`/logback 的动作挪到桥接之后。
+    if noBrowser then GatewayConfig.setNoBrowser(true)
 
     // Foreground determination (phase 2 daemon plan §1.5): sbt forks this
     // JVM with -Dnebflow.start.foreground=true (build.sbt javaOptions), so
@@ -310,7 +324,12 @@ private object MainBoot:
   /**
    * Parse --home, --port, --no-browser, --succeed, --daemon-child,
    * --foreground from args, returning
-   * (homeOpt, portOpt, succeedIntentOpt, daemonChild, foreground, remainingArgs).
+   * (homeOpt, portOpt, succeedIntentOpt, daemonChild, foreground, noBrowser, remainingArgs).
+   *
+   * 纯函数（不触达 Config/logback 等带 logger 的对象）：`--no-browser` 只回传布尔值，
+   * 由 `run` 在日志根桥接（`STAND_LOG_ROOT`）之后落到 `GatewayConfig.setNoBrowser`
+   * （#5401 ⑤ 顺序硬约束：早触达 `Config` 会提前初始化 logback，把 FILE 路径钉到
+   * 继承的 `STAND_HOME` 上）。
    *
    * --succeed <intentPath>（hot-restart 批设计 §3.3）：热重启后继进场旗标——
    * 仅热重启编排器 spawn 的后继进程携带；普通启动永不出现（普通启动不解析
@@ -321,7 +340,7 @@ private object MainBoot:
    */
   private def parseGlobalFlags(
     args: List[String]
-  ): (Option[String], Option[Int], Option[os.Path], Boolean, Boolean, List[String]) =
+  ): (Option[String], Option[Int], Option[os.Path], Boolean, Boolean, Boolean, List[String]) =
     var home: Option[String] = None
     var port: Option[Int] = None
     var succeed: Option[os.Path] = None
@@ -359,8 +378,7 @@ private object MainBoot:
           remaining += other
           i += 1
     end while
-    if noBrowser then GatewayConfig.setNoBrowser(true)
-    (home, port, succeed, daemonChild, foreground, remaining.result())
+    (home, port, succeed, daemonChild, foreground, noBrowser, remaining.result())
 
   end parseGlobalFlags
 
@@ -657,5 +675,17 @@ end MainBoot
 // 本对象刻意只做一件事：把参数转交 [[MainBoot]]。任何启动逻辑都不写在这里
 // —— 它是开关，不是电路。
 object Main extends IOApp:
+
+  /**
+   * logback 日志根桥接（#5401 ⑤，2026-12-19）：`STAND_LOG_ROOT` 是唯一由本进程写入的
+   * 第一优先级属性（不吃继承的环境变量）；`NEBFLOW_HOME` 系统属性保持既有语义。
+   * 纯函数：spec 直测属性对，不改进程全局态。
+   */
+  private[nebflow] def logRootSystemProps(machineRoot: os.Path): List[(String, String)] =
+    List(
+      "NEBFLOW_HOME" -> machineRoot.toString,
+      "STAND_LOG_ROOT" -> machineRoot.toString
+    )
+
   def run(args: List[String]): IO[ExitCode] = MainBoot.run(args)
 end Main
