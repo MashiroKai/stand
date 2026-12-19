@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "change": "secrets-missing-health",
+  "mappings": [
+    {
+      "requirement": "SMH-REQ-001",
+      "scenario": "SMH-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/secrets/SecretsHealth.scala",
+        "src/main/scala/nebflow/gateway/GatewayMain.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/secrets/SecretsHealthSpec.scala",
+          "name": "missing check reports only refs whose backing file is absent; missing dir = all missing"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/secrets/SecretsHealthSpec.scala",
+          "name": "config scan collects managed refs from every nested section, ignores non-managed shapes"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/infra/HealthRoutesSpec.scala",
+          "name": "GET /api/health/secrets: zero-credential readout, no-store, missing count/refs"
+        }
+      ]
+    },
+    {
+      "requirement": "SMH-REQ-002",
+      "scenario": "SMH-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/SecretsSyncRepair.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/SecretsSyncRepairSpec.scala",
+          "name": "transport ready + missing snapshot: one syncNow materializes the missing secret and the recheck heals"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/SecretsSyncRepairSpec.scala",
+          "name": "transport never ready: bounded wait then skip — no throw, file untouched"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/SecretsSyncRepairSpec.scala",
+          "name": "snapshot healthy: the leg idles without touching sync"
+        }
+      ]
+    },
+    {
+      "requirement": "SMH-REQ-003",
+      "scenario": "SMH-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/secrets/SecretsHealth.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/secrets/SecretsHealthSpec.scala",
+          "name": "patrol healthy→missing transitions loud and writes evidence with names/sizes/timestamps only"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/secrets/SecretsHealthSpec.scala",
+          "name": "patrol missing→healthy logs recovery and writes no new evidence"
+        }
+      ]
+    },
+    {
+      "requirement": "SMH-REQ-004",
+      "scenario": "SMH-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/HealthRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/infra/HealthRoutesSpec.scala",
+          "name": "GET /api/health/secrets: serves the boot-check snapshot without a token (watchdog family)"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/infra/HealthRoutesSpec.scala",
+          "name": "GET /api/health/secrets: healthy root reports zero missing"
+        }
+      ]
+    },
+    {
+      "requirement": "SMH-REQ-005",
+      "scenario": "SMH-SCN-005",
+      "implementation": [
+        "src/main/resources/web/js/secretsBanner.js",
+        "src/main/resources/web/index.html",
+        "src/main/resources/web/css/chat.css"
+      ],
+      "tests": [
+        {
+          "path": "tests/secrets-banner.spec.mjs",
+          "name": "①缺 3 个：横幅可见 + 中文文案 + 两键在 DOM"
+        },
+        {
+          "path": "tests/secrets-banner.spec.mjs",
+          "name": "④补配成功：中文结果 + 横幅摘除"
+        },
+        {
+          "path": "tests/secrets-banner.spec.mjs",
+          "name": "④补配失败（sync 400）：中文失败原因 + 横幅保留"
+        },
+        {
+          "path": "tests/secrets-banner.spec.mjs",
+          "name": "④未登录（401）：中文提示 + 不再报为失败"
+        },
+        {
+          "path": "tests/secrets-banner.spec.mjs",
+          "name": "⑤手机视口（390×844）：同一宿主照常渲染"
+        }
+      ]
+    },
+    {
+      "requirement": "SMH-REQ-006",
+      "scenario": "SMH-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/core/secrets/SecretsAudit.scala",
+        "src/main/scala/nebflow/core/secrets/SecretsStore.scala",
+        "src/main/scala/nebflow/gateway/AccountCloudSyncService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/secrets/SecretsAuditSpec.scala",
+          "name": "store delete leaves one audit row with the given source and no value"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/secrets/SecretsAuditSpec.scala",
+          "name": "referenced delete and unknown-secret delete leave no audit row"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/secrets/SecretsAuditSpec.scala",
+          "name": "audit write failure never blocks the delete"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/secrets/SecretsAuditSpec.scala",
+          "name": "append is JSONL: two appends produce two parseable lines"
+        }
+      ]
+    }
+  ]
+}

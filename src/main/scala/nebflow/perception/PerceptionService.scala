@@ -1176,7 +1176,8 @@ $clipped"""
         IO.blocking {
           val p = PathUtil.dataRoot / "secrets" / a.authCodeSecret
           if a.authCodeSecret.nonEmpty && os.exists(p) then
-            new nebflow.core.secrets.SecretsStore(PathUtil.dataRoot / "secrets").delete(a.authCodeSecret)
+            new nebflow.core.secrets.SecretsStore(PathUtil.dataRoot / "secrets")
+              .delete(a.authCodeSecret, source = "perception")
           ()
         }.attempt
           .void

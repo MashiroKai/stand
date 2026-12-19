@@ -508,7 +508,7 @@ private[gateway] object SecretsRoutes:
             BadRequest(Json.obj("error" -> "confirm_mismatch".asJson, "name" -> secretName.asJson))
           else
             secretsStore.referencedBy(secretName).flatMap { refs =>
-              secretsStore.delete(secretName, refs).flatMap {
+              secretsStore.delete(secretName, refs, source = "panel").flatMap {
                 case Right(_) => Ok(Json.obj("ok" -> true.asJson, "name" -> secretName.asJson))
                 case Left(err) => secretsErrorResponse(err)
               }

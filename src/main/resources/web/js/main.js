@@ -93,6 +93,7 @@ import { todoStore } from './todoStore.js';
 import { initServiceWorker, handleBuildUpgrade } from './swReg.js'; // console-load-perf 批：温访问秒开注册器（load 后注册，降级零影响）
 import { initHotStampWatch } from './hotStamp.js'; // 台账 #919：热更新地基——asset stamp 轮询自愈（端点缺席 = 静默空转）
 import { initClientVersionHandshake } from './clientHandshake.js'; // 客户端版本握手（去主机化 §6.1）：版本上报 + 一次性升级提示
+import { startSecretsBanner } from './secretsBanner.js'; // 密钥缺失中文横幅（台账 #5492）：/api/health/secrets 轮询 + 立即补配
 // 冻结状态两套真相批（2026-11-05）：冻结面的合并/派生单点在 freezeState.js
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
@@ -476,6 +477,10 @@ initHotStampWatch(); // 台账 #919：热更新地基——stamp 轮询自愈（
 // 独立 boot 腿——带 `X-Nf-Client-Version` 探一次 /api/health，服务端判定本端落后时
 // 出**一次性可关**的顶栏提示；老引擎没有读数 / 本端无版本 ⇒ 静默（不阻断、不弹卡）。
 initClientVersionHandshake();
+// 密钥缺失中文横幅（台账 #5492，secretsBanner.js）：轮询 /api/health/secrets（60s），
+// 缺失 ⇒ #top-overlays #secrets-banner（桌面/手机同宿主）+「立即补配」（syncNow）。
+// 读数面缺席的老引擎上为静默空转（fetch 404 即忽略），零阻断。
+startSecretsBanner();
 
 // ---------- 2. Init libraries ----------
 // Guard: Safari may execute module scripts before CDN scripts finish loading.

@@ -3657,6 +3657,18 @@ export default {
   // read on demand and re-masking clears it back to the placeholder; the list
   // and every other copy stay value-free (secrets-readback batch, 2026-10-09).
   'secrets.title': 'Secrets',
+  // Secrets-missing banner (#5492, secretsBanner.js): copy is value-free (count + refs only).
+  'secrets.missingBanner': '{count} model keys are missing on this machine; model calls will fail',
+  'secrets.missingBannerOne': '1 model key is missing on this machine; model calls will fail',
+  'secrets.repairNow': 'Repair now',
+  'secrets.viewDetail': 'Details',
+  'secrets.repairRunning': 'Repairing…',
+  'secrets.repairOk': 'Repaired — the missing keys are restored',
+  'secrets.repairPartial': 'Repair finished; {count} still missing (absent from the cloud)',
+  'secrets.repairFailed': 'Repair failed: {reason}',
+  'secrets.repairNeedLogin': 'Not signed in — account sync repair needs a sign-in first',
+  'secrets.missingDetailTitle': 'Missing key references',
+  'secrets.missingDetailHint': 'Signed-in devices can restore them via account sync; you can also re-enter the keys in Settings.',
   'secrets.close': 'Close',
   'secrets.tailAdd': '＋ Add Secret',
   'secrets.name': 'Name',

@@ -759,6 +759,17 @@ object GatewayMain extends IOApp:
                   s"| retention=armed (3-day window, independent of the write switch)"
               )
             }
+            // 密钥缺失自检 + 巡检 + boot 补配（台账 #5492，2026-12-20）：
+            //   · boot 自检 = 解析 stand.json 全部 secret: 引用核对存在（值零读取），
+            //     缺失即 ERROR（个数+引用名）——自检绝不阻断 boot；
+            //   · 巡检 = 每小时 fiber（EvidenceTempSweep 同形），齐→缺 立刻告警 +
+            //     取证件落 logs/secrets-missing-<ts>.json；
+            //   · boot 补配 = 传输就绪（有界 60s）即一次 syncNow 后复核补回结果。
+            //   三腿都在 config 加载之后（自检需要 stand.json）。
+            IO.blocking(nebflow.core.secrets.SecretsHealth.bootCheck(PathUtil.dataRoot)).flatMap { _ =>
+              nebflow.core.secrets.SecretsHealth.launch(PathUtil.dataRoot, 1.hour).start.void *>
+                SecretsSyncRepair.launch(PathUtil.dataRoot, () => AccountCloudSyncRegistry.forRoot(PathUtil.dataRoot)).start.void
+            } *>
             Auth.loadOrCreateToken.flatMap { token =>
               // Phase 3b (plan §6.1): the token becomes a LIVE Ref, not a boot
               // snapshot — `token rotate` rewrites auth.json AND swaps this Ref,
