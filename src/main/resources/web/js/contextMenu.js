@@ -125,6 +125,8 @@ function appendMenuItems(menuEl, items, { grid = false, standard = false } = {})
     btn.setAttribute('role', 'menuitem');
     if (item.danger) btn.classList.add('danger');
     if (item.ariaLabel) btn.setAttribute('aria-label', item.ariaLabel);
+    // 超长标签在面板 max-width(280px) 下由 CSS 省略号收口，完整文案靠 title。
+    if (item.label && !btn.title) btn.title = item.label;
     if (item.disabled) {
       btn.classList.add('disabled');
       btn.setAttribute('aria-disabled', 'true');

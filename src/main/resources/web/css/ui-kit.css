@@ -353,7 +353,14 @@ body.mobile-layer .ui-btn-icon {
    (0,3,1)，压过 .nf-fwd-overlay 选中行的 (0,3,0) 背景）。 */
 button.ui-btn.ui-btn-menu {
   display: inline-flex;
-  width: 100%;
+  /* 不写 width:100%：桌面菜单面板（split.css .fm-context-menu 族）是 flex column
+     align-items:stretch，子项 width:auto 会被拉伸到面板内宽（各项等宽）；而百分比宽
+     会让 shrink-to-fit 面板把多项 max-content 相加（作者 2026-12-19 17:10 报障）。
+     手机锚定浮层仍由 mobileLayer.css `body.mobile-layer .nf-anchor-menu …` 的
+     width:100% 覆盖，形态不变。 */
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
   justify-content: flex-start;
   gap: 8px;
   min-height: 36px;
@@ -393,8 +400,11 @@ button.ui-btn.ui-btn-menu > .ui-btn-ic > svg.nf-fwd-ic {
 button.ui-btn.ui-btn-menu > .ui-btn-label {
   flex: 1 1 auto;
   min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  /* 面板 max-width 280px 封顶后超长标签省略号收口（title = 完整文案由
+     createUiButton 设置），不再折行把菜单项撑高。 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (hover: hover) {
   button.ui-btn.ui-btn-menu:hover:not(:disabled) {

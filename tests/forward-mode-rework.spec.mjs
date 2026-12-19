@@ -641,6 +641,98 @@ try {
   }
 
   // ══════════════════════════════════════════════════════════════════════
+  // 1b. 桌面弹层宽度自适应（作者 2026-12-19 17:10 报障「选框电脑端空白的区域
+  //     怎么这么大」）：1440×900 与 1280×800 两档
+  //     · 面板右内缘（rect.right − border-right）− 最长标签右缘 ≤ 24px
+  //     · 同一面板内各项等宽；面板宽夹在 [140, 280]
+  // ══════════════════════════════════════════════════════════════════════
+  for (const [vw, vh] of [[1440, 900], [1280, 800]]) {
+    const session = await createSession(browser, { width: vw, height: vh, clock: FIXED, apiStubs: API_STUBS });
+    await session.boot({
+      config: { llm: { providers: {} }, features: { friends: true, bots: true } },
+      sessions: [{ id: 'main-spider', name: 'Spider' }],
+    });
+    const { page } = session;
+    await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'light'); });
+    await page.waitForTimeout(250);
+    await page.click('#messages-btn');
+    await page.waitForTimeout(500);
+    await page.click('.fm-row[data-conversation-id="c1"]');
+    await page.waitForTimeout(600);
+    await page.waitForFunction(() => document.querySelectorAll('.fm-flow .fm-msg').length >= 25, { timeout: 10000 });
+
+    await page.locator('.fm-flow .fm-msg[data-message-id="101"] .fm-msg-bubble').first().click({ button: 'right' });
+    await page.waitForTimeout(200);
+    const mw = await page.evaluate(() => {
+      const menu = document.querySelector('.fm-context-menu');
+      if (!menu) return null;
+      const mr = menu.getBoundingClientRect(); const ms = getComputedStyle(menu);
+      const borderR = parseFloat(ms.borderRightWidth) || 0;
+      const items = [...menu.querySelectorAll('.ui-btn.ui-btn-menu')];
+      const labels = items.map((b) => b.querySelector('.ui-btn-label')).filter(Boolean);
+      const maxLabelRight = labels.length ? Math.max(...labels.map((l) => l.getBoundingClientRect().right)) : 0;
+      return {
+        panelW: Math.round(mr.width * 10) / 10,
+        innerRight: Math.round((mr.right - borderR) * 10) / 10,
+        maxLabelRight: Math.round(maxLabelRight * 10) / 10,
+        gap: Math.round(((mr.right - borderR) - maxLabelRight) * 10) / 10,
+        itemWidths: items.map((b) => Math.round(b.getBoundingClientRect().width * 10) / 10),
+        titles: items.map((b) => b.getAttribute('title') || ''),
+        maxWidth: ms.maxWidth, minWidth: ms.minWidth,
+      };
+    });
+    ok(`桌面 ${vw} 弹层宽度自适应：面板右内缘 − 最长标签右缘 ≤ 24px`,
+      !!mw && mw.gap >= 0 && mw.gap <= 24,
+      JSON.stringify(mw));
+    ok(`桌面 ${vw} 弹层宽度自适应：同一面板各项等宽且面板宽 ∈ [140, 280]（带 title）`,
+      !!mw && mw.itemWidths.length >= 2
+        && mw.itemWidths.every((w) => Math.abs(w - mw.itemWidths[0]) < 0.6)
+        && mw.panelW >= 140 && mw.panelW <= 280
+        && mw.titles.every(Boolean),
+      JSON.stringify(mw));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(120);
+    await page.evaluate(() => { document.querySelectorAll('.fm-context-menu').forEach((e) => e.remove()); });
+
+    // 文件树右键菜单（同一共享面板族 .explorer-context-menu）：同一宽度口径
+    await page.click('#files-btn');
+    await page.waitForTimeout(350);
+    await page.waitForSelector('.explorer-item', { timeout: 5000 });
+    await page.locator('.explorer-item').first().click({ button: 'right' });
+    await page.waitForSelector('.explorer-context-menu', { timeout: 4000 });
+    const ew = await page.evaluate(() => {
+      const menu = document.querySelector('.explorer-context-menu');
+      if (!menu) return null;
+      const mr = menu.getBoundingClientRect(); const ms = getComputedStyle(menu);
+      const borderR = parseFloat(ms.borderRightWidth) || 0;
+      const items = [...menu.querySelectorAll('button')];
+      let maxTextRight = 0;
+      for (const b of items) {
+        for (const lab of b.querySelectorAll('.fm-menu-label')) {
+          const range = document.createRange();
+          range.selectNodeContents(lab);
+          for (const r of range.getClientRects()) {
+            if (r.width > 1 && r.height > 1) maxTextRight = Math.max(maxTextRight, r.right);
+          }
+        }
+      }
+      const innerRight = mr.right - borderR;
+      return {
+        panelW: Math.round(mr.width * 10) / 10,
+        gap: Math.round((innerRight - maxTextRight) * 10) / 10,
+        itemWidths: items.map((b) => Math.round(b.getBoundingClientRect().width * 10) / 10),
+        titles: items.map((b) => b.getAttribute('title') || ''),
+      };
+    });
+    ok(`桌面 ${vw} 文件树右键弹层：面板右内缘 − 最长标签右缘 ≤ 24px，各项等宽且面板宽 ≤ 280`,
+      !!ew && ew.gap >= 0 && ew.gap <= 24
+        && ew.itemWidths.length >= 2 && ew.itemWidths.every((w) => Math.abs(w - ew.itemWidths[0]) < 0.6)
+        && ew.panelW >= 140 && ew.panelW <= 280 && ew.titles.every(Boolean),
+      JSON.stringify(ew));
+    await session.close();
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
   // 2. 手机层 390×844 与 320×700：胶囊 + 悬浮钮 + 输入框 + dock 几何 +
   //    全部「离开会话」动作自动退出
   // ══════════════════════════════════════════════════════════════════════

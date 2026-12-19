@@ -142,6 +142,17 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
    （`#profile-face-overlay`）宽度——375 档 375/375、1440 档 1440/1440；
    改前读数 = 420/1440（窄卡）与 375/375（手机层 A 族既有）。
 
+### 5.1 桌面右键/上下文弹层（非面板面）宽度随内容自适应
+
+桌面右键/上下文动作弹层（`.fm-context-menu` / `.explorer-context-menu` /
+`.canvas-tab-context-menu`，单源 `css/split.css`）**不是面板、不套用本节铺满口径，也
+不得写死宽度**：面板 `display:flex; flex-direction:column; align-items:stretch;
+width:max-content; min-width:140px; max-width:280px` ⇒ 面板宽 = 最长一项（图标 + 间距
++ 文字实宽）+ 左右内边距，同一面板内各项等宽，面板右内缘 − 最长标签右缘 ≤ 24px；
+超长标签省略号 + `title`。菜单子按钮不得写 `width:100%`（`position:fixed`
+shrink-to-fit 块会把多个百分比子项的 max-content 相加，撑出大片空白）。手机锚定浮层
+（`.nf-anchor-menu`）与手机全屏动作表是紧凑手机档，不在此列。
+
 ## 6. 滚动与吸顶
 
 - **画布族面板**（项目面板等）：头带让位令牌 `--panel-head-clear`（单行档，56）/ 

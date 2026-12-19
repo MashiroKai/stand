@@ -471,24 +471,43 @@
   align-items: center;
 }
 
-/* ── Context Menu ── */
+/* ── Context Menu ──
+   桌面端弹层宽度随内容自适应（作者 2026-12-19 17:10 令「电脑端空白区域怎么这么大」）：
+   面板宽 = 最长一项实宽 + 左右内边距，夹在 [140px, 280px]（仓内无弹层宽度令牌）；
+   超长标签由按钮/标签自身 ellipsis + title 收口。旧写法是 position:fixed 面板不设宽
+   + 子按钮 width:100%：Chromium 对 shrink-to-fit 块内多个百分比宽子项会把各自的
+   max-content **相加**当首选宽（实测消息菜单 4 项 78+78+78+104+10 = 348px，标签只
+   2–4 字右侧大片空白）。改为 flex 列 + align-items:stretch（各项等宽 = 最长项宽）
+   + 子按钮 width:auto 写回内容宽，面板单源给 min/max 即自适应；手机层
+   body.mobile-layer .fm-context-menu 的 100%!important 全屏铺平规则不受影响。 */
 .explorer-context-menu,
 .canvas-tab-context-menu,
 .fm-context-menu {
   position: fixed;
   z-index: 5000;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 140px;
+  max-width: 280px;
   background: var(--nf-glass-bg);
   border: 1px solid var(--glass-border, rgba(0,0,0,0.08));
   border-radius: var(--ds-radius-input);
   box-shadow: 0 4px 16px rgba(0,0,0,0.12);
   padding: var(--ds-space-1);
-  min-width: 120px;
 }
 .explorer-context-menu button,
 .canvas-tab-context-menu button,
 .fm-context-menu button:not(.ui-btn) {
   display: block;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-align: left;
   padding: var(--ds-space-1h) var(--ds-space-inline-x);
   border: none;
@@ -531,9 +550,8 @@
   letter-spacing: 0.02em;
   user-select: none;
 }
-.fm-context-menu button.fm-context-menu-item--rich {
-  min-width: 220px;
-}
+/* 富条目宽度随内容自适应（面板 min 140 / max 280 单源在 split.css 面板档），
+   不再写死 min-width：此前 220px 会把短设备名/短联系人名撑出多余空白。 */
 /* 标准菜单键（.ui-btn.ui-btn-menu）的形状归 ui-kit.css 全圆角胶囊标准。 */
 .fm-context-menu button.fm-context-menu-item--rich:not(.ui-btn) {
   border-radius: var(--ds-radius-button);

@@ -5011,6 +5011,26 @@
       "severity": "exempt",
       "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
       "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.explorer-context-menu button, .canvas-tab-context-menu button, .fm-context-menu button:not(.ui-btn)",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 503,
+      "rule": "text-truncation",
+      "selector": ".explorer-context-menu button, .canvas-tab-context-menu button, .fm-context-menu button:not(.ui-btn)",
+      "severity": "exempt",
+      "reason": "作者令 2026-12-19 17:10「电脑端弹层空白区域怎么这么大」：桌面右键/上下文弹层宽度随内容自适应（共享面板族 max-content + min 140/max 280），面板封顶 280px 后超长动作标签按令「省略号 + title」单行收口，此处为该项要求的菜单动作项省略号声明；手机锚定浮层形态不变",
+      "owner": "menu-width-adapt-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/ui-kit.css::text-truncation::button.ui-btn.ui-btn-menu > .ui-btn-label",
+      "file": "src/main/resources/web/css/ui-kit.css",
+      "line": 400,
+      "rule": "text-truncation",
+      "selector": "button.ui-btn.ui-btn-menu > .ui-btn-label",
+      "severity": "exempt",
+      "reason": "作者令 2026-12-19 17:10「电脑端弹层空白区域怎么这么大」：桌面右键/上下文弹层宽度随内容自适应（共享面板族 max-content + min 140/max 280），面板封顶 280px 后超长动作标签按令「省略号 + title」单行收口，此处为该项要求的菜单动作项省略号声明；手机锚定浮层形态不变",
+      "owner": "menu-width-adapt-20261219"
     }
   ],
   "runtime": [
