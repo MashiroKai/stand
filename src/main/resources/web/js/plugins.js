@@ -1259,7 +1259,7 @@ function paintMarketResults(content, data) {
   const totalPages = Number(data?.totalPages ?? 1);
   const meta = `<div class="plugins-market-meta" data-cv-hint="foot">${esc(t('plugins.marketCount', { n: total }))}</div>`;
   const pager = totalPages > 1
-    ? `<div class="plugins-market-pager">
+    ? `<div class="plugins-market-pager ds-btn-row">
         <button type="button" class="cfg-btn" data-market-page="${Math.max(1, page - 1)}"${page <= 1 ? ' disabled' : ''}>${esc(t('plugins.prevPage'))}</button>
         <span class="plugins-market-page-info">${esc(t('plugins.pageOf', { page, total: totalPages }))}</span>
         <button type="button" class="cfg-btn" data-market-page="${Math.min(totalPages, page + 1)}"${page >= totalPages ? ' disabled' : ''}>${esc(t('plugins.nextPage'))}</button>

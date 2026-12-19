@@ -2429,12 +2429,15 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   padding-top: var(--ds-space-2);
 }
 .plugins-market-retry { flex: 0 0 auto; }
-.plugins-market-pager {
+/* 并排按钮收编（button-row BR4，2026-12-20）：分页条容器挂 .ds-btn-row 胶囊档
+   （几何/材质单源在 design-system.css + glass.css）。此处只留分页条自身的定位：
+   display:flex + fit-content + auto margin 让胶囊在结果列里保持水平居中、
+   纵向间距沿用原值；特异性压过 .ds-btn-row 的 inline-flex（design-system.css
+   装载在本文件之后）。 */
+[data-market-results] .plugins-market-pager {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--ds-space-2);
-  padding: var(--ds-space-3) 0 var(--ds-space-2);
+  width: fit-content;
+  margin: var(--ds-space-3) auto var(--ds-space-2);
 }
 .plugins-market-page-info {
   font-size: var(--cv-hint-fs-h);
