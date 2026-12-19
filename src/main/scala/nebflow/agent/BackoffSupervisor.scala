@@ -177,27 +177,7 @@ object BackoffSupervisor:
     minBackoff: FiniteDuration = 5.seconds,
     maxBackoff: FiniteDuration = 60.seconds,
     maxRestarts: Int = 2,
-    withinTimeRange: FiniteDuration = 5.minutes,
-    /**
-     * A 段等待屏罩兜底计时上限（spec 注入缝——测试 JVM 下 sys.props 不可靠，
-     * NodeEngine.completionCapMs 同款构造器缝先例）。
-     */
-    completionCapMs: Long = Defaults.BgGateWaitTimeoutMs,
-    /**
-     * **R5（bg-turn-end barrier idle 上限放行批 2026-11-04）**：等待屏罩的**空闲**
-     * 上限（ms）——等待集里每个后台作业都「一段时间没有新输出」且已达此上限 ⇒
-     * 放行回合收尾（不再等那个永不结束的作业）。0/负数 = 关闭本腿（旧行为）。
-     * 默认 [[Defaults.BgTurnEndIdleCapMs]]（15min）；构造器缝 = spec 注入点。
-     */
-    bgIdleCapMs: Long = Defaults.BgTurnEndIdleCapMs,
-    /**
-     * **#2141 · 监督检查退避阶梯（作者裁定 2026-11-12「是分钟 不是秒」）**：
-     * hold 期向被监督会话注入可见检查通知的**相邻间隔**（ms），默认
-     * `Defaults.SupervisionCheckBackoffMs` = 10/30/60 **分钟**，末档封顶重复；
-     * Nil/全非正 = 关闭检查腿（旧行为）。构造器缝 = spec 注入毫秒级小值做
-     * 确定性验收（虚拟推进，不真实等待）。
-     */
-    checkBackoffMs: List[Long] = Defaults.SupervisionCheckBackoffMs
+    withinTimeRange: FiniteDuration = 5.minutes
   ): Behavior[AgentEvent] =
     Behaviors.setup { ctx =>
       // R11 第 4 层（作者裁定 U1=C-a / U8=(ii)）：**仅 Delegate 轨**装配 3600s
@@ -216,19 +196,6 @@ object BackoffSupervisor:
       // **不执行** 传入的 `onTimeout: IO[Unit]`（`ActorRef.!` 返回惰性 `IO`）——包在里面的
       // `AgentEvent.Cancelled(..., "timeout", detectorKill(...))` 永远不会发出，那张检测器票
       // 是死票。删除即行为等价（不产生 timeout 取消），检测器签票 −1。
-      // sleep-poll 禁令批 A 段（等待屏障）：hold 期状态——首 hold 单发标记 +
-      // 兜底计时器句柄（每等待期重臂，NodeStarter 桥 bg-wait 同款形态）+ cap
-      // 触发闩（到点强制终判的复检回合路由）。
-      val backgroundHeld = Ref.unsafe[IO, Boolean](false)
-      val completionCapArm = Ref.unsafe[IO, Long](0L)
-      val completionCapFired = Ref.unsafe[IO, Boolean](false)
-      // #2141 检查退避阶梯状态（每监督 generation 单计时器，臂号闸复用）：
-      // checksDone = 本等待期已注入的检查数（阶梯游标）；lastSeenWait = 上次
-      // hold 时等待集大小（缩小 ⇒ 真实进展 ⇒ 阶梯重置回首档）；nextCheckAt =
-      // 下次检查的绝对时刻（0 = 未初始化）。
-      val checksDoneRef = Ref.unsafe[IO, Long](0L)
-      val lastSeenWaitRef = Ref.unsafe[IO, Int](0)
-      val nextCheckAtRef = Ref.unsafe[IO, Long](0L)
       // P0-d：熔断形态计数（跨重启保留；进程重启从零开始 = 新 episode）。
       val breakerRef = Ref.unsafe[IO, RestartBreaker.State](RestartBreaker.State())
       resources.subAgentTaskStore.findByTaskId(subagentId).flatMap { admittedTask =>
@@ -278,84 +245,11 @@ object BackoffSupervisor:
                 minBackoff,
                 maxBackoff,
                 maxRestarts,
-                withinTimeRange,
-                completionCapMs,
-                bgIdleCapMs,
-                checkBackoffMs,
-                backgroundHeld,
-                completionCapArm,
-                completionCapFired,
-                checksDoneRef,
-                lastSeenWaitRef,
-                nextCheckAtRef
+                withinTimeRange
               )
             )
       }
     }
-
-  /**
-   * R5 空闲上限判据（纯函数，spec 判红锚；零 IO）：等待集里**每一个**作业的最近
-   * 活动时刻（`max(启动时刻, 最近输出行时刻)`）距今都 ≥ `idleCapMs` ⇒ true。
-   *
-   * 为什么「全部空闲」而不是「任一空闲」：只要还有一个作业在产出，等它就有意义
-   * （编译/测试的长尾），此时不该放行；只有当整集**都**不动了，继续等下去只是
-   * 让回合与父会话干等（79c40e17 实证形态）。
-   * `idleCapMs <= 0` = 本腿关闭（false，回到墙钟总额唯一兜底）。
-   */
-  private[agent] def bgIdleCapReached(
-    activities: List[(Long, Option[Long])], // (startedAtMs, lastOutputAtMs)
-    nowMs: Long,
-    idleCapMs: Long
-  ): Boolean =
-    idleCapMs > 0L && activities.nonEmpty && activities.forall { case (startedAtMs, lastOutputAt) =>
-      val lastActivity = math.max(startedAtMs, lastOutputAt.getOrElse(0L))
-      nowMs - lastActivity >= idleCapMs
-    }
-
-  /**
-   * 结合任务/进程存活判定的空闲上限判据：只要任意等待作业仍存活（`Alive` / `Unknown`），
-   * 不得仅因长时间无 stdout 输出就提前强行结案；仅当全部作业均已非存活（`Dead`）且均超过
-   * `idleCapMs` 时才触发 IDLE cap（真正无限死挂仍由 2h 墙钟 `completionCapMs` 兜底）。
-   */
-  private[agent] def bgIdleCapReachedWithLiveness(
-    activities: List[(Long, Option[Long], Boolean)], // (startedAtMs, lastOutputAtMs, aliveOrUnknown)
-    nowMs: Long,
-    idleCapMs: Long
-  ): Boolean =
-    idleCapMs > 0L && activities.nonEmpty && activities.forall { case (startedAtMs, lastOutputAt, aliveOrUnknown) =>
-      !aliveOrUnknown && {
-        val lastActivity = math.max(startedAtMs, lastOutputAt.getOrElse(0L))
-        nowMs - lastActivity >= idleCapMs
-      }
-    }
-
-  private def probeWaitingActivities(
-    waiting: List[nebflow.core.tools.BgTaskRegistry.ActiveTask],
-    now: Long
-  ): IO[List[(Long, Option[Long], Boolean)]] =
-    waiting.traverse { t =>
-      for
-        lastAt <- nebflow.core.tools.BgTaskOutputStore
-          .lastOutputAt(t.jobId)
-          .handleErrorWith(_ => IO.pure(Option.empty[Long]))
-        verdict <- nebflow.core.tools.BgTaskLiveness
-          .probe(t, now)
-          .handleErrorWith(_ => IO.pure(nebflow.core.tools.BgTaskLiveness.Unknown))
-        aliveOrUnknown = verdict match
-          case nebflow.core.tools.BgTaskLiveness.Dead(_) => false
-          case _ => true
-      yield (t.startedAtMs, lastAt, aliveOrUnknown)
-    }
-
-  /**
-   * #2141 检查退避判据（纯函数，spec 判红锚；零 IO）：第 `checksDone` 次检查之后的
-   * 相邻间隔 = 阶梯第 `min(checksDone, 末档)` 档（末档封顶重复）。Nil/全非正 =
-   * None（检查腿关闭）。
-   */
-  private[agent] def supervisionCheckIntervalMs(rungs: List[Long], checksDone: Long): Option[Long] =
-    val ladder = rungs.filter(_ > 0L)
-    if ladder.isEmpty then None
-    else Some(ladder(math.max(0L, checksDone).toInt.min(ladder.length - 1)))
 
   /** Active state: forwards completion/failure to parent, restarts on Terminated. */
   private def active(
@@ -383,16 +277,7 @@ object BackoffSupervisor:
     minBackoff: FiniteDuration,
     maxBackoff: FiniteDuration,
     maxRestarts: Int,
-    withinTimeRange: FiniteDuration,
-    completionCapMs: Long,
-    bgIdleCapMs: Long,
-    checkBackoffMs: List[Long],
-    backgroundHeld: Ref[IO, Boolean],
-    completionCapArm: Ref[IO, Long],
-    completionCapFired: Ref[IO, Boolean],
-    checksDoneRef: Ref[IO, Long],
-    lastSeenWaitRef: Ref[IO, Int],
-    nextCheckAtRef: Ref[IO, Long]
+    withinTimeRange: FiniteDuration
   ): Behavior[AgentEvent] =
     new Behavior[AgentEvent]:
       def receive(ctx: ActorContext[AgentEvent], event: AgentEvent): IO[Behavior[AgentEvent]] =
@@ -584,371 +469,20 @@ object BackoffSupervisor:
               completionDiagnosticText(turns, tools, commits.toString, changedFiles.toString, emptyRun)
             }.handleError(_ => completionDiagnosticText(turns, tools, "unknown", "unknown", emptyRun))
 
-        // ═══ sleep-poll 禁令批 A 段：delegate 等待屏障（wait barrier）═══
-        // 作者令 2026-10-20（实撞案例 delegate-nebflow-747cd36a）：delegate 会话
-        // 存在未结等待型后台作业时结束回合**不再终结会话**——进入 hold，作业完成
-        // 通知（makeNotifyCallback → ExternalEvent(source="background-task") 注入
-        // 仍活着的 child）唤醒续跑轮 → 又一次 Completed → 复检。语义对齐
-        // NodeStarter 桥的节点完成闸（BgTaskRegistry.waitingFor 同一判据权威：
-        // 自有任务 sessionId==subagentId ∪ 子代理任务 rootSessionId==subagentId；
-        // persistent 服务型不在等待集）。会话终结只由显式终判（等待集清空后的
-        // 判定机/自申报）或作者侧取消（AgentControl/Cancelled 链）触发。
-        // 兜底面（后台任务不能把 delegate 悬挂成僵尸）：每个等待期武装
-        // completionCapMs 兜底计时器（NodeStarter 桥同款「每等待期重臂」）；到点仍
-        // 非空 ⇒ 置 capFired 闩并重发 Completed——复检回合不再 hold，带诚实注记
-        // 强制终判（fail-open 交付，绝不静默丢失；注记说明未结任务及其通知将随
-        // 会话终结丢失）。默认 completionCapMs = BgGateWaitTimeoutMs（2h，与节点闸
-        // 同值）。
-        def completionCapNote(waiting: List[nebflow.core.tools.BgTaskRegistry.ActiveTask]): String =
-          s"background wait cap hit: completion delivered while ${waiting.size} background task(s) still pending " +
-            s"(${waiting.map(t => s"'${t.description}' (${t.jobId})").mkString(", ")}) — their completion " +
-            "notifications will be lost with this session (honest forced delivery; re-dispatch or re-attach if the work matters)"
-
-        // R5（bg-turn-end barrier idle 上限放行批 2026-11-04 · 停顿审计 §4-R5）：
-        // 墙钟总额兜底（completionCapMs，2h）之外再加一条**空闲**上限（bgIdleCapMs，
-        // 默认 15min）——等待集里每个作业都「长时间没有任何新输出」时，回合不再被
-        // 一个永不结束的作业吊着（实证：79c40e17 被 `Find stand-website dir`
-        // 吊了 1h49m，未到 2h 总额 ⇒ 回合不收尾 ⇒ 无 Completed ⇒ 无 leg ⇒ 合并队
-        // 头不可投递）。放行语义与墙钟 cap 完全一致：置 fired 闩 + 诚实注记 + 自投
-        // Completed，绝不静默丢结果。
-        def bgIdleCapNote(waiting: List[nebflow.core.tools.BgTaskRegistry.ActiveTask], idleCapMs: Long): String =
-          s"background wait IDLE cap hit (${idleCapMs / 60000L}min without any new output): completion delivered while " +
-            s"${waiting.size} background task(s) are still pending but stalled " +
-            s"(${waiting.map(t => s"'${t.description}' (${t.jobId})").mkString(", ")}) — their completion " +
-            "notifications will be lost with this session (honest forced delivery; re-dispatch or re-attach if the work matters)"
-
-        def disarmCompletionCap: IO[Unit] = completionCapArm.update(_ + 1L)
-
         /**
-         * 下一次**真实截止时刻**的毫秒延迟 = min(墙钟腿剩余, idle 腿最早剩余)，
-         * 下限 1ms。idle 腿的要害：截止时刻会随新输出**向后移**——所以每次到点
-         * 都重算，而不是固定小拍去猜（这正是轮询 vs 到点消息的差别）。
-         */
-        def capWakeDelayMs(
-          heldSinceMs: Long,
-          waiting: List[nebflow.core.tools.BgTaskRegistry.ActiveTask],
-          now: Long
-        ): IO[Long] =
-          val wallAt = heldSinceMs + completionCapMs
-          if bgIdleCapMs <= 0L then IO.pure(math.max(1L, wallAt - now))
-          else
-            probeWaitingActivities(waiting, now).map { activities =>
-              val idleAt = activities
-                .map { case (startedAtMs, lastOutputAt, aliveOrUnknown) =>
-                  val baseIdleAt = math.max(startedAtMs, lastOutputAt.getOrElse(0L)) + bgIdleCapMs
-                  // 进程仍存活且已过 idle 窗时，推后到下一次 idle 窗再探活，避免 1ms 忙等循环
-                  if aliveOrUnknown && baseIdleAt <= now then now + bgIdleCapMs else baseIdleAt
-                }
-                .minOption
-                .getOrElse(wallAt)
-              math.max(1L, math.min(wallAt, idleAt) - now)
-            }
-          end if
-        end capWakeDelayMs
-
-        /**
-         * #2141 检查锚初始化：返回本等待期「下次检查」的绝对时刻。0 = 检查腿关闭
-         * （阶梯 Nil/全非正）。陈旧锚（≤ heldSince：上一等待期残留）按当前阶梯
-         * 游标重锚到本等待期起点之后。
-         */
-        def initCheckAnchor(heldSince: Long): IO[Long] =
-          nextCheckAtRef.get.flatMap { cur =>
-            val intervalOpt = supervisionCheckIntervalMs(checkBackoffMs, 0L)
-            val stale = cur <= heldSince
-            val next =
-              intervalOpt match
-                case None => 0L
-                case Some(_) if stale => heldSince + intervalOpt.get
-                case _ => cur
-            nextCheckAtRef.set(next).as(next)
-          }
-
-        /**
-         * 武装兜底计时器（**刀一：到点消息，不轮询**）。
+         * 终态门（Completed 先过此门再进终判）。两态裁决：
+         *   - Held ⇒ 有可信后代在飞（子任务行 / 会话启动 lease），保持 active 等其收口；
+         *   - Proceed ⇒ 正常进终判。
          *
-         * 一次武装 = 臂号 +1 + 一条 `scheduleOnce` 自投的
-         * [[nebflow.actor.AgentEvent.BgCompletionCapTick]]。臂号唯一的用途是**作废旧
-         * Tick**（`scheduleOnce` 无法撤销）：等待期结束、重臂、强制终判都会让旧
-         * Tick 到点时臂号不符而被丢弃——因此「多臂并存」永远是安全的。**同一监督
-         * generation 只有一个在飞计时器**（重复武装/重建都以臂号互斥，不堆叠）。
-         *
-         * #2141：唤醒时刻 = min(兜底两腿截止, 下次检查锚)。等待集缩小 = 真实进展
-         * ⇒ 检查阶梯重置回首档（作者裁定「通知随真实进展可重置」）。
-         *
-         * 等待集已空 ⇒ 直接不武装（竞态：唤醒轮在飞，它的 Completed 会走干净
-         * 放行腿）。
-         */
-        def armCompletionCap(messages: List[Message]): IO[Unit] =
-          val heldSince = System.currentTimeMillis()
-          nebflow.core.tools.BgTaskRegistry.waitingFor(subagentId).flatMap { waiting =>
-            if waiting.isEmpty then disarmCompletionCap
-            else
-              lastSeenWaitRef.get.flatMap { lastSeen =>
-                IO.whenA(waiting.size < lastSeen)(checksDoneRef.set(0L) *> nextCheckAtRef.set(0L)) *>
-                  lastSeenWaitRef.set(waiting.size)
-              } *> initCheckAnchor(heldSince).flatMap { nextCheckAt =>
-                capWakeDelayMs(heldSince, waiting, heldSince).flatMap { capDelayMs =>
-                  val wakeAt =
-                    if nextCheckAt <= 0L then heldSince + capDelayMs
-                    else math.min(heldSince + capDelayMs, nextCheckAt)
-                  val delayMs = math.max(1L, wakeAt - heldSince)
-                  completionCapArm.updateAndGet(_ + 1L).flatMap { arm =>
-                    logger.info(
-                      s"BackoffSupervisor: delegate $subagentId bg-wait cap armed as a TIMED MESSAGE (arm=$arm, " +
-                        s"wake in ${delayMs}ms, ${waiting.size} task(s) pending" +
-                        (if nextCheckAt > 0L then s", supervision check ladder armed (#2141)" else "") +
-                        ") — no polling loop"
-                    ) *> ctx.scheduleOnce(
-                      delayMs.millis,
-                      AgentEvent.BgCompletionCapTick(subagentId, heldSince, arm, messages)
-                    )
-                  }
-                }
-              }
-          }
-        end armCompletionCap
-
-        /**
-         * #2141 检查注入（作者裁定：后台有智能体时定期注入可见检查通知；10/30/60
-         * 分钟退避，末档封顶）。可追溯：source=supervision-check 独立成格，
-         * correlationId 带目标会话+检查序号+时刻，payload/meta 带在途任务清单、
-         * 检查档位与下一间隔（分钟）。注入即唤醒被监督会话的复检轮（idle 面
-         * wakeContinuationApplies 的 supervision-check 腿把 Completed 回流本监督者
-         * 复检等待集——不是 UI 状态帧，LLM 实收）。
-         */
-        def injectSupervisionCheck(
-          still: List[nebflow.core.tools.BgTaskRegistry.ActiveTask],
-          checksDone: Long,
-          nextIntervalMs: Long
-        ): IO[Unit] =
-          val now = System.currentTimeMillis()
-          val listing = still.map(t => s"'${t.description}' (${t.jobId})").mkString(", ")
-          val payload =
-            s"[supervision-check] periodic background check #${checksDone + 1L}: ${still.size} background task(s) still " +
-              s"running for this session ($listing). Next automatic check in ~${nextIntervalMs / 60000L}min. " +
-              "Review their status, or end your turn normally once nothing is left to wait on."
-          val event = AgentCommand.ExternalEvent(
-            source = "supervision-check",
-            eventType = "check",
-            payload = payload,
-            metadata = JsonObject(
-              "targetSessionId" -> subagentId.asJson,
-              "rootSessionId" -> parentSessionId.asJson,
-              "checkIndex" -> checksDone.asJson,
-              "pendingCount" -> still.size.asJson,
-              "intervalMs" -> nextIntervalMs.asJson,
-              "nextCheckInMin" -> (nextIntervalMs / 60000L).asJson
-            ),
-            correlationId = Some(s"$subagentId-supervision-$checksDone-$now")
-          )
-          logger.info(
-            s"BackoffSupervisor: delegate $subagentId supervision check #${checksDone + 1L} injected " +
-              s"(${still.size} task(s) pending, next in ~${nextIntervalMs / 60000L}min — #2141 backoff ladder)"
-          ) *>
-            (childRef ! event).void.handleErrorWith(e =>
-              logger.warn(s"supervision check injection failed for '$subagentId': ${e.getMessage}")
-            )
-        end injectSupervisionCheck
-
-        /** 重臂（同一等待期延续）：wakeAt = min(兜底两腿截止, 可选的下次检查锚)。 */
-        def rearmCap(
-          still: List[nebflow.core.tools.BgTaskRegistry.ActiveTask],
-          heldSinceMs: Long,
-          arm: Long,
-          snapshot: List[Message],
-          now: Long,
-          checkAt: Option[Long] = None
-        ): IO[Unit] =
-          capWakeDelayMs(heldSinceMs, still, now).flatMap { capDelayMs =>
-            val wakeAt = checkAt.fold(now + capDelayMs)(c => math.min(now + capDelayMs, c))
-            val delayMs = math.max(1L, wakeAt - now)
-            logger.info(
-              s"BackoffSupervisor: delegate $subagentId bg-wait cap re-armed (arm=$arm) — " +
-                s"next wake in ${delayMs}ms"
-            ) *> ctx.scheduleOnce(
-              delayMs.millis,
-              AgentEvent.BgCompletionCapTick(subagentId, heldSinceMs, arm, snapshot)
-            )
-          }
-
-        def holdForBackgroundJobs(
-          waiting: List[nebflow.core.tools.BgTaskRegistry.ActiveTask],
-          messages: List[Message]
-        ): IO[Unit] =
-          backgroundHeld.get.flatMap { already =>
-            val emitOnce =
-              IO.whenA(!already) {
-                logger.info(
-                  s"BackoffSupervisor: delegate $subagentId turn completed with ${waiting.size} background " +
-                    "task(s) still running — holding completion until they finish (wait barrier, sleep-poll fix batch A)"
-                ) *>
-                  backgroundHeld.set(true) *>
-                  (wsSend match
-                    case Some(send) =>
-                      send(
-                        Json.obj(
-                          "type" -> "delegateCompletion".asJson,
-                          "sessionId" -> subagentId.asJson,
-                          "rootSessionId" -> parentSessionId.asJson,
-                          "waitingCount" -> waiting.size.asJson,
-                          "waiting" -> waiting.map(t => s"${t.description} (${t.jobId})").asJson
-                        )
-                      ).handleErrorWith(e => logger.warn(s"delegateCompletion WS frame failed: ${e.getMessage}"))
-                    case None => IO.unit)
-              }
-            emitOnce *> armCompletionCap(messages)
-          }
-
-        /**
-         * 兜底计时器（每等待期重臂）。两条放行腿，判据都是**事件事实**而非猜测：
-         *   - 墙钟总额：等待期 ≥ [[completionCapMs]]（既有 2h 腿，零行为变化）；
-         *   - **空闲上限（R5）**：等待集里每个作业的最近活动（max(启动时刻, 最近
-         *     输出行时刻)）距今都 ≥ [[bgIdleCapMs]] ⇒ 没有哪个作业还在产出，等它
-         *     也等不出东西（`bgIdleCapMs <= 0` = 关闭本腿，回到旧行为）。
-         * 拍粒度 = 已拆除（刀一：**到点消息**，不是拍）。到点时刻 = min(墙钟腿截止,
-         * idle 腿最早截止)，只在截止时刻**变化**时重臂一次。
-         */
-        /**
-         * 到点 Tick 的处理（**刀一**，替代原 `capLoop` 的 `IO.sleep` 轮询）：
-         *   - 臂号不符 ⇒ 陈旧 Tick，丢弃（等待期已结束/已重臂/已强制终判）；
-         *   - 等待集已空 ⇒ 计时器自然终结（唤醒轮的 Completed 走干净放行腿）；
-         *   - 墙钟腿或 idle 腿到点 ⇒ 既有强制终判语义**逐字不变**；
-         *   - 都未到点（新输出把 idle 截止时刻推后了）⇒ 按**新的真实截止时刻**
-         *     重臂（同一臂号延续本等待期——墙钟腿的 `heldSinceMs` 不变）。
-         */
-        def onBgCompletionCapTick(heldSinceMs: Long, arm: Long, snapshot: List[Message]): IO[Behavior[AgentEvent]] =
-          completionCapArm.get.flatMap { cur =>
-            if cur != arm then
-              logger
-                .info(s"BackoffSupervisor: stale bg-wait cap tick for $subagentId (arm $arm vs current $cur) — dropped")
-                .as(this)
-            else
-              nebflow.core.tools.BgTaskRegistry.waitingFor(subagentId).flatMap {
-                case Nil => disarmCompletionCap.as(this) // 竞态：唤醒轮在飞，其 Completed 会正常放行
-                case still =>
-                  val now = System.currentTimeMillis()
-                  val wallHit = now - heldSinceMs >= completionCapMs
-                  for
-                    idleHit <-
-                      if wallHit || bgIdleCapMs <= 0L then IO.pure(false)
-                      else
-                        probeWaitingActivities(still, now)
-                          .map(activities => bgIdleCapReachedWithLiveness(activities, now, bgIdleCapMs))
-                    _ <-
-                      if wallHit then
-                        logger.warn(
-                          s"BackoffSupervisor: delegate $subagentId bg-wait cap (${completionCapMs}ms) hit with " +
-                            s"${still.size} task(s) pending — forcing honest terminal delivery (timed message, arm=$arm)"
-                        ) *> forceTerminalDelivery(still, snapshot)
-                      else if idleHit then
-                        logger.warn(
-                          s"BackoffSupervisor: delegate $subagentId bg-wait IDLE cap (${bgIdleCapMs}ms) hit with " +
-                            s"${still.size} task(s) pending and no new output — releasing the turn end (R5: a never-finishing " +
-                            s"background job must not hold the completion forever) (timed message, arm=$arm)"
-                        ) *> forceTerminalDelivery(still, snapshot)
-                      else
-                        // 未到点：先判检查退避腿（#2141——到点 ⇒ 注入可见检查、推进
-                        // 阶梯游标、按下一档重锚），再按**新的真实截止时刻**重臂同一
-                        // 等待期（同一 generation 单计时器延续，臂号不变）。
-                        checksDoneRef.get.flatMap { done =>
-                          nextCheckAtRef.get.flatMap { anchor0 =>
-                            val intervalOpt = supervisionCheckIntervalMs(checkBackoffMs, done)
-                            val anchor =
-                              anchor0 match
-                                case a if a > 0L => a
-                                case _ => intervalOpt.fold(0L)(iv => now + iv)
-                            val setAnchor = if anchor0 == anchor then IO.unit else nextCheckAtRef.set(anchor)
-                            val decision: IO[Unit] = (intervalOpt, anchor) match
-                              case (Some(iv), a) if a > 0L && now >= a =>
-                                // 到点注入：下一档间隔 = interval(done+1)（阶梯推进，
-                                // 末档封顶重复——iv 只是本次到点的到达间隔）。
-                                val nextIv = supervisionCheckIntervalMs(checkBackoffMs, done + 1L).getOrElse(iv)
-                                injectSupervisionCheck(still, done, nextIv) *>
-                                  checksDoneRef.set(done + 1L) *>
-                                  nextCheckAtRef.set(now + nextIv) *>
-                                  rearmCap(still, heldSinceMs, arm, snapshot, now, checkAt = Some(now + nextIv))
-                              case (Some(_), a) if a > 0L =>
-                                rearmCap(still, heldSinceMs, arm, snapshot, now, checkAt = Some(a))
-                              case _ =>
-                                rearmCap(still, heldSinceMs, arm, snapshot, now)
-                            setAnchor *> decision
-                          }
-                        }
-                  yield this
-                  end for
-              }
-          }
-
-        /** 强制终判（两腿共用）：孤儿登记 → 置闩 → 自投 Completed（带诚实注记）。 */
-        def forceTerminalDelivery(
-          still: List[nebflow.core.tools.BgTaskRegistry.ActiveTask],
-          messages: List[Message]
-        ): IO[Unit] = // ── 孤儿登记（修复批 2026-10-24 fix 3「两种死法统一收口」）──
-          // 强制终判 = 本会话终结、这些任务的完成通知将无处投递。逐条写入持久
-          // 账本（含当时输出尾段快照）：会话若被复活/重派拾取，账本条目即完整
-          // 证据链；completion 事件此后照常经 BashTool recordCompletion 原位升级
-          // orphan 条目（kind 不降级）。fail-soft：账本故障绝不阻断强制终判。
-          still
-            .traverse { t =>
-              nebflow.core.tools.BgTaskOutputStore
-                .read(t.jobId, 0L)
-                .map(out => out.map(o => o.output.takeRight(2000)).filter(_.trim.nonEmpty))
-                .handleErrorWith(_ => IO.pure(Option.empty[String]))
-                .map(tail => (t.jobId, t.description, tail))
-            }
-            .flatMap(rows => nebflow.core.tools.BgTaskLedger.markOrphaned(subagentId, rows)) *>
-            completionCapFired.set(true) *>
-            backgroundHeld.set(false) *>
-            // **刀一**：定时器已改为「到点消息」，撤不掉在途 Tick —— 用臂号让它在
-            // 到点时自认陈旧（处理器臂号不符即丢弃），因此这里只推进臂号。
-            disarmCompletionCap *>
-            // 诊断修复批 2026-10-24：cap 触发时**重载会话最新 transcript**——
-            // hold 时武装捕获的 messages 是旧轮快照（hold 期唤醒轮的新产出
-            // 不在其中），直接强投会把过期 payload 交付父会话；重载失败/
-            // 空读回落旧快照（既有行为，绝不静默丢失复检事件本身）。
-            // 重载件是持久层 artifact，**无生产者终稿事实** ⇒ turnFinal=None：
-            // 消费端按保守尾部读法判（尾条 Assistant 才算本轮产出，绝不回扫
-            // 旧终稿——#3372 二次返修）。
-            latestMessages(subagentId, messages)
-              .flatMap { latest =>
-                // A9（design §2 Recovery）：转录尾部若是一条 `Finish` tool_use，载荷就是
-                // 已发生的终态事实——按同一 `Completed(finish = …)` 形态交给终判链，
-                // 绝不因为 actor 死在批边界与收口之间就降级成文本终态。
-                val trailing = nebflow.core.tools.FinishTool.trailingFrom(latest)
-                (ctx.self ! AgentEvent.Completed(
-                  subagentId,
-                  latest,
-                  trailing.map(_._2),
-                  trailing.map(_._1)
-                )).void
-              }
-
-        /**
-         * cap 触发的强制终判用消息快照：优先会话持久层的最新 transcript
-         * （断点续跑同款读面），空读/读失败回落调用方给的 hold 期快照。
-         */
-        def latestMessages(sessionId: String, fallback: List[Message]): IO[List[Message]] =
-          resources.sessionStore
-            .loadMessagesForSession(sessionId)
-            .map(latest => if latest.nonEmpty then latest else fallback)
-            .handleErrorWith(e =>
-              logger
-                .warn(
-                  s"bg-wait cap: fresh transcript reload failed for $sessionId (${e.getMessage}) — using the held snapshot"
-                )
-                .as(fallback)
-            )
-
-        /**
-         * 等待屏障门（Completed 先过此门再进终判）。三态裁决：
-         *   - Held ⇒ 已 hold（不进终判，调用方保持 active 行为等唤醒轮）；
-         *   - Proceed ⇒ 正常进终判（从未 hold / 等待集已清空的释放腿——干净放行）；
-         *   - ForceWithNote ⇒ cap 兜底触发的强制终判，注记并入交付 payload。
+         * Finish 即清场（作者令 2026-12-19 10:53）：等待型后台任务**不再** hold 终判
+         * （既有 2h 墙钟 / 15min 空闲 cap 计时器随之退役）——清零动作在终态产出侧
+         * 完成（FinishTool.call / AgentFinishTurn / 纯文本提醒用尽），门下兜底再对
+         * 本会话自有等待型任务做一次幂等清场（只认 tasksOf 自有，不误伤父/兄弟会话；
+         * persistent 服务型保留；远端走 requestPeerCancel）。
          */
         sealed trait CompletionDecision
         case object CompletionHeld extends CompletionDecision
         case object CompletionProceed extends CompletionDecision
-        final case class CompletionForce(note: String) extends CompletionDecision
 
         /**
          * 可信后代段（三段闸的 ②）：子代理任务行在飞 ②b（parentSessionId == 本会话、
@@ -958,7 +492,7 @@ object BackoffSupervisor:
          * 递（[[deliverProgressMessage]]），绝不冒充完成。
          * 作用域图在飞节点段（原 ②a）随节点引擎退役删除。
          * 本段**不设强制终态 cap**：卡死后代由 ChildOrphanWatch/BgTaskReaper 既有
-         * 看护收割；cap（completionCapMs/bgIdleCapMs）只服务后台作业段 ①。
+         * 看护收割。
          */
         def trustedDescendantHold: IO[Option[String]] =
           resources.subAgentTaskStore.findRunningTasks
@@ -1065,79 +599,25 @@ object BackoffSupervisor:
         def delegateCompletionGate(messages: List[Message], turnFinal: Option[Message]): IO[CompletionDecision] =
           if source != "delegate" || !Defaults.DelegateCompletionHoldEnabled then IO.pure(CompletionProceed)
           else
-            completionCapFired.get.flatMap { fired =>
-              if fired then
-                // cap 触发后的复检回合：不再 hold，带注记强制终判（fail-open 交付）。
-                completionCapFired.set(false) *> backgroundHeld.set(false) *>
-                  nebflow.core.tools.BgTaskRegistry.waitingFor(subagentId).flatMap {
-                    case Nil => IO.pure(CompletionProceed: CompletionDecision) // 兜底触发与唤醒轮竞态：实际已清空 ⇒ 干净放行
-                    case still =>
-                      // R5：「注记指哪条腿」按当下事实判——等待集整体空闲（无新输出）
-                      // 已达 idle 上限 ⇒ idle 注记（说明等的是「不动的作业」）；否则
-                      // 走既有墙钟总额注记。两注记都是诚实面（任务/描述/jobId 全带）。
-                      if bgIdleCapMs <= 0L then IO.pure(CompletionForce(completionCapNote(still)): CompletionDecision)
-                      else
-                        val now = System.currentTimeMillis()
-                        probeWaitingActivities(still, now).map { activities =>
-                          val note =
-                            if bgIdleCapReachedWithLiveness(activities, now, bgIdleCapMs) then
-                              bgIdleCapNote(still, bgIdleCapMs)
-                            else completionCapNote(still)
-                          CompletionForce(note): CompletionDecision
-                        }
-                  }
-              else
-                // P2 death-watch 活性复检（10-30 合并闸卡死 3 小时病灶收口：
-                // e0478867 进程已死 + 行残留 ⇒ 每回合 Completed 被 hold 到 2h cap）：
-                // hold 前探活等待集——进程已死/属主会话已殁的行即收割（注销 + 代行
-                // 终态记账 + 沿等待链注入终态通知），复检等待集再决 hold/放行。
-                // 零墙钟：活性 = proc.isAlive/会话在册的内核事实。
-                nebflow.core.tools.BgTaskReaper
-                  .reapDead(Some(resources.actorSystem), Some(resources.agentRegistry))
-                  .flatTap { r =>
-                    IO.whenA(r.reaped.nonEmpty)(
-                      logger.info(
-                        s"BackoffSupervisor: delegate $subagentId bg-wait recheck reaped " +
-                          r.reaped.map { case (id, reason) => s"$id($reason)" }.mkString(", ") +
-                          " — re-evaluating hold"
+            // Finish 即清场：等待型后台任务不再 hold 终判（终态产出侧已清零；门下
+            // 幂等兜底再清一次本会话自有的等待型任务——persistent 保留、远端走
+            // requestPeerCancel），随后只判可信后代段（子任务行 / 会话启动 lease）。
+            nebflow.core.tools.BgTaskCancel
+              .cancelOwnWaitingTasks(subagentId, by = "finish", wsSend = wsSend, agentRef = None)
+              .handleErrorWith(e =>
+                logger.warn(s"delegate $subagentId waiting-task cleanup failed (gate proceeds): ${e.getMessage}")
+              ) *>
+              trustedDescendantHold.flatMap {
+                case Some(heldBy) =>
+                  deliverProgressMessage(messages, turnFinal, heldBy) *>
+                    logger
+                      .info(
+                        s"BackoffSupervisor: delegate $subagentId turn completed with trusted descendants " +
+                          s"still in flight ($heldBy) — holding completion, last text delivered as progress"
                       )
-                    )
-                  } *>
-                  nebflow.core.tools.BgTaskRegistry.waitingFor(subagentId).flatMap {
-                    case Nil =>
-                      // ① 空 ⇒ ② 可信后代段：命中 ⇒ 进度消息 + hold（无 cap）；
-                      // 全空 ⇒ 干净放行（kernel 单发腿 ②恒空，行为零变化）。
-                      trustedDescendantHold.flatMap {
-                        case Some(heldBy) =>
-                          deliverProgressMessage(messages, turnFinal, heldBy) *>
-                            logger
-                              .info(
-                                s"BackoffSupervisor: delegate $subagentId turn completed with trusted descendants " +
-                                  s"still in flight ($heldBy) — holding completion, last text delivered as progress"
-                              )
-                              .as(CompletionHeld)
-                        case None =>
-                          backgroundHeld.get.flatMap { held =>
-                            (disarmCompletionCap *>
-                              IO.whenA(held) {
-                                backgroundHeld.set(false) *>
-                                  logger.info(
-                                    s"BackoffSupervisor: delegate $subagentId background task(s) all finished — releasing held completion"
-                                  )
-                              }).as(CompletionProceed)
-                          }
-                      }
-                    case waiting =>
-                      // ① 后台作业段（既有）：末条文本按进度消息投递 + hold（cap 计时
-                      // 器只在本段武装）。
-                      deliverProgressMessage(
-                        messages,
-                        turnFinal,
-                        s"${waiting.size} background task(s) (${waiting.map(t => s"'${t.description}'").mkString(", ")})"
-                      ) *>
-                        holdForBackgroundJobs(waiting, messages).as(CompletionHeld)
-                  }
-            }
+                      .as(CompletionHeld)
+                case None => IO.pure(CompletionProceed: CompletionDecision)
+              }
 
         event match
           case AgentEvent.Completed(sessionId, _, _, _) if sessionId.nonEmpty && sessionId != subagentId =>
@@ -1216,23 +696,14 @@ object BackoffSupervisor:
               minBackoff,
               maxBackoff,
               maxRestarts,
-              withinTimeRange,
-              completionCapMs,
-              bgIdleCapMs,
-              checkBackoffMs,
-              backgroundHeld,
-              completionCapArm,
-              completionCapFired,
-              checksDoneRef,
-              lastSeenWaitRef,
-              nextCheckAtRef
+              withinTimeRange
             )
 
           case AgentEvent.Completed(_, messages, turnFinal, finish) =>
             if !isEmptyBurnCompletion(messages, turnFinal) then
-              // A 段等待屏障先于终判：有未结等待型后台作业 ⇒ hold 唤醒复检；
-              // cap 兜底触发 ⇒ 带注记强制终判。turnFinal（生产者显式携带的本轮
-              // 终稿）随判据/提取/hold 链同行——零序列反推。
+              // 终态门先于终判：等待型后台任务不再 hold（Finish 即清场），只剩可信
+              // 后代段可 hold。turnFinal（生产者显式携带的本轮终稿）随判据/提取/
+              // hold 链同行——零序列反推。
               delegateCompletionGate(messages, turnFinal).flatMap {
                 case CompletionHeld =>
                   IO.pure(
@@ -1256,20 +727,10 @@ object BackoffSupervisor:
                       minBackoff,
                       maxBackoff,
                       maxRestarts,
-                      withinTimeRange,
-                      completionCapMs,
-                      bgIdleCapMs,
-                      checkBackoffMs,
-                      backgroundHeld,
-                      completionCapArm,
-                      completionCapFired,
-                      checksDoneRef,
-                      lastSeenWaitRef,
-                      nextCheckAtRef
+                      withinTimeRange
                     )
                   )
                 case CompletionProceed => completeNormally(messages, turnFinal = turnFinal, finish = finish)
-                case CompletionForce(note) => completeNormally(messages, Some(note), turnFinal, finish)
               }
             else
               val now = System.currentTimeMillis()
@@ -1395,14 +856,6 @@ object BackoffSupervisor:
                 )
               }
             end if
-
-          // 刀一：等待屏障兜底计时器的**到点消息**（`ctx.scheduleOnce` 自投）。
-          // 凡不是本子会话的 Tick 一律不认（错投防护）。
-          case tick: AgentEvent.BgCompletionCapTick if tick.sessionId == subagentId =>
-            onBgCompletionCapTick(tick.heldSinceMs, tick.arm, tick.snapshot)
-
-          case _: AgentEvent.BgCompletionCapTick =>
-            IO.pure(this) // 别家子会话的 Tick（本监督者是 per-child 实例，正常到不了这里）
 
           case AgentEvent.Cancelled(_, reason, _) =>
             // 错误冻结批（2026-11-01）：**配额/额度类取消**是「外部条件不足」而非作者
@@ -1826,16 +1279,7 @@ object BackoffSupervisor:
                   minBackoff,
                   maxBackoff,
                   maxRestarts,
-                  withinTimeRange,
-                  completionCapMs,
-                  bgIdleCapMs,
-                  checkBackoffMs,
-                  backgroundHeld,
-                  completionCapArm,
-                  completionCapFired,
-                  checksDoneRef,
-                  lastSeenWaitRef,
-                  nextCheckAtRef
+                  withinTimeRange
                 )
             )
       end freezeAndHold
@@ -1995,10 +1439,6 @@ object BackoffSupervisor:
 
         for
           _ <- logger.info(s"BackoffSupervisor: $triggerLine")
-          // A 段等待屏障：respawn 后旧 hold 期作废（兜底计时器持有的 messages
-          // 是崩溃前旧轮快照）——撤计时器与 hold 状态，续跑轮的 Completed 重新
-          // 评估等待集。（刀一：在途 Tick 靠臂号作废，不能 cancel。）
-          _ <- completionCapArm.update(_ + 1L) *> backgroundHeld.set(false) *> completionCapFired.set(false)
           _ <- notifyIO
           _ <- (extraMetadata("taskRunId").flatMap(_.asString) match
             case Some(run) =>
@@ -2201,16 +1641,7 @@ object BackoffSupervisor:
                 minBackoff,
                 maxBackoff,
                 maxRestarts,
-                withinTimeRange,
-                completionCapMs,
-                bgIdleCapMs,
-                checkBackoffMs,
-                backgroundHeld,
-                completionCapArm,
-                completionCapFired,
-                checksDoneRef,
-                lastSeenWaitRef,
-                nextCheckAtRef
+                withinTimeRange
               )
         yield nextBehavior
         end for

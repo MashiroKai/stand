@@ -179,8 +179,7 @@ class DelegateCompletionGateDescendantsSpec extends CatsEffectSuite:
           parentSessionId = parentSid,
           resources = resources,
           initialPrompt = "do work",
-          source = "delegate",
-          completionCapMs = 60_000L
+          source = "delegate"
         ),
         s"supervisor-$childSid"
       )

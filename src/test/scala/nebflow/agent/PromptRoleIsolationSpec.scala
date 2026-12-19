@@ -292,9 +292,17 @@ class PromptRoleIsolationSpec extends FunSuite:
         assert(p.contains("`Finish`"), s"executor prompt must carry the Finish contract: $p")
       }
 
-  test("#5138 shared tool descriptions never mention Finish (tool face is the only role boundary)"):
-    assert(!BashTool.description.contains("Finish"), BashTool.description)
+  test("#5138 shared tool descriptions never carry the Finish contract (tool face is the only role boundary); BashTool only notes finish auto-cleanup"):
+    // Finish 即清场（作者令 2026-12-19 10:53）：后台任务说明需同步「done 自动结束等待型任务」，
+    // 但共享描述不得搬入 Finish 的调用契约（SoleCall / 五字段 / 角色面说明）。
+    assert(!BashTool.description.contains("Call it ALONE"), BashTool.description)
+    assert(!BashTool.description.contains("status` (required)"), BashTool.description)
     assert(!BashTool.description.contains("Executor sessions"), BashTool.description)
+    assert(
+      BashTool.description.contains("Finish(status = \"done\")") &&
+        BashTool.description.contains("persistent: true"),
+      s"the finish auto-cleanup note must be present: ${BashTool.description}"
+    )
     assert(!AskSessions.TempSessionAllowedTools.contains("Finish"))
     assert(!AskSessions.AllowedTools.contains("Finish"))
     assert(!AskSessions.GitVizAllowedTools.contains("Finish"))

@@ -20,8 +20,8 @@ import scala.concurrent.duration.*
  *   - ②完成通知负载（exit chip/耗时段/尾段/截断标注）…… #823 批
  *     （BgNotifyPayloadSpec）：设备腿与本地腿同一组装单点
  *     （RemoteExecutor.notifyRemoteBgResult 同点消费），本 spec 不重复钉。
- *   - ③持久账本（先落账再投递/idle 补投/bg-wait cap 孤儿登记）…… #824 批
- *     （BgTaskLedgerSpec/BgLedgerRedeliverySpec/BackgroundCompletionCapLedgerSpec）：设备腿
+ *   - ③持久账本（先落账再投递/idle 补投）…… #824 批
+ *     （BgTaskLedgerSpec/BgLedgerRedeliverySpec）：设备腿
  *     同点消费 recordCompletion，本 spec 不重复钉。
  *   - ④persistent 豁免 …… 本 spec：等待集三消费面（waitingFor/waitingTasks/
  *     waitingBySession）过滤断言 + HTTP 等待豁免判据（bgHttpWaitTimeout）。

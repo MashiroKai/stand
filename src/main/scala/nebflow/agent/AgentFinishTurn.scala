@@ -273,10 +273,10 @@ private[agent] object AgentFinishTurn:
   /**
    * 执行面的纯文本回合边界（design §4 layer 2，author ruling 2026-12-14 21:24/21:36）。
    *
-   * 三态（层 1 是模型自己的 bgwait；层 3 是既有的 `nebflow.bgGate.completionHold`）：
+   * 三态（层 1 是模型自己的 bgwait；提醒用尽后的清场是 Finish 即清场）：
    *   - **有后台任务在飞** ⇒ 回合**不被接受**：注入一条点名任务数量 + bgwait 原语的
    *     提醒并续轮（一次模型调用），最多 [[FinishPolicy.MaxInFlightReminders]] 次；
-   *     提醒用完 ⇒ 照常收尾，由既有完成门 hold 住父会话（绝不给假完成）。
+   *     提醒用完 ⇒ 自动结束本会话非常驻等待型后台任务并按 done 交付（不再 hold）。
    *   - **没有活在飞、也没调 Finish** ⇒ 一条「call Finish」提醒，最多
    *     [[FinishPolicy.MaxFinishReminders]] 次；用完 ⇒ 按 `done` 接受，正文即 summary，
    *     载荷带 [[NoFinishAnnotation]]（任务绝不因为少一次调用而挂住）。
@@ -356,8 +356,9 @@ private[agent] object AgentFinishTurn:
               s"attempt=$attempt/${FinishPolicy.MaxFinishReminders} textLen=${result.text.length}"
             )
         case FinishPolicy.TextEnding.InFlightExhausted(jobs) =>
-          // 提醒用完、活还在飞 ⇒ 照常收尾；父会话由既有完成门 hold（layer 3），
-          // 任务集清空后唤醒本会话再 Finish。这里不再提醒（有界）。
+          // 提醒用完、活还在飞 ⇒ Finish 即清场（作者令 2026-12-19 10:53）：自动结束
+          // 本会话非常驻等待型后台任务并立即按 done 交付（不再交既有完成门 hold）。
+          // 这里不再提醒（有界、零模型轮）。
           IO(
             logAgentEvent(
               agentDef,
@@ -365,21 +366,9 @@ private[agent] object AgentFinishTurn:
               state.sessionId,
               state.sessionName,
               "executor-inflight-reminders-exhausted",
-              s"jobs=$jobs reminders=${state.execution.inFlightReminders} — falling back to the completion hold"
+              s"jobs=$jobs reminders=${state.execution.inFlightReminders} — auto-cancelling waiting-type jobs and delivering as done"
             )
-          ) *> finishTurn(
-            agentDef,
-            resources,
-            depth,
-            parentRef,
-            state.withEmptyResponseRetries(0),
-            replyTo,
-            result.text,
-            result.thinking,
-            result.thinkingSignature,
-            textAlreadyStreamed = true,
-            result.model
-          )
+          ) *> acceptTextAsDone(agentDef, resources, depth, parentRef, state, replyTo, result)
         case FinishPolicy.TextEnding.AcceptAsDone =>
           // 没活、提醒用完 ⇒ 按 done 接受（summary = 正文，载荷带 [no-finish] 注记），
           // 不再开模型轮。
@@ -405,25 +394,44 @@ private[agent] object AgentFinishTurn:
     replyTo: Option[ActorRef[AgentEvent]],
     result: ConsumeResult
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
-    val payload = nebflow.shared.FinishPayload(
-      status = nebflow.shared.FinishPayload.Done,
-      summary = result.text.trim,
-      issues = List(NoFinishAnnotation)
-    )
-    finishTurnBody(
-      agentDef,
-      resources,
-      depth,
-      parentRef,
-      state.withEmptyResponseRetries(0),
-      replyTo,
-      result.text,
-      result.thinking,
-      result.thinkingSignature,
-      textAlreadyStreamed = true,
-      result.model,
-      finish = Some(payload)
-    )
+    // Finish 即清场：按 done 接受前自动结束本会话非常驻等待型后台任务，清单+尾段
+    // 并入 payload.issues（pure-text 面没有 Finish 工具结果串可挂）。
+    cleanupBlockForDone(state).flatMap { cleanupBlock =>
+      val payload = nebflow.shared.FinishPayload(
+        status = nebflow.shared.FinishPayload.Done,
+        summary = result.text.trim,
+        issues = List(NoFinishAnnotation) ++ cleanupBlock.toList
+      )
+      finishTurnBody(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state.withEmptyResponseRetries(0),
+        replyTo,
+        result.text,
+        result.thinking,
+        result.thinkingSignature,
+        textAlreadyStreamed = true,
+        result.model,
+        finish = Some(payload)
+      )
+    }
+
+  /**
+   * Finish(done) 即清场的单点（[[BgTaskCancel.cancelOwnWaitingTasks]]）：结束本会话
+   * 自有的等待型后台任务（persistent 保留；不用 waitingFor 以免误杀父/兄弟会话）。
+   * 返回「已自动结束的后台任务」清单文本（无可清场 ⇒ None）。fail-soft：清理故障
+   * 不阻断终态交付。
+   */
+  private def cleanupBlockForDone(state: AgentState): IO[Option[String]] =
+    state.sessionId.filter(_.trim.nonEmpty) match
+      case None => IO.pure(None)
+      case Some(sid) =>
+        nebflow.core.tools.BgTaskCancel
+          .cancelOwnWaitingTasks(sid, by = "finish", wsSend = Some(state.wsSend), agentRef = None)
+          .map(list => Option(nebflow.core.tools.BgTaskCancel.formatAutoCancelled(list)).filter(_.nonEmpty))
+          .handleErrorWith(_ => IO.pure(None))
 
   /**
    * `Finish` 工具的终态收口（design §2 mechanics 3/4）：`ToolsComplete` 边界拦到
@@ -456,21 +464,33 @@ private[agent] object AgentFinishTurn:
         s"status=${payload.status} summaryLen=${payload.summary.length} artifacts=${payload.artifacts.size} " +
           s"issues=${payload.issues.size} verification=${payload.verification.map(_.length).getOrElse(0)}"
       )
-    ) *> finishTurnBody(
-      agentDef,
-      resources,
-      depth,
-      parentRef,
-      state,
-      replyTo,
-      text = payload.summary,
-      thinking = thinking,
-      thinkingSignature = None,
-      textAlreadyStreamed = true,
-      model = model,
-      finish = Some(payload),
-      turnFinalOverride = Some(turnFinal)
-    )
+    ).flatMap { _ =>
+      // Finish(done) 的兜底清场（FinishTool.call 已清过；此处幂等覆盖保护面 /
+      // 直接调用 finishViaTool 的路径）。清理结果并入 payload.issues 随交付同行。
+      val payloadIO =
+        if payload.isWaiting then IO.pure(payload)
+        else
+          cleanupBlockForDone(state).map(block =>
+            block.fold(payload)(b => payload.copy(issues = payload.issues :+ b))
+          )
+      payloadIO.flatMap { effectivePayload =>
+        finishTurnBody(
+          agentDef,
+          resources,
+          depth,
+          parentRef,
+          state,
+          replyTo,
+          text = effectivePayload.summary,
+          thinking = thinking,
+          thinkingSignature = None,
+          textAlreadyStreamed = true,
+          model = model,
+          finish = Some(effectivePayload),
+          turnFinalOverride = Some(turnFinal)
+        )
+      }
+    }
 
   // ============================================================
   // Finish turn
@@ -639,18 +659,23 @@ private[agent] object AgentFinishTurn:
         chainLossOpt <- resources.subAgentTaskStore.readChainLoss(sid)
         chainLossNote = chainLossOpt.fold("")(SubAgentTaskStore.formatChainLossReceipt)
         receiptPrefix = DelegateExecutionReceipt.formatPrefix(newMessages, normalizedState.session.sessionDevice)
+        // Finish 即清场：Finish(done) / 纯文本 done 收尾（finish = Some(done)）同样先
+        // 结束本会话非常驻等待型后台任务；finish = None 的普通回合收尾（root/bot 面）
+        // 与 waiting 不清理。
+        cleanupBlock <- if finish.exists(_.isDone) then cleanupBlockForDone(state) else IO.pure(None)
         // A7（design §2 mechanics 6）：`Finish` 腿的正文 = 收据前缀 + summary（+ 既有的
         // 诊断 / 链损失注记），`metadata.finish` 带结构化载荷给卡片面——两种形态
         // 同源同刻，`[Execution Receipt: …]` 的如实转述护栏逐字未动。
         textForPayload = finish.map(_.summary.trim).filter(_.nonEmpty).getOrElse(text.trim)
-        payload = protectedPayload(
-          receiptPrefix,
-          task.description,
-          textForPayload,
-          hasText = hasText || finish.isDefined,
-          diagnostic,
-          chainLossNote
-        )
+        payload =
+          protectedPayload(
+            receiptPrefix,
+            task.description,
+            textForPayload,
+            hasText = hasText || finish.isDefined,
+            diagnostic,
+            chainLossNote
+          ) + cleanupBlock.fold("")(b => s"\n\n$b")
         baseMeta = Json.obj(
           "description" -> task.description.asJson,
           "agentName" -> task.agentName.asJson,

@@ -301,7 +301,7 @@ object Defaults:
    * 诊断修复批 2026-10-24（delegate-nebflow-52308ee4 投递丢失）：delegate 终态
    * 交付回执的确认宽限——首投/每次重投后 `now - deliveredAt` 超本值仍无父会话
    * ack ⇒ 重投一拍（节拍 = 本值；重投达 3 次停投留痕）。默认 **10 分钟**；
-   * 现读 prop `nebflow.delegate.deliveryAckGraceMs`（BgGateWaitTimeoutMs 同款
+   * 现读 prop `nebflow.delegate.deliveryAckGraceMs`（NodeDestroyWindowMs 同款
    * 每次调用现读先例；≤0 = 立即重投）。
    */
   def DelegateDeliveryAckGraceMs: Long =
@@ -602,7 +602,7 @@ object Defaults:
    * **I2 prop 面（nodestate-bash 批 2026-09-14；设计件 §4.4.1 **T5**）**：
    * system prop `nebflow.shell.bgIdleTimeoutSec`，默认 `300` = **旧行为现行取值**
    * （现场读数出处 = 本行；I2 前为 `val BgIdleTimeoutSec = 300`）。每次调用现读
-   * （`BgGateWaitTimeoutMs` / `NodeDestroyWindowMs` 同款先例）。🔴 I2 **只落参数面、
+   * （`NodeDestroyWindowMs` 同款先例）。🔴 I2 **只落参数面、
    * 不上调**——设计件 T5 的提案值 900s（15min）归 I5 翻值；本层默认不变 ⇒ 零行为变化。
    */
   def BgIdleTimeoutSec: Int =
@@ -654,59 +654,6 @@ object Defaults:
    */
   val BgGateNodeHardTimeoutMs: Long = 4 * 60 * 60 * 1000L
 
-  /**
-   * 节点完成闸等待总上限兜底（ms，默认 2h）：桥 hold 的单个等待期超过此值 →
-   * 放弃等待、节点 failed（注明超时原因）。防的是异常面（后台完成通知链断裂/
-   * registry 泄漏项）把节点永久悬挂在 running。数小时级依据：单任务硬超时已
-   * 延长至 4h（BgGateNodeHardTimeoutMs），总上限取 2h < 4h——闸兜底先于单任务
-   * 上限触发；串行多任务的合法长链由「每次后台完成复检时重臂」保护（有活动
-   * 就重置）。system prop `nebflow.bgtask.gate.timeoutMs` 可调（CompletionGate
-   * kill-switch 先例；每次调用现读，测试可即时翻转）。
-   */
-  def BgGateWaitTimeoutMs: Long =
-    sys.props.getOrElse("nebflow.bgtask.gate.timeoutMs", (2 * 60 * 60 * 1000L).toString).toLong
-
-  /**
-   * **R5 · delegate 回合尾等待屏障的空闲上限**（ms，默认 15min；0/负 = 关闭本腿）。
-   *
-   * 与 [[BgGateWaitTimeoutMs]]（墙钟总额 2h）互补：总额管的是「等太久」，空闲上限
-   * 管的是「等的东西根本不动」。等待集里每个后台作业最近都没有新输出（且已超此
-   * 上限）⇒ 放行回合收尾，带诚实注记交付父会话。
-   *
-   * 实证（停顿审计 20261104_164800 §4-R5）：`delegate-nebflow-79c40e17` 14:17:34
-   * 起被一个 `Find stand-website dir` 作业吊住 1h49m（未到 2h 总额）⇒ 回合永不
-   * 收尾 ⇒ 无 Completed ⇒ 合并窗 leg 永不安装 ⇒ 队头不可投递、整条合并队列 2h
-   * 零放行。墙钟总额是这条链的最后兜底，但它太粗——空闲上限是切断这条上游的
-   * 精细闸。
-   *
-   * system prop `nebflow.bgtask.turnend.idleCapMs`（`BgGateWaitTimeoutMs` 同款
-   * 现读先例；生产无在线翻转路由，改值需重启宿主）。委托侧构造器缝见
-   * `BackoffSupervisor(bgIdleCapMs = …)`（spec 注入点）。
-   */
-  def BgTurnEndIdleCapMs: Long =
-    sys.props.getOrElse("nebflow.bgtask.turnend.idleCapMs", (15 * 60 * 1000L).toString).toLong
-
-  /**
-   * **#2141 · 监督检查退避阶梯（作者裁定 2026-11-12「是分钟 不是秒」）**——
-   * delegate 等待屏障 hold 期间向被监督会话注入的**可见检查通知**的相邻间隔序列
-   * （ms）。默认 `10min → 30min → 60min`，阶梯走完后封顶按末档（60min）重复；
-   * 每个等待期（supervision generation）只有一个计时器（臂号闸复用既有
-   * BgCompletionCapTick 面），真实进展（等待集缩小）把阶梯重置回首档。
-   *
-   * 单位是**分钟**级——不设秒级默认（秒级会造成通知轰炸）。system prop
-   * `nebflow.supervision.checkBackoffMs`（逗号分隔 ms 现读，BgGateWaitTimeoutMs
-   * 同款先例；空/全非正 = 关闭检查腿，回到既有纯兜底行为）。spec 验收走
-   * `BackoffSupervisor(checkBackoffMs = …)` 构造器缝注入毫秒级小值 + 虚拟推进，
-   * 不真实等待。
-   */
-  def SupervisionCheckBackoffMs: List[Long] =
-    sys.props
-      .getOrElse("nebflow.supervision.checkBackoffMs", "600000,1800000,3600000")
-      .split(',')
-      .toList
-      .flatMap(_.trim.toLongOption)
-      .filter(_ > 0L)
-
   // ── 节点生命周期收敛批（noderpt 批 A 段，2026-09-11 作者裁定）───────────────
   //
   // 完成门的两条腿各自独立开关（同一闸门、两个判据）；腿 2 的放行面检查已随
@@ -718,7 +665,7 @@ object Defaults:
   //     丢结果」，与 Bash 工具描述承诺相反；翻转后丢弃必须显式声明）；
   //   腿 2（休眠旋钮）：`NodeReportCompletionHold` —— 无生产读点。
   //
-  // 两者都是「现读」prop（sys.props.getOrElse，BgGateWaitTimeoutMs 同款先例）——
+  // 两者都是「现读」prop（sys.props.getOrElse，NodeDestroyWindowMs 同款先例）——
   // 生产侧无在线翻转路由，改值需重启宿主生效；spec 侧走 NodeEngine 构造入参
   // （`bgGateCompletionHold` / `reportGateHold`）避开全局 prop 的跨 suite 污染。
 
@@ -941,7 +888,7 @@ object Defaults:
   // 两维独立、**任一命中即熔断**（额度帽不做——一期范围 OUT，设计 §3.6 作者裁定 R6
   // 一期只做 (b) 轮次 + 时间）。判定单点 `LoopBudget.decide` 收两个阈值，熔断动作
   // 三档统一在 `NodeEngine.circuitBreakLoop`。两者都是「现读」prop
-  // （`sys.props.getOrElse`，`BgGateWaitTimeoutMs` / `NodeDestroyWindowMs` 同款先例）
+  // （`sys.props.getOrElse`，`NodeDestroyWindowMs` 同款先例）
   // ——spec / 运维可即时翻转；≤0 = 关闭该维（见 `LoopBudget.decide`）。
 
   /**
@@ -1113,7 +1060,7 @@ object Defaults:
   // 判据数值 = 稿 §9-③ 默认档（作者未另拍板前按此落地）：suspect = 空闲 >
   // max(基线×3, 10min)；escalated = 催注 3 次（10/20/40min 退避）无进展 或
   // 空闲 > 基线×10。基线 = 任务自基线（头 K 分钟活跃间隔中位，§3.3/§9-② 自基线
-  // 方案）。全部现读 prop（BgGateWaitTimeoutMs 同款先例）⇒ spec 可即时翻转；
+  // 方案）。全部现读 prop（NodeDestroyWindowMs 同款先例）⇒ spec 可即时翻转；
   // 本控制器全部动作为 提醒/徽标/通知/审计，零 wall-clock 判死（红线照旧）。
 
   /**
@@ -1666,8 +1613,8 @@ object Defaults:
   //   ③ **本批新增腿的参数**（旧行为 = 无此腿）默认值 = 设计件逐字给定值，并给出
   //      `≤ 0 = 关闭本腿 = 回到逐字现状` 的 kill-switch（设计 §2 的唯一例外形态）。
   //
-  // 形态：一律 `sys.props.getOrElse` **每次调用现读**（`BgGateWaitTimeoutMs` /
-  // `NodeDestroyWindowMs` / `LoopMaxRounds` 同款先例）⇒ 验收「翻转 prop 后现读生效」。
+  // 形态：一律 `sys.props.getOrElse` **每次调用现读**（`NodeDestroyWindowMs` /
+  // `LoopMaxRounds` 同款先例）⇒ 验收「翻转 prop 后现读生效」。
   //
   // 索引（现状值 = I2 落笔前现读的树，逐项 file:line）：
   //   T1 `ForegroundNoProgressTimeoutMs` ……… 本文件（上方，**已有** prop）  600000
