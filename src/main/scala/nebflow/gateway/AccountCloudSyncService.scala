@@ -836,41 +836,45 @@ final class AccountCloudSyncService(
             )
     }
 
-    if pendingSecretTombstones.nonEmpty then
-      val knownActiveSecrets = state.entries.values.count(e => e.family == FamilySecrets && !e.deleted)
-      val localSecretCount = localSecrets.size
-      val belowHalfSecrets =
-        knownActiveSecrets > 0 && localSecretCount.toLong * 2L < knownActiveSecrets.toLong
-      if localSecretCount == 0 || belowHalfSecrets then
-        logger.warnSync(
-          s"[account-sync] 本地 secrets 条目数=$localSecretCount，账户已知活跃=$knownActiveSecrets — " +
-            s"禁止推送 secrets 墓碑（丢弃 ${pendingSecretTombstones.size} 条；pendingDelete 保留，待本机密钥恢复后评估）"
-        )
-      else if pendingSecretTombstones.size > maxSecretsTombstonesPerSync then
-        val text =
-          s"账号同步已拒绝：本次同步将删除 ${pendingSecretTombstones.size} 个密钥（单次上限 $maxSecretsTombstonesPerSync）"
-        logger.warnSync(s"[account-sync] $text")
-        emitNotice(NoticeCodeSecretsDeleteBatchRefused, "warn", text)
-        return LocalDelta(Nil, state, Some(text))
-      else
-        pendingSecretTombstones.foreach { case (k, e) =>
-          val ts = math.max(now, e.updatedAt + 1L)
-          val idem = java.util.UUID.randomUUID().toString.take(12)
-          out += CloudSyncPushItem(FamilySecrets, k, None, deleted = true, ts, localDevId, idem)
-          entries = entries.updated(
-            k,
-            e.copy(
-              updatedAt = ts,
-              deviceId = localDevId,
-              idem = idem,
-              deleted = true,
-              contentHash = "",
-              pendingDelete = false
-            )
+    val secretsBatchRefusal: Option[LocalDelta] =
+      if pendingSecretTombstones.nonEmpty then
+        val knownActiveSecrets = state.entries.values.count(e => e.family == FamilySecrets && !e.deleted)
+        val localSecretCount = localSecrets.size
+        val belowHalfSecrets =
+          knownActiveSecrets > 0 && localSecretCount.toLong * 2L < knownActiveSecrets.toLong
+        if localSecretCount == 0 || belowHalfSecrets then
+          logger.warnSync(
+            s"[account-sync] 本地 secrets 条目数=$localSecretCount，账户已知活跃=$knownActiveSecrets — " +
+              s"禁止推送 secrets 墓碑（丢弃 ${pendingSecretTombstones.size} 条；pendingDelete 保留，待本机密钥恢复后评估）"
           )
-        }
+          None
+        else if pendingSecretTombstones.size > maxSecretsTombstonesPerSync then
+          val text =
+            s"账号同步已拒绝：本次同步将删除 ${pendingSecretTombstones.size} 个密钥（单次上限 $maxSecretsTombstonesPerSync）"
+          logger.warnSync(s"[account-sync] $text")
+          emitNotice(NoticeCodeSecretsDeleteBatchRefused, "warn", text)
+          Some(LocalDelta(Nil, state, Some(text)))
+        else
+          pendingSecretTombstones.foreach { case (k, e) =>
+            val ts = math.max(now, e.updatedAt + 1L)
+            val idem = java.util.UUID.randomUUID().toString.take(12)
+            out += CloudSyncPushItem(FamilySecrets, k, None, deleted = true, ts, localDevId, idem)
+            entries = entries.updated(
+              k,
+              e.copy(
+                updatedAt = ts,
+                deviceId = localDevId,
+                idem = idem,
+                deleted = true,
+                contentHash = "",
+                pendingDelete = false
+              )
+            )
+          }
+          None
+      else None
 
-    LocalDelta(out.toList, state.copy(entries = entries))
+    secretsBatchRefusal.getOrElse(LocalDelta(out.toList, state.copy(entries = entries)))
 
   // ── 本地磁盘读写助手 ─────────────────────────────────────────────────────
 

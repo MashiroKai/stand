@@ -404,7 +404,9 @@ project's OWN registration dir, not in this workspace:
    */
   private[project] def migrateLegacyStateDir(ws: os.Path, projectName: String): Unit =
     val legacy = ws / PathUtil.LegacyProjectStateDirName
-    if !os.exists(legacy) || !os.isDir(legacy) then return
+    if os.exists(legacy) && os.isDir(legacy) then migrateLegacyStateDirInto(ws, legacy, projectName)
+
+  private def migrateLegacyStateDirInto(ws: os.Path, legacy: os.Path, projectName: String): Unit =
     val target = ws / PathUtil.ProjectStateDirName
     os.makeDir.all(target)
     var conflicts = 0
@@ -437,7 +439,7 @@ project's OWN registration dir, not in this workspace:
     catch
       case e: Exception =>
         logger.warnSync(s"Project '$projectName': .nebflow/ -> .stand/ migration failed: ${e.getMessage}")
-  end migrateLegacyStateDir
+  end migrateLegacyStateDirInto
 
   /**
    * List all projects. 归档与已卸载项目不在列（迁移方案 v2 §6.1 归档 + N2 project-tool
