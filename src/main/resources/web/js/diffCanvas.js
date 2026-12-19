@@ -64,7 +64,8 @@ async function fetchFileDiffOnDemand(payload, file, opts = {}) {
   if (!res.ok) {
     // 台账 #5496：404（按需回执缺失/旁路不可用）由 renderReader 转成用户可读的
     // 双行降级提示；其他状态码仍保留诊断信息，不静默吞错。
-    const err = new Error(`HTTP ${res.status}`);
+    // （TS2339 收窄：Error 类型上没有 status，显式交型带上它，而非 any。）
+    const err = /** @type {Error & {status: number}} */ (new Error(`HTTP ${res.status}`));
     err.status = res.status;
     throw err;
   }
