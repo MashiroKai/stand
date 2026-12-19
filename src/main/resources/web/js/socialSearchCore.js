@@ -23,6 +23,7 @@
 import { t } from './i18n.js';
 // 消息身份（批1）：扫描腿也要带 mid/full，与索引腿同形（点击腿只有一条）。
 import { midOfCarrier } from './messageIdentity.js';
+import { buildChatSearchUrl, parseChatSearchBody, normalizeChatHit } from './searchQuery.js';
 import * as api from './friendsApi.js';
 import { authHeaders } from './flowHelpers.js';
 import { botEnabled } from './featureFlags.js';
@@ -349,12 +350,10 @@ const BOT_INDEX_LIMIT = 200;
 async function scanBotSessionViaIndex(bot, q, signal) {
   const sid = botSessionIdOf(bot);
   if (!sid) return null;
-  const params = new URLSearchParams({
-    q, kinds: 'message', sid, limit: String(BOT_INDEX_LIMIT),
-  });
+  const url = buildChatSearchUrl({ q, kinds: ['message'], sid, limit: BOT_INDEX_LIMIT });
   let resp;
   try {
-    resp = await fetch(`/api/search/chat?${params.toString()}`, {
+    resp = await fetch(url, {
       method: 'GET',
       credentials: 'same-origin',
       headers: authHeaders(),
@@ -365,23 +364,25 @@ async function scanBotSessionViaIndex(bot, q, signal) {
     return null; // 单 Bot 取数失败不拖垮全局 ⇒ 交回落腿
   }
   if (!resp.ok) return null;
-  let body = null;
-  try { body = await resp.json(); } catch { return null; }
-  if (!body || !Array.isArray(body.hits)) return null;
+  let raw = null;
+  try { raw = await resp.json(); } catch { return null; }
+  const body = parseChatSearchBody(raw);
+  if (!body) return null;
   const matches = [];
   for (const h of body.hits) {
-    if (!h || h.kind !== 'message' || h.sid !== sid) continue;
-    const extra = (h.extra && typeof h.extra === 'object') ? h.extra : {};
-    const text = typeof h.snippet === 'string' ? h.snippet : '';
-    if (!text) continue;
+    if (h.kind !== 'message' || h.sid !== sid) continue;
+    const nh = normalizeChatHit(h);
+    if (!nh.snippet) continue;
     matches.push({
-      type: extra.role === 'user' ? 'user' : 'ai',
-      body: text,
-      rawText: text,
-      timestamp: Number(h.ts) || 0,
-      // 归档/不可回放标记原样透传（点击时的定位门，见 chatSearch#revealSessionMessage）。
-      origin: extra.origin || '',
-      replayable: extra.replayable !== false,
+      type: nh.role === 'user' ? 'user' : 'ai',
+      body: nh.snippet,
+      rawText: nh.snippet,
+      timestamp: nh.ts,
+      mid: nh.mid,
+      full: nh.full,
+      fullCapped: nh.fullCapped,
+      origin: nh.origin,
+      replayable: nh.replayable,
     });
   }
   return { bot, matches, hasOlder: false, viaIndex: true };

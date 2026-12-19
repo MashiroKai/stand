@@ -5,11 +5,9 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.ask.AskSessions
+import nebflow.core.search.chat.ChatSearchSurface
 import nebflow.core.{BotRecord, BotStore, RecallEngine}
 import nebflow.shared.{PathUtil, SessionScope}
-
-import java.time.format.DateTimeFormatter
-import java.time.{Instant, LocalDate, LocalDateTime, ZoneId}
 
 /**
  * Unified public chat history search across Bot, Friend, and Group conversations.
@@ -39,28 +37,7 @@ object ChatHistorySearchCore:
   )
 
   private[tools] def parseTimeBound(raw: String, isEnd: Boolean): Either[String, Long] =
-    val s = raw.trim
-    if s.isEmpty then Left("empty time bound")
-    else if s.forall(_.isDigit) then scala.util.Try(s.toLong).toEither.left.map(_ => s"invalid epoch timestamp: $raw")
-    else
-      scala.util
-        .Try(Instant.parse(s).toEpochMilli)
-        .orElse(
-          scala.util.Try {
-            val ldt = LocalDateTime.parse(s, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-            ldt.atZone(ZoneId.systemDefault()).toInstant.toEpochMilli
-          }
-        )
-        .orElse(
-          scala.util.Try {
-            val ld = LocalDate.parse(s, DateTimeFormatter.ISO_LOCAL_DATE)
-            val ldt = if isEnd then ld.atTime(23, 59, 59, 999_000_000) else ld.atStartOfDay()
-            ldt.atZone(ZoneId.systemDefault()).toInstant.toEpochMilli
-          }
-        )
-        .toEither
-        .left
-        .map(_ => s"invalid time format '$raw' (use ISO-8601, 'YYYY-MM-DD', or 'YYYY-MM-DD HH:MM')")
+    ChatSearchSurface.parseTimeBound(raw, isEnd)
 
   private def isAuthorizedSession(ctx: ToolContext): Boolean =
     ctx.isMainBot ||
