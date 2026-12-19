@@ -4084,7 +4084,6 @@ class SessionStore(
   private val UiSidecarMagic: Int = 0x4e464958
   private val UiSidecarVersionV1: Int = 1
   private val UiSidecarVersionV2: Int = 2
-  private val UiSidecarSampleBytes: Int = 256
 
   private final case class UiSidecarData(
     fileSize: Long,
@@ -4114,34 +4113,15 @@ class SessionStore(
       if n < 0 then ok = false else p += n.toLong
     ok && !buf.hasRemaining
 
-  private def readFullyAtOrThrow(
-    ch: java.nio.channels.FileChannel,
-    dst: Array[Byte],
-    pos: Long
-  ): Unit =
-    val bb = java.nio.ByteBuffer.wrap(dst)
-    if !readFullyAt(ch, bb, pos) then throw new java.io.EOFException(s"unexpected EOF reading $pos + ${dst.length}")
-
   /**
    * Cheap content tie for a sidecar: CRC32 over the first/last 256 bytes plus file size.
    * A replaced file of coincidentally identical size+mtime is still rejected; validating
    * costs two tiny positional reads instead of re-reading the whole `.ui.json`.
    */
   private def uiSampleHash(ch: java.nio.channels.FileChannel, fileSize: Long): Long =
-    if fileSize <= 0L then 0L
-    else
-      val n = math.min(UiSidecarSampleBytes.toLong, fileSize).toInt
-      val crc = new java.util.zip.CRC32()
-      val head = new Array[Byte](n)
-      readFullyAtOrThrow(ch, head, 0L)
-      crc.update(head)
-      if fileSize > n.toLong then
-        val tail = new Array[Byte](n)
-        readFullyAtOrThrow(ch, tail, fileSize - n.toLong)
-        crc.update(tail)
-      crc.update((fileSize >>> 32).toInt)
-      crc.update(fileSize.toInt)
-      crc.getValue
+    // 采样 hash 单源收编到 history.UiSidecar（#5529 合入）：归档窗口读路径与写路径
+    // 共用同一实现，避免两份 CRC32 采样逻辑漂移。
+    history.UiSidecar.sampleHashOfChannel(ch, fileSize)
 
   /**
    * Tail-anchored JSON array scanner: walks the file from its last byte backwards in

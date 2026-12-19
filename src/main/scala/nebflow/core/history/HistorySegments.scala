@@ -384,7 +384,13 @@ object HistorySegments:
           val idxPath = segIdxFile(sessionsDir, id, curGen).toNIO
           UiSidecar.rangesFor(character, idxPath)
           val count =
-            UiSidecar.readValidSidecar(idxPath, Files.size(character), Files.getLastModifiedTime(character).toMillis)
+            UiSidecar
+              .readValidSidecar(
+                idxPath,
+                Files.size(character),
+                Files.getLastModifiedTime(character).toMillis,
+                UiSidecar.sampleHash(character)
+              )
               .map(_._3)
               .getOrElse(curCount)
           val bytes =
