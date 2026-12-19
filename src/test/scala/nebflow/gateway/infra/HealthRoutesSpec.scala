@@ -6,6 +6,7 @@ import io.circe.Json
 import munit.FunSuite
 import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
+import nebflow.core.secrets.SecretsHealth
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{BgTaskOutputDisk, BgTaskOutputStore, BgTaskRegistry, FileLockManager}
 import nebflow.gateway.*
@@ -664,4 +665,57 @@ class HealthRoutesSpec extends FunSuite:
     assert(lag.downField("lastWriteStallAt").as[Long].isRight, "lastWriteStallAt must be present")
     assert(lag.downField("portalProtocol").as[String].isRight, "portalProtocol must be a string")
     assert(lag.downField("lastPongAgeMs").as[Long].isRight, "lastPongAgeMs must be present")
+
+  // ── 密钥缺失读数面（台账 #5492）────────────────────────────────────────
+  // /api/health/secrets：零凭据 + no-store + 新端点新键（disk 家族同款）；
+  // 快照来自 SecretsHealth（boot 自检/巡检写入；无快照时端点现查一次）。
+
+  test("GET /api/health/secrets: zero-credential readout, no-store, missing count/refs"):
+    // 造一个「引用在、文件缺」的配置：两枚假引用（固定假 hex，非任何真实密钥），
+    // 其中一枚在 secrets/ 下落在位文件，另一枚悬空。
+    os.makeDir.all(tempRoot / "secrets")
+    val refA = "secret:config-0123456789abcdef0123456789abcdef"
+    val refB = "secret:config-ffffffffffffffffffffffffffffffff"
+    os.write.over(
+      PathUtil.configJsonWritePath(tempRoot),
+      s"""{"llm": {"providers": {"a": {"apiKey": "$refA"}, "b": {"apiKey": "$refB"}}}}""",
+      createFolders = true
+    )
+    os.write(tempRoot / "secrets" / "config-0123456789abcdef0123456789abcdef", "test-fake-value")
+    // 生产形状：boot 自检先写快照，端点 serve 这份快照（其他 spec 可能留过全局快照，
+    // 显式重检一次 = 与生产 boot 顺序同形，不依赖测试间全局状态）。
+    SecretsHealth.check(tempRoot)
+    val resp = serve(req(path = "/api/health/secrets"))
+    assertEquals(resp.status, Status.Ok)
+    assertEquals(header(resp, "Cache-Control"), Some("no-store"), "the readout is no-store like its disk sibling")
+    val served = bodyJson(resp)
+    assertEquals(served.hcursor.downField("ok").as[Boolean].getOrElse(false), true)
+    assertEquals(served.hcursor.downField("total").as[Int].getOrElse(-1), 2)
+    assertEquals(served.hcursor.downField("missing").downField("count").as[Int].getOrElse(-1), 1)
+    assertEquals(
+      served.hcursor.downField("missing").downField("refs").as[List[String]].getOrElse(Nil),
+      List(refB),
+      "only the file-less ref is reported; the served one is not"
+    )
+    val text = resp.bodyText.compile.string.unsafeRunSync()
+    assert(!text.contains("test-fake-value"), "the readout must never carry a value")
+
+  test("GET /api/health/secrets: healthy root reports zero missing"):
+    os.write.over(
+      PathUtil.configJsonWritePath(tempRoot),
+      """{"llm": {"providers": {}}}""",
+      createFolders = true
+    )
+    SecretsHealth.check(tempRoot)
+    val served = bodyJson(serve(req(path = "/api/health/secrets")))
+    assertEquals(served.hcursor.downField("total").as[Int].getOrElse(-1), 0)
+    assertEquals(served.hcursor.downField("missing").downField("count").as[Int].getOrElse(-1), 0)
+
+  test("GET /api/health/secrets: serves the boot-check snapshot without a token (watchdog family)"):
+    // 无 Authorization 头的请求（本 spec 的 req 不带令牌）已可直接读——零凭据面判据
+    // 由上一条隐式覆盖；本条显式钉住载荷键集合（不碰 /api/health 既有键）。
+    SecretsHealth.check(tempRoot)
+    val served = bodyJson(serve(req(path = "/api/health/secrets")))
+    val keys = served.asObject.map(_.keys.toSet).getOrElse(Set.empty)
+    assertEquals(keys, Set("ok", "checkedAt", "total", "missing"), "new keys live only on the new endpoint")
 end HealthRoutesSpec

@@ -3769,6 +3769,69 @@ body:not(.mobile-layer) .option-preview-media {
   pointer-events: auto;
 }
 
+/* ===== Secrets-missing banner (台账 #5492 · js/secretsBanner.js) =====
+   密钥缺失中文横幅：#top-overlays 顶带内、notification-banner 之上。
+   配色纪律（作者令：不要绿蓝）= danger/warn 红黄族令牌（--ds-danger-icon /
+   --ds-warn-icon）；面材质沿用 notif-item 同族玻璃卡；按钮走 uiKit 统一件
+   （createUiButton secondary），零内联造型（check-button-source B1）。 */
+#secrets-banner {
+  flex-shrink: 0;
+  display: none;
+  padding: var(--ds-space-1) var(--ds-space-3);
+  margin: 0 var(--ds-space-2);
+}
+#secrets-banner[data-visible="true"] { display: flex; }
+
+.secrets-banner-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1h) var(--ds-space-inline-x);
+  border: 1px solid rgb(var(--amber) / 0.35);
+  border-radius: var(--ds-radius-input);
+  background: var(--glass-control-bg);
+  color: var(--color-text);
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-highlight),
+    inset 0 -1px 0 var(--glass-control-underedge),
+    0 2px 8px var(--glass-control-shadow);
+}
+.secrets-banner-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1h);
+}
+.secrets-banner-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  color: var(--ds-warn-ink);
+  font-size: var(--ds-fs-body);
+  font-weight: 600;
+}
+.secrets-banner-ico { color: var(--ds-danger-icon); width: 14px; height: 14px; }
+.secrets-banner-result { font-size: var(--ds-fs-hint); color: var(--color-text-muted); }
+.secrets-banner-result.is-err { color: var(--ds-danger-icon); }
+.secrets-banner-detail { padding: var(--ds-space-1) 0 0; }
+.secrets-banner-detail-title { font-size: var(--ds-fs-hint); font-weight: 600; color: var(--color-text); }
+.secrets-banner-refs {
+  margin: var(--ds-space-1) 0 0;
+  padding-left: 18px;
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+  max-height: 96px;
+  overflow-y: auto;
+}
+.secrets-banner-detail-hint {
+  margin-top: var(--ds-space-1);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+}
+/* 手机层：横幅随顶带照常渲染（notification-banner 同宿主同让位链），仅压紧行距。 */
+body.mobile-layer .secrets-banner-card { border-radius: var(--cv-radius-pill, 999px); }
+
 /* ===== Notification Banner (persistent across session switches) ===== */
 #notification-banner {
   flex-shrink: 0;

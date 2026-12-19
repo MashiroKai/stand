@@ -3568,6 +3568,18 @@ export default {
   // 回遮即清空回占位；列表与其他任何文案都不含值（secrets-readback 批
   // 2026-10-09 纪律不变）。
   'secrets.title': '密钥',
+  // 密钥缺失横幅（台账 #5492，secretsBanner.js）：文案零值（只有个数与引用名）。
+  'secrets.missingBanner': '本机缺 {count} 个模型密钥，模型暂时不可用',
+  'secrets.missingBannerOne': '本机缺 1 个模型密钥，模型暂时不可用',
+  'secrets.repairNow': '立即补配',
+  'secrets.viewDetail': '查看详情',
+  'secrets.repairRunning': '正在补配…',
+  'secrets.repairOk': '补配成功，密钥已补回',
+  'secrets.repairPartial': '补配完成，仍缺 {count} 个（云端没有对应条目）',
+  'secrets.repairFailed': '补配失败：{reason}',
+  'secrets.repairNeedLogin': '尚未登录账号，无法云同步补配；登录后可重试',
+  'secrets.missingDetailTitle': '缺失的密钥引用',
+  'secrets.missingDetailHint': '已登录设备间可通过云同步补回；也可在设置中重新填写对应密钥。',
   'secrets.close': '关闭',
   'secrets.tailAdd': '＋ 新建密钥',
   'secrets.name': '名称',
