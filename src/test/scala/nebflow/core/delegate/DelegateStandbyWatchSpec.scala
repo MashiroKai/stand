@@ -114,7 +114,8 @@ class DelegateStandbyWatchSpec extends CatsEffectSuite:
   test("scan escalates root once per standbySince and never injects the delegate") {
     val rootId = "root-standby-watch"
     val delegateId = "delegate-standby-watch-scan"
-    val now = 20_000L
+    // age 4s：≥ overdueMs(1s) 且 remaining 6s > ttlWarnLeadMs(200ms) ⇒ 判读为 Overdue（TTL 临近会优先判成 TtlWarning）。
+    val now = 5_000L
     val since = 1_000L
     val previousWatch = sys.props.get("nebflow.delegate.standby.watchEnabled")
     sys.props.update("nebflow.delegate.standby.watchEnabled", "true")
