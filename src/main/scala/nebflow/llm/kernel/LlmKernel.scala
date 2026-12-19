@@ -566,7 +566,7 @@ object LlmKernel:
           provider = providerId,
           model = model,
           agent = agent,
-          sessionId = sessionId,
+          sessionId = Some(sessionId),
           inputTokens = inTok,
           outputTokens = outTok,
           cacheReadTokens = crTok,

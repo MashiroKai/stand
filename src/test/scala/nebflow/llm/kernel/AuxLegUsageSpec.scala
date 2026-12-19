@@ -109,11 +109,13 @@ class AuxLegUsageSpec extends FunSuite:
     val bad = hits.filterNot(h => allowed.contains(h._1))
     assert(bad.isEmpty, s"CacheStats.record outside known metered files: $bad")
     // interface.scala (non-stream send) and LlmKernel.meter: UsageSink.emit within 80 lines
+    // 注意：窗口必须用「原始行号」判定——codeLines 过滤了注释行，过滤后列表的
+    // 下标与原始行号错位，会把 80 行内的 emit 误判为缺失（本批实测踩过）。
     for file <- List("nebflow/llm/interface.scala", "nebflow/llm/kernel/LlmKernel.scala") do
       val p = file.split("/").foldLeft(root)(_ / _)
-      val lines = codeLines(p).map(_._2)
+      val numbered = os.read.lines(p).zipWithIndex.map((t, i) => (i + 1, t)).toList
       hits.filter(_._1 == file).foreach { case (_, ln, _) =>
-        val window = lines.slice(math.max(0, ln - 1), math.min(lines.size, ln - 1 + 80))
+        val window = numbered.collect { case (n, t) if n >= ln && n <= ln + 80 => t }
         assert(
           window.exists(_.contains("UsageSink.emit(")),
           s"$file:$ln CacheStats.record has no paired UsageSink.emit within 80 lines"

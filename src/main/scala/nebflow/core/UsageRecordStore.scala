@@ -89,10 +89,21 @@ object LlmUsageRecord:
    */
   given Decoder[LlmUsageRecord] = Decoder.instance { c =>
     val value = c.value
+    // deriveDecoder 对非 Option 字段不做 default 兜底：旧行缺本批新增的
+    // `usageSource` / `status` 会整行 MissingField 失败 ⇒ 在 fixed 阶段显式补
+    // 默认值（provider / ok），旧格式行不丢。
     val fixed = value.asObject match
-      case Some(obj) if obj("provider").flatMap(_.asString).exists(_.trim.nonEmpty) => value
       case Some(obj) =>
-        io.circe.Json.fromJsonObject(obj.add("provider", io.circe.Json.fromString(UsageAggCache.UnknownProvider)))
+        val obj0 = obj("usageSource") match
+          case Some(_) => obj
+          case None    => obj.add("usageSource", io.circe.Json.fromString(UsageSourceProvider))
+        val obj1 = obj0("status") match
+          case Some(_) => obj0
+          case None    => obj0.add("status", io.circe.Json.fromString(StatusOk))
+        val obj2 = obj1("provider").flatMap(_.asString).exists(_.trim.nonEmpty) match
+          case true  => obj1
+          case false => obj1.add("provider", io.circe.Json.fromString(UsageAggCache.UnknownProvider))
+        io.circe.Json.fromJsonObject(obj2)
       case None => value
     rawDecoder.decodeJson(fixed).map { r =>
       val cw = r.cacheWriteTokens match
@@ -311,12 +322,12 @@ class UsageRecordStore(baseDir: os.Path):
    * （默认 INFO 不落盘）——用于核对供应商上报字段是否被完整解析
    * （cacheWrite / reasoning 为 null 即「未上报」）。
    */
-  private val debugHourByProvider = new java.util.concurrent.ConcurrentHashMap[String, Long]()
+  private val debugHourByProvider = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Long]()
   private def logRawUsageSummary(r: LlmUsageRecord): Unit =
     try
       val p = UsageAggCache.canonicalProvider(r.provider)
       val hour = r.timestamp / 3600000L
-      val prev = debugHourByProvider.put(p, hour)
+      val prev = debugHourByProvider.put(p, java.lang.Long.valueOf(hour))
       if prev == null || prev.longValue() != hour then
         logger.debugSync(
           s"usage-raw-summary provider=$p model=${r.model} input=${r.inputTokens} output=${r.outputTokens} " +

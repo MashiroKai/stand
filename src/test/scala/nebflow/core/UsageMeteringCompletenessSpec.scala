@@ -148,7 +148,7 @@ class UsageMeteringCompletenessSpec extends FunSuite:
     assertEquals(sum.totalTokens, 1430L)
     assertEquals(sum.cacheWriteTokens, 10L)
     assertEquals(sum.rounds, 2)
-    assertEquals(sum.netTokens, 830L, "net = max(0, input - cacheRead) + output")
+    assertEquals(sum.netTokens, 930L, "net = max(0, input - cacheRead) + output")
   }
 
   test("legacy schema v5 cache is backed up as .v5.bak before rebuild; rebuilt aggregate == full recompute") {

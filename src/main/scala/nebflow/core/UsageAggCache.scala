@@ -176,7 +176,7 @@ object UsageAggCache:
 
   /**
    * provider 别名表（集中维护；**读时归一、不改写 jsonl**——历史行保持原字节）。
-   * 键按小写匹配；`Zai/*` 与 `zhipu/*` 是同一供应商的历史分裂键（12-15～12-18），
+   * 键按小写匹配；历史键 `Zai` 与 `z.ai` 是同一供应商 zhipu 的分裂键（12-15～12-18），
    * 归一后 `dim=provider` 不再拆行、provider 过滤不漏行。
    */
   val ProviderAliases: Map[String, String] = Map(
