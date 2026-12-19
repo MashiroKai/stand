@@ -29,11 +29,7 @@ package nebflow.core.delegate
  *   - [[NotifyDecision.ReportToParent]] —— 既有终态投递主路径（结果回投主 agent），
  *     **不额外发任何 reminder**。
  *
- * 接线点（全部真接线，不得只是装饰）：
- *   - `nebflow.agent.BackoffSupervisor` 的 `Outcome.Standby` 腿 ⇒ [[SessionState.Standby]]
- *     （不再武装任何 caretaker）；
- *   - 同处 `Outcome.NudgeIdle` 腿 ⇒ [[SessionState.Idle]]（保留 IdleNudge 提醒）；
- *   - 同处 `Outcome.Release` 终态腿 ⇒ [[SessionState.Finish]]（既有父投递路径）。
+ * 历史状态与决策标签保留供审计读面；旧决策函数与生产接线已随死代码清理删除。
  */
 object DelegateCompletionMatrix:
 
@@ -62,12 +58,6 @@ object DelegateCompletionMatrix:
 
     /** 结果回报主 agent（finish 终态投递主路径），无额外 reminder。 */
     case object ReportToParent extends NotifyDecision
-
-  /** 矩阵本体（纯函数，单一真源；spec 逐行判红锚）。 */
-  def decide(state: SessionState): NotifyDecision = state match
-    case SessionState.Idle => NotifyDecision.InjectReminder
-    case SessionState.Standby => NotifyDecision.QueueSilently
-    case SessionState.Finish => NotifyDecision.ReportToParent
 
   /** 审计/日志用短标签（一行说清「状态 × complete ⇒ 决策」）。 */
   def describe(state: SessionState): String = state match

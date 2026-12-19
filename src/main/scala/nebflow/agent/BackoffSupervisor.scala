@@ -1180,20 +1180,94 @@ object BackoffSupervisor:
 
           case AgentEvent.Completed(_, messages, turnFinal, finish) if finish.exists(_.isWaiting) =>
             // ═══ Finish(waiting)（design §3）：显式申报待命 ═══════════════════════
-            // 任务行留 running、会话停靠（standbySince），父会话**不收到**完成——Mail
-            // 唤醒它续跑（`MailTool` 的 deliverToDelegate live 腿清停靠槽）。外部等待
-            // 之外的 `waiting` 已在工具侧拒绝（有后台活在飞 ⇒ ToolError）。
+            // 任务行留 running、会话停靠（standbySince），父会话**不收到**完成回执——
+            // Mail 唤醒它续跑（`MailTool` 的 deliverToDelegate live 腿清停靠槽）。外部
+            // 等待之外的 `waiting` 已在工具侧拒绝（有后台活在飞 ⇒ ToolError）。
+            // 批-1：停靠成功后向直接父会话（非 delegate）持久邮箱写 1 条幂等待命回执
+            // （eventType=standby，不是完成回执、不释放完成槽、不写 CompletionDebtStore）。
             val detail = finish.map(_.summary.trim).getOrElse("")
+            val waitFor = finish.flatMap(_.waitFor)
+            val waitUntil = finish.flatMap(_.waitUntil)
             for
               _ <- logger.info(
-                s"BackoffSupervisor: $subagentId declared standby via Finish(waiting) detailLen=${detail.length}"
+                s"BackoffSupervisor: $subagentId declared standby via Finish(waiting) parent=$parentSessionId " +
+                  s"detailLen=${detail.length} detail=${detail.take(120)}" +
+                  waitFor.fold("")(w => s" waitFor=${w.take(120)}") +
+                  waitUntil.fold("")(u => s" waitUntil=$u")
               )
               _ <- IO
                 .blocking {
                   nebflow.core.delegate.DelegateRegistry
                     .updateReport(subagentId, nebflow.core.delegate.DelegateRegistry.StandbyValue, detail, "")
-                  nebflow.core.delegate.DelegateRegistry.parkStandby(subagentId)
-                  ()
+                  nebflow.core.delegate.DelegateRegistry.parkStandby(subagentId, waitFor, waitUntil)
+                }
+                .flatMap {
+                  case Right(since) =>
+                    // 直接父会话路由：父是另一个 delegate 时跳过回执（避免打断父 delegate
+                    // 回合；由 DelegateStandbyWatch 在阈值/TTL 临近时升级 root）。
+                    resources.agentRegistry.get.flatMap { reg =>
+                      val parentIsDelegate: IO[Boolean] =
+                        if reg.get(parentSessionId).exists(_.kind == AgentKind.Delegate) then IO.pure(true)
+                        else
+                          IO.blocking(nebflow.core.delegate.DelegateRegistry.find(parentSessionId).isDefined)
+                            .handleErrorWith(_ => IO.pure(false))
+                      parentIsDelegate.flatMap {
+                        case true =>
+                          logger.info(
+                            s"BackoffSupervisor: standby receipt skipped for $subagentId — parent $parentSessionId " +
+                              "is another delegate (watchdog escalates root)"
+                          )
+                        case false =>
+                          val identity = s"standby:$subagentId:$since"
+                          val summaryHead = detail.take(300)
+                          val waitBits =
+                            List(
+                              waitFor.map(w => s"waitFor: $w"),
+                              waitUntil.map(u => s"waitUntil: $u")
+                            ).flatten.mkString("\n")
+                          val payload =
+                            s"""[delegate-standby] delegate '$subagentId' declared Finish(waiting) via "$description" and is now parked on standby (standbySince=$since).
+                               |This is NOT a completion receipt: the task is still running and the completion slot has NOT been released.
+                               |Waiting summary: ${if summaryHead.nonEmpty then summaryHead else "(no summary)"}${if waitBits.nonEmpty then "\n" + waitBits else ""}
+                               |Wake address: delegate:$subagentId — send Mail(address="delegate:$subagentId") to wake it; this is the only wake leg (an engine restart does not resume a pure standby).""".stripMargin
+                          val event = AgentCommand.ExternalEvent(
+                            source = "delegate-standby",
+                            eventType = "standby",
+                            payload = payload,
+                            metadata = JsonObject(
+                              "delegateId" -> subagentId.asJson,
+                              "standbySince" -> since.asJson,
+                              "parentSessionId" -> parentSessionId.asJson,
+                              "description" -> description.asJson,
+                              "wakeAddress" -> s"delegate:$subagentId".asJson,
+                              "waitFor" -> waitFor.asJson,
+                              "waitUntil" -> waitUntil.asJson
+                            ),
+                            correlationId = Some(identity)
+                          )
+                          MailboxProducer
+                            .deliver(
+                              resources,
+                              parentSessionId,
+                              event,
+                              identity = identity,
+                              kind = "delegate-standby",
+                              coalesce = false,
+                              producer = "backoff-supervisor"
+                            )
+                            .flatMap {
+                              case SessionMailbox.MailResult.Failed(cause) =>
+                                logger.warn(s"standby receipt not delivered for $subagentId: $cause")
+                              case other =>
+                                logger.info(s"standby receipt delivered for $subagentId: $other")
+                            }
+                            .handleErrorWith(e =>
+                              logger.warn(s"standby receipt failed for $subagentId: ${e.getMessage}")
+                            )
+                      }
+                    }
+                  case Left(err) =>
+                    logger.warn(s"standby record failed for $subagentId: $err")
                 }
                 .handleErrorWith(e => logger.warn(s"standby record failed for $subagentId: ${e.getMessage}"))
             yield active(
@@ -2419,8 +2493,7 @@ object BackoffSupervisor:
         val taskStatus = taskStatusOverride.getOrElse(
           if eventType == "completed" then "completed" else "failed"
         )
-        // delegate 轨终态统一清理（幂等）：failed/cancelled 的补判词行
-        // （completed 腿的判词行由 DelegateTerminal.onCompleted 写，此处不重复）。
+        // delegate 轨终态统一清理（幂等）：failed/cancelled 的补判词行；completed 腿零判词。
         // subtask 轨零变化。
         val delegateCleanup =
           if source == "delegate" then

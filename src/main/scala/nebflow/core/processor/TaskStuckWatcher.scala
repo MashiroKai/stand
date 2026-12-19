@@ -628,14 +628,17 @@ object TaskStuckWatcher:
         ledger <- cats.effect.Ref.of[IO, Map[String, RecoveryLedger]](Map.empty)
         // #5247：stuck 自动出口账本（重启预算 / 冻结去重 / 仅通知去重；跨轮累积）。
         autoBudget <- cats.effect.Ref.of[IO, Map[String, StuckAutoRestart.State]](Map.empty)
-        _ <- scanLoop(stopCounts, pendingL3, ledger, autoBudget)
+        // finish-waiting-standby-care：待命看护去重账本（delegateId → (standbySince, 已发 kind)）。
+        standbySent <- cats.effect.Ref.of[IO, Map[String, (Long, Set[String])]](Map.empty)
+        _ <- scanLoop(stopCounts, pendingL3, ledger, autoBudget, standbySent)
       yield ()
 
     def scanLoop(
       stopCounts: cats.effect.Ref[IO, Map[String, Int]],
       pendingL3: cats.effect.Ref[IO, List[PendingL3]],
       ledger: cats.effect.Ref[IO, Map[String, RecoveryLedger]],
-      autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]]
+      autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]],
+      standbySent: cats.effect.Ref[IO, Map[String, (Long, Set[String])]]
     ): IO[Unit] =
       scan(
         resources,
@@ -644,11 +647,12 @@ object TaskStuckWatcher:
         stopCounts,
         pendingL3,
         ledger = ledger,
-        autoBudget = autoBudget
+        autoBudget = autoBudget,
+        standbySent = standbySent
       )
         .handleErrorWith(e =>
           logger.warn(s"TaskStuckWatcher scan failed (will retry next cycle): ${e.getMessage}")
-        ) *> IO.sleep(interval) >> scanLoop(stopCounts, pendingL3, ledger, autoBudget)
+        ) *> IO.sleep(interval) >> scanLoop(stopCounts, pendingL3, ledger, autoBudget, standbySent)
     loop
 
   end run
@@ -820,7 +824,13 @@ object TaskStuckWatcher:
      * 单测一次驱动不留状态（生产由 [[run]] 的扫描循环持有同一个 Ref 跨轮累积）。
      */
     autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]] =
-      cats.effect.Ref.unsafe(Map.empty[String, StuckAutoRestart.State])
+      cats.effect.Ref.unsafe(Map.empty[String, StuckAutoRestart.State]),
+    /**
+     * finish-waiting-standby-care：待命看护去重账本（delegateId → (standbySince, 已发 kind 集)）。
+     * 默认空 Ref = 单测一次驱动不留状态（生产由 [[run]] 保持同一 Ref 跨拍累积）。
+     */
+    standbySent: cats.effect.Ref[IO, Map[String, (Long, Set[String])]] =
+      cats.effect.Ref.unsafe(Map.empty[String, (Long, Set[String])])
   ): IO[Unit] =
     val now = System.currentTimeMillis()
     // R8 ②：复查搭**本**扫描轮（零新增定时器，设计 §3.4）——先复查上轮到期的 L3，
@@ -840,11 +850,8 @@ object TaskStuckWatcher:
             .filter(r => r.answer.isEmpty && r.pending.toolCallId.nonEmpty)
             .map(r => (r.pending.workerSession, r.pending.toolCallId))
             .toSet
-          // ── D3-④（steward 批 2026-10-23）：Waiting 停靠态的活性看护 ────────────
-          // 旧整族豁免 ⇒ 停靠会话的死亡（registry 行残留、actor 已退出）永无人管，
-          // 合并队列被尸体持窗整队陪站。判据 = 活性/事件（actor 注册表在否），零时间
-          // 判据——活停靠零动作，死停靠由下方 IO 链首环 careWaitingDock 处置（释放
-          // 合并队列窗 + 台账翻 failed + 事件升级）。
+          // 卡死候选只取 Processing；待命由 DelegateStandbyWatch 按 registry
+          // standbySince 与活体 Idle 单列看护，不进入本候选集。
           // **等卡暂停豁免**（O-12「暂停不判死三口径」②③）：被暂停的会话与「有暂停子会话的
           // 父会话」都不进本拍卡死候选——暂停是合法零进展（推进者 = 卡上的人）。
           val pausedIds = KillGatePauses.pausedSessionIds.toSet
@@ -868,14 +875,6 @@ object TaskStuckWatcher:
             .filter(rec => rec.status != AgentStatus.WaitingForUser)
             .filterNot(rec => waitingForAskHost(rec, waitingCalls))
             .filterNot(rec => waitingForBgWait(rec, aliveBgWaitSessions))
-          // 显式等待停靠态（平台修复批 fix 4，2026-10-21；steward 批 D3-④
-          // 2026-10-23 改判据）：Waiting = 引擎停靠（standby 申报待命等事件）——
-          // 推进者 = 下一封 Mail / 作者续聊，不是本会话进程。Waiting 仍不进
-          // 「无进展卡死」候选（上方 Processing 过滤已排除——等待期没有 agent 侧
-          // 活动是合法态，时间判据禁用），但死亡停靠不再无人管：改由本拍 IO 链
-          // 首环 careWaitingDock 以**活性/事件判据**单列看护（registry 行在、
-          // actor 已死 = 明确死亡事件 ⇒ 台账翻 failed + 升级上报）；
-          // alive 停靠零动作（等待屏障语义保持）。
           // 2026-09-10 换轴：判据收敛到 assess（agent 侧事件停滞 ∪ 工具相位超时，
           // 二者都不引用进程 CPU）。旧行 `now - rec.lastActivityMs > thresholdMs`
           // 保留为 assess 的判据 ①，其余语义不变。
@@ -903,9 +902,8 @@ object TaskStuckWatcher:
               def aliveOf(rec: AgentRecord): Option[Boolean] = cwdBySid.getOrElse(rec.sessionId, None)
               // Drop counters for sessions that recovered (fresh activity / different
               // status / gone) so a future stuck episode starts from Stop attempt 1.
-              // D3-④ 首环：Waiting 死停靠看护 + Processing 无句柄死会话看护（活性判据，零时间阈值）。
+              // Processing 无句柄死会话看护（活性判据，零时间阈值）。
               childExempt.traverse_((rec, a) => recordChildActiveExempt(rec, a)) *>
-                careWaitingDock(resources, wsHub, registry, now) *>
                 careDeadProcessing(resources, wsHub, registry, stopCounts, now).flatMap { deadSettled =>
                   val activeStuck = stuck.filterNot((rec, _) => deadSettled.contains(rec.sessionId))
                   val activeStuckIds = stuckIds -- deadSettled
@@ -1007,21 +1005,20 @@ object TaskStuckWatcher:
             // 的分支永远不进队——本拍把「Idle + 有未并交付 + 任务行 running/restarting
             // + 账本无开放条目 + 静默够久」的漏网成员补进队并通知（幂等：账本有开放
             // 条目即零动作）。搭本既有扫描拍，零新增定时器。
+            // ── finish-waiting-standby-care 阶段 1（作者裁定 2026-12-19 22:44）─────
+            // 待命看护：读 registry `standbySince` + 活体 Idle（不读无人写入的
+            // AgentStatus.Waiting），超阈值 / TTL 临近各发 1 条幂等升级给 root。
+            // 绝不改 delegate 状态、绝不向待命会话注入。搭本既有扫描拍，零新增定时器。
+            nebflow.core.delegate.DelegateStandbyWatch
+              .scan(resources, now, standbySent)
+              .handleErrorWith(e => logger.warn(s"[standby-watch] scan failed: ${e.getMessage}").void)
+              .void *>
             IO.unit // Development completion never creates a merge request.
 
       }
 
   end scan
 
-  /**
-   * D3-④ Waiting 停靠态看护（steward 批 2026-10-23；**活性判据，零时间判据**；
-   * 台账 #896 改关账语义）：
-   * registry 行 status=Waiting（等合并轮停靠）而其 actor 已从系统注册表退出 =
-   * 明确死亡事件 ⇒ ① 合并队列关账 owner-gone（账实核对先行——期间被并则关
-   * merged；无留队待重试语义，处置归 dispatcher）② 任务台账翻 failed（面板可见
-   * 终态）③ taskStuck WS 广播（人可见）④ 事件升级投最终责任方（root 活投 / 持久
-   * 收件箱补投——①落点）。活停靠（等提醒/后台任务唤醒）= 合法态零动作。
-   */
   /**
    * Processing-state liveness care (zero time threshold): if a Processing
    * registry row has no live actor handle (`!DelegateLiveness.isRefLive`),
@@ -1141,55 +1138,7 @@ object TaskStuckWatcher:
           broadcastStuck(wsHub, rec, idleSecs = 0L, action = "failed", reason = detail)
     }
 
-  private def careWaitingDock(
-    resources: AgentRuntimePort,
-    wsHub: EventSink,
-    registry: Map[String, AgentRecord],
-    now: Long
-  ): IO[Unit] =
-    registry.values.toList
-      .filter(rec => scannedKinds.contains(rec.kind) && rec.status == AgentStatus.Waiting)
-      // 错误冻结批（2026-11-01）：记录带**本批冻结线值**（`delegate-frozen:*`）的
-      // 行天然豁免停靠看护——冻结是**故意的停**（监督者可能已自停），不是「停靠
-      // 会话死亡」；把冻结行按死体终态化会把冻结点上的工作判成 failed（作者令
-      // 「保留状态 方便被唤醒」被正面违反）。冻结行的兜底归
-      // `DelegateFreeze.dormantSweep`（提示/超期归档），不归本看护。
-      .filterNot(_.frozenReason.exists(nebflow.core.delegate.DelegateFreeze.isFreezeWire))
-      .traverse_ { rec =>
-        resources.executionProtection(rec.sessionId).flatMap {
-          case nebflow.shared.ExecutionProtection.Unprotected =>
-            resources.actorSystem.isAlive(rec.ref.path).flatMap {
-              case true => IO.unit
-              case false =>
-                val detail =
-                  s"waiting dock orphaned: session '${rec.sessionId}' is docked in standby but its actor has exited"
-                logger.warn(s"[waiting-dock-care] $detail") *>
-                  IO
-                    .whenA(rec.parentSessionId.trim.nonEmpty)(
-                      resources.subAgentTaskStore
-                        .updateStatus(
-                          rec.parentSessionId,
-                          rec.sessionId,
-                          "failed",
-                          completedAt = Some(now),
-                          lastError = Some(detail)
-                        )
-                        .handleErrorWith(e =>
-                          logger.warn(s"[waiting-dock-care] task store write failed: ${e.getMessage}")
-                        )
-                    )
-                    .void *>
-                  broadcastStuck(wsHub, rec, idleSecs = 0L, action = "waiting-dock-dead", reason = detail) *>
-                  escalateDockDeath(resources, rec, detail)
-            }
-          case _ =>
-            logger.warn(
-              s"TaskStuckWatcher: protected or unknown waiting session ${rec.sessionId}; automatic settlement deferred"
-            )
-        }
-      }
-
-  /** ①升级落点（careWaitingDock）：投最终责任方（root 活投 / 持久收件箱补投）。 */
+  /** 升级落点：投最终责任方（root 活投 / 持久收件箱补投）。 */
   private def escalateDockDeath(resources: AgentRuntimePort, rec: AgentRecord, detail: String): IO[Unit] =
     val fallback = if rec.parentSessionId.trim.nonEmpty then rec.parentSessionId else rec.rootSessionId
     nebflow.core.tools.BgNotifyDelivery

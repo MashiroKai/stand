@@ -1208,12 +1208,29 @@ object Defaults:
    * `nebflow.delegate.standby.answerFloorMs`）——作者 2026-11-03 18:14 裁定的退避
    * 判据：「会话已经答过（重申待命/无变化）之后，绝不再 1 分钟连戳」。口径 =
    * 同一待命期内 `answers > 0` **或** `attempt >= 2` 的相邻提醒间隔一律取
-   * `max(退避档, floor)`（见 [[nebflow.core.delegate.DelegateStandbyCare.effectiveDelay]]）；
+   * `max(退避档, floor)`（原提醒腿已随死代码清理删除，本 prop 仅供存量配置兼容）；
    * 首档（会话尚未被提醒过）照旧走短档，保留「刚空等就提醒」的及时性。
    * prop 覆写 = 单值毫秒（spec 用 600 跑真 caretaker 验实测间隔）。
    */
   def DelegateStandbyNudgeAnswerFloorMs: Long =
     sys.props.getOrElse("nebflow.delegate.standby.answerFloorMs", (10 * 60 * 1000L).toString).toLong
+
+  // ── 待命看护（finish-waiting-standby-care 阶段 1）────────────────────────
+  //
+  // 判读 = DelegateStandbyWatch：只发幂等升级给 root，不改 delegate 状态、
+  // 不终态化、不向待命会话注入。
+
+  /** 待命看护总闸：`nebflow.delegate.standby.watchEnabled`，缺省 true。 */
+  def DelegateStandbyWatchEnabled: Boolean =
+    sys.props.getOrElse("nebflow.delegate.standby.watchEnabled", "true").toBoolean
+
+  /** 待命超阈值（ms，缺省 4h）。 */
+  def DelegateStandbyOverdueMs: Long =
+    sys.props.getOrElse("nebflow.delegate.standby.overdueMs", (4L * 3600L * 1000L).toString).toLong
+
+  /** TTL 预提醒提前量（ms，缺省 12h）。 */
+  def DelegateStandbyTtlWarnLeadMs: Long =
+    sys.props.getOrElse("nebflow.delegate.standby.ttlWarnLeadMs", (12L * 3600L * 1000L).toString).toLong
 
   // ── Delegate 错误冻结（错误冻结批 2026-11-01 · 作者令「所有因错误状态的
   //    delegate 应该上报之后 要能保留状态 冻结态 方便被唤醒 接着做」）────────

@@ -18,8 +18,7 @@ import scala.concurrent.duration.*
  * == 两种腿型（矩阵两行）==
  *   - [[IdleNudge]]（complete×**idle** 未申报空等）= 唯一注入 system-reminder 的腿：
  *     退避 10s→30s→60s 后转 10min 档，逐档推进、穷尽即静默；
- *   - [[Declared]]（complete×**standby** 已申报待命）= **零注入零唤醒**：
- *     [[arm]] 对本腿是零动作（不建 caretaker、不写记账、不起 fiber），完成事件静默
+ *   - [[Declared]]（complete×**standby** 已申报待命）= **零注入零唤醒**：完成事件静默
  *     入队，会话下次自然醒来才可见。Declared 的提醒文案随本批**退役**（没有提醒腿就
  *     不该留提醒文案）。
  *
@@ -120,7 +119,7 @@ object DelegateStandbyCare:
 
   // ── 退避状态机（2026-11-03 应答消费批 + 18:14 通知矩阵批）─────────────────
   //
-  // 病灶一（应答消费）：旧 arm() 无条件「先取消旧 fiber 再从 attempt=1 起新序列」
+  // 病灶一（应答消费）：旧执行入口无条件「先取消旧 fiber 再从 attempt=1 起新序列」
   // ⇒ 提醒唤醒会话 → 会话重申 → 回合收尾又 arm ⇒ 序列永远停在第 1 档（10s）。
   // 修法 = 重申当**应答**消费（fiber 活着零动作；fiber 自死从下一档续跑）。
   //
@@ -148,7 +147,7 @@ object DelegateStandbyCare:
     kind: String = ""
   )
 
-  /** arm() 的决策面（纯函数，spec 判红锚——「应答后不再重复提醒」的机械锚）。 */
+  /** 历史执行入口的决策面（纯函数，spec 判红锚——「应答后不再重复提醒」的机械锚）。 */
   sealed trait ArmDecision extends Product with Serializable
 
   object ArmDecision:
@@ -225,105 +224,6 @@ object DelegateStandbyCare:
     states.clear()
 
   /**
-   * 武装一轮空等看护（回合收尾矩阵分流 ⇒ 监督者调用）。fire-and-forget：启动失败
-   * 只 WARN。
-   *
-   * **通知矩阵批 2026-11-03（作者 18:14）**：
-   *   - `kind = Declared`（矩阵 complete×standby）⇒ **零动作**：不建 caretaker、不写
-   *     记账、不起 fiber（顺带撤掉旧未申报腿的槽——申报即静默），只留一条审计行；
-   *     完成事件静默入队，会话下次自然醒来才可见。
-   *   - `kind = IdleNudge`（矩阵 complete×idle）⇒ 幂等「确保本期有一条 caretaker」，
-   *     决策表见 [[armDecision]]（新期待命从头起 / 重申即应答零动作 / fiber 自死续档 /
-   *     穷尽静默）。
-   */
-  def arm(
-    delegateId: String,
-    childRef: ActorRef[AgentCommand],
-    supervisorRef: ActorRef[AgentEvent],
-    resources: AgentRuntimePort,
-    kind: PromptKind,
-    chainsInFlight: Boolean = false,
-    emptyTurn: Boolean = false
-  ): IO[Unit] =
-    if !Defaults.DelegateStandbyNudgeEnabled then IO.unit
-    else
-      kind match
-        case Declared =>
-          // 作者 2026-11-03 18:14：「都已经报了 stand by 了，还通知什么」——
-          // 申报待命腿零注入零唤醒（矩阵 standby×complete = QueueSilently）。
-          IO.blocking {
-            arms.remove(delegateId)
-            states.remove(delegateId)
-            ()
-          }.handleErrorWith(e =>
-            logger.warn(s"[standby-care] declared-silence bookkeeping failed for $delegateId: ${e.getMessage}")
-          ) *> logger.info(
-            s"[standby-care] declared standby for $delegateId — matrix standby×complete ⇒ silent queue, " +
-              "ZERO nudge (no caretaker, no care state; completion event waits for the session's next natural wake)"
-          )
-        case IdleNudge =>
-          val total = sequenceTotal
-          val kindTag = DelegateStandbyCare.kindTag(kind)
-          IO.blocking {
-            val prev = Option(states.get(delegateId))
-            val live = arms.containsKey(delegateId)
-            (prev, armDecision(prev, live, total, kindTag))
-          }.flatMap {
-            case (_, ArmDecision.AnswerConsumed) =>
-              IO.blocking {
-                states.compute(
-                  delegateId,
-                  (_, cur) =>
-                    Option(cur)
-                      .getOrElse(CareState())
-                      .copy(answers = Option(cur).map(_.answers).getOrElse(0) + 1, kind = kindTag)
-                )
-                val st = Option(states.get(delegateId)).getOrElse(CareState())
-                logger.info(
-                  s"[standby-care] re-declared idle state consumed as an ANSWER for $delegateId " +
-                    s"(answers=${st.answers}, reminders sent=${st.attempt}/$total) — backoff ADVANCES, no reminder re-sent"
-                )
-                ()
-              }
-
-            case (_, ArmDecision.StaySilent) =>
-              IO.blocking {
-                val st = Option(states.get(delegateId)).getOrElse(CareState())
-                logger.info(
-                  s"[standby-care] reminder sequence EXHAUSTED for $delegateId (${st.attempt}/$total) — " +
-                    "this idle period stays silent (pure event-driven wait; Mail wakes anytime; zero timeout)"
-                )
-                ()
-              }
-
-            case (_, decision) =>
-              val startAttempt = decision match
-                case ArmDecision.StartFresh => 1
-                case ArmDecision.ResumeAt(n) => n
-                case _ => 1
-              val token = System.nanoTime()
-              val slot = Slot(token)
-              IO.blocking {
-                arms.put(delegateId, slot)
-                states.put(delegateId, CareState(attempt = startAttempt - 1, kind = kindTag))
-                ()
-              } *>
-                IO.defer(
-                  loop(
-                    delegateId,
-                    slot,
-                    childRef,
-                    supervisorRef,
-                    resources,
-                    attempt = startAttempt,
-                    chainsInFlight,
-                    emptyTurn
-                  )
-                ).start
-                  .void
-          }.handleErrorWith(e => logger.warn(s"[standby-care] arm failed for $delegateId: ${e.getMessage}").void)
-
-  /**
    * caretaker 本体：算档 → 睡 → 复验仍等 → 注入提醒 → 递进（穷尽即静默）。
    *
    * 记账面：每次注入即落 `attempt`（下一档据此续跑），穷尽即落 `exhausted` 并**移除
@@ -389,7 +289,7 @@ object DelegateStandbyCare:
                   logger.warn(s"[standby-care] nudge #$attempt inject failed for $delegateId: ${e.getMessage}").void
                 ) *>
                 // 记账：已发档数推进（穷尽位随最后一档置位）。answers 面**保留**——
-                // 计数由 arm() 的 AnswerConsumed 分支独占推进，注入腿只读不改。
+                // 计数原由执行入口的 AnswerConsumed 分支独占推进，注入腿只读不改。
                 IO.blocking {
                   states.compute(
                     delegateId,

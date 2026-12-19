@@ -5,7 +5,7 @@ import io.circe.{Json, JsonObject}
 
 /**
  * The structured result of an executor's `Finish` tool call (design §2, author ruling
- * 2026-12-14 21:24: five fields).
+ * 2026-12-14 21:24: five delivery fields; waiting later gained two optional wait fields).
  *
  * This is a **wire- and engine-level value**, not a protocol content block: it rides
  * `ToolExecResult.finish` through the tool pipeline, `AgentEvent.Completed.finish`
@@ -14,19 +14,26 @@ import io.circe.{Json, JsonObject}
  * for the call is a plain `"accepted"` string, so no wire schema grows a field.
  *
  * @param status       `done` (the task is finished; the supervisor releases) or
- *                     `waiting` (an external wait: Mail / approval / engine restart).
+ *                     `waiting` (an external wait: a Mail / an approval — the ONLY wake
+ *                     leg is Mail to `delegate:<id>`; an engine restart does not resume a
+ *                     pure standby, it settles as failed with a notice to the dispatcher).
  * @param summary      the deliverable, markdown; the card renders it, the parent
  *                     receives it as the text payload.
  * @param artifacts    ABSOLUTE paths of files produced (rendered as file chips).
  * @param verification what was run and what the reading was (free text).
  * @param issues       blockers / unresolved items / risks.
+ * @param waitFor      optional: what the session is waiting for (one line).
+ * @param waitUntil    optional: expected latest deadline (epoch ms); used only by the
+ *                     standby watchdog and the standby receipt — never auto-wakes.
  */
 final case class FinishPayload(
   status: String,
   summary: String,
   artifacts: List[FinishArtifact] = Nil,
   verification: Option[String] = None,
-  issues: List[String] = Nil
+  issues: List[String] = Nil,
+  waitFor: Option[String] = None,
+  waitUntil: Option[Long] = None
 ):
   def isDone: Boolean = status == FinishPayload.Done
   def isWaiting: Boolean = status == FinishPayload.Waiting
@@ -36,7 +43,9 @@ final case class FinishPayload(
     "summary" -> summary.asJson,
     "artifacts" -> artifacts.map(_.toJson).asJson,
     "verification" -> verification.asJson,
-    "issues" -> issues.asJson
+    "issues" -> issues.asJson,
+    "waitFor" -> waitFor.asJson,
+    "waitUntil" -> waitUntil.asJson
   )
 end FinishPayload
 
@@ -98,7 +107,9 @@ object FinishPayload:
                 summary = su,
                 artifacts = parsed,
                 verification = obj("verification").flatMap(_.asString).filter(_.trim.nonEmpty),
-                issues = obj("issues").flatMap(_.asArray).map(_.toList).getOrElse(Nil).flatMap(_.asString)
+                issues = obj("issues").flatMap(_.asArray).map(_.toList).getOrElse(Nil).flatMap(_.asString),
+                waitFor = obj("waitFor").flatMap(_.asString).map(_.trim).filter(_.nonEmpty),
+                waitUntil = obj("waitUntil").flatMap(_.asLong)
               )
             )
 

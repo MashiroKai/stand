@@ -19,7 +19,7 @@ import scala.concurrent.duration.*
  * base-moved / flow-notify 走 `ImmediateInput`（**没有 replyTo 槽**），idle 腿把它转成
  * `UserInput(replyTo = None)`；上一回合收尾又把 `owedCompletion` 清空 ⇒ 该回合收尾时
  * 完成目标为空 ⇒ `AgentEvent.Completed` **零发信** ⇒ BackoffSupervisor 收不到完成事件
- * ⇒ `DelegateTerminal.onCompleted` 从不运行 ⇒ 会话挂在 Idle，下一次 base-moved 再唤醒
+ * ⇒ 终态父回执与清理都不运行 ⇒ 会话挂在 Idle，下一次 base-moved 再唤醒
  * 一轮，永不收敛（现场实证见本批报告：`delegate-nebflow-b657f259` 15:18:10 / 15:25:06 /
  * 15:30:24 三次 turn-complete，`chains/1571.json` 零 `terminal-verdict` 行）。
  *

@@ -125,7 +125,8 @@ object DelegateTtlSweep:
                           s"${nebflow.core.delegate.DelegateTerminalTtl.TtlMs / 86400000L}-day terminal TTL " +
                           s"(anchor=${expired.anchorName} age=${(now - expired.anchorMs) / 86400000L}d) — " +
                           s"taskRow=${if rowsById.contains(rec.id) then "pruned" else "none"} " +
-                          s"record=${rm.fold(err => s"kept($err)", _ => "removed")}"
+                          s"record=${rm.fold(err => s"kept($err)", _ => "removed")} " +
+                          s"waitDetail=${rec.reportDetail.getOrElse("").trim.take(120)}"
                       )
                       _ <- ref.update { r =>
                         r.copy(

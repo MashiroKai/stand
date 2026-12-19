@@ -10,8 +10,8 @@ import nebflow.shared.{FinishArtifact, FinishPayload}
  * `Finish` — the executor's structured terminal call (design §2; author ruling
  * 2026-12-14 21:14/21:24).
  *
- * Five fields: `status` (`done` | `waiting`) and `summary` required; `artifacts`,
- * `verification`, `issues` optional. The call is THE deliverable and it ends the turn:
+ * Fields: `status` (`done` | `waiting`) and `summary` required; `artifacts`,
+ * `verification`, `issues`, `waitFor`, `waitUntil` optional. The call is THE deliverable and it ends the turn:
  * the engine records the assistant `tool_use` plus a `tool_result` of
  * `"accepted"`, hands the structured arguments to the supervisor and never runs
  * another model round (see `AgentFinishTurn.finishViaTool`).
@@ -48,11 +48,13 @@ object FinishTool extends Tool:
     """End this task with a structured result. This call IS your deliverable: it ends the turn immediately — the engine does not run another model round, and nothing you write after this call is read.
 
 **Fields:**
-- `status` (required): `done` — the task is finished and the result below is final. `waiting` — you are standing by for an EXTERNAL event (a Mail from another session, the author's approval, an engine restart). `waiting` is refused while your own background jobs are still running: wait for those inside the turn first (`Bash` with `background_job_id` + `timeout`).
+- `status` (required): `done` — the task is finished and the result below is final. `waiting` — you are standing by for an EXTERNAL event (a Mail from another session or the author's decision). Declaring waiting sends the dispatcher a one-time standby receipt (NOT a completion: the task stays running and the completion slot is not released), and the standby watchdog escalates an overdue standby to the root. The ONLY wake leg is a Mail to `delegate:<id>`; an engine restart does NOT resume a pure standby (it is settled as failed with a notice to the dispatcher). `waiting` is refused while your own background jobs are still running: wait for those inside the turn first (`Bash` with `background_job_id` + `timeout`).
 - `summary` (required): the result itself, markdown. The caller reads this text; put the whole deliverable here (work result first, then the basis, then open items). Visualizations are allowed wherever they help (uicard fenced block, mermaid, GFM tables, image links).
 - `artifacts` (optional): the files you produced — ABSOLUTE paths, each with an optional `kind` and `note`. They render as file chips for the caller.
 - `verification` (optional): what you ran and what the reading was (commands, test results, gate exits). State it plainly; do not restate what you did not run.
 - `issues` (optional): blockers, unresolved items, risks.
+- `waitFor` (optional): with `waiting`, one line saying what you are waiting for.
+- `waitUntil` (optional): with `waiting`, the expected latest deadline in epoch milliseconds (used only by the standby watchdog; never auto-wakes).
 
 **Rules:**
 - Call it ALONE (never alongside another tool call in the same message).
@@ -67,7 +69,9 @@ object FinishTool extends Tool:
           "type" -> "string".asJson,
           "enum" -> FinishPayload.Statuses.asJson,
           "description" -> ("done = the task is finished; waiting = standing by for an external event " +
-            "(Mail / approval / engine restart). waiting is refused while background jobs are in flight.").asJson
+            "(a Mail / an approval). The ONLY wake leg is a Mail to delegate:<id>; an engine restart does not " +
+            "resume a pure standby (it settles as failed with a notice to the dispatcher). waiting is refused " +
+            "while background jobs are in flight.").asJson
         ),
         "summary" -> Json.obj(
           "type" -> "string".asJson,
@@ -95,6 +99,14 @@ object FinishTool extends Tool:
           "type" -> "array".asJson,
           "description" -> "Blockers / unresolved items / risks.".asJson,
           "items" -> Json.obj("type" -> "string".asJson)
+        ),
+        "waitFor" -> Json.obj(
+          "type" -> "string".asJson,
+          "description" -> "Optional (with status=waiting): one line saying what you are waiting for.".asJson
+        ),
+        "waitUntil" -> Json.obj(
+          "type" -> "integer".asJson,
+          "description" -> "Optional (with status=waiting): expected latest deadline in epoch milliseconds. Used only by the standby watchdog; never auto-wakes.".asJson
         )
       ),
       "required" -> Json.arr("status".asJson, "summary".asJson)
@@ -111,7 +123,8 @@ object FinishTool extends Tool:
               ToolError(
                 s"Finish(status = waiting) is refused: $count background job(s) are still in flight in this session. " +
                   "Wait for them INSIDE the turn with the bounded wait — Bash with `background_job_id` + `timeout` " +
-                  "(bgwait) — then call Finish again. `waiting` is only for external waits (Mail, an approval, an engine restart)."
+                  "(bgwait) — then call Finish again. `waiting` is only for external waits (a Mail, an approval) — " +
+                  "the only wake leg is Mail to `delegate:<id>`; an engine restart does not resume a pure standby."
               )
             )
           else Right(Accepted)
@@ -141,7 +154,9 @@ object FinishTool extends Tool:
             summary = su,
             artifacts = FinishArtifact.listFromJson(input),
             verification = input("verification").flatMap(_.asString).filter(_.trim.nonEmpty),
-            issues = input("issues").flatMap(_.asArray).map(_.toList).getOrElse(Nil).flatMap(_.asString)
+            issues = input("issues").flatMap(_.asArray).map(_.toList).getOrElse(Nil).flatMap(_.asString),
+            waitFor = input("waitFor").flatMap(_.asString).map(_.trim).filter(_.nonEmpty),
+            waitUntil = input("waitUntil").flatMap(_.asLong)
           )
         )
 

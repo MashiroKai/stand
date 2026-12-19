@@ -18,7 +18,7 @@ import scala.concurrent.duration.FiniteDuration
  *     `replyTo = None`；
  *   - 上一回合收尾已把 `owedCompletion` 清空 ⇒ 债也为空。
  * ⇒ 收尾时 `AgentEvent.Completed` 一个都不发 ⇒ `BackoffSupervisor` 收不到完成事件 ⇒
- * `DelegateTerminal.onCompleted`（终态判据本体）从不运行 ⇒ 会话挂在 Idle，被下一次
+ * 终态父回执与清理都不运行 ⇒ 会话挂在 Idle，被下一次
  * base-moved 再唤醒一轮，永不收敛。
  *
  * ==改后判据==

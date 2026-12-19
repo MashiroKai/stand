@@ -27,13 +27,10 @@ import nebflow.shared.{
 import scala.concurrent.duration.*
 
 /**
- * D3-④ Waiting 停靠态活性看护判读（steward 批 2026-10-23；停靠语义 = 申报待命）：
- *
- *  - ① 验收「Waiting 被看护」：registry 行 Waiting（申报待命停靠）而 actor 已死
- *    = 明确死亡事件 ⇒ 本拍看护：任务台账翻 failed + taskStuck WS 广播 +
- *    升级投活 root；
- *  - ② 负控：**活**停靠零动作（等待屏障语义保持——不发 Stop、不翻台账）；
- *  - 判据 = actor 活性信号，**零时间判据**（活停靠即使 lastActivityMs 很旧也不判）。
+ * 旧 Waiting 停靠看护死代码已删除。本 spec 保留零动作负控：
+ * 无论停靠 actor 死活，扫描都不翻任务台账、不投 root、不广播 WS；
+ * 活停靠也不因 lastActivityMs 过旧被 Stop。真正的 delegate 待命由
+ * DelegateStandbyWatch 按 standbySince 看护。
  */
 class WaitingDockCareSpec extends CatsEffectSuite:
 
@@ -133,9 +130,9 @@ class WaitingDockCareSpec extends CatsEffectSuite:
       )
     )
 
-  // ── ① 验收：Waiting 死停靠被看护 ─────────────────────────────────────
+  // ── ① 负控：旧 Waiting 死停靠看护已删除 ─────────────────────────────
 
-  test("① docked Waiting session whose actor died: task row failed, escalation reaches the live root, WS broadcast") {
+  test("① dead docked Waiting session: legacy care stays absent — no ledger flip, root escalation or WS broadcast") {
     val system = ActorSystem(s"wdc-1-${scala.util.Random.nextInt(100000)}")
     for
       resources <- mkResources(system)
@@ -166,22 +163,10 @@ class WaitingDockCareSpec extends CatsEffectSuite:
       wsGot <- ws.get
       _ <- IO(system.stopAll.handleErrorWith(_ => IO.unit))
     yield
-      assertEquals(
-        task.map(_.status),
-        Some("failed"),
-        "the task ledger row is flipped to failed (panel-visible terminal)"
-      )
-      assert(
-        task.flatMap(_.lastError).exists(_.contains("waiting dock orphaned")),
-        "the ledger carries the death reason"
-      )
-      val escalationsRoot = rootGot.collect { case e: AgentCommand.ExternalEvent => e }
-      assertEquals(escalationsRoot.size, 1, "exactly one escalation event reached the live root (①)")
-      assertEquals(escalationsRoot.head.source, "waiting-dock-care")
-      assert(
-        wsGot.exists(_.hcursor.get[String]("action").toOption.contains("waiting-dock-dead")),
-        "the death is WS-broadcast for humans"
-      )
+      assertEquals(task.map(_.status), Some("running"), "the legacy waiting-dock terminal write is gone")
+      assertEquals(task.flatMap(_.lastError), None)
+      assertEquals(rootGot, Nil, "no legacy waiting-dock escalation")
+      assertEquals(wsGot, Nil, "no legacy waiting-dock broadcast")
     end for
   }
 
