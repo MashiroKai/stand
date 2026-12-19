@@ -1206,6 +1206,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               isTempSession = isTempSession,
               isCanvasDocSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
               isBotSession = !isTempSession && botRecordOpt.isDefined,
+              botId = botRecordOpt
+                .map(_.id)
+                .orElse(
+                  Option.when(freshDef.name == MainBotIdentity.Name)(nebflow.shared.MemoryPaths.DefaultBotId)
+                ),
               mountedProjectsText = mountedProjectsText,
               executorsText = executorsText,
               identitySelfText = identitySelfText,

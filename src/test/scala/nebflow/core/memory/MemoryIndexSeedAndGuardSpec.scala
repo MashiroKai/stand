@@ -129,4 +129,75 @@ class MemoryIndexSeedAndGuardSpec extends FunSuite:
       assertEquals(os.read(indexFile).linesIterator.filter(_.nonEmpty).size, 19)
     finally os.remove.all(tmpDir)
 
+  test("M1a bot path helpers: default bot-default, explicit bot, invalid botId rejected"):
+    val tmpDir = os.Path(java.nio.file.Files.createTempDirectory("mem-bot-seed-"))
+    try
+      assertEquals(
+        MemoryIndexSeed.botMemoryMdPath(tmpDir, "").map(_.toString),
+        Right((tmpDir / "bots" / "bot-default" / "Memory.md").toString)
+      )
+      assertEquals(
+        MemoryIndexSeed.botMemoryMdPath(tmpDir, "bot-beta").map(_.toString),
+        Right((tmpDir / "bots" / "bot-beta" / "Memory.md").toString)
+      )
+      assert(MemoryIndexSeed.botMemoryMdPath(tmpDir, "../evil").isLeft)
+
+      val res = MemoryIndexSeed.initOrMergeForBot(tmpDir, "bot-beta").fold(fail(_), identity)
+      assertEquals(res.addedCount, 19)
+      assert(os.exists(tmpDir / "bots" / "bot-beta" / "Memory.md"))
+      assert(!os.exists(tmpDir / "bots" / "bot-default" / "Memory.md"), "only the named bot path is written")
+
+      // default blank botId ⇒ bot-default path
+      val defRes = MemoryIndexSeed.initOrMergeForBot(tmpDir, "").fold(fail(_), identity)
+      assertEquals(defRes.addedCount, 19)
+      assert(os.exists(tmpDir / "bots" / "bot-default" / "Memory.md"))
+
+      // CLI init-index --data-root + --bot writes that bot's path
+      val cliCtx = CliContext.offline(
+        args = Map("data-root" -> tmpDir.toString, "bot" -> "bot-gamma", "apply" -> "true")
+      )
+      val cliRes = MemoryDbCommand.subcommands.find(_.name == "init-index").get.run(cliCtx).unsafeRunSync()
+      assert(cliRes.isInstanceOf[CliResult.Text], s"expected Text, got $cliRes")
+      assertEquals(
+        os.read(tmpDir / "bots" / "bot-gamma" / "Memory.md").linesIterator.filter(_.nonEmpty).size,
+        19
+      )
+
+      // CLI rejects invalid bot id
+      val badCtx = CliContext.offline(
+        args = Map("data-root" -> tmpDir.toString, "bot" -> "../evil", "apply" -> "true")
+      )
+      val badRes = MemoryDbCommand.subcommands.find(_.name == "init-index").get.run(badCtx).unsafeRunSync()
+      assert(badRes.isInstanceOf[CliResult.Error], s"expected Error, got $badRes")
+    finally os.remove.all(tmpDir)
+
+  test("M1a approveProposedCaseForBot writes into that Bot's index"):
+    val tmpDir = os.Path(java.nio.file.Files.createTempDirectory("mem-bot-proposed-"))
+    try
+      val now = 1_800_000_000_000L
+      val batch = CommitBatch(
+        facts = Nil,
+        evolutionEvents = Nil,
+        unlinkedMentions = Nil,
+        proposedCases = List(
+          ProposedCaseEntry("需要追溯历史决策演化", "StructuredMemorySearch 按 entityId 查", "补充演化路由")
+        ),
+        lastExtractedTs = Some(now)
+      )
+      StructuredMemoryStore.commitBatch(tmpDir, "wk-bot-prop-1", batch)
+      val pending = MemoryIndexSeed.listPendingProposedCases(tmpDir)
+      assertEquals(pending.size, 1)
+      val res = MemoryIndexSeed
+        .approveProposedCaseForBot(tmpDir, "bot-beta", pending.head.caseId, dryRun = false)
+        .fold(fail(_), identity)
+      assertEquals(res.addedToIndex, true)
+      assert(res.targetPath.replace('\\', '/').endsWith("bots/bot-beta/Memory.md"), res.targetPath)
+      assert(os.read(tmpDir / "bots" / "bot-beta" / "Memory.md").contains("StructuredMemorySearch 按 entityId 查"))
+      assert(!os.exists(tmpDir / "bots" / "bot-default" / "Memory.md"))
+      assert(
+        MemoryIndexSeed.approveProposedCaseForBot(tmpDir, "../evil", 1L, dryRun = true).isLeft,
+        "invalid botId rejected"
+      )
+    finally os.remove.all(tmpDir)
+
 end MemoryIndexSeedAndGuardSpec

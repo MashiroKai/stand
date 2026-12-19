@@ -409,3 +409,206 @@ class BotUnifyRoutesAndScopeSpec extends CatsEffectSuite:
     assertEquals(getAvatarResp2.status, Status.Ok)
     assertEquals(getAvatarResp2.body.compile.toList.unsafeRunSync(), pngBytes2.toList)
   }
+
+  test("M1a per-bot Memory.md: profile read/write, validation gate, injection isolation") {
+    val botStore = BotStore.default
+    val botA = botStore.create(name = "MemBotA").unsafeRunSync().toOption.get
+    val botB = botStore.create(name = "MemBotB").unsafeRunSync().toOption.get
+    MemoryStore.saveUserMemory("User shared prefs.").unsafeRunSync()
+
+    val putA = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${botA.id}/profile"))
+            .withEntity(
+              Json.obj(
+                "soul" -> "I am MemA Soul.".asJson,
+                "memory" -> "- A 场景 → stand profile user.K1\n".asJson
+              )
+            )
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putA.status, Status.Ok)
+    val putB = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${botB.id}/profile"))
+            .withEntity(
+              Json.obj(
+                "soul" -> "I am MemB Soul.".asJson,
+                "memory" -> "- B 场景 → profile-db user.K2\n".asJson
+              )
+            )
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putB.status, Status.Ok)
+
+    val profA = routes
+      .run(authed(Request[IO](Method.GET, Uri.unsafeFromString(s"/api/bots/${botA.id}/profile"))))
+      .unsafeRunSync()
+      .as[Json]
+      .unsafeRunSync()
+    assertEquals(profA.hcursor.downField("soul").as[String], Right("I am MemA Soul."))
+    assertEquals(profA.hcursor.downField("memory").as[String], Right("- A 场景 → stand profile user.K1"))
+    val metaA = profA.hcursor.downField("memoryMeta")
+    assertEquals(metaA.downField("limitBytes").as[Long], Right(4096L))
+    assertEquals(metaA.downField("softLimitBytes").as[Long], Right(3276L))
+    assertEquals(metaA.downField("caseCount").as[Int], Right(1))
+    assertEquals(metaA.downField("caseLimit").as[Int], Right(25))
+    assertEquals(metaA.downField("advisoryOnly").as[Boolean], Right(false))
+    assert(metaA.downField("bytes").as[Long].toOption.exists(_ > 0L))
+
+    val profB = routes
+      .run(authed(Request[IO](Method.GET, Uri.unsafeFromString(s"/api/bots/${botB.id}/profile"))))
+      .unsafeRunSync()
+      .as[Json]
+      .unsafeRunSync()
+    assertEquals(profB.hcursor.downField("memory").as[String], Right("- B 场景 → profile-db user.K2"))
+
+    // non-case content rejected by the index gate (400), file untouched
+    val badPut = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${botA.id}/profile"))
+            .withEntity(Json.obj("memory" -> "- 作者喜欢蓝色\n".asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(badPut.status, Status.BadRequest)
+    val badPutJson = badPut.as[Json].unsafeRunSync()
+    assert(badPutJson.hcursor.downField("bytes").as[Long].toOption.exists(_ > 0L))
+    assertEquals(badPutJson.hcursor.downField("limitBytes").as[Long], Right(4096L))
+    assertEquals(badPutJson.hcursor.downField("caseCount").as[Int], Right(1))
+    assertEquals(badPutJson.hcursor.downField("advisoryOnly").as[Boolean], Right(false))
+    assertEquals(MemoryStore.loadBotMemoryIndex(botA.id), Some("- A 场景 → stand profile user.K1"))
+
+    // Each Bot injects its own Soul + Memory index + shared User
+    val memA = ContextRefresher.buildMemoryBlockForBot(botA.id)
+    val memB = ContextRefresher.buildMemoryBlockForBot(botB.id)
+    assert(memA.contains("## Soul\n\nI am MemA Soul."), memA)
+    assert(memA.contains("## Memory index\n\n- A 场景 → stand profile user.K1"), memA)
+    assert(memA.contains("## User\n\nUser shared prefs."), memA)
+    assert(!memA.contains("B 场景"), "Bot A must not see Bot B index")
+    assert(!memA.contains("MemB Soul"), "Bot A must not see Bot B Soul")
+    assert(memB.contains("## Memory index\n\n- B 场景 → profile-db user.K2"), memB)
+    assert(!memB.contains("A 场景"))
+    assert(memB.contains("## User\n\nUser shared prefs."), memB)
+
+    // >25 cases under 4KB: allowed, advisory only
+    val line = "- 场景 → stand profile user.K1\n"
+    val over25 = line * 26
+    val putAdvisory = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${botA.id}/profile"))
+            .withEntity(Json.obj("memory" -> over25.asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putAdvisory.status, Status.Ok)
+    val advJson = putAdvisory.as[Json].unsafeRunSync()
+    val advMeta = advJson.hcursor.downField("memoryMeta")
+    assertEquals(advMeta.downField("caseCount").as[Int], Right(26))
+    assertEquals(advMeta.downField("caseLimit").as[Int], Right(25))
+    assertEquals(advMeta.downField("advisoryOnly").as[Boolean], Right(true))
+    assert(
+      advMeta.downField("advisoryReasons").as[List[String]].toOption.exists(_.contains("caseCount")),
+      advJson.noSpaces
+    )
+
+    // >4KB: hard rejected with UI fields; file untouched
+    val overHard = line * 150
+    val putHard = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${botA.id}/profile"))
+            .withEntity(Json.obj("memory" -> overHard.asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putHard.status, Status.BadRequest)
+    val hardJson = putHard.as[Json].unsafeRunSync()
+    assert(hardJson.hcursor.downField("bytes").as[Long].toOption.exists(_ > 4096L), hardJson.noSpaces)
+    assertEquals(hardJson.hcursor.downField("limitBytes").as[Long], Right(4096L))
+    assertEquals(hardJson.hcursor.downField("caseCount").as[Int], Right(150))
+    assertEquals(hardJson.hcursor.downField("advisoryOnly").as[Boolean], Right(false))
+    assertEquals(MemoryStore.loadBotMemoryIndex(botA.id), Some(over25.trim), "hard reject leaves previous index")
+  }
+
+  test("M1a profile rename linkage: default agent.json displayName, Bot Soul name line, displayNameForRoot") {
+    val botStore = BotStore.default
+    // Production-shaped default bot id = bot-default
+    botStore
+      .upsertDefaultBot(
+        BotRecord(
+          id = "bot-default",
+          name = "OldRoot",
+          sessionId = "bot-sess-bot-default",
+          createdAt = 1L,
+          updatedAt = 1L,
+          isDefault = true
+        )
+      )
+      .unsafeRunSync()
+    // Soul with existing 自我认知 name line
+    MemoryStore
+      .saveBotSoulMemory(
+        "bot-default",
+        "# Soul\n\n## 自我认知\n- 名字：OldRoot\n- 头像：未设置\n\n## 成长约定\n- keep\n"
+      )
+      .unsafeRunSync()
+    // Non-default bot with existing name line
+    val beta = botStore.create(name = "OldBeta").unsafeRunSync().toOption.get
+    MemoryStore
+      .saveBotSoulMemory(beta.id, "# Soul\n\n## 自我认知\n- 名字：OldBeta\n- 头像：未设置\n")
+      .unsafeRunSync()
+    // Non-default bot with no Soul file
+    val gamma = botStore.create(name = "OldGamma").unsafeRunSync().toOption.get
+
+    val putDefault = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString("/api/bots/bot-default/profile"))
+            .withEntity(Json.obj("name" -> "NewRoot".asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putDefault.status, Status.Ok)
+    val agentJsonPath = PathUtil.dataRoot / "agents" / "Nebula" / "agent.json"
+    assert(os.exists(agentJsonPath))
+    val agentJson = io.circe.parser.parse(os.read(agentJsonPath)).toOption.get
+    assertEquals(agentJson.hcursor.downField("displayName").as[String], Right("NewRoot"))
+    val defaultSoul = MemoryStore.loadBotSoulMemory("bot-default").getOrElse("")
+    assert(defaultSoul.contains("- 名字：NewRoot"), defaultSoul)
+    assert(defaultSoul.contains("- 头像：未设置"))
+    assert(defaultSoul.contains("- keep"), "段外内容不动")
+    assertEquals(nebflow.core.entity.BuiltinAgents.displayNameForRoot, "NewRoot")
+
+    val putBeta = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${beta.id}/profile"))
+            .withEntity(Json.obj("name" -> "NewBeta".asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putBeta.status, Status.Ok)
+    val betaSoul = MemoryStore.loadBotSoulMemory(beta.id).getOrElse("")
+    assert(betaSoul.contains("- 名字：NewBeta"), betaSoul)
+
+    val putGamma = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${gamma.id}/profile"))
+            .withEntity(Json.obj("name" -> "NewGamma".asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putGamma.status, Status.Ok)
+    assert(
+      !os.exists(MemoryStore.botSoulPath(gamma.id)),
+      "rename must not create a missing Bot Soul.md"
+    )
+  }

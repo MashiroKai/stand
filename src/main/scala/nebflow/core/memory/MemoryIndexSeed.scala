@@ -99,6 +99,22 @@ object MemoryIndexSeed:
   def initOrMerge(memoryMdPath: os.Path, dryRun: Boolean = false): Either[String, MergeResult] =
     mergeLines(memoryMdPath, StarterCases, dryRun)
 
+  /** M1a: per-bot index path (`<dataRoot>/bots/<botId>/Memory.md`; blank botId ⇒ bot-default). */
+  def botMemoryMdPath(dataRoot: os.Path, botId: String): Either[String, os.Path] =
+    val clean = Option(botId).map(_.trim).getOrElse("")
+    if clean.isEmpty || clean == nebflow.shared.MemoryPaths.DefaultBotId then
+      Right(dataRoot / "bots" / nebflow.shared.MemoryPaths.DefaultBotId / "Memory.md")
+    else if !nebflow.shared.MemoryPaths.isValidBotId(clean) then Left(s"invalid botId '$botId'")
+    else Right(dataRoot / "bots" / clean / "Memory.md")
+
+  /** M1a: idempotent seed/merge into one Bot's index (default bot-default). */
+  def initOrMergeForBot(
+    dataRoot: os.Path,
+    botId: String = nebflow.shared.MemoryPaths.DefaultBotId,
+    dryRun: Boolean = false
+  ): Either[String, MergeResult] =
+    botMemoryMdPath(dataRoot, botId).flatMap(p => initOrMerge(p, dryRun))
+
   /** 将指定 case 行列表幂等合入 `memoryMdPath`，合入前全量经 `MemoryDirectWriteGuard.validateIndex` 校验。 */
   def mergeLines(
     memoryMdPath: os.Path,
@@ -173,6 +189,15 @@ object MemoryIndexSeed:
                 else Right(ApproveResult(caseId, memoryMdPath.toString, dryRun = false, line, mr.addedCount > 0))
               else Right(ApproveResult(caseId, memoryMdPath.toString, dryRun = true, line, mr.addedCount > 0))
             }
+
+  /** M1a: approve a proposed case into one Bot's index (default bot-default). */
+  def approveProposedCaseForBot(
+    dataRoot: os.Path,
+    botId: String,
+    caseId: Long,
+    dryRun: Boolean = false
+  ): Either[String, ApproveResult] =
+    botMemoryMdPath(dataRoot, botId).flatMap(p => approveProposedCase(dataRoot, p, caseId, dryRun))
 
   /** 拒绝指定 `proposed_cases` 条目：标记为 `rejected`，绝不写入 `Memory.md`。 */
   def rejectProposedCase(dataRoot: os.Path, caseId: Long): Either[String, Unit] =
