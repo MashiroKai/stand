@@ -32,11 +32,13 @@ class BotPromptHardRulesSpec extends munit.FunSuite:
     isBotSession = true,
     availableTools = Set("Schedule", "Write", "Edit", "Bash", "AskUserQuestion")
   )
+
   private val mainRootCtx = PromptContext(
     isMainBot = true,
     availableTools = Set("Delegate", "Write", "Bash", "AskUserQuestion")
   )
   private val delegateCtx = PromptContext(depth = 1, availableTools = Set("Read", "Write", "Edit", "Bash", "Finish"))
+
   private val tempCtx = PromptContext(
     isTempSession = true,
     availableTools = Set("Write", "Edit", "Bash", "AskUserQuestion")
@@ -45,6 +47,7 @@ class BotPromptHardRulesSpec extends munit.FunSuite:
 
   private val d029 =
     "- **延后事项必须建任务记账**：自己排的「之后再做」「下次再看」「等 X 之后」事项，一律建事件驱动任务（`Schedule` + `condition`）记账，不许只写台账文字或靠记忆（D-029）。"
+
   private val d030 =
     "- **长期任务必须自动追踪**：手机端与桌面端应用的长期任务必须用自动任务长期追踪（定期或按条件复查直到收口），不要只写台账文字或靠记忆（D-030）。"
 
@@ -74,7 +77,10 @@ class BotPromptHardRulesSpec extends munit.FunSuite:
         assert(b.contains("自称取当前显示名"), s"$label display-name rule missing")
         assert(b.contains("不得写死任何人名"), s"$label hardcoded-name ban missing")
       assert(!buildConditionalBlocks(tempCtx).contains(botOperatingRulesSection), "temp must not receive bot rules")
-      assert(!buildConditionalBlocks(delegateCtx).contains(botOperatingRulesSection), "delegate must not receive bot rules")
+      assert(
+        !buildConditionalBlocks(delegateCtx).contains(botOperatingRulesSection),
+        "delegate must not receive bot rules"
+      )
     }
 
   test("order 385 memory writing guide: the three A7 drafts with the required path labels"):
@@ -94,16 +100,28 @@ class BotPromptHardRulesSpec extends munit.FunSuite:
         assert(b.contains("只写用户的称呼、稳定的背景与沟通/审美偏好"), s"$label User.md scope")
         assert(b.contains("不写工作事件、任务进度、项目状态、事故记录、密钥或一次性请求"), s"$label User.md ban")
       assert(!buildConditionalBlocks(tempCtx).contains(memoryWritingGuideSection), "temp gets no bot memory guide")
-      assert(!buildConditionalBlocks(delegateCtx).contains(memoryWritingGuideSection), "delegate gets no bot memory guide")
+      assert(
+        !buildConditionalBlocks(delegateCtx).contains(memoryWritingGuideSection),
+        "delegate gets no bot memory guide"
+      )
     }
 
   test("order 386 AGENTS.md is a short rule catalog, not memory; only explicit user request allows edits"):
     withIsolatedDataRoot {
-      for (label, ctx) <- List("bot" -> botCtx, "main-root" -> mainRootCtx, "delegate" -> delegateCtx, "temp" -> tempCtx) do
+      for (label, ctx) <- List(
+          "bot" -> botCtx,
+          "main-root" -> mainRootCtx,
+          "delegate" -> delegateCtx,
+          "temp" -> tempCtx
+        )
+      do
         val b = buildConditionalBlocks(ctx)
         assert(b.contains(agentsDocRuleSection), s"$label must receive order 386:\n$b")
         assert(b.contains("AGENTS.md is a rule catalog, not memory"), s"$label rule header")
-        assert(b.contains("keep it as a catalog only (short entries pointing to detailed docs)"), s"$label long= catalog")
+        assert(
+          b.contains("keep it as a catalog only (short entries pointing to detailed docs)"),
+          s"$label long= catalog"
+        )
         assert(b.contains("when the content is short, write it directly"), s"$label short= direct")
         assert(b.contains("Only edit AGENTS.md when the user explicitly asks"), s"$label explicit-request only")
         assert(b.contains("Only register rule entries or links"), s"$label register entries/links only")
