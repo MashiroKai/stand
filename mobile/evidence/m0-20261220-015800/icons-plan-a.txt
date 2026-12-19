@@ -1,0 +1,24 @@
+图标批取证 — 方案A「官网原版书法 S」落地（2026-12-20，作者 01:22 选定）
+=====================================================
+源（只读）：D:\stand-data\projects\stand\.stand\docs\figs\app-icon-20261220\
+  proposal-a-main-1024.png（墨牌 1024，圆角透明通道，中心 (0,0,0,255)）
+  proposal-a-glyph-paper.svg（白 S 透明底，fill=#ffffff，viewBox 512）
+  备选 app-icon-paper-1024.png（纸牌）一并入库 mobile/icons/。
+方案文档：D:\stand-data\projects\stand\.stand\docs\独立App图标方案__20261220_010847.md
+（墨 #000000 / 纸 #FFFFFF，tile rx=95/512≈18.6%，与官网官方 app-icon 逐字节同源）
+
+渲染管线（与图标方案批同法，零全局安装）：
+  Playwright（主检出 node_modules，NODE_PATH 注入）scripts/render-glyph.cjs
+    → icons/foreground-glyph-432.png（omitBackground 透明底）
+    像素验证：186624 px 中 13.8% 不透明、均色 (255,255,255) 纯白 —— 书法 S 正确
+  PIL scripts/gen-icons.py → 18 个文件：
+    Android mipmap-{mdpi…xxxhdpi}/ic_launcher.png（墨牌圆角 alpha 直出）
+      + ic_launcher_round.png（圆形遮罩）+ ic_launcher_foreground.png（白 S 透明底，
+        corner alpha=0 已验）；values/ic_launcher_background.xml → #000000
+    iOS AppIcon.appiconset/AppIcon-512@2x.png：1024 RGB **无 alpha**（墨底填平圆角，
+      corner=(0,0,0) 已验），Contents.json 单条目不变
+    www/assets/favicon-64.png + apple-touch-icon-180.png（iOS 需不透明，墨底填平），
+      index.html <head> 已接 <link rel=icon / apple-touch-icon>
+  目检：mipmap-xxxhdpi/ic_launcher.png 墨底白书法 S 清晰无截断。
+
+回归：npm test 12 pass / 0 fail（图标批未动 shell-core）。

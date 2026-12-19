@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Stand</string>
+    <string name="title_activity_main">Stand</string>
+    <string name="package_name">space.mystand.mobile</string>
+    <string name="custom_url_scheme">space.mystand.mobile</string>
+</resources>
