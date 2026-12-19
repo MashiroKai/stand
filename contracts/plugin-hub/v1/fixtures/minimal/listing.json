@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "id": "minimal-viewer",
+  "title": "minimal-viewer",
+  "summary": "Minimal golden fixture package with an inline contributes.viewers declaration.",
+  "description": "Minimal golden fixture package with an inline contributes.viewers declaration.",
+  "icon": null,
+  "kind": [
+    "canvas"
+  ],
+  "categories": [
+    "canvas"
+  ],
+  "tags": [
+    "demo"
+  ],
+  "screenshots": [],
+  "changelog": null,
+  "links": {
+    "repo": "https://github.com/MashiroKai/stand/tree/ecd4b475dde0720b21e8978bd04afc7e26adc5af/contracts/plugin-hub/v1/fixtures/minimal/package",
+    "homepage": null,
+    "issues": "https://github.com/MashiroKai/stand/issues"
+  },
+  "license": "MIT",
+  "permissionsSummary": [
+    "file.read"
+  ],
+  "extensions": [
+    ".demo"
+  ],
+  "thirdParty": [],
+  "minEngine": "2026.12.0",
+  "sizeBytes": 1204,
+  "publisher": {
+    "id": "stand",
+    "displayName": "Stand",
+    "class": "official",
+    "verified": true
+  },
+  "updatedAt": "2026-12-19T18:00:00+08:00",
+  "status": "published"
+}

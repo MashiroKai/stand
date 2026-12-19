@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "id": "vcd-viewer",
+  "title": "vcd-viewer",
+  "summary": "Example Canvas viewer plugin: renders Value Change Dump (.vcd) digital waveforms from the current file in a sandboxed plugin viewer (no network, read-only).",
+  "description": "Example Canvas viewer plugin: renders Value Change Dump (.vcd) digital waveforms from the current file in a sandboxed plugin viewer (no network, read-only).",
+  "icon": null,
+  "kind": [
+    "canvas"
+  ],
+  "categories": [
+    "canvas",
+    "visualization"
+  ],
+  "tags": [
+    "vcd"
+  ],
+  "screenshots": [],
+  "changelog": null,
+  "links": {
+    "repo": "https://github.com/MashiroKai/stand/tree/ecd4b475dde0720b21e8978bd04afc7e26adc5af/examples/vcd-viewer",
+    "homepage": null,
+    "issues": "https://github.com/MashiroKai/stand/issues"
+  },
+  "license": "MIT",
+  "permissionsSummary": [
+    "export",
+    "file.read"
+  ],
+  "extensions": [
+    ".vcd"
+  ],
+  "thirdParty": [],
+  "minEngine": "2026.12.0",
+  "sizeBytes": 17432,
+  "publisher": {
+    "id": "stand",
+    "displayName": "Stand",
+    "class": "official",
+    "verified": true
+  },
+  "updatedAt": "2026-12-17T21:58:06+08:00",
+  "status": "published"
+}
