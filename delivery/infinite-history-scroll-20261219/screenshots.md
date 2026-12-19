@@ -76,3 +76,39 @@ node delivery/infinite-history-scroll-20261219/evidence/shoot.mjs
 ![desktop-dark 03 保留窗顶端](screenshots/desktop/dark/03-retention-top-end.png)
 
 ![desktop-dark 04 社交滚顶自动加载](screenshots/desktop/dark/04-social-autoload.png)
+
+---
+
+## 批 1b — 历史状态指示三会话统一对照
+
+### Viewport
+
+- 手机 390 × 844，dpr 1，`isMobile+hasTouch`，iPhone UA（`body.mobile-layer`，主聊天 `dockTo('chat')`）；亮色。
+- 桌面 1440 × 900，dpr 1；亮色。
+- 主题写入 `localStorage.nebflow_theme` 与 `documentElement.dataset.theme`。
+
+### Scenario
+
+三种会话（主聊天 / 好友会话 / 群聊会话）都停在「加载中」状态并排成一张拼图；改前对照用旧代码重拍（主聊天细字加载行，好友/群聊按钮药丸「加载中...」），改后用共享组件重拍（三者同一细字 spinner + 「加载中...」）。隔离零端口：静态文件与 API 走 `page.route`，WS 走 `routeWebSocket`，不连 `:6138`、不动主检出。
+
+改前 · 手机 390 亮色（主聊天细字加载行 vs 好友/群聊按钮药丸「加载中...」）：
+
+![批1b 改前手机390亮色三并排](screenshots-1b/mobile-light-before-collage.png)
+
+改后 · 手机 390 亮色（三种会话同一共享细字加载行）：
+
+![批1b 改后手机390亮色三并排](screenshots-1b/mobile-light-after-collage.png)
+
+改后 · 桌面 1440 亮色（主聊天 / 好友 / 群聊同一共享细字加载行）：
+
+![批1b 改后桌面1440亮色三并排](screenshots-1b/desktop-light-after-1440.png)
+
+### Fixture or command
+
+```bash
+# 截图脚本（隔离零端口装置）：.stand/tmp/infinite-history-scroll-20261219/shoot1b.mjs
+# 单张：node shoot1b.mjs single <main|friend|group> <mobile|desktop> light <out.png>
+# 拼图：node shoot1b.mjs collage <size> light <out.png> <img1> <img2> <img3> <cap1> <cap2> <cap3>
+# 样式一致性守卫：node tests/history-indicator-unify.spec.mjs
+```
+
