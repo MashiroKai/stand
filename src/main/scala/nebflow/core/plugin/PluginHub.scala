@@ -518,7 +518,13 @@ object PluginHub:
     minEngine.map(_.trim).filter(_.nonEmpty) match
       case None => true
       case Some(min) =>
-        try nebflow.core.hotupdate.VersionCheck.compareVersions(engineVersion, min) >= 0
+        // 宽容语义（#5521 spec 钉死：缺失/非法 ⇒ 兼容）。#15 合入适配：compareVersions
+        // 对不可解析段不再抛异常而是返回整数，try/catch 兜不住 ⇒ 显式预判可解析性。
+        def parseable(v: String): Boolean =
+          val core = v.trim.stripPrefix("v").takeWhile(_ != '-')
+          core.nonEmpty && core.split('.').map(_.toLongOption).forall(_.isDefined)
+        if !parseable(min) || !parseable(engineVersion) then true
+        else try nebflow.core.hotupdate.VersionCheck.compareVersions(engineVersion, min) >= 0
         catch case NonFatal(_) => true
 
   /** 市场列表单条投影：index 字段 + listing 摘要 + 安装态（installed/updateAvailable/compatible）。 */
