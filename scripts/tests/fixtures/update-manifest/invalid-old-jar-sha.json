@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "version": "2026.12.20",
+  "build": "abcdef1",
+  "publishedAt": "2026-12-20T02:00:00Z",
+  "artifacts": {
+    "jar": {
+      "url": "https://mystand.space/updates/stand.jar",
+      "sha256": null,
+      "sizeBytes": 1000
+    }
+  }
+}

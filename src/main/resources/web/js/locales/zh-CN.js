@@ -3832,6 +3832,12 @@ export default {
   'settings.profileAccountSection': '账号信息',
   'settings.profileMemorySection': '个人资料与记忆',
   'profile.deviceOnline': '在线',
+  'profile.deviceOffline': '离线',
+  'profile.deviceStatusUnknown': '状态未知',
+  // 段 1 ④：设备清单按 kind 分组（engine = 既有「切换设备控制台」段；
+  // 桌面/手机客户端 = 只展示行，不出现在可切换目标里）。
+  'profile.deviceDesktopGroup': '桌面客户端',
+  'profile.deviceMobileGroup': '手机端',
   'profile.deviceNone': '账号服务暂未返回设备清单。',
   // profile-complete 批（作者令 2026-11-18「信息很多都没获取全…不许留未知而不解释」）：
   // 绑定读数的缺口说明，逐字段出句（zh/en 同键对称）。
@@ -3868,6 +3874,9 @@ export default {
   // 客户端版本握手批（2026-12-05）：服务端判定本端版本低于最低可接受版本时的
   // 一次性提示条正文（非阻断、可关；判定与档位见 js/clientVersionGate.js）。
   'clientVersion.upgradeNotice': '客户端 {client} 低于引擎 {min}，建议升级。',
+  // 段 1 ①：超窗只读降级（置顶升级入口 + 一句说明；用户口吻，不出现开发者术语）。
+  'clientReadOnly.message': '当前版本较旧，已暂时切换为只读：可以继续查看内容，发送消息和执行操作已停用。升级到新版本后即可恢复。',
+  'clientReadOnly.upgrade': '升级',
   // open-with-fix 批（作者 2026-12-14）：「用其他编辑器打开」下拉的三态文案。
   // 点击即有反馈（探测中占位）+ 探测失败/无结果显式说明，禁静默。
   'project.openAppsLoading': '正在探测本机应用…',

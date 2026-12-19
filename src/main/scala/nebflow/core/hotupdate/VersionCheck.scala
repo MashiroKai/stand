@@ -190,10 +190,68 @@ final case class ReleaseManifest(
   jarUrl: Option[String],
   jarSha256: Option[String],
   jarSizeBytes: Option[Long],
-  minCompatibleEngine: Option[String]
+  minCompatibleEngine: Option[String],
+  /**
+   * 统一发布清单加法扩展（段 1 ①③，schema=1 只加不删）：协议号（基线 1）、
+   * 兼容窗口下界（最近 2 个次版本由发布侧写入）、界面包信息、桌面/手机客户端制品。
+   * 旧清单缺这些字段 ⇒ 取默认值（**不崩、按能力缺失降级**）。缺省值放末尾 ⇒
+   * 既有构造点（测试 fixture）零改动。
+   */
+  protocolVersion: Int = 1,
+  minClientVersion: Option[String] = None,
+  ui: Option[UiManifest] = None,
+  desktopArtifacts: Map[String, ManifestArtifact] = Map.empty,
+  mobileArtifacts: Map[String, ManifestArtifact] = Map.empty
+)
+
+/** `ui` 块（界面包：指纹 / 清单地址 / 摘要）。字段保留原始非空字符串，格式校验交给消费方。 */
+final case class UiManifest(
+  webFingerprint: Option[String],
+  manifestUrl: Option[String],
+  sha256: Option[String]
+)
+
+/**
+ * 制品条目（`artifacts.desktop.<platform>` / `artifacts.mobile.<platform>`）。
+ * `sizeBytesInvalid` 单独记「字段在场但类型/取值不合法」——与「字段缺失」区分开：
+ * 缺失 ⇒ 清单不完整；在场不合法 ⇒ 校验失败。
+ */
+final case class ManifestArtifact(
+  url: Option[String],
+  sha256: Option[String],
+  sizeBytes: Option[Long],
+  channel: Option[String],
+  buildNumber: Option[String],
+  sizeBytesInvalid: Boolean = false
 )
 
 object ReleaseManifest:
+
+  private def nonEmptyStr(c: io.circe.HCursor, field: String): Option[String] =
+    c.downField(field).as[String].toOption.map(_.trim).filter(_.nonEmpty)
+
+  private def parseArtifact(v: io.circe.Json): Option[ManifestArtifact] =
+    if !v.isObject then None
+    else
+      val c = v.hcursor
+      val sizeRaw = c.downField("sizeBytes").focus
+      val sizeOk = sizeRaw.flatMap(_.as[Long].toOption).filter(_ > 0)
+      val sizeInvalid = sizeRaw.exists(j => !j.isNull) && sizeOk.isEmpty
+      Some(
+        ManifestArtifact(
+          url = nonEmptyStr(c, "url"),
+          sha256 = nonEmptyStr(c, "sha256"),
+          sizeBytes = sizeOk,
+          channel = nonEmptyStr(c, "channel"),
+          buildNumber = nonEmptyStr(c, "buildNumber"),
+          sizeBytesInvalid = sizeInvalid
+        )
+      )
+
+  private def parseArtifactMap(v: io.circe.Json): Map[String, ManifestArtifact] =
+    v.asObject
+      .map(_.toMap.flatMap { (k, sub) => parseArtifact(sub).map(a => k.trim.toLowerCase -> a) })
+      .getOrElse(Map.empty)
 
   /** schema=1 门 + 宽容解析。非 1 / 解析异常 / version 缺失 ⇒ None（不可用）。 */
   def parse(raw: String): Option[ReleaseManifest] =
@@ -205,6 +263,9 @@ object ReleaseManifest:
         version <- obj.hcursor.downField("version").as[String].toOption.filter(_.trim.nonEmpty)
         channel = obj.hcursor.downField("channel").as[String].toOption.filter(_.trim.nonEmpty).getOrElse("stable")
         jar = obj.hcursor.downField("artifacts").downField("jar")
+        uiJson = obj.hcursor.downField("ui").focus
+        desktopJson = obj.hcursor.downField("artifacts").downField("desktop").focus
+        mobileJson = obj.hcursor.downField("artifacts").downField("mobile").focus
       yield ReleaseManifest(
         channel = channel,
         version = version.trim,
@@ -214,7 +275,19 @@ object ReleaseManifest:
         jarUrl = jar.downField("url").as[String].toOption.map(_.trim).filter(_.nonEmpty),
         jarSha256 = jar.downField("sha256").as[String].toOption.map(_.trim.toLowerCase).filter(_.nonEmpty),
         jarSizeBytes = jar.downField("sizeBytes").as[Long].toOption.filter(_ > 0),
-        minCompatibleEngine = obj.hcursor.downField("minCompatibleEngine").as[String].toOption
+        minCompatibleEngine = obj.hcursor.downField("minCompatibleEngine").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+        protocolVersion = obj.hcursor.downField("protocolVersion").as[Int].toOption.filter(_ > 0).getOrElse(1),
+        minClientVersion = nonEmptyStr(obj.hcursor, "minClientVersion"),
+        ui = uiJson.filter(_.isObject).map { j =>
+          val c = j.hcursor
+          UiManifest(
+            webFingerprint = nonEmptyStr(c, "webFingerprint"),
+            manifestUrl = nonEmptyStr(c, "manifestUrl"),
+            sha256 = nonEmptyStr(c, "sha256")
+          )
+        },
+        desktopArtifacts = desktopJson.map(parseArtifactMap).getOrElse(Map.empty),
+        mobileArtifacts = mobileJson.map(parseArtifactMap).getOrElse(Map.empty)
       )
       end for
     catch case _: Exception => None

@@ -368,6 +368,9 @@ export const CHECKS = [
   nodeCheck('circular', 'check-circular'),
   nodeCheck('fixture-secrets', 'check-fixture-secrets'),
   nodeCheck('api-routes', 'check-api-routes'),
+  // 段 1 ③：统一发布清单 schema=1 加法扩展校验（旧字段保留 / 新字段可选 / 新增制品
+  // 必带非空 sha256 / ui 引用完整性；正反例 fixture 套件在 scripts/tests/fixtures/update-manifest）。
+  nodeCheck('update-manifest', 'check-update-manifest', ['static']),
   // 性能设计红线批（2026-11-21 11:37 作者令「把这次卡顿的教训落成性能测试 spec 红线
   // 自动化——包括网络、内存、加载速度等设计红线」）。
   //

@@ -127,6 +127,8 @@ final class NeblinkDiscovery(
             // removed, not just refreshed. Upsert-only growth was the root cause
             // of permanent ghost entries (logged-out devices staying "online").
             presenceService.syncPeers(neblinkPeers) *>
+              // #5540: 同一条心跳消息并列下发的 clients 快照落服务（status 透出）。
+              neblinkService.setClients(outcome.clients) *>
               neblinkService.updateTrustedIps(peerIps) *>
               neblinkService.sendSync(nebflow.neblink.core.SyncCommand.PeerDiscovered) *>
               resetFailCount
@@ -151,6 +153,8 @@ final class NeblinkDiscovery(
           val peerIps = client.peerAddresses(serverPeers)
           for
             _ <- neblinkPeers.traverse_(p => neblinkService.upsertPeer(p))
+            // #5540: discover = login 或心跳；两者都把 clients 快照记进 client，转落服务。
+            _ <- neblinkService.setClients(client.clientsSnapshot)
             _ <- neblinkService.updateTrustedIps(peerIps)
             _ <- presenceService.syncPeers(neblinkPeers)
             _ <- logger.debug(s"NebLink Server discovery: ${neblinkPeers.size} peer(s)")

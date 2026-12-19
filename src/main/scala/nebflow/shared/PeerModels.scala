@@ -53,6 +53,83 @@ final case class RelayMailResult(id: String, delivered: Boolean)
 
 // ===== Peer Info =====
 
+/**
+ * Device-kind vocabulary shared by peers and the client-device snapshot
+ * (#5540 addition: console groups "engine / desktop clients / mobile clients").
+ *
+ * Wire contract: `kind` is optional everywhere; absent or unrecognised values
+ * normalize to [[Engine]] so old peers / old gateways degrade to the pre-#5540
+ * single-group layout instead of failing a decode.
+ */
+object DeviceKind:
+  val Engine: String = "engine"
+  val DesktopClient: String = "desktop-client"
+  val MobileClient: String = "mobile-client"
+
+  /** Normalize a wire `kind`: only the two client kinds pass; anything else ⇒ `engine`. */
+  def normalize(raw: Option[String]): String =
+    raw.map(_.trim.toLowerCase) match
+      case Some(DesktopClient) => DesktopClient
+      case Some(MobileClient) => MobileClient
+      case _ => Engine
+
+/**
+ * Registered client device (desktop app / mobile app) — rows of the
+ * `clients` array that link-server sends alongside `peers` in login /
+ * heartbeat responses (#5540). Every field is optional on the wire: an
+ * absent or malformed entry degrades to defaults, never a decode error.
+ */
+final case class ClientDeviceInfo(
+  deviceId: String = "",
+  deviceName: String = "",
+  kind: String = DeviceKind.Engine,
+  platform: String = "",
+  version: String = "",
+  channel: String = "",
+  online: Boolean = false,
+  /** Wire value as delivered by link-server: **epoch seconds** (not millis). Passed through unchanged. */
+  lastSeen: Long = 0L
+)
+
+object ClientDeviceInfo:
+  given Encoder[ClientDeviceInfo] = deriveEncoder
+
+  given Decoder[ClientDeviceInfo] = Decoder.instance { c =>
+    for
+      deviceId <- c.downField("deviceId").as[Option[String]].map(_.getOrElse(""))
+      deviceName <- c.downField("deviceName").as[Option[String]].map(_.getOrElse(""))
+      kind <- c.downField("kind").as[Option[String]]
+      platform <- c.downField("platform").as[Option[String]].map(_.getOrElse(""))
+      version <- c.downField("version").as[Option[String]].map(_.getOrElse(""))
+      channel <- c.downField("channel").as[Option[String]].map(_.getOrElse(""))
+      online <- c.downField("online").as[Option[Boolean]].map(_.getOrElse(false))
+      lastSeen <- c.downField("lastSeen").as[Option[Long]].map(_.getOrElse(0L))
+    yield ClientDeviceInfo(
+      deviceId = deviceId,
+      deviceName = deviceName,
+      kind = DeviceKind.normalize(kind),
+      platform = platform,
+      version = version,
+      channel = channel,
+      online = online,
+      lastSeen = lastSeen
+    )
+  }
+
+  /**
+   * Tolerant read of the optional `clients` snapshot next to `peers`:
+   * absent / non-array / malformed entries ⇒ dropped, never a decode error
+   * (compat hard constraint: old gateways and old servers omit the key).
+   */
+  def decodeSnapshot(c: HCursor): List[ClientDeviceInfo] =
+    c.downField("clients")
+      .as[Option[List[Json]]]
+      .toOption
+      .flatten
+      .getOrElse(Nil)
+      .filter(_.isObject)
+      .flatMap(_.as[ClientDeviceInfo].toOption)
+
 case class PeerInfo(
   deviceId: String,
   deviceName: String,
@@ -78,7 +155,13 @@ case class PeerInfo(
    * i.e. pre-C1 behaviour. Defaulted ⇒ wire/JSON decoding stays backward
    * compatible (`NeblinkModelSpec` "endpoints 缺省" 回归).
    */
-  endpoints: List[String] = Nil
+  endpoints: List[String] = Nil,
+  /**
+   * Device kind (#5540): `engine` / `desktop-client` / `mobile-client`.
+   * Optional on the wire; absent/unknown ⇒ `engine` (see [[DeviceKind]]).
+   * Defaulted and last ⇒ existing positional constructors keep compiling.
+   */
+  kind: String = DeviceKind.Engine
 )
 
 object PeerInfo:
@@ -96,6 +179,7 @@ object PeerInfo:
       lastSeen <- c.downField("lastSeen").as[Option[Long]].map(_.getOrElse(System.currentTimeMillis()))
       // C1: absent (all pre-existing persisted records / API payloads) ⇒ Nil.
       endpoints <- c.downField("endpoints").as[Option[List[String]]].map(_.getOrElse(Nil))
+      kind <- c.downField("kind").as[Option[String]]
     yield PeerInfo(
       deviceId,
       deviceName,
@@ -105,7 +189,8 @@ object PeerInfo:
       capabilities,
       userDescription,
       lastSeen,
-      endpoints
+      endpoints,
+      DeviceKind.normalize(kind)
     )
   }
 end PeerInfo

@@ -48,6 +48,12 @@ class NeblinkService private (
   identityRef: Ref[IO, DeviceIdentity],
   configRef: Ref[IO, NeblinkConfig],
   peersRef: Ref[IO, Map[String, PeerInfo]],
+  /**
+   * #5540: registered client devices (desktop/mobile apps) snapshot from the
+   * same server message that carried `peers` — surfaced on `/api/neblink/status`
+   * as `clients`. Empty until the first login/heartbeat lands.
+   */
+  clientsRef: Ref[IO, List[nebflow.shared.ClientDeviceInfo]],
   peerDescRef: Ref[IO, Map[String, String]],
   serverPort: Int,
   private val syncQueue: Queue[IO, SyncCommand],
@@ -524,9 +530,16 @@ class NeblinkService private (
 
   def peers: IO[List[PeerInfo]] = peersRef.get.map(_.values.toList)
 
+  /** #5540: latest registered-client snapshot (desktop/mobile apps); empty when unbeknownst. */
+  def clients: IO[List[nebflow.shared.ClientDeviceInfo]] = clientsRef.get
+
+  /** #5540: replace the client snapshot (called by NeblinkDiscovery after a successful login/heartbeat). */
+  def setClients(list: List[nebflow.shared.ClientDeviceInfo]): IO[Unit] =
+    clientsRef.set(list)
+
   /** Clear all peers (used on logout). Triggers peer-change callbacks. */
   def clearPeers: IO[Unit] =
-    peersRef.set(Map.empty) *> notifyPeersChanged
+    peersRef.set(Map.empty) *> clientsRef.set(Nil) *> notifyPeersChanged
 
   /** Apply any persisted description override to a peer. */
   private def applyDescOverride(peer: PeerInfo): IO[PeerInfo] =
@@ -945,6 +958,7 @@ object NeblinkService:
       idRef <- Ref.of[IO, DeviceIdentity](identity)
       cfgRef <- Ref.of[IO, NeblinkConfig](config)
       peersRef <- Ref.of[IO, Map[String, PeerInfo]](Map.empty)
+      clientsRef <- Ref.of[IO, List[nebflow.shared.ClientDeviceInfo]](Nil)
       descRef <- Ref.of[IO, Map[String, String]](peerDescs)
       syncQueue <- Queue.unbounded[IO, SyncCommand]
       relayTunnelGate <- Semaphore[IO](1)
@@ -952,6 +966,7 @@ object NeblinkService:
         idRef,
         cfgRef,
         peersRef,
+        clientsRef,
         descRef,
         serverPort,
         syncQueue,

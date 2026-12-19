@@ -5,6 +5,8 @@ import { sendWs } from '../ws.js';
 import { t } from '../i18n.js';
 import { formatResumeClock } from '../chat.js';
 import { chatViews, activeView } from '../chatView.js';
+// 段 1 ①：超窗只读降级与冻结态共存——解冻不得把只读禁用的输入/发送键重新放开。
+import { isClientReadOnly } from '../clientReadOnly.js';
 
 // ── ⑩ Local schedule freeze (2026-08-24 ruling) ───────────────────────────
 // "处于冻结时间段，如果没有在工作过程（idle），也应该立即冻结消息输入框" —
@@ -54,16 +56,17 @@ function freezeTargetView() {
 export function setFrozenBarState(v, frozen) {
   const bar = v && v.dom && v.dom.inputBar;
   if (!bar) return;
+  const inert = frozen || isClientReadOnly();
   const input = v.dom.input;
   if (input) {
-    if (frozen) { input.setAttribute('disabled', ''); input.setAttribute('aria-disabled', 'true'); }
+    if (inert) { input.setAttribute('disabled', ''); input.setAttribute('aria-disabled', 'true'); }
     else { input.removeAttribute('disabled'); input.setAttribute('aria-disabled', 'false'); }
   }
   // 🔴 #quote-item-btn 随 2026-11-03 10:11 ②（输入框引用图标移除）退出冻结名单。
   for (const sel of ['#voice-btn', '#attach-btn', '#send-btn', '#stop-btn']) {
     const el = bar.querySelector(sel);
     if (!el) continue;
-    if (frozen) el.setAttribute('disabled', '');
+    if (inert) el.setAttribute('disabled', '');
     else el.removeAttribute('disabled');
   }
 }

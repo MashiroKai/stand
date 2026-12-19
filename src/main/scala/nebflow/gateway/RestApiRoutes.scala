@@ -210,6 +210,9 @@ class RestApiRoutes(
       // 群聊 Bot 批4 项5（入群链路收口）：/api/group-bots/mine 与 /api/group-bots/activate
       // —— `group-bots` 前缀与既有域互不重叠；未装配同步循环时 NotFound。
       GroupBotRoutes.routes(ctx, groupBotSync) <+>
+      // 段 1 ② 壳内检查更新接口（`POST /api/update/client-check`，经既有 withAuth 门；
+      // 读统一发布清单的 `ui` / `artifacts.desktop` / `artifacts.mobile`，不代下载）。
+      UpdateCheckRoutes.routes(ctx) <+>
       // Phase 3b: the AuthAdmin face (break-glass ticket / token rotate /
       // sessions list+revoke), file-token Bearer ONLY (R1-1) — appended last:
       // its /api/auth/* paths are disjoint from every sibling above.
