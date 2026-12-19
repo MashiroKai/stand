@@ -7,7 +7,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.{AgentRuntimePort, AtomicJson, BotRecord, BotStore, HandoffToBotPort, NeblinkServicePort}
 import nebflow.core.delegate.DeviceDelegate
-import nebflow.core.tools.{BotHandoff, RelayExecAudit, ToolError}
+import nebflow.core.tools.{BotHandoff, FriendMessageTool, RelayExecAudit, ToolError}
 import nebflow.shared.{NebflowLogger, PathUtil, PeerInfo}
 
 import java.util.UUID
@@ -123,15 +123,8 @@ object RemoteBotDeliver:
           )
         case (single, _) :: Nil => Right(single)
         case many =>
-          Left(
-            ToolError(
-              s"Device '$q' is ambiguous (${many.size} matches): " +
-                many
-                  .map { case (d, why) => s"${d.deviceName} [deviceId ${d.deviceId}] — matched by $why" }
-                  .mkString("; ") +
-                ". Use the exact deviceId to disambiguate."
-            )
-          )
+          val details = many.map { case (d, why) => s"${d.deviceName} [deviceId ${d.deviceId}] — matched by $why" }
+          Left(ToolError(FriendMessageTool.deviceAmbiguousMessage(q, details)))
 
   // ── 载荷构造 / 验签 ────────────────────────────────────────────────────
 
@@ -685,7 +678,7 @@ object RemoteBotDeliver:
                           fromDeviceId,
                           deliveryId,
                           "TARGET_BOT_AMBIGUOUS",
-                          s"target Bot '$toBot' is ambiguous (${candidates.size} matches: $names) — use the exact botId",
+                          s"target Bot '$toBot' matches ${candidates.size} Bots: $names — use the exact botId",
                           sendAckOverride
                         )
                       case Right(Right(bot)) =>

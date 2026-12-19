@@ -536,6 +536,10 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     if peers.isEmpty then "Available devices: none (no NebLink peer discovered)."
     else s"Available devices: ${peers.map(p => s"${p.deviceName} [deviceId ${p.deviceId}]").mkString(", ")}."
 
+  /** 设备面歧义文案单点：本文件是全仓唯一允许出现设备候选/歧义文案的位置（FriendRosterSinglePointSpec）。 */
+  private[nebflow] def deviceAmbiguousMessage(query: String, details: List[String]): String =
+    s"Device '$query' is ambiguous (${details.size} matches): ${details.mkString("; ")}. Use the exact deviceId to disambiguate."
+
   private[tools] def resolveDevice(deviceName: String, peers: List[PeerInfo]): Either[ToolError, PeerInfo] =
     val q = deviceName.trim
     if q.isEmpty then Left(ToolError("device target is empty (prefix present but no name/id)."))
@@ -552,15 +556,8 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
           )
         case (single, _) :: Nil => Right(single)
         case many =>
-          Left(
-            ToolError(
-              s"Device '$q' is ambiguous (${many.size} matches): " +
-                many
-                  .map { case (p, why) => s"${p.deviceName} [deviceId ${p.deviceId}] — matched by $why" }
-                  .mkString("; ") +
-                ". Use the exact deviceId to disambiguate."
-            )
-          )
+          val details = many.map { case (p, why) => s"${p.deviceName} [deviceId ${p.deviceId}] — matched by $why" }
+          Left(ToolError(deviceAmbiguousMessage(q, details)))
 
     end if
 
