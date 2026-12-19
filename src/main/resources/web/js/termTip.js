@@ -218,6 +218,8 @@ function paintTermTip(a, info, retry = false) {
   termCard?.update({
     title: info.name || a.dataset.wikiTarget || a.dataset.wikiTermFallback || '词条',
     summary: isEmptyDef ? t('termPreview.empty') : (info.definition || ''),
+    // 词条定义 = vault markdown 源文本 ⇒ 走共享 markdown 渲染腿（空态/不可用 = 纯 UI 文案）。
+    summaryMarkdown: !isEmptyDef && Boolean(info.definition),
     empty: isEmptyDef,
     metadata: `类型：${isDocMention ? '文档' : '词条'}　出处：${info.rel || info.doc || '不可用'}${aliasPart}${available ? '' : '　来源不可用'}`,
     openLabel: `↗ ${t('termPreview.openSource')}`,
@@ -267,6 +269,8 @@ export async function showTermTipCustom(a, data) {
     term: {
       title: data?.title || '',
       summary: data?.content || '',
+      // 选区解释正文 = 模型生成 markdown（解释中/失败提示渲染为段落亦无副作用）。
+      summaryMarkdown: data?.content != null,
       metadata: data?.metadata || '',
       badge: data?.badge || '',
       badgeVariant: data?.badgeVariant || '',
@@ -285,6 +289,7 @@ export function updateTermTipCustom(a, data) {
   termCard.update({
     title: data?.title || '',
     summary: data?.content || '',
+    summaryMarkdown: data?.content != null,
     metadata: data?.metadata || '',
     badge: data?.badge || '',
     badgeVariant: data?.badgeVariant || '',

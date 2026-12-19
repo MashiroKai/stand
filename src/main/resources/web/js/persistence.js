@@ -1084,7 +1084,8 @@ export function restoreFromStorage(opts = {}) {
       qLabel.className = 'ask-label';
       qLabel.textContent = t('chat.askLabel');
       const qText = document.createElement('div');
-      qText.textContent = m.question || '';
+      qText.className = 'md-body';
+      setHtmlTree(qText, renderMarkdownWithMath(m.question || '', true));
       qBubble.appendChild(qLabel);
       qBubble.appendChild(qText);
       qRow.appendChild(qBubble);
@@ -1675,7 +1676,8 @@ function buildHistoryRowInner(m, i, ctx) {
       qLabel.className = 'ask-label';
       qLabel.textContent = t('chat.askLabel');
       const qText = document.createElement('div');
-      qText.textContent = m.question || '';
+      qText.className = 'md-body';
+      setHtmlTree(qText, renderMarkdownWithMath(m.question || '', true));
       qBubble.appendChild(qLabel);
       qBubble.appendChild(qText);
       qRow.appendChild(qBubble);

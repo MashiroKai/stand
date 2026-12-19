@@ -4683,6 +4683,18 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   color: var(--cv-hint-color);
   white-space: pre-wrap;   /* 提要里的换行照原样留；全文不裁剪（信息架构不变） */
 }
+/* md-render-surfaces 批（2026-12-19）：解释弹窗（选区解释 / 词条定义 / 文档提要）
+   走共享 markdown 管线后挂 .md-body —— 块级结构已由 marked 产出，关掉 pre-wrap；
+   卡片窄（360px 上限）内压一档标题字阶，宽表/代码块走共享横滚壳不出界。 */
+.document-term-summary.md-body { white-space: normal; }
+.document-term-card .md-body :is(h1, h2, h3, h4) {
+  margin: var(--ds-space-1h) 0 var(--ds-space-1);
+  font-size: var(--ds-fs-body);
+  line-height: 1.4;
+}
+.document-term-card .md-body p { margin: var(--ds-space-1) 0; }
+.document-term-card .md-body pre { font-size: var(--ds-fs-meta); }
+.document-term-card .md-body table { font-size: var(--ds-fs-meta); }
 /* 空态（没有提要 / 元数据读不到）：走 canvas-hint 的 empty 档（S：12/500/1.45/
    muted），并按「一句状态、不是一句报错」的语序排列 —— 具名缺什么（作者令
    2026-11-22 09:23「两者皆无给可读空态」），不画空白、不画红色。 */
@@ -5450,6 +5462,7 @@ body.mobile-layer .cn-notes-popover {
   color: var(--color-text, #111111);
   white-space: pre-wrap;
 }
+.nf-term-detail-def.md-body { white-space: normal; }
 .nf-term-detail-def.is-empty {
   color: var(--color-text-muted, #666666);
 }

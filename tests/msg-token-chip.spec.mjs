@@ -52,6 +52,14 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SHOTS_DIR = process.env.SHOTS_DIR || join(ROOT, '.nebflow', 'evidence', '20261101_msgchip');
 const ENGINES = (process.env.ENGINE || 'chromium+webkit').split('+');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// md-render-surfaces 批（2026-12-19）：牌窗正文改走共享 markdown 渲染腿 ⇒ 期望值按同一
+// 渲染器把「剥后原话」渲染后的 textContent 比对（剥离器本身的逐字判据不弱化）。
+const renderText = (page, text) => page.evaluate(async (t) => {
+  const { renderMarkdownWithMath } = await import('/js/utils.js');
+  const d = document.createElement('div');
+  d.innerHTML = renderMarkdownWithMath(t, true);
+  return d.textContent;
+}, text);
 
 // ── 夹具数据 ─────────────────────────────────────────────────────────────────
 const SID = 'msgchip-harness-session';
@@ -500,7 +508,7 @@ async function runSuite(engineName, browser) {
       await page.click(chipSel);
       await page.waitForFunction(() => { const p = document.querySelector('.msg-token-pop'); return p && p.dataset.state === 'ok'; });
       const pop = await page.evaluate(() => window.__pop());
-      eq(pop.body, v.expect, `${label} 牌窗正文 = 剥后原话逐字`);
+      eq(pop.body, await renderText(page, v.expect), `${label} 牌窗正文 = 剥后原话（markdown 渲染后逐字）`);
       ok(!/<system-reminder>|以下消息来自|\[NODE-MESSAGE\]|\[mail chainId:|用户附加文件|已存至/.test(pop.body), `${label} 注记零残留`);
       if (v.attach > 0) eq(pop.attach, `含 ${v.attach} 个附件`, `${label} 附件指示（不含路径）`);
       else eq(pop.attach, '', `${label} 无附件指示`);
@@ -548,7 +556,7 @@ async function runSuite(engineName, browser) {
       await page.click(`.msg-token-chip[data-msg-token*="${core}"]`);
       await page.waitForFunction(() => { const p = document.querySelector('.msg-token-pop'); return p && p.dataset.state === 'ok'; });
       const pop = await page.evaluate(() => window.__pop());
-      eq(pop.body, PROV_DB[core].expect, `T13b 反例牌窗原文逐字（${core.slice(-6)}）`);
+      eq(pop.body, await renderText(page, PROV_DB[core].expect), `T13b 反例牌窗原文渲染后逐字（${core.slice(-6)}）`);
     }
     // 13c 幂等：已剥文本再剥零变化（两条取数腿先后经过同一渲染点）
     const idem = await page.evaluate(() => {
@@ -573,7 +581,7 @@ async function runSuite(engineName, browser) {
       await page.click(`.msg-token-chip[data-msg-token*="${core}"]`);
       await page.waitForFunction(() => { const p = document.querySelector('.msg-token-pop'); return p && p.dataset.state === 'ok'; });
       const pop = await page.evaluate(() => window.__pop());
-      eq(pop.body, PROV_DB[core].expect, `T14 正文 = 剥后原话（${core.slice(-6)}）`);
+      eq(pop.body, await renderText(page, PROV_DB[core].expect), `T14 正文 = 剥后原话渲染结果（${core.slice(-6)}）`);
       eq(pop.attach, '含 1 个附件', `T14 附件指示在场（${core.slice(-6)}）`);
       const dom = await page.evaluate(() => {
         const p = document.querySelector('.msg-token-pop');

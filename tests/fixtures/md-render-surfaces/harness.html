@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>md-render-surfaces harness</title>
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/design-system.css">
+  <link rel="stylesheet" href="/css/sapphire.css">
+  <link rel="stylesheet" href="/css/glass.css">
+  <link rel="stylesheet" href="/css/chat.css">
+  <link rel="stylesheet" href="/css/split.css">
+  <link rel="stylesheet" href="/css/ask.css">
+  <link rel="stylesheet" href="/css/ui-kit.css">
+  <link rel="stylesheet" href="/css/mobileLayer.css">
+  <script src="/vendor/marked.min.js"></script>
+  <script src="/vendor/highlight.min.js"></script>
+  <script src="/vendor/lucide.min.js"></script>
+  <style>
+    html, body { margin: 0; padding: 0; min-height: 100vh; background: var(--color-bg, #f5f6f8); color: var(--color-text, #111827); }
+    #stage { position: relative; padding: 24px; max-width: 100%; box-sizing: border-box; }
+    #chat { min-height: 40px; }
+    #host { position: relative; min-height: 40px; }
+    #trigger { position: absolute; left: 24px; top: 12px; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <button id="trigger" type="button">解释锚点</button>
+    <div id="host"></div>
+    <div id="chat"></div>
+  </div>
+  <script type="module">
+    const stateMod = await import('/js/state.js');
+    const state = stateMod.default;
+    const { chatViews, ChatView, setActiveView } = await import('/js/chatView.js');
+    const chatEl = document.getElementById('chat');
+    chatViews.primary = new ChatView('primary', { chat: chatEl });
+    setActiveView(chatViews.primary);
+    chatViews.primary.setSession('s1');
+    state.activeSessionId = 's1';
+    state.ws = { readyState: 1, send: () => {} };
+    state.sessions = [{ id: 's1', name: 'md-surfaces' }];
+
+    const trigger = document.getElementById('trigger');
+    const host = document.getElementById('host');
+    const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const wait = async (fn, timeout = 4000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        const v = fn();
+        if (v) return v;
+        await new Promise(r => setTimeout(r, 20));
+      }
+      throw new Error('wait timeout');
+    };
+
+    const api = {
+      async reset() {
+        const termTip = await import('/js/termTip.js');
+        termTip.hideTermTip();
+        try { (await import('/js/chat/msgTokenChip.js')).closeMsgTokenPopover(); } catch { /* ignore */ }
+        try { (await import('/js/chat/delegateRefCard.js')).closeDelegateRefCard(); } catch { /* ignore */ }
+        try { (await import('/js/termSearch.js')).closeTermSearch(); } catch { /* ignore */ }
+        try { (await import('/js/bgAgentPopup.js')).closeStepPopup(); } catch { /* ignore */ }
+        document.querySelectorAll('.document-term-card, .msg-token-pop, .nf-term-search-backdrop, .flow-agent-overlay').forEach(el => el.remove());
+        host.textContent = '';
+        chatEl.textContent = '';
+        document.body.classList.remove('mobile-layer');
+      },
+      async explain(content, title = '解释') {
+        const { showTermTipCustom } = await import('/js/termTip.js');
+        await showTermTipCustom(trigger, { title, content });
+        return true;
+      },
+      async explainUpdate(content, title = '解释') {
+        const { updateTermTipCustom } = await import('/js/termTip.js');
+        return updateTermTipCustom(trigger, { title, content });
+      },
+      async termTip(definition) {
+        const a = document.createElement('a');
+        a.id = 'term-anchor';
+        a.href = '#';
+        a.textContent = '术语甲';
+        a.dataset.wikiTermKind = 'term';
+        a.dataset.wikiTarget = '术语甲';
+        a.dataset.wikiTermFallback = '术语甲';
+        a.style.position = 'absolute';
+        a.style.left = '24px';
+        a.style.top = '48px';
+        host.appendChild(a);
+        const { termTapExpand } = await import('/js/termTip.js');
+        termTapExpand(a, document.body);
+        await wait(() => { const el = document.querySelector('.document-term-card .document-term-summary'); return el && ((el.textContent || '').includes('一级标题') || el.querySelector('h2, strong, ul, table, pre')); });
+        return true;
+      },
+      async termSearch() {
+        const { clearTermSearchCache, openTermSearch } = await import('/js/termSearch.js');
+        clearTermSearchCache();
+        openTermSearch({ initialQuery: '术语甲' });
+        await wait(() => document.querySelector('.nf-term-detail-def') && !document.querySelector('.nf-term-detail-def')?.textContent?.includes('加载'));
+        return true;
+      },
+      async delegateRef() {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'delegate-ref-chip';
+        chip.textContent = '测试委托';
+        chip.style.position = 'absolute';
+        chip.style.left = '24px';
+        chip.style.top = '80px';
+        host.appendChild(chip);
+        const mod = await import('/js/chat/delegateRefCard.js');
+        mod.openDelegateRefCard(chip, '{{delegate:delegate-md-harness|测试委托}}');
+        await wait(() => document.querySelector('.delegate-ref-pop')?.dataset.state === 'ok' && document.querySelector('.delegate-ref-pop-digest')?.dataset.state === 'ready');
+        return true;
+      },
+      async msgPop() {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'msg-token-chip';
+        chip.textContent = '引用牌';
+        chip.style.position = 'absolute';
+        chip.style.left = '24px';
+        chip.style.top = '112px';
+        host.appendChild(chip);
+        const mod = await import('/js/chat/msgTokenChip.js');
+        mod.openMsgTokenPopover(chip, '{{msg:deadbeef-000001|引用牌}}');
+        await wait(() => document.querySelector('.msg-token-pop')?.dataset.state === 'ok');
+        return true;
+      },
+      async showOptions(question, desc) {
+        const chat = await import('/js/chat.js');
+        const box = chat.showOptions(host, [{
+          id: 'q1',
+          question,
+          options: [{ label: '选项A', description: desc }],
+        }], () => {}, '确定', null, null, 'req-md-1');
+        await raf2();
+        return !!box;
+      },
+      async groupAsk(question) {
+        const mod = await import('/js/chat/groupAskCard.js');
+        const parsed = mod.parseGroupAskBody({
+          kind: 'ask',
+          body: JSON.stringify({ requestId: 'grp-md-1', questions: [{ id: 'q1', question, options: ['选项A'] }] }),
+        });
+        const el = mod.buildGroupAskCard(parsed, new Map(), {});
+        host.append(el);
+        await raf2();
+        return true;
+      },
+      async legacyAsk(mode, question) {
+        const mod = await import('/js/persistence.js');
+        const { setActiveView: setView } = await import('/js/chatView.js');
+        setView(chatViews.primary);
+        chatEl.textContent = '';
+        if (mode === 'storage') {
+          const { getLsSessionsKey } = await import('/js/state.js');
+          localStorage.setItem(getLsSessionsKey(), JSON.stringify({ s1: [{ type: 'ask', question, answer: '历史回答' }] }));
+          mod.restoreFromStorage();
+        } else {
+          mod.restoreFromBackendHistory([{ type: 'ask', question, answer: '历史回答', timestamp: 1 }], { scrollToBottom: false });
+        }
+        await raf2();
+        await new Promise(r => setTimeout(r, 60));
+        return true;
+      },
+      async bgPopup(brief) {
+        document.body.classList.toggle('mobile-layer', window.innerWidth <= 480);
+        const mod = await import('/js/bgAgentPopup.js');
+        const frames = [];
+        state.ws = { readyState: 1, send: (raw) => { try { frames.push(JSON.parse(raw)); } catch { /* ignore */ } } };
+        mod.openStepPopup('delegate-md-harness', '测试代理', '任务');
+        const hist = await wait(() => frames.find(f => f.type === 'getHistory'));
+        mod.handleBgAgentHistory({
+          type: 'historyPage',
+          sessionId: 'delegate-md-harness',
+          requestId: hist.requestId,
+          messages: [{ type: 'user', injected: true, source: 'delegate', text: brief }],
+          offset: 0,
+          total: 1,
+          hasMore: false,
+        });
+        await wait(() => document.querySelector('.bgagent-strip-report') && !document.querySelector('.bgagent-strip-report').hidden);
+        return true;
+      },
+    };
+    window.__api = api;
+    window.__ready = true;
+  </script>
+</body>
+</html>

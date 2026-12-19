@@ -2510,8 +2510,9 @@ function fillOptionText(host, label, desc, wrapInSpan) {
   appendTextWithRefs(target, label);
   if (desc) {
     const d = document.createElement('div');
-    d.className = 'option-desc';
-    appendTextWithRefs(d, desc);
+    d.className = 'option-desc md-body';
+    // 选项说明 = 模型生成 markdown ⇒ 共享渲染腿（含净化 / 引用牌），与提问正文同源。
+    setHtmlTree(d, renderMarkdownWithMath(desc, true));
     target.appendChild(d);
   }
   if (wrapInSpan) host.appendChild(target);
@@ -2762,8 +2763,9 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
     visibility.register(wrapper);
 
     const q = document.createElement('div');
-    q.className = 'option-q';
-    setHtmlTree(q, item.question);
+    q.className = 'option-q md-body';
+    // 提问正文 = 模型生成（可能含 markdown）⇒ 走共享渲染腿，不再把原文当 HTML 裸塞。
+    setHtmlTree(q, renderMarkdownWithMath(item.question || '', true));
     hydrateRefsInElement(q);
     wrapper.appendChild(q);
 
