@@ -287,6 +287,7 @@ test.describe('C3 手机层 375×812 · 同一条展开链', () => {
     const page = await ctx.newPage();
     await bootChat(page, { history: historyWithPop(threeImages()) });
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
+    await page.evaluate(() => import('/js/state.js').then((m) => m.uiBridge.focusMobileChatDock?.()));
     await page.waitForSelector('#chat .pop-stack-area .pill', { timeout: 20000 });
     await page.waitForTimeout(600);
 
