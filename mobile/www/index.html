@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <!-- 与网页层同一口径：锁缩放、safe-area、动态视口（见 index.html:41 的 viewport 写法） -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Stand</title>
+  <link rel="stylesheet" href="assets/shell.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="shell-head">
+      <div class="shell-logo" aria-hidden="true">S</div>
+      <div>
+        <h1>Stand</h1>
+        <p id="shell-info" class="shell-sub">手机客户端 · 正在读取版本…</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <label class="field-label" for="server">引擎地址（本机或局域网）</label>
+      <div class="field-row">
+        <input id="server" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+               placeholder="例如 192.168.1.10:6138" />
+        <button id="btn-probe" class="btn" type="button">检测</button>
+      </div>
+      <p class="hint">填引擎所在机器的局域网地址；检测通过后进入控制台。默认端口 6138，端口优先级与桌面端一致：显式指定 &gt; NEBFLOW_GATEWAY_PORT &gt; 6138。</p>
+    </section>
+
+    <section id="health" class="card state hidden" aria-live="polite">
+      <p id="health-title" class="state-title">—</p>
+      <p id="health-detail" class="state-detail"></p>
+      <dl id="health-rows" class="kv"></dl>
+      <button id="btn-connect" class="btn primary hidden" type="button">进入控制台</button>
+    </section>
+
+    <section class="card">
+      <div class="field-row">
+        <button id="btn-check" class="btn" type="button">检查更新</button>
+        <span id="check-result" class="check-result"></span>
+      </div>
+    </section>
+
+    <footer class="shell-foot">
+      <p id="foot-version">Stand mobile shell</p>
+    </footer>
+  </main>
+
+  <script src="assets/shell-core.js"></script>
+  <script src="assets/shell.js"></script>
+</body>
+</html>

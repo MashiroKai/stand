@@ -1,0 +1,104 @@
+/* Stand mobile shell launcher — system font, token-ish palette, safe-area aware.
+ * The console UI itself is served by the engine; this page is only the
+ * shell's connection surface (Stage 2M scaffold). */
+
+:root {
+  --bg: #f4f6fb;
+  --card: #ffffff;
+  --ink: #17233b;
+  --ink-soft: #5b6b85;
+  --line: #dbe2ee;
+  --accent: #2563eb;
+  --ok: #15803d;
+  --warn: #b45309;
+  --err: #b91c1c;
+  --radius: 14px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1320;
+    --card: #151d2e;
+    --ink: #e5ebf7;
+    --ink-soft: #93a2bd;
+    --line: #263149;
+    --accent: #5b8cff;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --err: #f87171;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  /* 安全区：刘海/手势条不遮挡（四痛点之一，壳层兜底） */
+  padding: calc(env(safe-area-inset-top, 0px) + 20px) 18px calc(env(safe-area-inset-bottom, 0px) + 18px);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.shell { max-width: 430px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+
+.shell-head { display: flex; align-items: center; gap: 12px; padding: 2px 2px 0; }
+.shell-logo {
+  width: 46px; height: 46px; border-radius: 12px;
+  background: linear-gradient(135deg, #2563eb, #1e3a8a);
+  color: #fff; font-weight: 700; font-size: 26px;
+  display: flex; align-items: center; justify-content: center;
+  flex: none;
+}
+.shell-head h1 { margin: 0; font-size: 21px; letter-spacing: .2px; }
+.shell-sub { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+
+.field-label { display: block; font-size: 13px; color: var(--ink-soft); margin: 0 0 8px; }
+.field-row { display: flex; gap: 8px; align-items: center; }
+.field-row input {
+  flex: 1; min-width: 0;
+  padding: 10px 12px; font-size: 15px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--ink);
+}
+.field-row input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+
+.btn {
+  padding: 10px 16px; font-size: 15px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  cursor: pointer; flex: none;
+}
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn:disabled { opacity: .55; }
+
+.hint { margin: 8px 0 0; font-size: 12px; color: var(--ink-soft); }
+
+.hidden { display: none !important; }
+
+.state-title { margin: 0 0 4px; font-weight: 700; font-size: 16px; }
+.state-detail { margin: 0 0 8px; font-size: 13px; color: var(--ink-soft); }
+.state.ok .state-title { color: var(--ok); }
+.state.refuse .state-title { color: var(--err); }
+.state.busy .state-title { color: var(--ink-soft); }
+
+.kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
+.kv dt { color: var(--ink-soft); margin: 0; }
+.kv dd { margin: 0; word-break: break-all; }
+
+.check-result { font-size: 13px; color: var(--ink-soft); word-break: break-all; }
+.check-result.ok { color: var(--ok); }
+.check-result.warn { color: var(--warn); }
+.check-result.err { color: var(--err); }
+
+.shell-foot { text-align: center; color: var(--ink-soft); font-size: 12px; padding-top: 6px; }
+.shell-foot p { margin: 0; }
