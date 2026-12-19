@@ -234,17 +234,50 @@ pub fn request_shutdown(port: u16, home: &Path, timeout_ms: u64) -> bool {
     http::post_json(port, "/api/shutdown", Some(&token), "{}", timeout_ms).is_some()
 }
 
-pub fn stop_child(child: &mut Child, port: u16, home: &Path) {
+/// How long Quit waits for the engine to finish its drain before killing it.
+/// Measured on 2026-12-20 (B2): a JVM drain takes well over the old 15s window
+/// (CoordinatedShutdown + sidecar supervision teardown), so the old value
+/// truncated graceful exits and left `.pid` behind.
+pub const STOP_GRACE: Duration = Duration::from_secs(60);
+
+/// Remove `<home>/.pid` (and its `.pid.meta`) only when it still names the child
+/// we just reaped — a foreign engine's pid file is never touched.
+pub fn clear_stale_pid(home: &Path, pid: u32) -> bool {
+    let mut removed = false;
+    if read_pid_file(home) == Some(pid) && std::fs::remove_file(home.join(".pid")).is_ok() {
+        removed = true;
+        let meta = home.join(".pid.meta");
+        let meta_matches = std::fs::read_to_string(&meta)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
+            .map(|p| p as u32)
+            == Some(pid);
+        if meta_matches {
+            let _ = std::fs::remove_file(&meta);
+        }
+    }
+    removed
+}
+
+/// Ask the engine to drain-exit, then wait up to `STOP_GRACE`; returns `true`
+/// when the child exited on its own, `false` when it had to be killed.
+pub fn stop_child(child: &mut Child, port: u16, home: &Path) -> bool {
+    let pid = child.id();
     let _ = request_shutdown(port, home, 2500);
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + STOP_GRACE;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => return,
+            Ok(Some(_)) => {
+                clear_stale_pid(home, pid);
+                return true;
+            }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return;
+                clear_stale_pid(home, pid);
+                return false;
             }
         }
     }
@@ -310,6 +343,22 @@ mod tests {
             decide(Some(&warming), Some(1), Some(1), BRAND_PRODUCT),
             Decision::Refuse(_)
         ));
+    }
+
+    #[test]
+    fn clear_stale_pid_only_removes_own_pid() {
+        let dir = std::env::temp_dir().join(format!("stand-desktop-pid-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".pid"), "4242\n").unwrap();
+        std::fs::write(dir.join(".pid.meta"), r#"{"pid":4242}"#).unwrap();
+        // A different pid must leave the files untouched.
+        assert!(!clear_stale_pid(&dir, 1111));
+        assert!(dir.join(".pid").exists() && dir.join(".pid.meta").exists());
+        // Our own pid is cleared (both the pid file and its metadata).
+        assert!(clear_stale_pid(&dir, 4242));
+        assert!(!dir.join(".pid").exists());
+        assert!(!dir.join(".pid.meta").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

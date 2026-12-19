@@ -1,0 +1,43 @@
+=== B2 NSIS installer (final) ===
+built: 2026-12-20 ~01:25 +08:00 (see tauri-build.log)
+path: D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\desktop\src-tauri\target\release\bundle\nsis\Stand Desktop_0.1.0_x64-setup.exe
+size: 187,853,461 bytes (179.15 MiB)
+sha256: 25aa81d1fe495ca411f0885a2f1f207165a81623ebfe80c3e8fa17eadfe55e30
+not committed: desktop/src-tauri/target/ and desktop/src-tauri/bundle/ are gitignored (desktop/.gitignore); only the path, size and sha256 are recorded here.
+
+build command:
+  cd desktop
+  TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com" npm run tauri build
+- Tauri CLI downloaded NSIS tooling into the user dir C:\Users\admin\AppData\Local\tauri\ (no global software installed, no UAC prompt).
+- log: tauri-build.log ("Finished 1 bundle at: ... (179.15 MiB)"). The `__TAURI_BUNDLE_TYPE` warning printed while patching the exe with bundle type information is harmless; build exit 0.
+
+package layout (installMode=currentUser -> C:\Users\admin\AppData\Local\Stand Desktop):
+  stand-desktop.exe                              9,658,368 bytes
+  uninstall.exe                                     82,579 bytes
+  engine\stand-assembly-2026.12.18-beta.4.jar  170,714,042 bytes
+  runtime\...                                  (jlink image, 49 MiB on disk)
+  total installed: 169 files / 231,137,177 bytes (see install-files.txt)
+resources mapping (desktop/src-tauri/tauri.conf.json):
+  "resources": { "bundle/engine": "engine", "bundle/runtime": "runtime" }
+  -> installed next to the exe, matching engine.rs resolution order:
+     java: <exe dir>/runtime/bin/java.exe ; jar: <exe dir>/engine/stand-assembly-*.jar
+
+engine jar (staged, read-only copy):
+  source: C:\Users\admin\AppData\Local\stand\stand-assembly-2026.12.18-beta.4.jar
+  sha256: 18ad62fc9e232e5ac68e7c5149b4b258ed3db3498c570cf049afbb7ee2264fad (170,714,042 bytes)
+  staged: desktop/src-tauri/bundle/engine/stand-assembly-2026.12.18-beta.4.jar (identical sha256; gitignored)
+  the source jar was only read, never modified.
+
+runtime (jlink image, JDK 21.0.13 from C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot):
+  jlink --add-modules java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.sql,jdk.crypto.ec,jdk.unsupported --strip-debug --no-man-pages --no-header-files --compress zip-6 --output desktop/src-tauri/bundle/runtime
+  installed runtime --list-modules:
+    java.base java.datatransfer java.desktop java.logging java.management java.naming java.net.http java.prefs java.security.sasl java.sql java.transaction.xa java.xml jdk.crypto.ec jdk.unsupported  (all @21.0.13.1)
+  NOTE: packaging/jlink-modules.txt is FROZEN (2026-09-06) and does NOT list java.sql; the desktop bundle deliberately links java.sql on top.
+  Root cause found in B2: without java.sql the beta.4 engine throws NoClassDefFoundError: java/sql/Connection every ~10s
+  (DelegateTtlSweep -> DelegateIndex/DelegateRegistry), exits 1, and the shell watcher restarts it in a loop.
+  After adding java.sql: staged smoke 25s + installed run 6m32s with 0 occurrences (see engine-log-tail.txt).
+
+verification:
+  - cargo test: 13 passed; 0 failed (cargo-test.log)
+  - staged runtime+jar smoke: alive after 25s, no NoClassDefFoundError, shutdown 1.08s (smoke-runtime.txt)
+  - installed package: silent install exit 0, silent uninstall exit 0, isolated data root kept (see post-install.txt / post-uninstall.txt / data-retained.txt)

@@ -1,0 +1,15 @@
+=== 2026-12-20T01:35:09+08:00 POST-QUIT CLEANUP VERIFY ===
+--- procs ---
+信息: 没有运行的任务匹配指定标准。
+信息: 没有运行的任务匹配指定标准。
+--- listeners ---
+  TCP    0.0.0.0:6138           0.0.0.0:0              LISTENING       60916
+  TCP    127.0.0.1:8787         0.0.0.0:0              LISTENING       23724
+  TCP    [::]:6138              [::]:0                 LISTENING       60916
+--- pid files in isolated home ---
+(find done)
+--- ~/.stand mtime check ---
+lrwxrwxrwx 1 admin 197121 13 Nov 28 10:53 /c/Users/admin/.stand -> /d/stand-data
+(stand mtime done)
+--- production health ---
+6138_health_http=200

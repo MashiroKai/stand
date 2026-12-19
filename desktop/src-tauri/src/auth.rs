@@ -89,8 +89,10 @@ pub fn request_console_ticket(
 }
 
 /// URL to load in the main window plus the reason when it stayed unauthenticated.
-/// Retries the ticket mint briefly: the engine marks `/api/health` ready a
-/// moment before its AuthAdmin face is always reachable on a slow boot.
+/// Retries the ticket mint: `/api/health` reports ready well before the gateway
+/// finishes warmup (observed ~13s in beta.4), and until then
+/// `/api/auth/console-ticket` answers 503 `{"error":"gateway warming up",
+/// "retryAfterSec":1}`. One attempt per second, up to `attempts` seconds.
 pub fn open_url_detailed(port: u16, home: &Path, timeout_ms: u64, attempts: u32) -> (String, Option<String>) {
     let base = format!("http://127.0.0.1:{port}/");
     let Some(token) = read_token(home) else {
@@ -104,17 +106,17 @@ pub fn open_url_detailed(port: u16, home: &Path, timeout_ms: u64, attempts: u32)
         }
         last_reason = reason;
         if i + 1 < attempts.max(1) {
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(1000));
         }
     }
     (base, last_reason.or_else(|| Some("console ticket mint failed".to_string())))
 }
 
 /// URL to load in the main window: authenticated when a token is available,
-/// plain loopback origin otherwise (the page then shows the engine's own
-/// sign-in surface).
+/// plain loopback origin otherwise (the window then shows the engine's own
+/// sign-in surface — or the warming-up error if the gateway never warmed).
 pub fn open_url(port: u16, home: &Path, timeout_ms: u64) -> String {
-    open_url_detailed(port, home, timeout_ms, 6).0
+    open_url_detailed(port, home, timeout_ms, 30).0
 }
 
 #[cfg(test)]

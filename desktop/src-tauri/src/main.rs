@@ -75,8 +75,17 @@ fn do_quit(app: &AppHandle, st: &Arc<ShellState>) {
     if !st.attached.load(Ordering::SeqCst) {
         let mut guard = st.child.lock().unwrap();
         if let Some(child) = guard.as_mut() {
-            engine::stop_child(child, st.cfg.port, &st.cfg.home);
-            log_line(&st.cfg.home, "quit: engine child stopped");
+            let started = std::time::Instant::now();
+            let graceful = engine::stop_child(child, st.cfg.port, &st.cfg.home);
+            log_line(
+                &st.cfg.home,
+                &format!(
+                    "quit: engine child stopped ({}, {}ms; grace={}s)",
+                    if graceful { "graceful exit" } else { "killed after grace timeout" },
+                    started.elapsed().as_millis(),
+                    engine::STOP_GRACE.as_secs()
+                ),
+            );
         }
         *guard = None;
     } else {
@@ -216,7 +225,7 @@ fn main() {
                 &format!("decision=Attach: existing engine pid={pid:?} on port {}", cfg.port),
             );
             attached = true;
-            let (u, why) = auth::open_url_detailed(cfg.port, &cfg.home, 3000, 4);
+            let (u, why) = auth::open_url_detailed(cfg.port, &cfg.home, 3000, 15);
             log_line(
                 &cfg.home,
                 &format!(
@@ -254,7 +263,7 @@ fn main() {
                                 );
                                 child = Some(ch);
                                 watch = true;
-                                let (u, why) = auth::open_url_detailed(cfg.port, &cfg.home, 5000, 8);
+                                let (u, why) = auth::open_url_detailed(cfg.port, &cfg.home, 5000, 30);
                                 log_line(
                                     &cfg.home,
                                     &format!(
