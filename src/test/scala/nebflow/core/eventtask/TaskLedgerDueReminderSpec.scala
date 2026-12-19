@@ -489,7 +489,7 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
         }
     finally os.remove.all(tempRoot)
 
-  test("missing target: records state and skips only that group without blocking other bot groups"):
+  test("missing target: skipped group is not recorded as reminded and does not block other bot groups"):
     val tempRoot = os.Path(java.nio.file.Files.createTempDirectory("ledger-due-missing-"))
     try
       val taskStore = new EventTaskStore(tempRoot / "event-tasks")
@@ -537,9 +537,12 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
         .map { _ =>
           assertEquals(routed.size, 1)
           assertEquals(routed.head._1, pscubeBot.sessionId)
+          val state = decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get
+          assert(state.records.contains("p2"), state.records)
+          assert(!state.records.contains("ghost1"), s"skipped group must not be marked reminded: ${state.records}")
+          assertEquals(state.retryAttempts.keySet, Set("bot-missing"))
           val stateJson = os.read(stateFile)
-          assert(stateJson.contains("ghost1"), stateJson)
-          assert(stateJson.contains("p2"), stateJson)
+          assert(!stateJson.contains("ghost1"), stateJson)
         }
     finally os.remove.all(tempRoot)
 
@@ -628,7 +631,261 @@ class TaskLedgerDueReminderSpec extends CatsEffectSuite:
           assert(payload.contains("stale-evidence=35"))
           assert(payload.contains("按重要度汇总："))
           assert(payload.contains("其余 50 条已合并计入本次冷却周期"))
+          val state =
+            decode[TaskLedgerDueReminder.ReminderState](os.read(tempRoot / "task-ledger-due-state.json")).toOption.get
+          assertEquals(state.records.size, 60, "all coalesced alerts (including hidden ones) must be recorded after delivery")
         }
     finally os.remove.all(tempRoot)
+
+  test("no target session: does not record reminder, records attempt time and throttles retries"):
+    val tempRoot = os.Path(java.nio.file.Files.createTempDirectory("ledger-due-nosess-throttle-"))
+    try
+      val taskStore = new EventTaskStore(tempRoot / "event-tasks")
+      val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+      val appendedUi = ListBuffer.empty[(String, List[UiMessage])]
+      val broadcasts = ListBuffer.empty[Json]
+      val sessionStore = fakeSessionStore(activeId = tokenworksBot.sessionId, appendedUi = appendedUi)
+      val stateFile = tempRoot / "task-ledger-due-state.json"
+      val dueEntries = List(
+        entry("ghost2", "Ghost bot task", dueTime = Some(T0 - 5_000L), ownerBotId = Some("bot-missing"))
+      )
+      val monitor = new TaskLedgerDueReminder(stateFile = stateFile, loadTasks = () => dueEntries)
+      var now = T0
+
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          val svc = new EventTaskService(
+            dispatcher = dispatcher,
+            store = taskStore,
+            routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
+            broadcast = j => IO.delay { broadcasts += j }.void,
+            sessionStore = sessionStore,
+            clock = () => now,
+            taskLedgerDueReminder = Some(monitor),
+            bots = IO.pure(testBots)
+          )
+          for
+            _ <- svc.fireDueTasks()
+            afterFirst <- IO.blocking(decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get)
+            _ <- IO {
+              assertEquals(afterFirst.records, Map.empty[String, TaskLedgerDueReminder.AlertRecord])
+              assertEquals(afterFirst.retryAttempts.get("bot-missing"), Some(T0))
+            }
+            // inside throttle window: attempt time is not touched again (no retry / no repeated warn)
+            _ <- IO { now = T0 + 10_000L }
+            _ <- svc.fireDueTasks()
+            midThrottle <- IO.blocking(decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get)
+            _ <- IO { assertEquals(midThrottle.retryAttempts.get("bot-missing"), Some(T0)) }
+            // after throttle window: retried, attempt time advances, still not marked reminded
+            _ <- IO { now = T0 + TaskLedgerDueReminder.DefaultRetryThrottleMs }
+            _ <- svc.fireDueTasks()
+            afterRetry <- IO.blocking(decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get)
+          yield
+            assertEquals(routed.size, 0)
+            assertEquals(appendedUi.size, 0)
+            assertEquals(afterRetry.records, Map.empty[String, TaskLedgerDueReminder.AlertRecord])
+            assertEquals(afterRetry.retryAttempts.get("bot-missing"), Some(now))
+        }
+    finally os.remove.all(tempRoot)
+
+  test("owner session appears later: reminder is delivered exactly once and only then recorded"):
+    val tempRoot = os.Path(java.nio.file.Files.createTempDirectory("ledger-due-session-later-"))
+    try
+      val taskStore = new EventTaskStore(tempRoot / "event-tasks")
+      val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+      val appendedUi = ListBuffer.empty[(String, List[UiMessage])]
+      val broadcasts = ListBuffer.empty[Json]
+      val sessionStore = fakeSessionStore(activeId = tokenworksBot.sessionId, appendedUi = appendedUi)
+      val stateFile = tempRoot / "task-ledger-due-state.json"
+      val dueEntries = List(
+        entry(
+          "late1",
+          "PsCube later-session task",
+          dueTime = Some(T0 - 5_000L),
+          project = Some("PsCube"),
+          ownerBotId = Some("bot-a604e137")
+        )
+      )
+      val monitor = new TaskLedgerDueReminder(stateFile = stateFile, loadTasks = () => dueEntries)
+      var now = T0
+      var currentBots = List(defaultBot, tokenworksBot) // pscube bot session not present yet
+
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          val svc = new EventTaskService(
+            dispatcher = dispatcher,
+            store = taskStore,
+            routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
+            broadcast = j => IO.delay { broadcasts += j }.void,
+            sessionStore = sessionStore,
+            clock = () => now,
+            taskLedgerDueReminder = Some(monitor),
+            bots = IO.delay(currentBots)
+          )
+          for
+            _ <- svc.fireDueTasks()
+            beforeAppear <- IO.blocking(decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get)
+            _ <- IO {
+              assertEquals(routed.size, 0)
+              assertEquals(beforeAppear.records, Map.empty[String, TaskLedgerDueReminder.AlertRecord])
+              assertEquals(beforeAppear.retryAttempts.keySet, Set("bot-a604e137"))
+              // session appears inside the throttle window — delivery must not wait for throttle
+              currentBots = testBots
+              now = T0 + 10_000L
+            }
+            _ <- svc.fireDueTasks()
+            afterDeliver <- IO.blocking(decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get)
+            _ <- IO { now += 10_000L }
+            _ <- svc.fireDueTasks()
+            _ <- svc.fireDueTasks()
+            afterExtra <- IO.blocking(decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get)
+          yield
+            assertEquals(routed.size, 1)
+            assertEquals(routed.head._1, pscubeBot.sessionId)
+            assertEquals(appendedUi.size, 1)
+            assertEquals(appendedUi.head._1, pscubeBot.sessionId)
+            assert(afterDeliver.records.contains("late1"), afterDeliver.records)
+            assert(afterDeliver.retryAttempts.isEmpty, afterDeliver.retryAttempts)
+            assert(afterExtra.records.contains("late1"), afterExtra.records)
+        }
+    finally os.remove.all(tempRoot)
+
+  test("delivery exception (persist failure) does not record reminder"):
+    val tempRoot = os.Path(java.nio.file.Files.createTempDirectory("ledger-due-append-fail-"))
+    try
+      val taskStore = new EventTaskStore(tempRoot / "event-tasks")
+      val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+      val broadcasts = ListBuffer.empty[Json]
+      val stateFile = tempRoot / "task-ledger-due-state.json"
+      val failingSessionStore = new SessionStorePort:
+        def getSessionMeta(id: String): IO[Option[SessionMeta]] =
+          IO.pure(Some(SessionMeta(id, id, 0L, 0L, false)))
+        def getActiveId: IO[String] = IO.pure(defaultBot.sessionId)
+        def appendUiMessages(sessionId: String, msgs: List[UiMessage]): IO[Unit] =
+          IO.raiseError(new RuntimeException("append boom"))
+        def getFolderName(folderId: String): Option[String] = None
+        def flushPendingUiWrites: IO[Unit] = IO.unit
+        def flushPendingMessages: IO[Unit] = IO.unit
+        def getUiMessages(sessionId: String, offset: Int, limit: Int): IO[(List[UiMessage], Int)] =
+          IO.pure((Nil, 0))
+        def getTotalUiMessageCount(sessionId: String): IO[Int] = IO.pure(0)
+
+      val dueEntries = List(entry("boom1", "Boomy task", dueTime = Some(T0 - 5_000L)))
+      val monitor = new TaskLedgerDueReminder(stateFile = stateFile, loadTasks = () => dueEntries)
+
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          val svc = new EventTaskService(
+            dispatcher = dispatcher,
+            store = taskStore,
+            routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
+            broadcast = j => IO.delay { broadcasts += j }.void,
+            sessionStore = failingSessionStore,
+            clock = () => T0,
+            taskLedgerDueReminder = Some(monitor),
+            bots = IO.pure(testBots)
+          )
+          svc.fireDueTasks()
+        }
+        .map { _ =>
+          val state = decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get
+          assert(!state.records.contains("boom1"), s"failed delivery must not be recorded: ${state.records}")
+          assertEquals(state.retryAttempts.keySet, Set(defaultBot.id))
+          assertEquals(routed.size, 0, "injection failure must not route the external event")
+          assert(!os.read(stateFile).contains("boom1"))
+        }
+    finally os.remove.all(tempRoot)
+
+  test("delivery exception (route failure) does not record reminder"):
+    val tempRoot = os.Path(java.nio.file.Files.createTempDirectory("ledger-due-route-fail-"))
+    try
+      val taskStore = new EventTaskStore(tempRoot / "event-tasks")
+      val appendedUi = ListBuffer.empty[(String, List[UiMessage])]
+      val broadcasts = ListBuffer.empty[Json]
+      val stateFile = tempRoot / "task-ledger-due-state.json"
+      val sessionStore = fakeSessionStore(activeId = defaultBot.sessionId, appendedUi = appendedUi)
+      val dueEntries = List(entry("boom2", "Route boom task", dueTime = Some(T0 - 5_000L)))
+      val monitor = new TaskLedgerDueReminder(stateFile = stateFile, loadTasks = () => dueEntries)
+
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          val svc = new EventTaskService(
+            dispatcher = dispatcher,
+            store = taskStore,
+            routeToAgent = (_, _) => IO.raiseError(new RuntimeException("route boom")),
+            broadcast = j => IO.delay { broadcasts += j }.void,
+            sessionStore = sessionStore,
+            clock = () => T0,
+            taskLedgerDueReminder = Some(monitor),
+            bots = IO.pure(testBots)
+          )
+          svc.fireDueTasks()
+        }
+        .map { _ =>
+          val state = decode[TaskLedgerDueReminder.ReminderState](os.read(stateFile)).toOption.get
+          assert(!state.records.contains("boom2"), s"failed routing must not be recorded: ${state.records}")
+          assertEquals(state.retryAttempts.keySet, Set(defaultBot.id))
+          assert(!os.read(stateFile).contains("boom2"))
+        }
+    finally os.remove.all(tempRoot)
+
+  test("idempotency: state write failure after delivery does not cause duplicate delivery on next tick"):
+    val tempRoot = os.Path(java.nio.file.Files.createTempDirectory("ledger-due-write-fail-"))
+    val taskStore = new EventTaskStore(tempRoot / "event-tasks")
+    val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+    val appendedUi = ListBuffer.empty[(String, List[UiMessage])]
+    val broadcasts = ListBuffer.empty[Json]
+    val sessionStore = fakeSessionStore(activeId = defaultBot.sessionId, appendedUi = appendedUi)
+    // Parent path is a regular file, so creating the state file deterministically fails on both platforms.
+    val blocker = tempRoot / "blocker"
+    val stateFile = blocker / "task-ledger-due-state.json"
+    val dueEntries = List(entry("idem1", "Idempotent task", dueTime = Some(T0 - 5_000L)))
+    val monitor = new TaskLedgerDueReminder(stateFile = stateFile, loadTasks = () => dueEntries)
+    var now = T0
+
+    val program = for
+      _ <- IO.blocking {
+        os.remove.all(tempRoot)
+        os.makeDir.all(tempRoot)
+        os.write(blocker, "not a directory")
+      }
+      _ <- Dispatcher.parallel[IO].use { dispatcher =>
+        val svc = new EventTaskService(
+          dispatcher = dispatcher,
+          store = taskStore,
+          routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
+          broadcast = j => IO.delay { broadcasts += j }.void,
+          sessionStore = sessionStore,
+          clock = () => now,
+          taskLedgerDueReminder = Some(monitor),
+          bots = IO.pure(testBots)
+        )
+        for
+          _ <- svc.fireDueTasks()
+          _ <- IO { now = T0 + 10_000L }
+          _ <- svc.fireDueTasks()
+          _ <- IO { now = T0 + 20_000L }
+          _ <- svc.fireDueTasks()
+        yield ()
+      }
+      exists <- IO.blocking(os.exists(stateFile))
+    yield
+      assertEquals(routed.size, 1, "delivered reminder must not be re-delivered when state write failed")
+      assertEquals(appendedUi.size, 1)
+      assert(os.isFile(blocker), "blocker must remain a file")
+      assert(!exists, "state write really failed: state file was never created")
+
+    program.guarantee(IO.blocking(os.remove.all(tempRoot)))
+
+  test("backward-compatible decode: old ReminderState JSON without retryAttempts decodes with empty attempts"):
+    val legacyJson = """{"records":{},"lastDispatchedAt":123}"""
+    val decoded = decode[TaskLedgerDueReminder.ReminderState](legacyJson)
+    assert(decoded.isRight, decoded)
+    assertEquals(decoded.toOption.get.retryAttempts, Map.empty[String, Long])
+    assertEquals(decoded.toOption.get.lastDispatchedAt, Some(123L))
 
 end TaskLedgerDueReminderSpec

@@ -889,7 +889,7 @@
   width: 560px;
   max-width: calc(100vw - 48px);
   max-height: 85vh;
-  overflow: hidden;
+  overflow: clip;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -939,10 +939,12 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-title {
   font-weight: var(--ds-panel-title-fw, 600);
   line-height: 1;
   color: var(--color-frame-text-bright);
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   pointer-events: none;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 #settings-profile-overlay .sp-modal-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -2673,7 +2675,8 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   background: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 10%, transparent);
   border-color: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 24%, transparent);
   max-width: 240px;
-  overflow: visible;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .plugins-type-pill.general {
   color: var(--color-frame-text-muted);

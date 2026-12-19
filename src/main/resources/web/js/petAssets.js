@@ -58,8 +58,10 @@ export const PET_STATE_KEYS = Object.freeze([
  */
 
 /**
- * 已取过的 Bot：命中即返回（`null` = 该 Bot **确实没有**形象，不是「还没取」）。
- * @type {Map<string, BotPetEntry|null>}
+ * 已取过的 Bot 记录：命中即返回（`null` = 该 Bot **确实没有**形象，不是「还没取」）。
+ * `version` 是取用时 Bot 的 `updatedAt`（`null` 答案同样带）—— 调用方快照版本与它
+ * 不一致就说明 Bot 变了（含「无形象」→「有形象」），旧答案作废、必须重新 GET。
+ * @type {Map<string, { entry: BotPetEntry|null, version: number }>}
  */
 const petCache = new Map();
 /** 同 Bot 的并发单飞。 @type {Map<string, Promise<BotPetEntry|null>>} */
@@ -119,18 +121,22 @@ export function normalizePet(raw) {
 
 /**
  * 按 botId 取形象声明。
- * - 命中缓存直接返回（含 `null` 这一「确实没有形象」的答案）；
+ * - 命中缓存直接返回（含 `null` 这一「确实没有形象」的答案）；`opts.version`（调用方
+ *   手里 Bot 快照的 `updatedAt`）与缓存记录版本不一致 ⇒ 视为过期，强制重取；
  * - 404 / 网络失败**不写缓存**，下一轮还会再问（Bot 可能是刚被删、也可能是断线）；
  * - `force` = 配置或表刚更新（调用方已经知道 `updatedAt` 变了）。
  * @param {string} botId
- * @param {{ force?: boolean }} [opts]
+ * @param {{ force?: boolean, version?: number }} [opts]
  * @returns {Promise<BotPetEntry|null>}
  */
 export function fetchBotPet(botId, opts = {}) {
   const id = String(botId || '');
   if (!id) return Promise.resolve(null);
-  if (!opts.force && petCache.has(id)) return Promise.resolve(petCache.get(id) || null);
-  if (!opts.force) {
+  const ver = Number(opts.version) || 0;
+  const cached = petCache.get(id);
+  const stale = !!cached && ver > 0 && cached.version !== ver;
+  if (!opts.force && !stale && cached) return Promise.resolve(cached.entry || null);
+  if (!opts.force && !stale) {
     const pending = inflight.get(id);
     if (pending) return pending;
   }
@@ -147,8 +153,9 @@ export function fetchBotPet(botId, opts = {}) {
       const bot = data && data.bot ? data.bot : null;
       if (!bot) return null;
       const pet = normalizePet(bot.pet);
-      const entry = pet ? { pet, updatedAt: Number(bot.updatedAt) || 0 } : null;
-      petCache.set(id, entry);
+      const botUpdatedAt = Number(bot.updatedAt) || 0;
+      const entry = pet ? { pet, updatedAt: botUpdatedAt } : null;
+      petCache.set(id, { entry, version: botUpdatedAt });
       return entry;
     } catch {
       return null; // fetch 抛错同样不落缓存

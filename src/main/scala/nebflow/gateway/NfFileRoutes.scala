@@ -242,11 +242,21 @@ object NfFileRoutes:
    * extension from the shared MimeDB), so a 206 slice and the 200 whole
    * always agree. None → no header (StaticFile's own fallback shape).
    */
+  private def magicContentTypeFor(real: fs2.io.file.Path): Option[`Content-Type`] =
+    // #5432: magic bytes win over the filename extension (e.g. JPEG bytes in a
+    // historical .png file) so local-file image fetches get the real type.
+    nebflow.core.tools.ImageInject
+      .sniffMimeFile(real.toNioPath)
+      .flatMap(m => MediaType.parse(m).toOption)
+      .map(mt => `Content-Type`(mt))
+
   private def contentTypeFor(real: fs2.io.file.Path): Option[`Content-Type`] =
-    val name = real.toString
-    val dot = name.lastIndexOf('.')
-    if dot < 0 then None
-    else MediaType.forExtension(name.substring(dot + 1).toLowerCase).map(mt => `Content-Type`(mt))
+    magicContentTypeFor(real).orElse {
+      val name = real.toString
+      val dot = name.lastIndexOf('.')
+      if dot < 0 then None
+      else MediaType.forExtension(name.substring(dot + 1).toLowerCase).map(mt => `Content-Type`(mt))
+    }
 
   /**
    * Serve `bytes start..end` (inclusive) of the file with 206 + Content-Range.
@@ -789,7 +799,11 @@ object NfFileRoutes:
           val dot = name.lastIndexOf('.')
           if dot < 0 then None
           else MediaType.forExtension(name.substring(dot + 1).toLowerCase).map(mt => `Content-Type`(mt))
-        byName.orElse(contentTypeFor(dotted)).fold(base)(base.putHeaders(_))
+        // #5432: magic bytes win, then the URL name's extension, then the real path's.
+        magicContentTypeFor(dotted)
+          .orElse(byName)
+          .orElse(contentTypeFor(dotted))
+          .fold(base)(base.putHeaders(_))
       }
 
     end if

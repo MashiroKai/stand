@@ -20,6 +20,8 @@ import nebflow.shared.*
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.*
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.regex.Pattern
 import scala.concurrent.duration.*
 
 class AnthropicAdapter(
@@ -498,11 +500,23 @@ class AnthropicAdapter(
    * ⇒ 剥离腿必须发**该族可表达的关态**，不能靠省略键赌对方默认值。
    * [[stripWire]] 就是这条判据：能表达关态的族发关态，不能的族才省略。
    */
-  private[providers] def wireThinkingFragment(params: SendMessageParams): Json =
+  private[providers] def wireThinkingFragment(
+    params: SendMessageParams,
+    maxTokensCapOverride: Option[Int] = None
+  ): Json =
     effectiveThinking(params) match
       case None => stripWire(kindOf(params))
       case Some(_) if !wireThinkingOn(params) => offWire(kindOf(params))
-      case Some(t) => onWire(params, kindOf(params), t)
+      case Some(t) =>
+        val kind = kindOf(params)
+        // #5431 提交 D：Budget 类端点的 budget_tokens 与 max_tokens 同源——
+        // 上限不够时降下来的思考预算必须真的上 wire（不能只改 max_tokens 一侧）。
+        val effective =
+          if kind == ThinkingKind.Budget then
+            val (effectiveBudget, _) = outputBudgetFor(params, maxTokensCapOverride)
+            if effectiveBudget > 0 then t.deepMerge(Json.obj("budget_tokens" -> effectiveBudget.asJson)) else t
+          else t
+        onWire(params, kind, effective)
 
   /**
    * 剥离腿（passback 不可转换时的降级形态）：尽量**显式表达"不进思考模式"**。
@@ -612,7 +626,8 @@ class AnthropicAdapter(
 
   /**
    * `max_tokens` for this face (maxcfg batch 2026-09-16; clamp batch
-   * 2026-10-21, author ruling 「总输出上限改为128000」).
+   * 2026-10-21, author ruling 「总输出上限改为128000」; #5431 提交 D
+   * 2026-12-19, 作者追问「max_tokens 现在是不是太少了」).
    *
    * The Anthropic API REQUIRES `max_tokens`, and additionally requires
    * `budget_tokens < max_tokens`. The output cap is not user configurable
@@ -624,20 +639,32 @@ class AnthropicAdapter(
    *     faces pin `Defaults.ProbeMaxTokens` (16384, the pre-raise proven
    *     value) and must stay byte-identical to pre-batch requests, so the
    *     override deliberately bypasses every clamp below.
-   *  2. **Raise leg (unchanged in form)** — base = `Defaults.MaxTokens`
-   *     (128000), raised to `budget + Defaults.MaxTokens` when thinking is
-   *     on, keeping the API invariant `budget_tokens < max_tokens` with a
-   *     FULL output allowance above the budget.
-   *  3. **Clamp legs (new)** — the constant is never sent blindly to an
-   *     endpoint that would 400 it:
+   *  2. **Raise leg** — base = `Defaults.MaxTokens` (128000), raised to
+   *     `budget + Defaults.MaxTokens` when thinking is on, keeping a full
+   *     output allowance above the budget on unclamped faces.
+   *  3. **Clamp legs** — the constant is never sent blindly to an endpoint
+   *     that would 400 it:
    *       - family cap: models with a documented smaller real output cap
-   *         (glm family → 32768) are bounded below the constant;
+   *         (glm-4.x family → 32768) are bounded below the constant;
    *       - window cap: `contextWindow − (estimated input + 8192 headroom)`,
    *         floored at 16384 — the output allowance must leave room for the
    *         input that shares the same window.
-   *     After both, the thinking invariant is re-asserted as a hard floor
-   *     (`budget + 1`): a clamp that would make `max_tokens ≤ budget_tokens`
-   *     turns a truncation risk into a guaranteed 400, so the invariant wins.
+   *
+   * **#5431 提交 D — structural output reserve (replaces the `budget + 1`
+   * floor)**: the wire `max_tokens` MUST be at least `budget_tokens +
+   * Defaults.OutputReserveTokens` (8192). A clamp that leaves only 1 token
+   * above the thinking budget is not "legal", it is an empty-burn machine
+   * (glm + high/max: max_tokens=32769, thinking eats 32768, visible output
+   * has 1 token — production log outputTokens=32769 stopReason=max_tokens).
+   * When the available cap cannot hold the requested budget plus the reserve,
+   * the THINKING BUDGET is lowered:
+   *
+   *     effectiveBudget = min(requestedBudget, availableCap − OutputReserveTokens)
+   *
+   * so `max_tokens − budget_tokens ≥ OutputReserveTokens` holds by
+   * construction for every effort tier × family cap × window combination.
+   * Budget-kind endpoints send this same effective budget on the wire
+   * ([[wireThinkingFragment]]), never the unclamped request budget.
    *
    * The clamp is best-effort by design: family caps are conservative floors
    * (under-clamping only shortens output, never 400s), and the window leg is
@@ -645,21 +672,42 @@ class AnthropicAdapter(
    * effect on the next restart window.
    */
   private[providers] def maxTokensFor(params: SendMessageParams): Int =
+    maxTokensFor(params, None)
+
+  private[providers] def maxTokensFor(params: SendMessageParams, maxTokensCapOverride: Option[Int]): Int =
     params.maxTokensOverride match
       case Some(fixed) => fixed
-      case None =>
-        val budget =
-          if kindOf(params) == ThinkingKind.Adaptive then 0
-          else params.thinking.flatMap(_.hcursor.get[Int]("budget_tokens").toOption).getOrElse(0)
-        val base = math.max(Defaults.MaxTokens, budget + Defaults.MaxTokens)
-        val clamped = familyOutputCap(params.model) match
-          case Some(family) => math.min(base, family)
-          case None => base
-        val windowClamped = params.contextWindow match
-          case Some(cw) => math.min(clamped, windowOutputCap(cw, params))
-          case None => clamped
-        // Hard API invariant: budget_tokens < max_tokens (see doc, leg 3).
-        if budget > 0 then math.max(windowClamped, budget + 1) else windowClamped
+      case None => outputBudgetFor(params, maxTokensCapOverride)._2
+
+  /**
+   * #5431 提交 D：`(effectiveThinkingBudget, maxTokens)` 的**单点算式**——
+   * max_tokens 与思考预算必须同源同刻求解，不能一个钳一个不钳。调用方：
+   * `maxTokensFor`（wire max_tokens）与 `wireThinkingFragment`（Budget 类
+   * 端点的 budget_tokens）；`maxTokensCapOverride` 用于 400 自愈重试（提交 E）。
+   */
+  private[providers] def outputBudgetFor(
+    params: SendMessageParams,
+    maxTokensCapOverride: Option[Int] = None
+  ): (Int, Int) =
+    val requestedBudget =
+      if kindOf(params) == ThinkingKind.Adaptive then 0
+      else params.thinking.flatMap(_.hcursor.get[Int]("budget_tokens").toOption).getOrElse(0)
+    val base = math.max(Defaults.MaxTokens, requestedBudget + Defaults.MaxTokens)
+    val familyCapped = familyOutputCap(params.model) match
+      case Some(family) => math.min(base, family)
+      case None => base
+    val windowCapped = params.contextWindow match
+      case Some(cw) => math.min(familyCapped, windowOutputCap(cw, params))
+      case None => familyCapped
+    val available = maxTokensCapOverride match
+      case Some(cap) => math.min(windowCapped, cap)
+      case None => windowCapped
+    // Structural guarantee (#5431 D): max_tokens − budget_tokens ≥ reserve.
+    // 上限不够时降的是思考预算，不再靠 budget + 1 地板凑数。
+    val effectiveBudget =
+      if requestedBudget <= 0 then 0
+      else math.max(0, math.min(requestedBudget, available - Defaults.OutputReserveTokens))
+    (effectiveBudget, available)
 
   /**
    * Known per-family output caps — CONSERVATIVE floors, not vendor truth:
@@ -670,16 +718,25 @@ class AnthropicAdapter(
    * entry only with verified vendor documentation; a missing entry degrades
    * to the window leg + smoke tests, a wrong entry silently caps outputs.
    */
+  // #5431 提交 E（2026-12-19）：glm-5.x 的家族上限按型号放开到 128000——依据等级：
+  // 多家接入商文档一致写 GLM-5.4 单次最大输出 128K、思考与正文共用该额度（官方
+  // 原文未直接打开；故仍保留 400 自愈兜底）。glm-4.x（含 flash 档）与 4.5/4.6
+  // 保持现状 32768，不顺手改。
   private val FamilyOutputCaps: List[(String, Int)] = List(
-    // glm family: zhipu documents output caps well below 128000 across SKUs
-    // (GLM-4.x flash tiers ≤ 8K, 4.5/4.6 ≥ 96K — 32768 is safe on all of them
-    // and still clears MaxThinkingBudget-class budgets via the floor leg).
+    // glm-4.x/4.5/4.6: conservative floor 32768 (GLM-4.x flash tiers ≤ 8K;
+    // 4.5/4.6 ≥ 96K) — unchanged from the clamp batch.
     "glm" -> 32768
   )
+  private val Glm5OutputCap = 128000
+  private val Glm5ModelPattern = Pattern.compile("glm-5(?:[.\\-_]|$)")
 
   private def familyOutputCap(model: String): Option[Int] =
     val m = model.toLowerCase
-    FamilyOutputCaps.collectFirst { case (needle, cap) if m.contains(needle) => cap }
+    if AnthropicAdapter.isMaxTokensDownshifted(providerId, model) then
+      // #5431 提交 E：该型号在本进程曾因 max_tokens 被端点 400 ⇒ 记住并降回 32768。
+      Some(AnthropicAdapter.MaxTokensFallbackCap)
+    else if Glm5ModelPattern.matcher(m).find() then Some(Glm5OutputCap)
+    else FamilyOutputCaps.collectFirst { case (needle, cap) if m.contains(needle) => cap }
 
   /**
    * Window leg: the input shares the context window with the output, so the
@@ -717,7 +774,11 @@ class AnthropicAdapter(
   private val WindowFloorTokens = Defaults.ProbeMaxTokens
 
   /** 请求体裁剪：engine 侧唯一的 body 装配点（两发送面共用同一形状）。private[providers] = CacheBreakpointSpec 直接钉全 body 断点预算。 */
-  private[providers] def bodyOf(params: SendMessageParams, streaming: Boolean): Json =
+  private[providers] def bodyOf(
+    params: SendMessageParams,
+    streaming: Boolean,
+    maxTokensCapOverride: Option[Int] = None
+  ): Json =
     val systemBlocks = buildSystemBlocks(params)
     // cache-warmup 批（2026-11-06）：持久/临时分界显式化——断点只钉**持久历史**
     // 尾块；REQUEST-ONLY 提醒段与 systemDynamic 作为临时尾段排在断点之后（顺序 =
@@ -753,7 +814,7 @@ class AnthropicAdapter(
       // cache-hit 批（2026-11-06）：消息尾增量 cache 断点（见
       // [[withTailCacheBreakpoint]]）——这是「同会话连续请求必须命中」判据的装配点。
       "messages" -> Json.fromValues(wireMessages),
-      "max_tokens" -> maxTokensFor(params).asJson
+      "max_tokens" -> maxTokensFor(params, maxTokensCapOverride).asJson
     )
     val withStream = if streaming then base.deepMerge(Json.obj("stream" -> true.asJson)) else base
     val withSystem =
@@ -767,7 +828,7 @@ class AnthropicAdapter(
       case None => withSystem
     // thinking-config 批（2026-10-28）+ protocol-compat 批（2026-11-01）：
     // wire 翻译单点——按能力类发参数/省略键/显式关态（[[wireThinkingFragment]]）。
-    val withThinking = withTools.deepMerge(wireThinkingFragment(params))
+    val withThinking = withTools.deepMerge(wireThinkingFragment(params, maxTokensCapOverride))
     val userIdOpt = SessionIdWire.normalize(params.sessionId).map(SessionIdWire.anthropicUserIdJson(_))
     val metadataFields: List[(String, Json)] = List(
       userIdOpt.map("user_id" -> _.asJson),
@@ -834,8 +895,8 @@ class AnthropicAdapter(
     HttpHeaders.edgeBlockHint(status, body)
 
   def sendMessage(params: SendMessageParams): IO[AdapterResponse] =
-    def attempt(p: SendMessageParams): IO[AdapterResponse] =
-      IO.defer(IO(bodyOf(p, streaming = false).noSpaces)).flatMap { bodyStr =>
+    def attempt(p: SendMessageParams, maxTokensCapOverride: Option[Int] = None): IO[AdapterResponse] =
+      IO.defer(IO(bodyOf(p, streaming = false, maxTokensCapOverride).noSpaces)).flatMap { bodyStr =>
         val request = applyHeaders(
           basicRequest
             .post(uri"$endpoint")
@@ -883,6 +944,19 @@ class AnthropicAdapter(
             s"thinking-passback rejection — degraded retry with thinking disabled: " +
               WireShape.routeLine(providerId, params.model)
           ) *> attempt(thinkingOffParams(params))
+      case e: sttp.client4.HttpError[?]
+          if WireShape.isMaxTokensRejection(e.statusCode.code, Option(e.body).map(_.toString).getOrElse("")) &&
+            maxTokensFor(params) > AnthropicAdapter.MaxTokensFallbackCap =>
+        // #5431 提交 E：端点是 max_tokens 400（不是形状错）⇒ 进程内记住该型号、
+        // 降到 32768 重试一次；后续同型号请求由 familyOutputCap 自动走 32768。
+        val fallback = AnthropicAdapter.MaxTokensFallbackCap
+        AnthropicAdapter.markMaxTokensDownshifted(providerId, params.model)
+        nebflow.shared.NebflowLogger
+          .forName("stand.llm.anthropic")
+          .warn(
+            s"max_tokens rejection — remembered model, downshifting max_tokens to $fallback and retrying once: " +
+              WireShape.routeLine(providerId, params.model)
+          ) *> attempt(params, Some(fallback))
       case other => IO.raiseError(other)
     }
 
@@ -975,8 +1049,8 @@ class AnthropicAdapter(
     }
 
   def sendMessageStream(params: SendMessageParams): Stream[IO, StreamChunk] =
-    def attempt(p: SendMessageParams): Stream[IO, StreamChunk] =
-      Stream.eval(IO(bodyOf(p, streaming = true).noSpaces)).flatMap { bodyStr =>
+    def attempt(p: SendMessageParams, maxTokensCapOverride: Option[Int] = None): Stream[IO, StreamChunk] =
+      Stream.eval(IO(bodyOf(p, streaming = true, maxTokensCapOverride).noSpaces)).flatMap { bodyStr =>
         Stream.eval(IO.ref(Map.empty[Int, (String, String, StringBuilder)])).flatMap { toolCallState =>
           Stream.eval(IO.ref(Tokens(0, None, None))).flatMap { tokenRef =>
             // 头装配在 .response/.readTimeout 之前完成（后两者返回 StreamRequest，
@@ -1028,6 +1102,23 @@ class AnthropicAdapter(
               )
           )
           .drain ++ attempt(thinkingOffParams(params))
+      case e: sttp.client4.HttpError[?]
+          if WireShape.isMaxTokensRejection(e.statusCode.code, Option(e.body).map(_.toString).getOrElse("")) &&
+            maxTokensFor(params) > AnthropicAdapter.MaxTokensFallbackCap =>
+        // #5431 提交 E：max_tokens 400 自愈——进程内记住该型号并降到 32768 重试
+        // 一次。接缝安全同上：400 在响应头到达，重试前零 StreamChunk 已发出。
+        val fallback = AnthropicAdapter.MaxTokensFallbackCap
+        AnthropicAdapter.markMaxTokensDownshifted(providerId, params.model)
+        Stream
+          .eval(
+            nebflow.shared.NebflowLogger
+              .forName("stand.llm.anthropic")
+              .warn(
+                s"max_tokens rejection — remembered model, downshifting max_tokens to $fallback and retrying once: " +
+                  WireShape.routeLine(providerId, params.model)
+              )
+          )
+          .drain ++ attempt(params, Some(fallback))
       case other => Stream.raiseError(other)
     }
 
@@ -1267,6 +1358,27 @@ end AnthropicAdapter
  * one candidate only — there the two forms coincide.
  */
 object AnthropicAdapter:
+
+  /**
+   * #5431 提交 E（2026-12-19）：max_tokens 400 自愈的降档目标值 = 既有保守
+   * 家族钳（glm-4.x 全族与历史 glm 安全值）。
+   */
+  val MaxTokensFallbackCap: Int = 32768
+
+  /** provider/model → 已在进程内因 max_tokens 400 降档（只存内存，重启清空）。 */
+  private val maxTokensDownshifted = new ConcurrentHashMap[String, java.lang.Boolean]()
+
+  private def downshiftKey(providerId: String, model: String): String = s"$providerId/$model"
+
+  /** 记住某型号在端点 400 后降档（进程内，不落盘、无配置项）。 */
+  def markMaxTokensDownshifted(providerId: String, model: String): Unit =
+    maxTokensDownshifted.put(downshiftKey(providerId, model), java.lang.Boolean.TRUE)
+
+  def isMaxTokensDownshifted(providerId: String, model: String): Boolean =
+    maxTokensDownshifted.get(downshiftKey(providerId, model)) != null
+
+  /** Test/seam hook: forget learned max_tokens downshifts (process-restart semantics). */
+  def clearMaxTokensDownshifted(): Unit = maxTokensDownshifted.clear()
 
   def modelListUrls(baseUrl: String): List[String] =
     val base = baseUrl.replaceAll("/+$", "")

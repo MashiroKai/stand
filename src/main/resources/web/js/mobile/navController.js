@@ -90,7 +90,7 @@ import { buildRecordingListFace, buildRecordingDetailFace, syncRecordingMobileFa
 // 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
 // = panelHeader.js 工厂（收藏页 overlay 同源消费；本模块不再内联建顶栏，
 // check-panel-header-single-source 闸钉死「构造只许在工厂」）。
-import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule } from './panelHeader.js';
+import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule, setPanelTitleCapsuleText } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
 import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand } from '../brand.js';
@@ -1998,7 +1998,7 @@ function layoutDeck() {
 function syncDeck() {
   if (!deckUI || !stackOpen) return;
   const docs = docTabs();
-  deckUI.count.textContent = docs.length ? tt(`${docs.length} 张文档`, `${docs.length} cards`) : '';
+  setPanelTitleCapsuleText(deckUI.count, docs.length ? tt(`${docs.length} 张文档`, `${docs.length} cards`) : '');
   deckUI.count.dataset.n = String(docs.length);
   const sig = docs.map((d) => d.id).join('|');
   if (deckUI.stage.dataset.sig !== sig) {

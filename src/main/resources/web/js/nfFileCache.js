@@ -744,8 +744,43 @@ export async function nfViewerSource(p) {
           previewW || undefined,
           { freshMeta: true }
         );
-        const fetchUrl = (previewW ? null : await nfTicket.largeFileDirectUrl(absPath)) || ticketedUrl;
-        const fetched = await fetchBlobWithProgress(fetchUrl, onProgress || null, { revalidate: true });
+        let fetchUrl = (previewW ? null : await nfTicket.largeFileDirectUrl(absPath)) || ticketedUrl;
+        // #5381：票链自愈与非 P1 分支对齐（见下方 viewerFetchInFlight 内同款循环）。
+        // `contentAddressedUrl(..., {freshMeta:true})` 的铸票契约是不 reject、失败/退避窗
+        // 内返回**无票** URL（mintTickets F2/F3/F6）⇒ 直取必吃 401。P1 分支此前没有
+        // 401/403 重铸重试，错误一路抛回 resolveRelativeImages 的兜底，把 `<img>` 打成
+        // 无票 nf-file URL（浏览器再吃一次 401）；而开启 `__CROSS_DEVICE_CACHE__`
+        // 时回复 markdown 图只走这一条分支。这里补同口径重铸恰一次。
+        let fetched = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            fetched = await fetchBlobWithProgress(fetchUrl, onProgress || null, { revalidate: true });
+            break;
+          } catch (e) {
+            const status = e && /** @type {any} */ (e).status;
+            if (attempt === 0 && (status === 401 || status === 403)) {
+              if (/** @type {any} */ (e).relayGate) {
+                try {
+                  const sg = await import('./sessionGate.js');
+                  sg.noteAuthRejected('nf-file');
+                } catch (e2) { /* 伞缺席：仍落下方错误面 */ }
+                throw e;
+              }
+              const reMinted = await nfTicket.reMint(absPath);
+              if (reMinted && /[?&]ticket=/.test(reMinted)) {
+                // 新票已在缓存里（cid 同轮并键）⇒ 无 freshMeta 的 contentAddressedUrl
+                // 直接命中缓存、零追加铸票，cid 在场时仍走缩略内容寻址 URL。
+                const fresh = await nfTicket.contentAddressedUrl(absPath, previewW || undefined);
+                if (fresh && fresh !== fetchUrl) {
+                  fetchUrl = fresh;
+                  continue;
+                }
+              }
+            }
+            throw e;
+          }
+        }
+        if (!fetched) throw new Error('nfViewerSource: fetch failed');
         await lpc.writeObjectToLocalEngine(item, fetched.blob);
         void nfCachePut(cacheKey, fetched.blob, fetched.version, {
           hash: item.sha256.slice(0, 16),

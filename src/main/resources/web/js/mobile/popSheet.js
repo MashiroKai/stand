@@ -18,7 +18,7 @@ import { setHtmlTree } from '../dom.js';
 import { registerOverlayBack } from '../gesture/backSwipe.js';
 import { createIconsIn } from '../utils.js';
 import { key } from '../branding.js';
-import { buildPanelTitleCapsule } from './panelHeader.js';
+import { buildPanelTitleCapsule, setPanelTitleCapsuleText } from './panelHeader.js';
 
 /** 与 navController.js 同源的语言判定（localStorage → html lang → navigator）。 */
 function tt(zh, en) {
@@ -96,7 +96,7 @@ export function mobileSheetBack(overlay, onBack, opts = {}) {
         cap = buildPanelTitleCapsule(rawTitle);
         overlay.appendChild(cap);
       } else {
-        cap.textContent = rawTitle;
+        setPanelTitleCapsuleText(cap, rawTitle);
       }
       overlay.dataset.mfsHasCapsule = '1';
     }

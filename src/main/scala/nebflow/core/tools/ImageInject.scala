@@ -46,12 +46,26 @@ object ImageInject:
     ".bmp" -> "image/bmp"
   )
 
+  /** Canonical extension (no leading dot) for each recognised image MIME (#5432). */
+  val canonicalExtension: Map[String, String] = Map(
+    "image/png" -> "png",
+    "image/jpeg" -> "jpg",
+    "image/gif" -> "gif",
+    "image/webp" -> "webp",
+    "image/bmp" -> "bmp"
+  )
+
   /** Check if a file path has a supported image extension. Returns the MIME type if so. */
   def imageMimeType(fileName: String): Option[String] =
     val lower = fileName.toLowerCase
     imageExtensions.collectFirst {
       case (ext, mime) if lower.endsWith(ext) => mime
     }
+
+  /** True when `ext` (with or without leading dot) is an accepted extension for `mime`. */
+  def extensionMatchesMime(ext: String, mime: String): Boolean =
+    val normalized = Option(ext).getOrElse("").trim.stripPrefix(".").toLowerCase(java.util.Locale.ROOT)
+    normalized.nonEmpty && imageExtensions.get(s".$normalized").contains(mime)
 
   /** Result of preparing an image for LLM injection. */
   sealed trait ImagePrep
@@ -91,6 +105,16 @@ object ImageInject:
     then Some("image/webp")
     else if bytes(0) == 'B' && bytes(1) == 'M' then Some("image/bmp")
     else None
+
+  /** Sniff the canonical MIME from a file's leading bytes (up to 16). None = unknown/unreadable. */
+  def sniffMimeFile(path: java.nio.file.Path): Option[String] =
+    if path == null || !Files.isRegularFile(path) then None
+    else
+      try
+        val in = Files.newInputStream(path)
+        try sniffMime(in.readNBytes(16))
+        finally in.close()
+      catch case _: Exception => None
 
   private def ascii(bytes: Array[Byte], off: Int, len: Int): String =
     new String(bytes, off, len, java.nio.charset.StandardCharsets.US_ASCII)
@@ -211,7 +235,17 @@ object ImageInject:
    * flattened onto white (JPEG has no alpha).
    */
   def prepareImage(bytes: Array[Byte], mediaType: String, fileName: String): ImagePrep =
-    validateImageBytes(bytes, mediaType, fileName) match
+    // #5432 old-file compatibility: when the declared type (usually derived from
+    // the filename extension) disagrees with the magic bytes, read the file as
+    // its real sniffed type instead of rejecting it — historical files are not
+    // rewritten. Wire-side validation stays strict (validateImageBytes /
+    // validateWireImage unchanged).
+    val declared = Option(mediaType).map(_.trim).getOrElse("")
+    val effectiveMediaType =
+      sniffMime(bytes) match
+        case Some(actual) if declared.nonEmpty && !declared.equalsIgnoreCase(actual) => actual
+        case _ => mediaType
+    validateImageBytes(bytes, effectiveMediaType, fileName) match
       case Left(reason) => Invalid(reason)
       case Right(validatedMime) =>
         if validatedMime == "image/gif" then Prepared(bytes, validatedMime, None)

@@ -1091,11 +1091,13 @@ html[data-theme="dark"] {
 .ds-bgwait-group-card__title {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: visible;
-  white-space: normal;
+  overflow: hidden;
+  white-space: nowrap;
   color: var(--ds-text-muted);
   font-size: var(--ds-fs-hint);
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .ds-bgwait-group-card__toggle {
   flex: 0 0 auto;
   background: transparent;

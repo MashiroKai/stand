@@ -72,13 +72,6 @@ const active = new Set();
 let raf = 0;
 let lastTs = 0;
 
-/**
- * Bot 快照的 `updatedAt` 版本记忆：快照更新（PUT/PUT sheet 会 bump）⇒ 强制重取
- * `fetchBotPet`，否则 404 或无 pet 的缓存会把旧答案留在页面上（与 B3 同法）。
- * @type {Map<string, number>}
- */
-const lastVersion = new Map();
-
 /** 写一次背景偏移（帧位移的唯一写点）。 @param {PetAvatarAnim} e */
 function paint(e) {
   e.el.style.backgroundPosition = `${-e.idx * e.fw}px ${-e.action.row * e.fh}px`;
@@ -270,15 +263,12 @@ export function attachPetAvatar(fallbackNode, bot, opts = {}) {
     ? opts.getStateKey
     : () => 'idle';
 
+  // 版本（Bot 快照的 updatedAt）交给 petAssets 缓存层比对：缓存记录（含「无形象」的
+  // null）带着取用时的版本，快照版本一变 ⇒ 强制重新 GET，不再依赖本文件另记旧值
+  // （首次挂载时本文件本来也没有旧值，仍能凭缓存记录里的版本识别出过期）。
   const ver = Number(bot.updatedAt) || 0;
-  let force = false;
-  if (ver > 0) {
-    const prev = lastVersion.get(id);
-    if (prev !== undefined && prev !== ver) force = true;
-    lastVersion.set(id, ver);
-  }
 
-  fetchBotPet(id, force ? { force: true } : undefined)
+  fetchBotPet(id, ver > 0 ? { version: ver } : undefined)
     .then(async (entry) => {
       if (!entry || !entry.pet) return;
       const idle = resolvePetAction(entry.pet, 'idle');
