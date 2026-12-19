@@ -512,24 +512,44 @@ class HealthRoutesSpec extends FunSuite:
   private def compatOf(r: Request[IO]): Option[Json] =
     ClientVersionHandshake.reported(r).map(ClientVersionHandshake.compatJson)
 
-  test("no version header: the handshake leg is a no-op (empty object ⇒ payload byte-identical)"):
+  test("no version header: treated as an old client (reported:null + upgrade:true, still 200)"):
     val bare = req()
     assertEquals(ClientVersionHandshake.reported(bare), None, "缺头 = 老客户端")
-    assertEquals(ClientVersionHandshake.readout(bare).unsafeRunSync(), Json.obj(), "空对象 = deepMerge 恒等")
-    // 空白/超长头同样是老客户端腿（不因空值改变任何字节）
+    val readout = ClientVersionHandshake.readout(bare).unsafeRunSync()
+    val compat = readout.hcursor.downField(ClientVersionHandshake.Key)
+    assert(compat.succeeded, "缺头也并 clientCompat 键（旧壳收到升级提示，只加不删）")
+    assertEquals(compat.downField("reported").focus, Some(Json.Null), "缺头不猜版本：reported:null")
+    assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(true), "旧壳 ⇒ 提示升级")
+    assertEquals(compat.downField("min").as[String].toOption, Some(nebflow.Version.string), "缺省窗口 = 引擎自身版本")
+    assertEquals(compat.downField("protocolVersion").as[Int].toOption, Some(1))
+    assertEquals(compat.downField("minCompatibleEngine").as[String].toOption, Some(nebflow.Version.string))
+    assert(compat.downField("window").succeeded, "窗口声明在场")
+    // 空白/超长头同样是老客户端腿
     assertEquals(ClientVersionHandshake.reported(versionReq(Some("   "))), None)
     assertEquals(ClientVersionHandshake.reported(versionReq(Some("2" * 65))), None)
 
-  test("no version header: the served payload is the base payload plus/exactly one key less (逐字 evidence)"):
+  test("no version header: old shell can start and receives the upgrade hint (server 200 + payload)"):
+    val resp = serve(req())
+    assertEquals(resp.status, Status.Ok, "旧壳（无版本头）照常启动，绝不 4xx")
+    val served = bodyJson(resp)
+    assertEquals(served.hcursor.downField("status").as[String].toOption, Some("ok"), "既有键照旧")
+    val compat = served.hcursor.downField(ClientVersionHandshake.Key)
+    assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(true), "旧壳收到升级提示读数")
+    assertEquals(compat.downField("reported").focus, Some(Json.Null))
+
+  test("header present: additive clientCompat keys only (既有键逐字不变)"):
     val bare = bodyJson(serve(req()))
     val withHeader = bodyJson(serve(versionReq(Some(nebflow.Version.string))))
     val bareKeys = bare.asObject.map(_.keys.toSet).getOrElse(Set.empty)
     val headerKeys = withHeader.asObject.map(_.keys.toSet).getOrElse(Set.empty)
-    assertEquals(headerKeys -- bareKeys, Set(ClientVersionHandshake.Key), "带头请求只多这一个键")
+    assertEquals(headerKeys -- bareKeys, Set.empty[String], "两腿都只多同一个 clientCompat 键")
     assertEquals(bareKeys -- headerKeys, Set.empty[String], "带头请求不得少任何既有键")
-    assert(!bare.hcursor.downField(ClientVersionHandshake.Key).succeeded, "老客户端载荷里没有该键")
-    for k <- bareKeys do
+    for k <- bareKeys -- Set(ClientVersionHandshake.Key) do
       assertEquals(bare.hcursor.downField(k).focus, withHeader.hcursor.downField(k).focus, s"既有键 $k 逐字不变")
+    // clientCompat 原四键不变，段 1 加法并 protocolVersion / minCompatibleEngine / window
+    val compat = withHeader.hcursor.downField(ClientVersionHandshake.Key)
+    for k <- List("min", "latest", "reported", "upgrade", "protocolVersion", "minCompatibleEngine", "window") do
+      assert(compat.downField(k).succeeded, s"clientCompat.$k 必须在场")
 
   test("no version header: zero new log lines on the handshake logger (no WARN/ERROR either)"):
     val lbLogger = org.slf4j.LoggerFactory

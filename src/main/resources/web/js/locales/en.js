@@ -3856,6 +3856,12 @@ export default {
   'settings.profileAccountSection': 'Account',
   'settings.profileMemorySection': 'Profile & Memory',
   'profile.deviceOnline': 'Online',
+  'profile.deviceOffline': 'Offline',
+  'profile.deviceStatusUnknown': 'Status unknown',
+  // Stage 1 ④: device list grouped by kind (engine = existing switch section;
+  // desktop/mobile clients = display-only rows, never switch targets).
+  'profile.deviceDesktopGroup': 'Desktop clients',
+  'profile.deviceMobileGroup': 'Mobile',
   'profile.deviceNone': 'The account service returned no device list.',
   'profile.githubUnavailable': 'The account service returned no GitHub username (that reading comes from the GitHub account sent at sign-in).',
   // `profile.signedIn` removed with the me-page name block: identity readings live in one place only.
@@ -3888,6 +3894,9 @@ export default {
   'externalOpen.err.notFound': 'There is no readable regular file at this path.',
   'externalOpen.err.notAbsolute': 'Give an absolute path (starting with / or ~/).',
   'clientVersion.upgradeNotice': 'Client {client} is older than the engine ({min}); an upgrade is suggested.',
+  // Stage 1 ①: out-of-window read-only degradation (pinned upgrade entry + one notice line).
+  'clientReadOnly.message': 'This version is out of date, so the app is read-only for now: you can still browse, but sending messages and running actions are paused. Upgrade to restore them.',
+  'clientReadOnly.upgrade': 'Upgrade',
   // open-with-fix batch (author 2026-12-14): the three states of the "open with" menu.
   'project.openAppsLoading': 'Detecting local apps…',
   'project.openAppsFailed': 'Local app detection failed ({reason}) — reopen this menu to retry',

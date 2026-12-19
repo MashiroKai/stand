@@ -199,6 +199,9 @@ class RestApiRoutes(
       // 中断/重试）+ /events 重连面。与既有 /api/update* 面互不重叠（本域前缀带
       // `/update/fleet` 字面量），全部经既有 withAuth 门、零新增凭据。
       FleetUpdateRoutes.routes(ctx) <+>
+      // 段 1 ② 壳内检查更新接口（`POST /api/update/client-check`，经既有 withAuth 门；
+      // 读统一发布清单的 `ui` / `artifacts.desktop` / `artifacts.mobile`，不代下载）。
+      UpdateCheckRoutes.routes(ctx) <+>
       // Phase 3b: the AuthAdmin face (break-glass ticket / token rotate /
       // sessions list+revoke), file-token Bearer ONLY (R1-1) — appended last:
       // its /api/auth/* paths are disjoint from every sibling above.

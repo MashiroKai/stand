@@ -4061,6 +4061,10 @@ object GatewayMain extends IOApp:
                         _ <- logger.info(s"gateway listening on ${cfg.host}:${cfg.port}")
                         _ <- logger.info(StaticRoutes.staticSourceDescription)
                         _ <- logger.info(s"access URL: $earlyBaseUrl (token in ~/.stand/auth.json)")
+                        // 段 1 ①：客户端兼容窗口预热（读统一发布清单的 minClientVersion /
+                        // minCompatibleEngine / protocolVersion，写入握手窗口快照；非阻塞，
+                        // 读不到时握手读点沿用缺省窗口 = 引擎自身版本）。
+                        _ <- ClientVersionHandshake.prewarm.start.void
                         zoneBFiber <- buildZoneB.handleErrorWith { e =>
                           logger.error(s"Zone B warmup failed: ${e.getMessage}", e) *>
                             gatewayShutdown.complete(()).attempt.void

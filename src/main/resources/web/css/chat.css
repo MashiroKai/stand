@@ -3769,6 +3769,57 @@ body:not(.mobile-layer) .option-preview-media {
   pointer-events: auto;
 }
 
+/* ===== Client read-only upgrade pin (段 1 ①：超窗降级置顶升级入口) ===== */
+#client-upgrade-pin {
+  flex-shrink: 0;
+  padding: var(--ds-space-1) var(--ds-space-3);
+  margin: 0 var(--ds-space-2);
+}
+#client-upgrade-pin[hidden] {
+  display: none;
+}
+.client-upgrade-pin-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-1h) var(--ds-space-inline-x);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--ds-radius-input);
+  background: var(--glass-control-bg);
+  color: var(--color-text);
+  font-size: var(--ds-fs-body);
+  line-height: 1.4;
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-highlight),
+    inset 0 -1px 0 var(--glass-control-underedge),
+    0 1px 3px var(--glass-control-glow),
+    0 2px 8px var(--glass-control-shadow);
+}
+.client-upgrade-pin-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.client-upgrade-pin-btn {
+  flex: none;
+}
+/* 手机层（段 1 ①）：页面容器 #mobile-pages（z 156）压在 #main 之上 ⇒ 置顶条由
+   clientReadOnly.js 挂到 body，固定顶栏（z 160，dock 200 之下），页面容器按实测条高
+   整体下移让位（--client-pin-h 由 JS 发布），不与页头/搜索条重叠。 */
+body.mobile-layer #client-upgrade-pin {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 160;
+  margin: 0;
+  padding: calc(var(--ds-space-2) + env(safe-area-inset-top, 0px)) var(--ds-space-2) 0;
+  background: var(--color-bg);
+}
+body.mobile-layer.has-client-pin #mobile-pages {
+  top: var(--client-pin-h, 0px);
+}
+
 /* ===== Notification Banner (persistent across session switches) ===== */
 #notification-banner {
   flex-shrink: 0;

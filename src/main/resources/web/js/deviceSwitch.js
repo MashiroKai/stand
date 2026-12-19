@@ -21,9 +21,10 @@
 
 import { fetchNeblinkStatus, getNeblinkState } from './neblink.js';
 import { getActiveDeviceId, setActiveDeviceId } from './deviceScope.js';
+import { DEVICE_KIND, normalizeDeviceKind } from './deviceKinds.js';
 
-/** @typedef {{id: string, name: string, platform: string, lastSeen: number|null,
- *   online: boolean|null, current: boolean}} SwitchableDevice */
+/** @typedef {{id: string, name: string, platform: string, version: string, kind: string,
+ *   lastSeen: number|null, online: boolean|null, current: boolean}} SwitchableDevice */
 
 /**
  * 当前设备清单读数（同步；源 = 状态拍，禁第二份取数）。
@@ -42,6 +43,8 @@ export function getDeviceList() {
         id: rawSelfId,
         name: String(d.deviceName || rawSelfId),
         platform: String(d.platform || ''),
+        version: String(d.version || ''),
+        kind: normalizeDeviceKind(d.kind),
         lastSeen: null,
         online: st.loggedIn === true ? true : null, // 本机在线 = 自己的登录态；未登录 ⇒ 未知
         current: true,
@@ -53,6 +56,8 @@ export function getDeviceList() {
       id: String(p.deviceId),
       name: String(p.deviceName || p.deviceId),
       platform: String(p.platform || ''),
+      version: String(p.version || p.clientVersion || ''),
+      kind: normalizeDeviceKind(p.kind),
       lastSeen: Number.isFinite(Number(p.lastSeen)) ? Number(p.lastSeen) : null,
       online: typeof p.online === 'boolean' ? p.online : null,
       current: false,
@@ -87,6 +92,8 @@ export function switchToDevice(deviceId, onSwitch) {
   if (current && current.id === targetId) return;
   const peer = peers.find((p) => p.id === targetId);
   if (!peer || peer.online !== true) return;
+  // 段 1 ④：纯客户端（desktop-client / mobile-client）只展示，不出现在控制台切换目标里。
+  if (peer.kind !== DEVICE_KIND.ENGINE) return;
   if (typeof onSwitch === 'function') onSwitch(peer);
   // 设备作用域重建的**唯一**总线 = `deviceScope.setActiveDeviceId`（内部按
   // `branding.setDeviceScopeId` 通知全部订阅面 + 派 `nf-device-switched`）⇒ 本函

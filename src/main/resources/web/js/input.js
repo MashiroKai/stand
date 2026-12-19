@@ -46,6 +46,8 @@ import { bindComposerPaste, pasteLandingElement, isAskUserAnswerPaste } from './
 // device-provenance 批（2026-10-23 作者令）：来源设备声明随用户消息帧上行
 // （`device` 键；网关对照 NebLink 花名册出已登记/未登记标记，只进模型面）。
 import { deviceStamp } from './deviceIdentity.js';
+// 段 1 ①：超窗只读降级守卫（状态在叶子模块 clientReadOnly.js；此处只读判定）。
+import { isClientReadOnly } from './clientReadOnly.js';
 
 // @-mention project autocomplete (mention-routing batch; mention-cn 2026-09-27):
 // '@' opens the mounted-projects popup unless the character right before it is
@@ -284,6 +286,7 @@ function clearComposer(view) {
 //     命中该 id ⇒ 丢弃并回 `messageDuplicate` 回执（已送达场景 = 无第二次 turn、
 //     无第二个气泡）；没见过 ⇒ 正常受理（真未送达场景 = 补送不丢）。
 export function send(resendId, targetView) {
+  if (isClientReadOnly()) return; // 段 1 ①：超窗只读降级 — 发送禁用（能看不能写）
   // 同 id 重发：输入框常是空的（历史末条重放），空文本守卫要放行。
   const isResend = typeof resendId === 'string' && resendId.length > 0;
   // Capture the view at entry — activeView is a live module binding that ws.js

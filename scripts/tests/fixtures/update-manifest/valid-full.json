@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "version": "2026.12.20",
+  "build": "abcdef1",
+  "publishedAt": "2026-12-20T02:00:00Z",
+  "releaseNotesUrl": "https://mystand.space/updates/2026.12.20",
+  "protocolVersion": 1,
+  "minClientVersion": "2026.11.1",
+  "minCompatibleEngine": "2026.11.1",
+  "ui": {
+    "webFingerprint": "wf-20261220-abc123",
+    "manifestUrl": "https://mystand.space/updates/ui/manifest-20261220.json",
+    "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+  },
+  "artifacts": {
+    "jar": {
+      "url": "https://mystand.space/updates/stand-2026.12.20.jar",
+      "sha256": "b1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "sizeBytes": 123456789
+    },
+    "installSh": {
+      "url": "https://mystand.space/updates/install.sh",
+      "sha256": null
+    },
+    "installPs1": {
+      "url": "https://mystand.space/updates/install.ps1",
+      "sha256": null
+    },
+    "desktop": {
+      "win": {
+        "url": "https://mystand.space/updates/desktop/stand-setup-2026.12.20.exe",
+        "sha256": "c1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "sizeBytes": 65432100,
+        "version": "2026.12.20",
+        "channel": "stable"
+      },
+      "mac": {
+        "url": "https://mystand.space/updates/desktop/stand-2026.12.20.dmg",
+        "sha256": "d1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "sizeBytes": 61000000,
+        "version": "2026.12.20"
+      }
+    },
+    "mobile": {
+      "ios": {
+        "url": "https://mystand.space/updates/mobile/stand-2026.12.20.ipa",
+        "sha256": "e1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "sizeBytes": 32100000,
+        "version": "2026.12.20"
+      },
+      "android": {
+        "url": "https://mystand.space/updates/mobile/stand-2026.12.20.apk",
+        "sha256": "f1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "sizeBytes": 33000000,
+        "version": "2026.12.20"
+      }
+    }
+  }
+}
