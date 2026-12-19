@@ -3064,6 +3064,7 @@ export default {
   'lightbox.close': '关闭预览',
   'lightbox.loading': '加载中…',
   'lightbox.loadError': '图片加载失败',
+  'lightbox.loadOffline': '网络不可用（离线），无法加载图片。',
   'lightbox.clickHint': '点击查看大图',
   'lightbox.viewOriginal': '查看原图',
   'lightbox.viewOriginalSize': '查看原图 {size}',

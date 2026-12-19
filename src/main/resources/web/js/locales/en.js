@@ -3131,6 +3131,7 @@ export default {
   'lightbox.close': 'Close preview',
   'lightbox.loading': 'Loading…',
   'lightbox.loadError': 'Failed to load image',
+  'lightbox.loadOffline': 'Network unavailable (offline) — cannot load the image.',
   'lightbox.clickHint': 'Click to view the full-size image',
   'lightbox.viewOriginal': 'View original',
   'lightbox.viewOriginalSize': 'View original {size}',
