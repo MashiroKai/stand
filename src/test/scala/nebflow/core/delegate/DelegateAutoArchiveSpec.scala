@@ -167,7 +167,7 @@ class DelegateAutoArchiveSpec extends CatsEffectSuite:
       verdictRows = ChainStore.listSync().flatMap(_.entries).filter(_.kind == "terminal-verdict")
       _ <- IO(system.stopAll.handleErrorWith(_ => IO.unit))
     yield
-      // completed 腿的判词行由 onCompleted 写，本处不重复；failed/cancelled 写真值。
+      // completed 腿不写终态判词；failed/cancelled 由终态清理写真值。
       def verdictOf(did: String): Option[String] =
         verdictRows
           .filter(_.payload.hcursor.get[String]("delegateId").toOption.contains(did))

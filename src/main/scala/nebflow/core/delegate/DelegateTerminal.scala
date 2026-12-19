@@ -2,74 +2,21 @@ package nebflow.core.delegate
 
 import cats.effect.IO
 import cats.syntax.all.*
-import nebflow.actor.{ActorRef, AgentCommand, AgentEvent}
 import nebflow.core.{AgentRuntimePort, GitWorktrees}
 import nebflow.shared.NebflowLogger
 
 import scala.util.Try
 
 /**
- * DelegateTerminal —— delegate 终态判定钩子（状态矩阵批 2026-11-01；开放身份语义批）.
+ * DelegateTerminal —— delegate 终态清理钩子（状态矩阵批 2026-11-01；开放身份语义批）.
  *
- * 消费点 = `BackoffSupervisor` 的 `AgentEvent.Completed`（gate source="delegate"）。
- * 出口：
- *   - [[Outcome.Release]] —— 判词 completed（含注记形）：报 Nebula（既有父回投链，
- *     payload 携带判词行）；
- *   - [[Outcome.Standby]] —— 待命停靠（显式申报）：任务行保持 running、会话停靠
- *     Waiting，Mail 唤醒续跑；
- *   - [[Outcome.NudgeIdle]] —— 未申报空等：system reminder 提醒其申报 standby 或
- *     finish，不终判。
- *
- * 交付语义：末条 assistant 文本 = 交付本体；空文/空烧的诚实化（silent-completion
- * WARN、判词注记）在监督者侧。failed 保留给引擎真失败（[[onTerminalCleanup]] 的
- * failed/cancelled 腿，判词行写真值）。
+ * 消费点 = `BackoffSupervisor.notifyParentAndStop` 的终态清理序列（gate
+ * source="delegate"）。旧完成判定钩子与 `Outcome` 已随死代码清理批删除（零生产调用方）；
+ * 保留 [[onTerminalCleanup]]：failed/cancelled 的补判词行 + 插件 MCP 回收 + 待命槽清算。
  */
 object DelegateTerminal:
 
   private val logger = NebflowLogger.forName("stand.core.delegate.terminal")
-
-  sealed trait Outcome
-
-  object Outcome:
-
-    /** Completion payload is returned directly through the parent delivery path. */
-    final case class Release(verdictSuffix: String) extends Outcome
-
-    // Kept temporarily as source compatibility for legacy specs; no production path emits these.
-    case object WorkComplete extends Outcome
-    final case class Standby(detail: String, declared: Boolean) extends Outcome
-    final case class NudgeIdle(chainsInFlight: Boolean, emptyTurn: Boolean) extends Outcome
-
-  end Outcome
-
-  /** Completed 终态的判定与分流。签名全部取自监督者现场（无第二份状态源）。 */
-  def onCompleted(
-    resources: AgentRuntimePort,
-    delegateId: String,
-    parentSessionId: String,
-    description: String,
-    initialPrompt: String,
-    resultText: String,
-    childRef: ActorRef[AgentCommand],
-    supervisorRef: ActorRef[AgentEvent],
-    sessionToolCalls: Option[Int] = None,
-    /**
-     * retire-report-block PR A（design §3）：执行面 `Finish` 工具携带的结构化终态。
-     * `done` ⇒ 释放（父载荷由五个字段拼成：description / summary / artifacts /
-     * verification / issues）；`waiting` ⇒ 显式申报待命（任务行留 running，Mail
-     * 唤醒续跑）；None ⇒ 旧的文本终态语义（逐字不变）。
-     */
-    finish: Option[nebflow.shared.FinishPayload] = None
-  ): IO[Outcome] =
-    finish match
-      case Some(p) if p.isWaiting =>
-        val detail = if p.summary.trim.nonEmpty then p.summary.trim else "(standing by)"
-        IO.pure(Outcome.Standby(detail, declared = true))
-      case Some(p) => IO.pure(Outcome.Release(nebflow.shared.FinishPayload.textPayload(description, p)))
-      case None =>
-        val body = if resultText.trim.nonEmpty then resultText.trim else "(no text output)"
-        IO.pure(Outcome.Release(s"\"$description\":\n$body"))
-  end onCompleted
 
   // ── 基线漂移注记（annotation only）────────────────────────────────────
 
@@ -224,8 +171,7 @@ object DelegateTerminal:
 
   /**
    * 任意终态的统一清理（BackoffSupervisor.notifyParentAndStop 内，gate
-   * source="delegate"）：failed/cancelled 的补判词行（completed 腿的判词行已由
-   * [[onCompleted]] 写，此处不重复）。
+   * source="delegate"）：failed/cancelled 的补判词行（completed 腿零判词）。
    */
   def onTerminalCleanup(
     resources: AgentRuntimePort,

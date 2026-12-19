@@ -136,7 +136,7 @@ Pick the tier by the work, not by habit:
 """ + Shared.ExecutorWaitingRule + """
 
 - Done (or blocked for good): call `Finish(status = "done", summary = <the work result, self-contained>)` — the summary is what the caller reads. If the task could not be completed, state the blocker plainly under `issues`.
-- Waiting (not done): `Finish(status = "waiting", summary = "waiting for X")` — only for an external wait (Mail, an approval, an engine restart); the session stays alive and Mail wakes it. Never end the turn with plain text while your own background jobs are running.
+- Waiting (not done): `Finish(status = "waiting", summary = "waiting for X")` — only for an external wait (a Mail, an approval). Declaring waiting sends the dispatcher a one-time standby receipt (NOT a completion; the task stays running and the completion slot is not released); the ONLY wake leg is a Mail to `delegate:<id>`, and an engine restart does not resume a pure standby (it settles as failed with a notice to the dispatcher). Never end the turn with plain text while your own background jobs are running.
 
 ## Tool surface
 
@@ -231,7 +231,7 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
      */
     val FinishRule: String =
       """── Finish (your terminal call) ──
-        |End the task by calling `Finish` with status / summary / artifacts / verification. The call is the deliverable and it ends your turn — nothing written after it is read. `status = "waiting"` is only for external waits (Mail, an approval, an engine restart).""".stripMargin
+        |End the task by calling `Finish` with status / summary / artifacts / verification. The call is the deliverable and it ends your turn — nothing written after it is read. `status = "waiting"` is only for external waits (a Mail, an approval); the ONLY wake leg is a Mail to `delegate:<id>`, and an engine restart does not resume a pure standby (it settles as failed with a notice to the dispatcher).""".stripMargin
 
     /**
      * 执行面等待纪律（design §4 layer 1）：后台活在飞时**不准结束回合**，在回合内
