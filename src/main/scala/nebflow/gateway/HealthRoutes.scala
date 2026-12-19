@@ -67,11 +67,15 @@ private[gateway] object HealthRoutes:
                 .deepMerge(concStateKey)
                 .deepMerge(lagKey)
             ClientVersionHandshake.readout(req).flatMap { clientKey =>
+              // clientCompat 只上环回腿（NearPathStatsSpec 爆炸半径纪律：LAN/中继载荷 =
+              // 基线键集冻结——引擎版本窗（min/latest/protocolVersion）不得暴露给 LAN
+              // 观察者；升级提示的消费面 = 本机控制台/面板，deviceId 同款环回闸）。
+              val clientLegKey = if LoopbackLeg.isLoopback(req) then clientKey else Json.obj()
               readinessPhase.sequence.flatMap { phaseOpt =>
                 val phaseKey = phaseOpt.map(p => Json.obj("phase" -> p.asJson)).getOrElse(Json.obj())
                 HealthPayload.build(
                   sharedResources.healthMonitor,
-                  extraAll.deepMerge(fleetKey).deepMerge(clientKey).deepMerge(phaseKey)
+                  extraAll.deepMerge(fleetKey).deepMerge(clientLegKey).deepMerge(phaseKey)
                 )
               }
             }

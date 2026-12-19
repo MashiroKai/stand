@@ -1134,7 +1134,8 @@ object PluginRegistry:
         AcceptedSchemas.contains(schema),
         name0 ->
           (s"unsupported Agent Plugins version: '$schema' is not an accepted identifier " +
-            s"(1.0.0 $CanonicalSchema | 1.1.0 $StandSchema110) — client MUST reject (§5.2) (PLUGIN_SCHEMA_UNSUPPORTED)")
+            s"(1.0.0 $CanonicalSchema | 1.1.0 $StandSchema110) — declare the canonical identifier for the declared version; " +
+            s"client MUST reject (§5.2) (PLUGIN_SCHEMA_UNSUPPORTED)")
       )
 
       // name：必填 + §5.5 命名约束（违反 = manifest invalid → 拒载）
