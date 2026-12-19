@@ -843,7 +843,10 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       assertEquals(receipt.event.correlationId, Some(s"standby:$childSid:$since"))
       assertEquals(receipt.event.source, "delegate-standby")
       assertEquals(receipt.event.metadata("waitFor").flatMap(_.asString), Some("root approval"))
-      assertEquals(receipt.event.metadata("waitUntil").flatMap(_.asLong), Some(1_700_000_000_000L))
+      assertEquals(
+        receipt.event.metadata("waitUntil").flatMap(_.asNumber).flatMap(_.toLong),
+        Some(1_700_000_000_000L)
+      )
       assert(receipt.event.payload.contains("completion slot has NOT been released"))
       assertEquals(parked.waitFor, Some("root approval"))
       assertEquals(parked.waitUntil, Some(1_700_000_000_000L))
