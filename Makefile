@@ -15,17 +15,23 @@ endif
 # Resolve mirrors only in JVM recipes; offline Node targets never probe the network.
 JVM_ENV = COURSIER_REPOSITORIES="$(COURSIER_REPOSITORIES)"
 
+# Perf batch 2026-12-19: machine-level sbt quota (scripts/heavy-quota.py) — at most
+# HEAVY_QUOTA_MAX_SBT (default 2) concurrent sbt builds per machine; full gates hold
+# the exclusive ticket.  Run `python3 scripts/heavy-quota.py status` to inspect.
+HEAVY_QUOTA_TIMEOUT ?= 3600
+QUOTA_SBT = python3 scripts/heavy-quota.py run --kind sbt --timeout $(HEAVY_QUOTA_TIMEOUT) --owner make --
+
 compile:
-	$(JVM_ENV) sbt compile
+	$(JVM_ENV) $(QUOTA_SBT) sbt compile
 
 run:
-	$(JVM_ENV) sbt run
+	$(JVM_ENV) $(QUOTA_SBT) sbt run
 
 assembly:
-	$(JVM_ENV) sbt assembly
+	$(JVM_ENV) $(QUOTA_SBT) sbt assembly
 
 clean:
-	$(JVM_ENV) sbt clean
+	$(JVM_ENV) $(QUOTA_SBT) sbt clean
 
 VERSION := $(shell cat VERSION)
 SCALA_DIR := $(notdir $(wildcard target/scala-*))
@@ -51,16 +57,16 @@ install: assembly
 # Quality control targets
 
 lint:
-	$(JVM_ENV) sbt "scalafmtCheckAll" "scalafix --check"
+	$(JVM_ENV) $(QUOTA_SBT) sbt "scalafmtCheckAll" "scalafix --check"
 
 fmt:
-	$(JVM_ENV) sbt scalafmtAll
+	$(JVM_ENV) $(QUOTA_SBT) sbt scalafmtAll
 
 fix:
-	$(JVM_ENV) sbt "scalafix"
+	$(JVM_ENV) $(QUOTA_SBT) sbt "scalafix"
 
 fmt-check:
-	$(JVM_ENV) sbt scalafmtCheckAll
+	$(JVM_ENV) $(QUOTA_SBT) sbt scalafmtCheckAll
 
 check: compile fmt-check lint check-static
 	@echo "All automated checks passed."
@@ -87,7 +93,7 @@ component-contract:
 	@echo "Frontend component contract gate passed."
 
 quality-gate:
-	$(JVM_ENV) sbt compile scalafmtCheckAll "scalafix --check"
+	$(JVM_ENV) $(QUOTA_SBT) sbt compile scalafmtCheckAll "scalafix --check"
 	@echo "Quality gate passed."
 
 # Shared checkout-only registry. No browser, JVM, live home or mirror probe.

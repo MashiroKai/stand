@@ -261,6 +261,14 @@ def main() -> int:
         sys.exit(EXIT_TOOL_NOT_FOUND)
     sbt_cmd = [sbt, "-batch", "compile"] + (["testOnly " + " ".join(specs)] if specs else [])
 
+    # Perf batch 2026-12-19: merge gates hold the machine-level exclusive heavy-work
+    # ticket (scripts/heavy-quota.py) so concurrent sbt builds/gates stay serialized.
+    quota_tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "heavy-quota.py")
+    if os.path.isfile(quota_tool):
+        quota_timeout = str(max(3600, int(a.sbt_wait_max)))
+        sbt_cmd = [sys.executable, quota_tool, "run", "--kind", "full",
+                   "--timeout", quota_timeout, "--owner", "merge-sink", "--"] + sbt_cmd
+
     ver_before = gout(["git", "show", f"{INTO}:VERSION"], repo)
     host8080_before = gout(["bash", "-c",
                             "lsof -nP -iTCP:8080 -sTCP:LISTEN -t | sort | tr '\\n' ' '"], repo)
