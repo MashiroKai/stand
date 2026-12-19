@@ -1173,9 +1173,9 @@ function buildMediaStack(items, opts) {
   /** The expanded column's natural height: the sum of its layers plus the
    *  column gap. Every layer has a definite height (its own ratio × the column
    *  width) even while its bytes are still loading, so the value is stable.
-   *  展开态（chat.css `… :has(> .pop-expand-view.show)`，手机层+桌面同套）把栈区
-   *  改成列向、胶囊落在栈底独立一行 ⇒ 过渡高度同时带上行缝与胶囊高度，
-   *  否则高度过渡终点少算一行（过渡结束清 height 时跳高）。收起态横排走 base。 */
+   *  手机端展开态（chat.css `body.mobile-layer … :has(> .pop-expand-view.show)`）
+   *  把栈区改成列向、胶囊落在栈底独立一行 ⇒ 过渡高度同时带上行缝与胶囊高度，
+   *  否则高度过渡终点少算一行（过渡结束清 height 时跳高）。桌面横排零变化。 */
   const expandHeight = () => {
     const base = Array.from(expandView.children).reduce((s, c) => {
       const el = /** @type {HTMLElement} */ (c);
