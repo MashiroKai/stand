@@ -47,6 +47,7 @@ object MediaArchiveScanner:
           true
 
     def peek(): Int = if fill() then buf(idx) & 0xff else -1
+
     def next(): Int =
       if fill() then
         val b = buf(idx) & 0xff
@@ -55,6 +56,7 @@ object MediaArchiveScanner:
         b
       else -1
     def position: Long = pos
+
     def expect(c: Int): Unit =
       val b = next()
       if b != c then throw new IllegalArgumentException(s"expected '$c' got '$b' at $pos")
@@ -208,8 +210,7 @@ object MediaArchiveScanner:
   private def parseObjectInto(src: Source, msg: MsgCollector, ctx: ObjCtx, isRoot: Boolean): Unit =
     src.expect('{')
     skipWs(src)
-    if src.peek() == '}' then
-      src.next()
+    if src.peek() == '}' then src.next()
     else
       var done = false
       while !done do
@@ -270,10 +271,8 @@ object MediaArchiveScanner:
           else
             src.expect(']')
             done = true
-    else if c == '"' then
-      skipString(src)
-    else
-      skipPrimitive(src)
+    else if c == '"' then skipString(src)
+    else skipPrimitive(src)
 
   /**
    * 扫描一份 JSON 消息数组（主转录 / compaction before 快照）。
@@ -313,8 +312,7 @@ object MediaArchiveScanner:
         else
           parseValue(src, new MsgCollector, isRoot = false)
           true
-      catch
-        case _: Throwable => false
+      catch case _: Throwable => false
       finally src.close()
 
   // ── base64 字节区间流式解码 ──────────────────────────────────────────────
@@ -384,8 +382,7 @@ object MediaArchiveScanner:
                       out3(2) = (v & 0xff).toByte
                       consumer(out3, 3)
                       decodedTotal += 3
-                      if decodedTotal > maxDecoded then
-                        done = true
+                      if decodedTotal > maxDecoded then done = true
                       qn = 0
                   // else ignore whitespace / stray
                 end while

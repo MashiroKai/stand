@@ -193,7 +193,12 @@ object GenerateImageTool extends Tool:
    * 前端 isPopPayload/buildPopArtifactRow 单点消费，不另造第二张卡的面。
    * 内联腿不走：字节刚落盘，nf-file 票据链按路径取数（Pop 票据腿同款）。
    */
-  private def popResult(jobId: String, path: String, mediaId: Option[String] = None, displayName: Option[String] = None): String =
+  private def popResult(
+    jobId: String,
+    path: String,
+    mediaId: Option[String] = None,
+    displayName: Option[String] = None
+  ): String =
     // 文件名派生须吃双分隔符（debt-scala-final 批 2026-12-03）：Windows 实收路径是
     // `\`——split('/') 会把整条路径当 name 落进 Pop 载荷（前端卡片名/台账 jobId 双坏）。
     val name = displayName.filter(_.trim.nonEmpty).getOrElse(path.split("[/\\\\]").lastOption.getOrElse(jobId))
@@ -211,13 +216,15 @@ object GenerateImageTool extends Tool:
       "warnings" -> Json.arr(),
       "notes" -> Json.arr(),
       "items" -> Json.arr(
-        Json.obj(
-          "kind" -> "image".asJson,
-          "name" -> name.asJson,
-          "path" -> path.asJson,
-          "size" -> size.asJson,
-          "ext" -> ext.asJson
-        ).deepMerge(mediaId.fold(Json.obj())(m => Json.obj("mediaId" -> m.asJson)))
+        Json
+          .obj(
+            "kind" -> "image".asJson,
+            "name" -> name.asJson,
+            "path" -> path.asJson,
+            "size" -> size.asJson,
+            "ext" -> ext.asJson
+          )
+          .deepMerge(mediaId.fold(Json.obj())(m => Json.obj("mediaId" -> m.asJson)))
       )
     )
     s"$PopSentinel${payload.noSpaces}"

@@ -2,10 +2,9 @@ package nebflow.gateway
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.parser
 import io.circe.syntax.*
-import io.circe.Json
-import nebflow.core.media.{MediaByteCache, MediaIndexEngine, MediaIndexStore, MediaArchiveScanner, MediaIngest}
+import io.circe.{Json, parser}
+import nebflow.core.media.{MediaArchiveScanner, MediaByteCache, MediaIndexEngine, MediaIndexStore, MediaIngest}
 import nebflow.shared.PathUtil
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -50,59 +49,67 @@ private[gateway] object MediaRoutes:
           val beforeRaw = params.get("before").map(_.trim).filter(_.nonEmpty)
           val before = beforeRaw.flatMap(MediaIndexStore.decodeCursor)
           if !MediaIndexStore.Scopes.contains(scope) then
-            BadRequest(Json.obj("error" -> "invalid_scope".asJson, "reason" -> "scope must be bot|temp|ask|friend|group|device".asJson))
-          else if id.isEmpty then
-            BadRequest(Json.obj("error" -> "missing_id".asJson))
-          else if beforeRaw.isDefined && before.isEmpty then
-            BadRequest(Json.obj("error" -> "invalid_cursor".asJson))
+            BadRequest(
+              Json.obj(
+                "error" -> "invalid_scope".asJson,
+                "reason" -> "scope must be bot|temp|ask|friend|group|device".asJson
+              )
+            )
+          else if id.isEmpty then BadRequest(Json.obj("error" -> "missing_id".asJson))
+          else if beforeRaw.isDefined && before.isEmpty then BadRequest(Json.obj("error" -> "invalid_cursor".asJson))
           else
             val dataRoot = PathUtil.dataRoot
             val sessionKey =
               if scope == "friend" || scope == "group" || scope == "device" then "social:" + id else id
-            val lazyIndex: IO[Unit] = IO.blocking {
-              scope match
-                case "bot" | "temp" => MediaIndexEngine.indexSession(dataRoot, id).sessions
-                case "friend" | "group" | "device" => MediaIndexEngine.indexSocialConversation(dataRoot, id)
-                case _ => 0
-            }.attempt.void
-            lazyIndex *> IO.blocking {
-              MediaIndexStore.withRead(dataRoot) { conn =>
-                MediaIndexStore.listPage(conn, sessionKey, scope, before, limit)
+            val lazyIndex: IO[Unit] = IO
+              .blocking {
+                scope match
+                  case "bot" | "temp" => MediaIndexEngine.indexSession(dataRoot, id).sessions
+                  case "friend" | "group" | "device" => MediaIndexEngine.indexSocialConversation(dataRoot, id)
+                  case _ => 0
               }
-            }.flatMap {
-              case None =>
-                Ok(
-                  Json.obj(
-                    "items" -> Json.arr(),
-                    "hasMore" -> false.asJson,
-                    "nextCursor" -> "".asJson,
-                    "status" -> "ready".asJson
-                  )
-                )
-              case Some(page) =>
-                val items = page.items.map { it =>
-                  Json.obj(
-                    "itemId" -> it.itemId.asJson,
-                    "ts" -> it.ts.asJson,
-                    "media_kind" -> it.mediaKind.asJson,
-                    "origin" -> it.origin.asJson,
-                    "name" -> it.name.asJson,
-                    "available" -> (it.state == "ready").asJson,
-                    "msg_key" -> it.msgKey.asJson,
-                    "msgKey" -> it.msgKey.asJson,
-                    "ord" -> it.ord.asJson,
-                    "role" -> it.role.asJson
-                  )
+              .attempt
+              .void
+            lazyIndex *> IO
+              .blocking {
+                MediaIndexStore.withRead(dataRoot) { conn =>
+                  MediaIndexStore.listPage(conn, sessionKey, scope, before, limit)
                 }
-                Ok(
-                  Json.obj(
-                    "items" -> Json.arr(items*),
-                    "hasMore" -> page.hasMore.asJson,
-                    "nextCursor" -> page.nextCursor.asJson,
-                    "status" -> "ready".asJson
+              }
+              .flatMap {
+                case None =>
+                  Ok(
+                    Json.obj(
+                      "items" -> Json.arr(),
+                      "hasMore" -> false.asJson,
+                      "nextCursor" -> "".asJson,
+                      "status" -> "ready".asJson
+                    )
                   )
-                )
-            }
+                case Some(page) =>
+                  val items = page.items.map { it =>
+                    Json.obj(
+                      "itemId" -> it.itemId.asJson,
+                      "ts" -> it.ts.asJson,
+                      "media_kind" -> it.mediaKind.asJson,
+                      "origin" -> it.origin.asJson,
+                      "name" -> it.name.asJson,
+                      "available" -> (it.state == "ready").asJson,
+                      "msg_key" -> it.msgKey.asJson,
+                      "msgKey" -> it.msgKey.asJson,
+                      "ord" -> it.ord.asJson,
+                      "role" -> it.role.asJson
+                    )
+                  }
+                  Ok(
+                    Json.obj(
+                      "items" -> Json.arr(items*),
+                      "hasMore" -> page.hasMore.asJson,
+                      "nextCursor" -> page.nextCursor.asJson,
+                      "status" -> "ready".asJson
+                    )
+                  )
+              }
         }
 
       // 字节流（只认 itemId）
@@ -133,7 +140,9 @@ private[gateway] object MediaRoutes:
       val candidates =
         if cleaned.startsWith("file:///") then List(Paths.get(cleaned.stripPrefix("file:///")))
         else
-          val direct = try Some(Paths.get(r)) catch case _: Throwable => None
+          val direct =
+            try Some(Paths.get(r))
+            catch case _: Throwable => None
           val fromRoot = dataRoot.toNIO.resolve(cleaned.stripPrefix("/"))
           List(fromRoot) ++ direct.toList
       candidates.find(p => Files.isRegularFile(p))
@@ -215,80 +224,116 @@ private[gateway] object MediaRoutes:
       case None =>
         IO.pure(ByteOutcome(None, "", terminal = false, upstreamStatus = 503, error = "neblink_not_enabled"))
       case Some(fs) =>
-        fs.downloadAttachment(attId).flatMap {
-          case Left(err) =>
-            val status = parseHttpStatus(err)
-            if status == 410 || status == 404 then
-              IO.blocking {
-                MediaIndexStore.withWriteTx(dataRoot) { conn =>
-                  MediaIndexStore.markItemMissing(conn, item.itemId, if status == 410 then "expired" else "not_found")
-                }
-              }.as(ByteOutcome(None, "", terminal = true, error = "attachment_expired"))
-            else
-              IO.pure(ByteOutcome(None, "", terminal = false, upstreamStatus = 502, error = s"upstream_error: ${err.take(200)}"))
-          case Right(fetch) =>
-            fetch.status match
-              case 200 =>
-                val actualSha = MediaIndexStore.sha256Hex(fetch.bytes)
-                val expectedOk =
-                  if item.sha256.startsWith("psha:") || item.sha256.startsWith("exp:") then true
-                  else item.sha256.isEmpty || item.sha256.equalsIgnoreCase(actualSha)
-                if !expectedOk then
-                  IO.pure(ByteOutcome(None, "", terminal = false, upstreamStatus = 502, error = "sha256_mismatch"))
-                else
-                  IO.blocking {
-                    os.makeDir.all(target / os.up)
-                    val tmp = target / os.up / s".${target.last}.tmp"
-                    Files.write(tmp.toNIO, fetch.bytes)
-                    try Files.move(tmp.toNIO, target.toNIO, StandardCopyOption.REPLACE_EXISTING)
-                    catch
-                      case _: Throwable =>
-                        os.write.over(target, fetch.bytes)
-                        try os.remove(tmp)
-                        catch case _: Throwable => ()
-                    val rel = {
-                      val root = dataRoot.toNIO.toAbsolutePath.normalize()
-                      val abs = target.toNIO.toAbsolutePath.normalize()
-                      if abs.startsWith(root) then root.relativize(abs).toString.replace('\\', '/') else abs.toString.replace('\\', '/')
-                    }
-                    val refJson = Json.obj(
-                      "conversationId" -> convId.asJson,
-                      "attachmentId" -> attId.asJson,
-                      "name" -> name.asJson,
-                      "path" -> rel.asJson
-                    ).noSpaces
-                    MediaIndexStore.withWriteTx(dataRoot) { conn =>
-                      // 登记 social_mirror 位置（补记裁定 ②：取回后落 social-media 并登记 media_locations）
-                      MediaIndexStore.upsertLocation(conn, item.sha256, "social_mirror", refJson, item.sessionKey)
-                      MediaIndexStore.upsertAsset(conn, item.sha256, item.mediaKind, MediaIngest.mimeOfExt(MediaIngest.extOf(name)), fetch.bytes.length.toLong, "ready", "")
-                      MediaIndexStore.execUpdate(
-                        conn,
-                        "UPDATE media_items SET state='ready', missing_reason=NULL WHERE item_id=?",
-                        Seq(item.itemId)
-                      )
-                    }
-                    val mime = MediaIngest.mimeOfExt(MediaIngest.extOf(name))
-                    ByteOutcome(Some(fetch.bytes), mime)
-                  }
-              case 410 =>
+        fs.downloadAttachment(attId)
+          .flatMap {
+            case Left(err) =>
+              val status = parseHttpStatus(err)
+              if status == 410 || status == 404 then
                 IO.blocking {
                   MediaIndexStore.withWriteTx(dataRoot) { conn =>
-                    MediaIndexStore.markItemMissing(conn, item.itemId, "expired")
+                    MediaIndexStore.markItemMissing(conn, item.itemId, if status == 410 then "expired" else "not_found")
                   }
                 }.as(ByteOutcome(None, "", terminal = true, error = "attachment_expired"))
-              case 404 =>
-                IO.blocking {
-                  MediaIndexStore.withWriteTx(dataRoot) { conn =>
-                    MediaIndexStore.markItemMissing(conn, item.itemId, "not_found")
-                  }
-                }.as(ByteOutcome(None, "", terminal = true, error = "attachment_not_found"))
-              case 403 =>
-                IO.pure(ByteOutcome(None, "", terminal = false, upstreamStatus = 502, error = "not_friends"))
-              case other =>
-                IO.pure(ByteOutcome(None, "", terminal = false, upstreamStatus = 502, error = s"attachment_download_http_$other"))
-        }.handleErrorWith { e =>
-          IO.pure(ByteOutcome(None, "", terminal = false, upstreamStatus = 503, error = Option(e.getMessage).getOrElse("upstream_unavailable")))
-        }
+              else
+                IO.pure(
+                  ByteOutcome(
+                    None,
+                    "",
+                    terminal = false,
+                    upstreamStatus = 502,
+                    error = s"upstream_error: ${err.take(200)}"
+                  )
+                )
+            case Right(fetch) =>
+              fetch.status match
+                case 200 =>
+                  val actualSha = MediaIndexStore.sha256Hex(fetch.bytes)
+                  val expectedOk =
+                    if item.sha256.startsWith("psha:") || item.sha256.startsWith("exp:") then true
+                    else item.sha256.isEmpty || item.sha256.equalsIgnoreCase(actualSha)
+                  if !expectedOk then
+                    IO.pure(ByteOutcome(None, "", terminal = false, upstreamStatus = 502, error = "sha256_mismatch"))
+                  else
+                    IO.blocking {
+                      os.makeDir.all(target / os.up)
+                      val tmp = target / os.up / s".${target.last}.tmp"
+                      Files.write(tmp.toNIO, fetch.bytes)
+                      try Files.move(tmp.toNIO, target.toNIO, StandardCopyOption.REPLACE_EXISTING)
+                      catch
+                        case _: Throwable =>
+                          os.write.over(target, fetch.bytes)
+                          try os.remove(tmp)
+                          catch case _: Throwable => ()
+                      val rel =
+                        val root = dataRoot.toNIO.toAbsolutePath.normalize()
+                        val abs = target.toNIO.toAbsolutePath.normalize()
+                        if abs.startsWith(root) then root.relativize(abs).toString.replace('\\', '/')
+                        else abs.toString.replace('\\', '/')
+                      val refJson = Json
+                        .obj(
+                          "conversationId" -> convId.asJson,
+                          "attachmentId" -> attId.asJson,
+                          "name" -> name.asJson,
+                          "path" -> rel.asJson
+                        )
+                        .noSpaces
+                      MediaIndexStore.withWriteTx(dataRoot) { conn =>
+                        // 登记 social_mirror 位置（补记裁定 ②：取回后落 social-media 并登记 media_locations）
+                        MediaIndexStore.upsertLocation(conn, item.sha256, "social_mirror", refJson, item.sessionKey)
+                        MediaIndexStore.upsertAsset(
+                          conn,
+                          item.sha256,
+                          item.mediaKind,
+                          MediaIngest.mimeOfExt(MediaIngest.extOf(name)),
+                          fetch.bytes.length.toLong,
+                          "ready",
+                          ""
+                        )
+                        MediaIndexStore.execUpdate(
+                          conn,
+                          "UPDATE media_items SET state='ready', missing_reason=NULL WHERE item_id=?",
+                          Seq(item.itemId)
+                        )
+                      }
+                      val mime = MediaIngest.mimeOfExt(MediaIngest.extOf(name))
+                      ByteOutcome(Some(fetch.bytes), mime)
+                    }
+                case 410 =>
+                  IO.blocking {
+                    MediaIndexStore.withWriteTx(dataRoot) { conn =>
+                      MediaIndexStore.markItemMissing(conn, item.itemId, "expired")
+                    }
+                  }.as(ByteOutcome(None, "", terminal = true, error = "attachment_expired"))
+                case 404 =>
+                  IO.blocking {
+                    MediaIndexStore.withWriteTx(dataRoot) { conn =>
+                      MediaIndexStore.markItemMissing(conn, item.itemId, "not_found")
+                    }
+                  }.as(ByteOutcome(None, "", terminal = true, error = "attachment_not_found"))
+                case 403 =>
+                  IO.pure(ByteOutcome(None, "", terminal = false, upstreamStatus = 502, error = "not_friends"))
+                case other =>
+                  IO.pure(
+                    ByteOutcome(
+                      None,
+                      "",
+                      terminal = false,
+                      upstreamStatus = 502,
+                      error = s"attachment_download_http_$other"
+                    )
+                  )
+          }
+          .handleErrorWith { e =>
+            IO.pure(
+              ByteOutcome(
+                None,
+                "",
+                terminal = false,
+                upstreamStatus = 503,
+                error = Option(e.getMessage).getOrElse("upstream_unavailable")
+              )
+            )
+          }
 
   private def parseHttpStatus(err: String): Int =
     val s = Option(err).getOrElse("")
@@ -322,8 +367,7 @@ private[gateway] object MediaRoutes:
       Header.Raw(CIString("ETag"), s""""$etag""""),
       Header.Raw(CIString("Accept-Ranges"), "bytes")
     )
-    if NfFileRoutes.etagMatches(req, s""""$etag"""") then
-      IO.pure(Response[IO](Status.NotModified).withHeaders(headers))
+    if NfFileRoutes.etagMatches(req, s""""$etag"""") then IO.pure(Response[IO](Status.NotModified).withHeaders(headers))
     else
       NfFileRoutes.requestedRange(req) match
         case None =>
@@ -351,14 +395,20 @@ private[gateway] object MediaRoutes:
                   .putHeaders(Header.Raw(CIString("Content-Range"), s"bytes */${bytes.length}"))
               )
 
-  private def serveItem(ctx: RestApiCtx, req: Request[IO], dataRoot: os.Path, item: MediaIndexStore.ItemRow): IO[Response[IO]] =
+  private def serveItem(
+    ctx: RestApiCtx,
+    req: Request[IO],
+    dataRoot: os.Path,
+    item: MediaIndexStore.ItemRow
+  ): IO[Response[IO]] =
     val w = req.params.get("w").flatMap(_.toIntOption).filter(x => x > 0 && x <= 4096)
     val cacheKey = item.sha256 + w.map(x => s"@w$x").getOrElse("")
     MediaByteCache.get(cacheKey) match
       case Some(cached) =>
         respondBytes(req, cached, MediaIndexStore.sha256Hex(cached), assetMime(dataRoot, item))
       case None =>
-        val locations = MediaIndexStore.withRead(dataRoot) { conn => MediaIndexStore.locationsFor(conn, item.sha256) }.getOrElse(Nil)
+        val locations =
+          MediaIndexStore.withRead(dataRoot) { conn => MediaIndexStore.locationsFor(conn, item.sha256) }.getOrElse(Nil)
         def attempt(rest: List[MediaIndexStore.LocationRow]): IO[ByteOutcome] =
           rest match
             case Nil => IO.pure(ByteOutcome(None, "", terminal = true, error = "no_location"))
@@ -378,16 +428,15 @@ private[gateway] object MediaRoutes:
                 case None => raw
               respondBytes(req, finalBytes, actualSha, if finalBytes ne raw then "image/png" else mime)
             case None =>
-              if out.terminal then
-                Gone(Json.obj("error" -> "media_missing".asJson, "reason" -> out.error.asJson))
+              if out.terminal then Gone(Json.obj("error" -> "media_missing".asJson, "reason" -> out.error.asJson))
               else if out.upstreamStatus == 503 then
                 ServiceUnavailable(Json.obj("error" -> "upstream_unavailable".asJson, "reason" -> out.error.asJson))
-              else
-                BadGateway(Json.obj("error" -> "upstream_error".asJson, "reason" -> out.error.asJson))
+              else BadGateway(Json.obj("error" -> "upstream_error".asJson, "reason" -> out.error.asJson))
         }
 
   private def assetMime(dataRoot: os.Path, item: MediaIndexStore.ItemRow): String =
-    MediaIndexStore.withRead(dataRoot) { conn => MediaIndexStore.assetFor(conn, item.sha256) }
+    MediaIndexStore
+      .withRead(dataRoot) { conn => MediaIndexStore.assetFor(conn, item.sha256) }
       .flatten
       .map(_.mime)
       .filter(_.nonEmpty)

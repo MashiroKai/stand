@@ -153,10 +153,13 @@ object NeblinkEnrollment:
             .getOrElse(ms.identity.map(id => Some(id.deviceId)).handleError(_ => None))
         (for
           deviceIdOpt <- deviceIdIO
-          conflict <- deviceIdOpt.fold(IO.pure(None: Option[String]))(id => DeviceIdentityConflict.check("enroll:persist", id))
+          conflict <- deviceIdOpt.fold(IO.pure(None: Option[String]))(id =>
+            DeviceIdentityConflict.check("enroll:persist", id)
+          )
           out <- conflict match
             case Some(reason) =>
-              val rb = cutoverJournal.fold(IO.unit)(j => IO.blocking(FirstLoginCutover.rollback(PathUtil.machineRoot, j)))
+              val rb =
+                cutoverJournal.fold(IO.unit)(j => IO.blocking(FirstLoginCutover.rollback(PathUtil.machineRoot, j)))
               rb *> logger
                 .warn(s"enrollment refused by the device identity conflict guard: $reason")
                 .as(Left(reason))

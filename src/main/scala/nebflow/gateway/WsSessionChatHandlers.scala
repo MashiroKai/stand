@@ -1969,7 +1969,6 @@ private[gateway] object WsSessionChatHandlers:
     meta: SessionStore.HistoryMeta
   )
 
-
   private val MaxCachedWsHistoryPages = 64
 
   // Bounded LRU cache for compacted initial/tail historyPage frames.
@@ -2497,11 +2496,17 @@ private[gateway] object WsSessionChatHandlers:
         else
           val parsedTarget = midOpt.flatMap(nebflow.core.media.MediaArchiveWindow.parseTarget)
           val targetTs = parsedTarget.map(_._1).orElse(tsOpt).getOrElse(0L)
-          val targetRole = parsedTarget.map(_._2).filter(_.nonEmpty).orElse(roleOpt.map { r =>
-            if r == "user" then "user" else "ai"
-          }).getOrElse("")
+          val targetRole = parsedTarget
+            .map(_._2)
+            .filter(_.nonEmpty)
+            .orElse(roleOpt.map { r =>
+              if r == "user" then "user" else "ai"
+            })
+            .getOrElse("")
           val tolerance = parsedTarget.map(_._3).getOrElse(2000L)
-          val files = os.list(compDir).toList
+          val files = os
+            .list(compDir)
+            .toList
             .filter(p => os.isFile(p) && p.last.endsWith("-before.json"))
             .flatMap(p => nebflow.core.media.MediaArchiveWindow.snapshotTimeMs(p.last).map(t => (t, p)))
           val ordered =
@@ -2554,13 +2559,17 @@ private[gateway] object WsSessionChatHandlers:
           result match
             case None => None
             case Some((windowRows, _, hasMore)) =>
-              val mediaByKey = scala.util.Try {
-                nebflow.core.media.MediaIndexStore.withRead(dataRoot) { conn =>
-                  nebflow.core.media.MediaIndexStore
-                    .itemsByMsgKeys(conn, sessionId, windowRows.map(_.mid))
-                    .groupBy(_.msgKey)
+              val mediaByKey = scala.util
+                .Try {
+                  nebflow.core.media.MediaIndexStore.withRead(dataRoot) { conn =>
+                    nebflow.core.media.MediaIndexStore
+                      .itemsByMsgKeys(conn, sessionId, windowRows.map(_.mid))
+                      .groupBy(_.msgKey)
+                  }
                 }
-              }.toOption.flatten.getOrElse(Map.empty)
+                .toOption
+                .flatten
+                .getOrElse(Map.empty)
               val msgsJson = windowRows.map { r =>
                 val media = mediaByKey.getOrElse(r.mid, Nil).map { it =>
                   Json.obj(
@@ -2576,33 +2585,35 @@ private[gateway] object WsSessionChatHandlers:
                   "text" -> r.text.asJson
                 )
                 val withTool =
-                  if r.kind == "tool" then base.deepMerge(Json.obj("kind" -> "tool".asJson, "toolName" -> r.toolName.asJson))
+                  if r.kind == "tool" then
+                    base.deepMerge(Json.obj("kind" -> "tool".asJson, "toolName" -> r.toolName.asJson))
                   else base
                 if media.nonEmpty then withTool.deepMerge(Json.obj("media" -> Json.arr(media*))) else withTool
               }
               Some((msgsJson, hasMore))
-      }.attempt.flatMap {
-        case Right(Some((msgs, hasMore))) =>
-          reply(
-            Json.obj(
-              "found" -> true.asJson,
-              "hasMore" -> hasMore.asJson,
-              "archived" -> true.asJson,
-              "messages" -> Json.arr(msgs*)
+      }.attempt
+        .flatMap {
+          case Right(Some((msgs, hasMore))) =>
+            reply(
+              Json.obj(
+                "found" -> true.asJson,
+                "hasMore" -> hasMore.asJson,
+                "archived" -> true.asJson,
+                "messages" -> Json.arr(msgs*)
+              )
             )
-          )
-        case Right(None) =>
-          reply(Json.obj("found" -> false.asJson, "hasMore" -> false.asJson, "messages" -> Json.arr()))
-        case Left(e) =>
-          reply(
-            Json.obj(
-              "found" -> false.asJson,
-              "hasMore" -> false.asJson,
-              "messages" -> Json.arr(),
-              "error" -> Option(e.getMessage).getOrElse(e.getClass.getSimpleName).asJson
+          case Right(None) =>
+            reply(Json.obj("found" -> false.asJson, "hasMore" -> false.asJson, "messages" -> Json.arr()))
+          case Left(e) =>
+            reply(
+              Json.obj(
+                "found" -> false.asJson,
+                "hasMore" -> false.asJson,
+                "messages" -> Json.arr(),
+                "error" -> Option(e.getMessage).getOrElse(e.getClass.getSimpleName).asJson
+              )
             )
-          )
-      }
+        }
   end handleGetArchivedMessageWindow
 
   private def handleListAgents(

@@ -1,8 +1,7 @@
 package nebflow.core.media
 
-import io.circe.parser
 import io.circe.syntax.*
-import io.circe.Json
+import io.circe.{Json, parser}
 
 import java.security.MessageDigest
 import java.sql.{Connection, DriverManager, PreparedStatement, ResultSet}
@@ -161,8 +160,7 @@ object MediaIndexStore:
     val st = conn.createStatement()
     try
       val existing = currentVersion(conn)
-      if existing.exists(_ != SchemaVersion) then
-        MediaTables.foreach(t => st.execute(s"DROP TABLE IF EXISTS $t"))
+      if existing.exists(_ != SchemaVersion) then MediaTables.foreach(t => st.execute(s"DROP TABLE IF EXISTS $t"))
       MediaDdl.foreach(s => st.execute(s))
       if !existing.contains(SchemaVersion) then
         st.execute(s"INSERT OR REPLACE INTO meta(key, value) VALUES('media_schema_version', '$SchemaVersion')")
@@ -310,7 +308,15 @@ object MediaIndexStore:
           |    WHEN excluded.state='ready' THEN NULL ELSE COALESCE(media_assets.missing_reason, excluded.missing_reason) END,
           |  updated_at = excluded.updated_at
           |""".stripMargin,
-        Seq(sha256, mediaKind, mime, bytes, state, if missingReason.isEmpty then null else missingReason, System.currentTimeMillis())
+        Seq(
+          sha256,
+          mediaKind,
+          mime,
+          bytes,
+          state,
+          if missingReason.isEmpty then null else missingReason,
+          System.currentTimeMillis()
+        )
       )
 
   def upsertLocation(
@@ -360,9 +366,11 @@ object MediaIndexStore:
         !bothTsKeys || candOrd == ord
       }.map { case (id, _, _) => (id, "", 0) }
 
-  /** 工具展示时入库（P4）与转录回扫（P2）的同一出现折叠：同会话 + 同 origin + 同 role +
-    * 同 sha256 + 同工具名 + |Δts| ≤ 60s（入库 ts 与转录消息 ts 相差一个工具往返）。
-    * 仅用于 card/generated（Pop 由 payload.mediaId 直接给出 itemId，无需折叠）。 */
+  /**
+   * 工具展示时入库（P4）与转录回扫（P2）的同一出现折叠：同会话 + 同 origin + 同 role +
+   * 同 sha256 + 同工具名 + |Δts| ≤ 60s（入库 ts 与转录消息 ts 相差一个工具往返）。
+   * 仅用于 card/generated（Pop 由 payload.mediaId 直接给出 itemId，无需折叠）。
+   */
   def findToolMergeCandidate(
     conn: Connection,
     sessionKey: String,
@@ -403,7 +411,8 @@ object MediaIndexStore:
     val (finalId, finalMsgKey, finalOrd) = mergeTarget match
       case Some((existingId, _, _)) => (existingId, item.msgKey, item.ord)
       case None =>
-        val id = if item.itemId.nonEmpty then item.itemId else itemIdFor(item.sessionKey, item.msgKey, item.ord, item.sha256)
+        val id =
+          if item.itemId.nonEmpty then item.itemId else itemIdFor(item.sessionKey, item.msgKey, item.ord, item.sha256)
         (id, item.msgKey, item.ord)
     if mergeTarget.isEmpty then
       execUpdate(
@@ -428,8 +437,18 @@ object MediaIndexStore:
           |    WHEN excluded.state='ready' THEN NULL ELSE COALESCE(media_items.missing_reason, excluded.missing_reason) END
           |""".stripMargin,
         Seq(
-          finalId, item.sessionKey, item.scope, item.origin, finalMsgKey, item.ts, finalOrd, item.role,
-          item.name, item.mediaKind, item.sha256, item.state,
+          finalId,
+          item.sessionKey,
+          item.scope,
+          item.origin,
+          finalMsgKey,
+          item.ts,
+          finalOrd,
+          item.role,
+          item.name,
+          item.mediaKind,
+          item.sha256,
+          item.state,
           if item.missingReason.isEmpty then null else item.missingReason
         )
       )
@@ -535,7 +554,9 @@ object MediaIndexStore:
   def decodeCursor(s: String): Option[(Long, Int)] =
     if s == null || s.isEmpty then None
     else
-      scala.util.Try(new String(Base64.getUrlDecoder.decode(s), java.nio.charset.StandardCharsets.UTF_8)).toOption
+      scala.util
+        .Try(new String(Base64.getUrlDecoder.decode(s), java.nio.charset.StandardCharsets.UTF_8))
+        .toOption
         .flatMap(parser.parse(_).toOption)
         .flatMap { j =>
           for
@@ -599,16 +620,19 @@ object MediaIndexStore:
 
   /** 删除会话的全部媒体行（P7：会话删除/清空历史同步）。返回删除的 items 数。 */
   def deleteSessionMedia(conn: Connection, sessionKey: String): Int =
-    val shas = queryAll(conn, "SELECT DISTINCT sha256 FROM media_items WHERE session_key=?", Seq(sessionKey))(_.getString(1))
-      .filter(s => s != null && s.nonEmpty)
+    val shas =
+      queryAll(conn, "SELECT DISTINCT sha256 FROM media_items WHERE session_key=?", Seq(sessionKey))(_.getString(1))
+        .filter(s => s != null && s.nonEmpty)
     val n = execUpdate(conn, "DELETE FROM media_items WHERE session_key=?", Seq(sessionKey))
     execUpdate(conn, "DELETE FROM media_locations WHERE session_key=?", Seq(sessionKey))
     execUpdate(conn, "DELETE FROM media_sources WHERE source_key=?", Seq("session:" + sessionKey))
     execUpdate(conn, "DELETE FROM media_sources WHERE source_key=?", Seq(sessionKey))
     // 孤儿清理：无 item 也无 location 的 asset。
     shas.foreach { sha =>
-      val stillItem = queryOne(conn, "SELECT 1 FROM media_items WHERE sha256=? LIMIT 1", Seq(sha))(_.getInt(1)).isDefined
-      val stillLoc = queryOne(conn, "SELECT 1 FROM media_locations WHERE sha256=? LIMIT 1", Seq(sha))(_.getInt(1)).isDefined
+      val stillItem =
+        queryOne(conn, "SELECT 1 FROM media_items WHERE sha256=? LIMIT 1", Seq(sha))(_.getInt(1)).isDefined
+      val stillLoc =
+        queryOne(conn, "SELECT 1 FROM media_locations WHERE sha256=? LIMIT 1", Seq(sha))(_.getInt(1)).isDefined
       if !stillItem && !stillLoc then execUpdate(conn, "DELETE FROM media_assets WHERE sha256=?", Seq(sha))
     }
     n

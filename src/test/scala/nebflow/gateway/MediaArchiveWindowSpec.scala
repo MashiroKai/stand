@@ -180,7 +180,10 @@ class MediaArchiveWindowSpec extends FunSuite:
       assertEquals(f.hcursor.get[Boolean]("archived").toOption, Some(true))
       assertEquals(f.hcursor.get[Boolean]("hasMore").toOption, Some(true))
       val msgs = f.hcursor.downField("messages").as[List[Json]].toOption.get
-      assertEquals(msgs.map(_.hcursor.get[Long]("ts").toOption.get), List(BaseTs + 30000L, BaseTs + 40000L, BaseTs + 50000L))
+      assertEquals(
+        msgs.map(_.hcursor.get[Long]("ts").toOption.get),
+        List(BaseTs + 30000L, BaseTs + 40000L, BaseTs + 50000L)
+      )
       val target = msgs(1)
       assertEquals(target.hcursor.get[String]("mid").toOption, Some(targetMid))
       assertEquals(target.hcursor.get[String]("role").toOption, Some("user"))
@@ -201,7 +204,11 @@ class MediaArchiveWindowSpec extends FunSuite:
       )
       assertEquals(frames2.size, 1)
       assertEquals(frames2.head.hcursor.downField("requestId").focus, None)
-      assertEquals(frames2.head.hcursor.get[Boolean]("hasMore").toOption, Some(false), "whole small archive fits the window")
+      assertEquals(
+        frames2.head.hcursor.get[Boolean]("hasMore").toOption,
+        Some(false),
+        "whole small archive fits the window"
+      )
       assertEquals(frames2.head.hcursor.downField("messages").as[List[Json]].toOption.get.size, 8)
     }
 

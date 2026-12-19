@@ -95,8 +95,14 @@ class PluginHubContractSpec extends FunSuite:
     assertEquals(idx.schema, 1)
     assertEquals(idx.plugins.map(_.id).sorted, PluginHubContract.ExpectedOfficialIds.sorted)
     List("minimal", "office-viewers").foreach { name =>
-      validateOrFail(PluginHubContract.validateManifest(readJson(fixturesDir / name / "manifest.json")), s"fixtures/$name/manifest.json")
-      validateOrFail(PluginHubContract.validateListing(readJson(fixturesDir / name / "listing.json")), s"fixtures/$name/listing.json")
+      validateOrFail(
+        PluginHubContract.validateManifest(readJson(fixturesDir / name / "manifest.json")),
+        s"fixtures/$name/manifest.json"
+      )
+      validateOrFail(
+        PluginHubContract.validateListing(readJson(fixturesDir / name / "listing.json")),
+        s"fixtures/$name/listing.json"
+      )
     }
 
   test("existing PluginSourceCheck tolerant parser accepts index and manifests (old-client compatibility)"):
@@ -176,7 +182,10 @@ class PluginHubContractSpec extends FunSuite:
     finally os.remove.all(tmp)
 
     val manifest = readJson(pkgDir / "plugin.json")
-    assertEquals(manifest.hcursor.downField("$schema").as[String].toOption, Some("https://mystand.space/schemas/plugin/1.1.0/plugin.schema.json"))
+    assertEquals(
+      manifest.hcursor.downField("$schema").as[String].toOption,
+      Some("https://mystand.space/schemas/plugin/1.1.0/plugin.schema.json")
+    )
     assert(manifest.hcursor.downField("contributes").downField("viewers").as[List[Json]].toOption.exists(_.size == 1))
     val viewers = expected.downField("viewers").as[List[Json]].getOrElse(fail("missing normalized viewers"))
     assertEquals(viewers.size, 1)
@@ -191,15 +200,26 @@ class PluginHubContractSpec extends FunSuite:
   test("office-viewers normalized viewers fixture matches real org.nebflow/viewers.json"):
     val expected = readJson(fixturesDir / "office-viewers" / "expected.json").hcursor
     val viewers = expected.downField("viewers").as[List[Json]].getOrElse(fail("missing normalized viewers"))
-    assertEquals(viewers.map(_.hcursor.downField("id").as[String].toOption).flatten.sorted, List("docx", "pptx", "xlsx"))
+    assertEquals(
+      viewers.map(_.hcursor.downField("id").as[String].toOption).flatten.sorted,
+      List("docx", "pptx", "xlsx")
+    )
     val real = readJson(examplesDir / "office-viewers" / "org.nebflow" / "viewers.json").hcursor
     val declared = real.downField("viewers").as[List[Json]].getOrElse(fail("declared viewers missing"))
     declared.foreach { dv =>
       val dc = dv.hcursor
       val id = dc.downField("id").as[String].getOrElse(fail("declared viewer id missing"))
-      val ev = viewers.find(_.hcursor.downField("id").as[String].toOption.contains(id)).getOrElse(fail(s"missing expected viewer $id"))
-      assertEquals(ev.hcursor.downField("extensions").as[List[String]].toOption, dc.downField("extensions").as[List[String]].toOption)
-      assertEquals(ev.hcursor.downField("permissions").as[List[String]].toOption, dc.downField("permissions").as[List[String]].toOption)
+      val ev = viewers
+        .find(_.hcursor.downField("id").as[String].toOption.contains(id))
+        .getOrElse(fail(s"missing expected viewer $id"))
+      assertEquals(
+        ev.hcursor.downField("extensions").as[List[String]].toOption,
+        dc.downField("extensions").as[List[String]].toOption
+      )
+      assertEquals(
+        ev.hcursor.downField("permissions").as[List[String]].toOption,
+        dc.downField("permissions").as[List[String]].toOption
+      )
       assertEquals(ev.hcursor.downField("entry").as[String].toOption, dc.downField("entry").as[String].toOption)
       assertEquals(ev.hcursor.downField("binary").as[Boolean].toOption, dc.downField("binary").as[Boolean].toOption)
       assertEquals(ev.hcursor.downField("priority").as[Int].toOption, dc.downField("priority").as[Int].toOption)
@@ -269,19 +289,37 @@ class PluginHubContractSpec extends FunSuite:
     assert(errorsOf(missingPlugins).exists(_.contains("plugins is required")))
 
     val firstEntry = validIndexJson.hcursor.downField("plugins").as[List[Json]].toOption.get.head
-    val badPublisher = PluginHubContract.validateIndex(withField(validIndexJson, List("plugins"), Json.arr(
-      withField(firstEntry, List("publisher", "class"), Json.fromString("partner"))
-    )))
+    val badPublisher = PluginHubContract.validateIndex(
+      withField(
+        validIndexJson,
+        List("plugins"),
+        Json.arr(
+          withField(firstEntry, List("publisher", "class"), Json.fromString("partner"))
+        )
+      )
+    )
     assert(errorsOf(badPublisher).exists(_.contains("publisher.class must be one of")))
 
-    val badKind = PluginHubContract.validateIndex(withField(validIndexJson, List("plugins"), Json.arr(
-      withField(firstEntry, List("kind"), Json.arr(Json.fromString("tool")))
-    )))
+    val badKind = PluginHubContract.validateIndex(
+      withField(
+        validIndexJson,
+        List("plugins"),
+        Json.arr(
+          withField(firstEntry, List("kind"), Json.arr(Json.fromString("tool")))
+        )
+      )
+    )
     assert(errorsOf(badKind).exists(_.contains("unknown kind")))
 
-    val badId = PluginHubContract.validateIndex(withField(validIndexJson, List("plugins"), Json.arr(
-      withField(firstEntry, List("id"), Json.fromString("Bad_ID"))
-    )))
+    val badId = PluginHubContract.validateIndex(
+      withField(
+        validIndexJson,
+        List("plugins"),
+        Json.arr(
+          withField(firstEntry, List("id"), Json.fromString("Bad_ID"))
+        )
+      )
+    )
     assert(errorsOf(badId).exists(_.contains("must match 1-64 chars")))
 
   test("manifest contract rejects missing requires / flat minEngine / bad digest / bad format"):
@@ -295,23 +333,37 @@ class PluginHubContractSpec extends FunSuite:
       base,
       v => VersionJson(v).updated(List("minEngine"), Json.fromString("2026.12.0")).removed("requires").json
     )
-    assert(errorsOf(PluginHubContract.validateManifest(flatMinEngine)).exists(_.contains("requires is required")),
-      "flat minEngine (plan v3 wording) is not read by PluginSourceCheck and must be rejected by the contract")
+    assert(
+      errorsOf(PluginHubContract.validateManifest(flatMinEngine)).exists(_.contains("requires is required")),
+      "flat minEngine (plan v3 wording) is not read by PluginSourceCheck and must be rejected by the contract"
+    )
 
-    val badDigest = mapFirstVersion(base, v => mapFirstArtifact(v)(a => withField(a, List("digest"), Json.fromString("ABC"))))
-    assert(errorsOf(PluginHubContract.validateManifest(badDigest)).exists(_.contains("digest must be 64 lowercase hex")))
+    val badDigest =
+      mapFirstVersion(base, v => mapFirstArtifact(v)(a => withField(a, List("digest"), Json.fromString("ABC"))))
+    assert(
+      errorsOf(PluginHubContract.validateManifest(badDigest)).exists(_.contains("digest must be 64 lowercase hex"))
+    )
 
-    val badSha = mapFirstVersion(base, v => mapFirstArtifact(v)(a => withField(a, List("sha256"), Json.fromString("g" * 64))))
+    val badSha =
+      mapFirstVersion(base, v => mapFirstArtifact(v)(a => withField(a, List("sha256"), Json.fromString("g" * 64))))
     assert(errorsOf(PluginHubContract.validateManifest(badSha)).exists(_.contains("sha256 must be 64 lowercase hex")))
 
-    val badFormat = mapFirstVersion(base, v => mapFirstArtifact(v)(a => withField(a, List("format"), Json.fromString("tar"))))
+    val badFormat =
+      mapFirstVersion(base, v => mapFirstArtifact(v)(a => withField(a, List("format"), Json.fromString("tar"))))
     assert(errorsOf(PluginHubContract.validateManifest(badFormat)).exists(_.contains("format must be 'zip'")))
 
-    val zeroSize = mapFirstVersion(base, v => mapFirstArtifact(v)(a => withField(a, List("sizeBytes"), Json.fromInt(0))))
+    val zeroSize =
+      mapFirstVersion(base, v => mapFirstArtifact(v)(a => withField(a, List("sizeBytes"), Json.fromInt(0))))
     assert(errorsOf(PluginHubContract.validateManifest(zeroSize)).exists(_.contains("sizeBytes must be > 0")))
 
-    val badManifestSchema = mapFirstVersion(base, v => VersionJson(v).updated(List("requires", "manifestSchema"), Json.fromString("2.0.0")).json)
-    assert(errorsOf(PluginHubContract.validateManifest(badManifestSchema)).exists(_.contains("manifestSchema must be one of")))
+    val badManifestSchema = mapFirstVersion(
+      base,
+      v => VersionJson(v).updated(List("requires", "manifestSchema"), Json.fromString("2.0.0")).json
+    )
+    assert(
+      errorsOf(PluginHubContract.validateManifest(badManifestSchema))
+        .exists(_.contains("manifestSchema must be one of"))
+    )
 
   test("listing contract rejects missing title / bad status / bad kind / bad extension / bad thirdParty sha"):
     val base = readJson(fixturesDir / "office-viewers" / "listing.json")
@@ -327,18 +379,36 @@ class PluginHubContractSpec extends FunSuite:
     assert(errorsOf(PluginHubContract.validateListing(badKind)).exists(_.contains("unknown kind")))
 
     val emptyDesc = withField(base, List("description"), Json.fromString("   "))
-    assert(errorsOf(PluginHubContract.validateListing(emptyDesc)).exists(_.contains("description must be a non-empty string")))
+    assert(
+      errorsOf(PluginHubContract.validateListing(emptyDesc))
+        .exists(_.contains("description must be a non-empty string"))
+    )
 
-    val localized = withField(base, List("title"), Json.obj("zh" -> Json.fromString("Office 查看器"), "en" -> Json.fromString("Office Viewers")))
+    val localized = withField(
+      base,
+      List("title"),
+      Json.obj("zh" -> Json.fromString("Office 查看器"), "en" -> Json.fromString("Office Viewers"))
+    )
     assert(PluginHubContract.validateListing(localized).isRight, "localized title object must validate")
 
     val badExt = withField(base, List("extensions"), Json.arr(Json.fromString("PPTX")))
     assert(errorsOf(PluginHubContract.validateListing(badExt)).exists(_.contains("invalid extension")))
 
-    val badThirdPartySha = withField(base, List("thirdParty"), Json.arr(
-      withField(base.hcursor.downField("thirdParty").as[List[Json]].toOption.get.head, List("sha256"), Json.fromString("xyz"))
-    ))
-    assert(errorsOf(PluginHubContract.validateListing(badThirdPartySha)).exists(_.contains("sha256 must be 64 lowercase hex")))
+    val badThirdPartySha = withField(
+      base,
+      List("thirdParty"),
+      Json.arr(
+        withField(
+          base.hcursor.downField("thirdParty").as[List[Json]].toOption.get.head,
+          List("sha256"),
+          Json.fromString("xyz")
+        )
+      )
+    )
+    assert(
+      errorsOf(PluginHubContract.validateListing(badThirdPartySha))
+        .exists(_.contains("sha256 must be 64 lowercase hex"))
+    )
 
     val badIcon = withField(base, List("icon"), Json.fromInt(3))
     assert(errorsOf(PluginHubContract.validateListing(badIcon)).exists(_.contains("icon must be a string or null")))

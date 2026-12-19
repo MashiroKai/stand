@@ -9,6 +9,7 @@ import nebflow.shared.{ChatMessageIdentity, JsonArrayStream, UiMessage}
 import java.io.{BufferedWriter, FileOutputStream, OutputStreamWriter}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, StandardCopyOption}
+
 import scala.collection.mutable.ListBuffer
 
 /**
@@ -62,6 +63,7 @@ object HistorySegments:
     windowBaseOrdinal: Int = 0,
     windowHeadKey: Option[String] = None
   ):
+
     def nextGen: Int =
       if segments.isEmpty then 0 else segments.map(_.gen).max + 1
 
@@ -86,6 +88,7 @@ object HistorySegments:
       )
 
   object Manifest:
+
     def fromJson(j: Json): Option[Manifest] =
       val c = j.hcursor
       for
@@ -120,10 +123,13 @@ object HistorySegments:
         )
 
   def historyDir(sessionsDir: os.Path, id: String): os.Path = sessionsDir / id / "history"
+
   def segFile(sessionsDir: os.Path, id: String, gen: Int): os.Path =
     historyDir(sessionsDir, id) / s"seg-$gen.json"
+
   def segIdxFile(sessionsDir: os.Path, id: String, gen: Int): os.Path =
     historyDir(sessionsDir, id) / s"seg-$gen.idx"
+
   def manifestFile(sessionsDir: os.Path, id: String): os.Path =
     historyDir(sessionsDir, id) / "manifest.json"
 
@@ -145,8 +151,7 @@ object HistorySegments:
     val f = manifestFile(sessionsDir, id)
     if !os.exists(f) then None
     else
-      try
-        io.circe.parser.parse(os.read(f)).toOption.flatMap(Manifest.fromJson)
+      try io.circe.parser.parse(os.read(f)).toOption.flatMap(Manifest.fromJson)
       catch case _: Throwable => None
 
   def writeManifest(sessionsDir: os.Path, id: String, m: Manifest): Unit =
@@ -363,7 +368,9 @@ object HistorySegments:
     private def sealCurrent(): Unit =
       if curGen < 0 || curCount == 0 then
         closeQuietly()
-        if tmpPath != null then try if os.exists(tmpPath) then os.remove(tmpPath) catch case _: Throwable => ()
+        if tmpPath != null then
+          try if os.exists(tmpPath) then os.remove(tmpPath)
+          catch case _: Throwable => ()
         tmpPath = null
         curGen = -1
         curCount = 0
@@ -407,7 +414,9 @@ object HistorySegments:
         catch
           case e: Throwable =>
             closeQuietly()
-            if tmpPath != null then try if os.exists(tmpPath) then os.remove(tmpPath) catch case _: Throwable => ()
+            if tmpPath != null then
+              try if os.exists(tmpPath) then os.remove(tmpPath)
+              catch case _: Throwable => ()
             tmpPath = null
             throw e
 
@@ -479,28 +488,32 @@ object HistorySegments:
           val to = math.max(from, math.min(localTo, total))
           if to <= from then Right(Nil)
           else
-            scala.util.Try {
-              val ch = java.nio.channels.FileChannel.open(ioPath, java.nio.file.StandardOpenOption.READ)
-              try
-                val buf = ListBuffer.empty[UiMessage]
-                var i = from
-                while i < to do
-                  val len = (ends(i) - starts(i)).toInt
-                  if len <= 0 then throw new RuntimeException("empty element range")
-                  val raw = new Array[Byte](len)
-                  val bb = java.nio.ByteBuffer.wrap(raw)
-                  var pos = starts(i)
-                  while bb.hasRemaining do
-                    val n = ch.read(bb, pos)
-                    if n < 0 then throw new java.io.EOFException("unexpected EOF reading archive slice")
-                    pos += n
-                  decode[UiMessage](new String(raw, StandardCharsets.UTF_8)) match
-                    case Right(msg) => buf += msg
-                    case Left(err) => throw new RuntimeException(s"archive decode: ${err.getMessage}")
-                  i += 1
-                buf.toList
-              finally ch.close()
-            }.toEither.left.map(_.getMessage)
+            scala.util
+              .Try {
+                val ch = java.nio.channels.FileChannel.open(ioPath, java.nio.file.StandardOpenOption.READ)
+                try
+                  val buf = ListBuffer.empty[UiMessage]
+                  var i = from
+                  while i < to do
+                    val len = (ends(i) - starts(i)).toInt
+                    if len <= 0 then throw new RuntimeException("empty element range")
+                    val raw = new Array[Byte](len)
+                    val bb = java.nio.ByteBuffer.wrap(raw)
+                    var pos = starts(i)
+                    while bb.hasRemaining do
+                      val n = ch.read(bb, pos)
+                      if n < 0 then throw new java.io.EOFException("unexpected EOF reading archive slice")
+                      pos += n
+                    decode[UiMessage](new String(raw, StandardCharsets.UTF_8)) match
+                      case Right(msg) => buf += msg
+                      case Left(err) => throw new RuntimeException(s"archive decode: ${err.getMessage}")
+                    i += 1
+                  buf.toList
+                finally ch.close()
+              }
+              .toEither
+              .left
+              .map(_.getMessage)
         case None =>
           // Sidecar scan failed (should only happen on a malformed/corrupt segment):
           // stream-decode with bounded memory instead of loading the whole file.

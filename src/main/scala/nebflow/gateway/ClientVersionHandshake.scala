@@ -180,7 +180,8 @@ object ClientVersionHandshake:
     if !refreshInFlight.compareAndSet(false, true) then IO.unit
     else
       // #15 合入适配：fetchRaw 已是 IO[Option[String]]（失败观测内建），去双重包装。
-      VersionCheck.fetchRaw(url)
+      VersionCheck
+        .fetchRaw(url)
         .map(raw => raw.flatMap(ReleaseManifest.parse))
         .flatMap { maybe =>
           val w = windowFromManifest(maybe)

@@ -4,6 +4,7 @@ import io.circe.{HCursor, Json}
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+
 import scala.collection.mutable.ListBuffer
 import scala.util.control.NonFatal
 
@@ -27,10 +28,12 @@ object PluginHubContract:
   val SchemaVersion: Int = 1
   val KnownPublisherClasses: List[String] = List("official", "verified", "community")
   val KnownKinds: List[String] = List("agent", "canvas")
+
   val KnownStatuses: List[String] =
     List("draft", "submitted", "in_review", "changes_requested", "published", "rejected", "yanked", "revoked")
   val KnownChannels: List[String] = List("stable", "beta")
   val KnownManifestSchemas: List[String] = List("1.0.0", "1.1.0")
+
   val ExpectedOfficialIds: List[String] = List(
     "browser-use",
     "computer-use",
@@ -250,7 +253,10 @@ object PluginHubContract:
       val publishedAt = strField(c, "publishedAt", ctx, e)
       val notesUrl = optStr(c, "notesUrl")
       val channel = optStr(c, "channel")
-      channel.foreach(ch => if !KnownChannels.contains(ch) then e += s"$ctx.channel must be one of ${KnownChannels.mkString(", ")} (got $ch)")
+      channel.foreach(ch =>
+        if !KnownChannels.contains(ch) then
+          e += s"$ctx.channel must be one of ${KnownChannels.mkString(", ")} (got $ch)"
+      )
       val yanked = c.downField("yanked").focus match
         case None => false
         case Some(j) if j.isBoolean => j.asBoolean.get
@@ -262,7 +268,10 @@ object PluginHubContract:
         case Some(rj) if rj.isObject =>
           val rc = rj.hcursor
           val ms = strField(rc, "manifestSchema", s"$ctx.requires", e)
-          ms.foreach(m => if !KnownManifestSchemas.contains(m) then e += s"$ctx.requires.manifestSchema must be one of ${KnownManifestSchemas.mkString(", ")} (got $m)")
+          ms.foreach(m =>
+            if !KnownManifestSchemas.contains(m) then
+              e += s"$ctx.requires.manifestSchema must be one of ${KnownManifestSchemas.mkString(", ")} (got $m)"
+          )
           val me = rc.downField("minEngine").focus match
             case None => None
             case Some(j) if j.isNull || j.isString => j.asString.map(_.trim).filter(_.nonEmpty)
@@ -354,7 +363,8 @@ object PluginHubContract:
         case Some(_) => List("listing.changelog must be a string, array or null")
       changelogErrors.foreach(e += _)
       val license = optStr(c, "license")
-      val permissionsSummary = stringArrayOrNil(c.downField("permissionsSummary").focus, "listing.permissionsSummary", e)
+      val permissionsSummary =
+        stringArrayOrNil(c.downField("permissionsSummary").focus, "listing.permissionsSummary", e)
       val extensions = c.downField("extensions").focus match
         case None => Nil
         case Some(j) if j.isNull => Nil
@@ -388,7 +398,10 @@ object PluginHubContract:
       val publisher = validatePublisher(c.downField("publisher").focus, "listing.publisher", e)
       val updatedAt = strField(c, "updatedAt", "listing", e)
       val status = strField(c, "status", "listing", e)
-      status.foreach(st => if !KnownStatuses.contains(st) then e += s"listing.status must be one of ${KnownStatuses.mkString(", ")} (got $st)")
+      status.foreach(st =>
+        if !KnownStatuses.contains(st) then
+          e += s"listing.status must be one of ${KnownStatuses.mkString(", ")} (got $st)"
+      )
       val installs = optLongField(c, "installs", "listing", e)
       installs.foreach(n => if n < 0 then e += s"listing.installs must be >= 0 (got $n)")
       val errs = e.result
@@ -614,7 +627,10 @@ object PluginHubContract:
         val id = strField(c, "id", ctx, e)
         val displayName = strField(c, "displayName", ctx, e)
         val cls = strField(c, "class", ctx, e)
-        cls.foreach(k => if !KnownPublisherClasses.contains(k) then e += s"$ctx.class must be one of ${KnownPublisherClasses.mkString(", ")} (got $k)")
+        cls.foreach(k =>
+          if !KnownPublisherClasses.contains(k) then
+            e += s"$ctx.class must be one of ${KnownPublisherClasses.mkString(", ")} (got $k)"
+        )
         val verified = c.downField("verified").focus match
           case None => false
           case Some(v) if v.isBoolean => v.asBoolean.get

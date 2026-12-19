@@ -826,19 +826,22 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
 
       val anchor = query(
         s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id = ? LIMIT 1",
-        ps => { ps.setString(1, conversationId); ps.setLong(2, aroundId) }
+        ps =>
+          ps.setString(1, conversationId); ps.setLong(2, aroundId)
       )
       if anchor.isEmpty then (Nil, false, false, false)
       else
         val beforeRows = query(
           s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id < ? ORDER BY message_id DESC LIMIT ?",
-          ps => { ps.setString(1, conversationId); ps.setLong(2, aroundId); ps.setInt(3, bCount + 1) }
+          ps =>
+            ps.setString(1, conversationId); ps.setLong(2, aroundId); ps.setInt(3, bCount + 1)
         )
         val hasBefore = beforeRows.size > bCount
         val beforeMsgs = beforeRows.take(bCount).reverse
         val afterRows = query(
           s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id > ? ORDER BY message_id ASC LIMIT ?",
-          ps => { ps.setString(1, conversationId); ps.setLong(2, aroundId); ps.setInt(3, aCount + 1) }
+          ps =>
+            ps.setString(1, conversationId); ps.setLong(2, aroundId); ps.setInt(3, aCount + 1)
         )
         val hasAfter = afterRows.size > aCount
         val afterMsgs = afterRows.take(aCount)

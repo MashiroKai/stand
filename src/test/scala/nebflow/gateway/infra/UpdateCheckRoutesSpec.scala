@@ -146,7 +146,14 @@ class UpdateCheckRoutesSpec extends FunSuite:
     sizeBytes: Option[Long] = Some(5000L),
     sizeBytesInvalid: Boolean = false
   ): ManifestArtifact =
-    ManifestArtifact(url = url, sha256 = sha256, sizeBytes = sizeBytes, channel = Some("stable"), buildNumber = None, sizeBytesInvalid = sizeBytesInvalid)
+    ManifestArtifact(
+      url = url,
+      sha256 = sha256,
+      sizeBytes = sizeBytes,
+      channel = Some("stable"),
+      buildNumber = None,
+      sizeBytesInvalid = sizeBytesInvalid
+    )
 
   private def manifest(
     desktopWin: Option[ManifestArtifact] = Some(winArtifact()),
@@ -182,7 +189,10 @@ class UpdateCheckRoutesSpec extends FunSuite:
     assertEquals(c.downField("ok").as[Boolean].toOption, Some(true))
     assertEquals(c.downField("target").downField("version").as[String].toOption, Some("2026.12.20"))
     assertEquals(c.downField("target").downField("webFingerprint").as[String].toOption, Some("wf-1"))
-    assertEquals(c.downField("target").downField("url").as[String].toOption, Some("https://mystand.space/updates/desktop/stand-setup.exe"))
+    assertEquals(
+      c.downField("target").downField("url").as[String].toOption,
+      Some("https://mystand.space/updates/desktop/stand-setup.exe")
+    )
     assertEquals(c.downField("target").downField("sha256").as[String].toOption, Some(ValidSha))
     assertEquals(c.downField("target").downField("sizeBytes").as[Long].toOption, Some(5000L))
     assertEquals(c.downField("manifest").downField("protocolVersion").as[Int].toOption, Some(1))
@@ -195,8 +205,16 @@ class UpdateCheckRoutesSpec extends FunSuite:
     val fp = UpdateCheckRoutes.evaluate(Some(manifest()), "desktop-client", "2026.12.20", Some("wf-0"), "win")
     assertEquals(fp.verdict, "update-available")
     val mobile = UpdateCheckRoutes.evaluate(
-      Some(manifest(desktopWin = None, mobileIos = Some(winArtifact(url = Some("https://mystand.space/updates/mobile/stand.ipa"))))),
-      "mobile-client", "2026.12.19", Some("wf-0"), "ios"
+      Some(
+        manifest(
+          desktopWin = None,
+          mobileIos = Some(winArtifact(url = Some("https://mystand.space/updates/mobile/stand.ipa")))
+        )
+      ),
+      "mobile-client",
+      "2026.12.19",
+      Some("wf-0"),
+      "ios"
     )
     assertEquals(mobile.verdict, "update-available")
   }
@@ -207,45 +225,69 @@ class UpdateCheckRoutesSpec extends FunSuite:
     assert(none.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("manifest")))
     assertEquals(none.json.hcursor.downField("target").focus, Some(Json.Null))
 
-    val noWin = UpdateCheckRoutes.evaluate(Some(manifest(desktopWin = None)), "desktop-client", "2026.12.20", Some("wf-1"), "win")
+    val noWin =
+      UpdateCheckRoutes.evaluate(Some(manifest(desktopWin = None)), "desktop-client", "2026.12.20", Some("wf-1"), "win")
     assertEquals(noWin.verdict, "manifest-incomplete")
-    assert(noWin.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("artifacts.desktop.win")))
+    assert(
+      noWin.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("artifacts.desktop.win"))
+    )
 
-    val noSha = UpdateCheckRoutes.evaluate(Some(manifest(desktopWin = Some(winArtifact(sha256 = None)))), "desktop-client", "2026.12.20", Some("wf-1"), "win")
+    val noSha = UpdateCheckRoutes.evaluate(
+      Some(manifest(desktopWin = Some(winArtifact(sha256 = None)))),
+      "desktop-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "win"
+    )
     assertEquals(noSha.verdict, "manifest-incomplete")
     assert(noSha.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("sha256")))
 
-    val noUi = UpdateCheckRoutes.evaluate(Some(manifest(ui = None)), "desktop-client", "2026.12.20", Some("wf-1"), "win")
+    val noUi =
+      UpdateCheckRoutes.evaluate(Some(manifest(ui = None)), "desktop-client", "2026.12.20", Some("wf-1"), "win")
     assertEquals(noUi.verdict, "manifest-incomplete")
     assert(noUi.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("ui")))
 
     // #5540：missing 纳入 ui.sha256 与 sizeBytes（desktop/android 必填；ios 不要求）。
     val noUiSha = UpdateCheckRoutes.evaluate(
       Some(manifest(ui = Some(UiOk.copy(sha256 = None)))),
-      "desktop-client", "2026.12.20", Some("wf-1"), "win"
+      "desktop-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "win"
     )
     assertEquals(noUiSha.verdict, "manifest-incomplete")
     assert(noUiSha.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("ui.sha256")))
 
     val noSize = UpdateCheckRoutes.evaluate(
       Some(manifest(desktopWin = Some(winArtifact(sizeBytes = None)))),
-      "desktop-client", "2026.12.20", Some("wf-1"), "win"
+      "desktop-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "win"
     )
     assertEquals(noSize.verdict, "manifest-incomplete")
     assert(noSize.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("sizeBytes")))
 
     val noAndroidSize = UpdateCheckRoutes.evaluate(
-      Some(manifest(desktopWin = None, mobileIos = None).copy(
-        mobileArtifacts = Map("android" -> winArtifact(sizeBytes = None))
-      )),
-      "mobile-client", "2026.12.20", Some("wf-1"), "android"
+      Some(
+        manifest(desktopWin = None, mobileIos = None).copy(
+          mobileArtifacts = Map("android" -> winArtifact(sizeBytes = None))
+        )
+      ),
+      "mobile-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "android"
     )
     assertEquals(noAndroidSize.verdict, "manifest-incomplete")
     assert(noAndroidSize.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("sizeBytes")))
 
     val iosNoSize = UpdateCheckRoutes.evaluate(
       Some(manifest(desktopWin = None, mobileIos = Some(winArtifact(sizeBytes = None)))),
-      "mobile-client", "2026.12.20", Some("wf-1"), "ios"
+      "mobile-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "ios"
     )
     assertEquals(iosNoSize.verdict, "up-to-date", "ios 的 sizeBytes 非必填（对齐官网 schema）")
   }
@@ -253,28 +295,44 @@ class UpdateCheckRoutesSpec extends FunSuite:
   test("verdict verify-failed: sha256 mismatch / bad url / bad size / bad ui sha256") {
     val badSha = UpdateCheckRoutes.evaluate(
       Some(manifest(desktopWin = Some(winArtifact(sha256 = Some("deadbeef"))))),
-      "desktop-client", "2026.12.20", Some("wf-1"), "win"
+      "desktop-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "win"
     )
     assertEquals(badSha.verdict, "verify-failed")
     assert(badSha.json.hcursor.downField("invalid").as[List[String]].toOption.exists(_.contains("artifact.sha256")))
 
     val badUrl = UpdateCheckRoutes.evaluate(
       Some(manifest(desktopWin = Some(winArtifact(url = Some("http://mystand.space/x.exe"))))),
-      "desktop-client", "2026.12.20", Some("wf-1"), "win"
+      "desktop-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "win"
     )
     assertEquals(badUrl.verdict, "verify-failed")
     assert(badUrl.json.hcursor.downField("invalid").as[List[String]].toOption.exists(_.contains("artifact.url")))
 
     val badSize = UpdateCheckRoutes.evaluate(
       Some(manifest(desktopWin = Some(winArtifact(sizeBytes = None, sizeBytesInvalid = true)))),
-      "desktop-client", "2026.12.20", Some("wf-1"), "win"
+      "desktop-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "win"
     )
     assertEquals(badSize.verdict, "verify-failed")
     assert(badSize.json.hcursor.downField("invalid").as[List[String]].toOption.exists(_.contains("artifact.sizeBytes")))
 
     val badUiSha = UpdateCheckRoutes.evaluate(
-      Some(manifest(ui = Some(UiManifest(Some("wf-1"), Some("https://mystand.space/updates/ui/manifest.json"), Some("abc"))))),
-      "desktop-client", "2026.12.20", Some("wf-1"), "win"
+      Some(
+        manifest(ui =
+          Some(UiManifest(Some("wf-1"), Some("https://mystand.space/updates/ui/manifest.json"), Some("abc")))
+        )
+      ),
+      "desktop-client",
+      "2026.12.20",
+      Some("wf-1"),
+      "win"
     )
     assertEquals(badUiSha.verdict, "verify-failed")
     assert(badUiSha.json.hcursor.downField("invalid").as[List[String]].toOption.exists(_.contains("ui.sha256")))
@@ -283,7 +341,11 @@ class UpdateCheckRoutesSpec extends FunSuite:
   // ── 路由层（鉴权 + HTTP 形状）──────────────────────────────────────────
 
   test("route: unauthenticated request is rejected 403 with X-Nf-Reason: credential-required") {
-    val body = Json.obj("kind" -> Json.fromString("desktop-client"), "version" -> Json.fromString("2026.12.20"), "platform" -> Json.fromString("win"))
+    val body = Json.obj(
+      "kind" -> Json.fromString("desktop-client"),
+      "version" -> Json.fromString("2026.12.20"),
+      "platform" -> Json.fromString("win")
+    )
     val resp = app(req(body, authed = false)).unsafeRunSync()
     assertEquals(resp.status, Status.Forbidden)
     assertEquals(header(resp, "X-Nf-Reason"), Some("credential-required"))
@@ -300,42 +362,58 @@ class UpdateCheckRoutesSpec extends FunSuite:
   test("route: up-to-date / update-available via manifest fixture; platform aliases normalized") {
     val url = writeFixture(fixtureManifestJson(version = "2026.12.20"))
     withManifestUrl(url) {
-      val upToDate = app(req(Json.obj(
-        "kind" -> Json.fromString("desktop-client"),
-        "version" -> Json.fromString("2026.12.20"),
-        "webFingerprint" -> Json.fromString("wf-1"),
-        "platform" -> Json.fromString("Windows")
-      ))).unsafeRunSync()
+      val upToDate = app(
+        req(
+          Json.obj(
+            "kind" -> Json.fromString("desktop-client"),
+            "version" -> Json.fromString("2026.12.20"),
+            "webFingerprint" -> Json.fromString("wf-1"),
+            "platform" -> Json.fromString("Windows")
+          )
+        )
+      ).unsafeRunSync()
       assertEquals(upToDate.status, Status.Ok)
       val j1 = bodyJson(upToDate)
       assertEquals(verdictOf(j1), Some("up-to-date"))
       assertEquals(j1.hcursor.downField("platform").as[String].toOption, Some("win"), "Windows alias ⇒ win")
       assertEquals(j1.hcursor.downField("target").downField("sha256").as[String].toOption, Some(ValidSha))
 
-      val available = app(req(Json.obj(
-        "kind" -> Json.fromString("desktop-client"),
-        "version" -> Json.fromString("2026.12.19"),
-        "platform" -> Json.fromString("win")
-      ))).unsafeRunSync()
+      val available = app(
+        req(
+          Json.obj(
+            "kind" -> Json.fromString("desktop-client"),
+            "version" -> Json.fromString("2026.12.19"),
+            "platform" -> Json.fromString("win")
+          )
+        )
+      ).unsafeRunSync()
       assertEquals(available.status, Status.Ok)
       assertEquals(verdictOf(bodyJson(available)), Some("update-available"))
 
-      val mobile = app(req(Json.obj(
-        "kind" -> Json.fromString("mobile-client"),
-        "version" -> Json.fromString("2026.12.19"),
-        "platform" -> Json.fromString("iPhone")
-      ))).unsafeRunSync()
+      val mobile = app(
+        req(
+          Json.obj(
+            "kind" -> Json.fromString("mobile-client"),
+            "version" -> Json.fromString("2026.12.19"),
+            "platform" -> Json.fromString("iPhone")
+          )
+        )
+      ).unsafeRunSync()
       assertEquals(mobile.status, Status.Ok)
       val jm = bodyJson(mobile)
       assertEquals(verdictOf(jm), Some("update-available"))
       assertEquals(jm.hcursor.downField("platform").as[String].toOption, Some("ios"), "iPhone alias ⇒ ios")
 
       // #5540：ipad 别名 ⇒ ios。
-      val ipad = app(req(Json.obj(
-        "kind" -> Json.fromString("mobile-client"),
-        "version" -> Json.fromString("2026.12.19"),
-        "platform" -> Json.fromString("iPad")
-      ))).unsafeRunSync()
+      val ipad = app(
+        req(
+          Json.obj(
+            "kind" -> Json.fromString("mobile-client"),
+            "version" -> Json.fromString("2026.12.19"),
+            "platform" -> Json.fromString("iPad")
+          )
+        )
+      ).unsafeRunSync()
       assertEquals(ipad.status, Status.Ok)
       val jp = bodyJson(ipad)
       assertEquals(jp.hcursor.downField("platform").as[String].toOption, Some("ios"), "iPad alias ⇒ ios")
@@ -346,12 +424,16 @@ class UpdateCheckRoutesSpec extends FunSuite:
   test("route: verify-failed propagates via manifest fixture (bad sha256 in manifest)") {
     val url = writeFixture(fixtureManifestJson(winSha = "not-a-valid-sha"))
     withManifestUrl(url) {
-      val resp = app(req(Json.obj(
-        "kind" -> Json.fromString("desktop-client"),
-        "version" -> Json.fromString("2026.12.20"),
-        "webFingerprint" -> Json.fromString("wf-1"),
-        "platform" -> Json.fromString("win")
-      ))).unsafeRunSync()
+      val resp = app(
+        req(
+          Json.obj(
+            "kind" -> Json.fromString("desktop-client"),
+            "version" -> Json.fromString("2026.12.20"),
+            "webFingerprint" -> Json.fromString("wf-1"),
+            "platform" -> Json.fromString("win")
+          )
+        )
+      ).unsafeRunSync()
       assertEquals(resp.status, Status.Ok)
       val j = bodyJson(resp)
       assertEquals(verdictOf(j), Some("verify-failed"))
@@ -361,11 +443,15 @@ class UpdateCheckRoutesSpec extends FunSuite:
 
   test("route: manifest unreachable ⇒ 200 manifest-incomplete (no 5xx, no crash)") {
     withManifestUrl("file:///nonexistent-stage1/update-manifest.json") {
-      val resp = app(req(Json.obj(
-        "kind" -> Json.fromString("desktop-client"),
-        "version" -> Json.fromString("2026.12.20"),
-        "platform" -> Json.fromString("win")
-      ))).unsafeRunSync()
+      val resp = app(
+        req(
+          Json.obj(
+            "kind" -> Json.fromString("desktop-client"),
+            "version" -> Json.fromString("2026.12.20"),
+            "platform" -> Json.fromString("win")
+          )
+        )
+      ).unsafeRunSync()
       assertEquals(resp.status, Status.Ok)
       val j = bodyJson(resp)
       assertEquals(verdictOf(j), Some("manifest-incomplete"))

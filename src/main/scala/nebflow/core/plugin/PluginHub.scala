@@ -6,6 +6,7 @@ import io.circe.syntax.*
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+
 import scala.util.control.NonFatal
 
 /**
@@ -251,7 +252,9 @@ object PluginHub:
       else
         v.asObject.flatMap { obj =>
           val keys = List(locale, locale.take(2), "zh", "en").distinct
-          keys.flatMap(k => obj(k).flatMap(_.asString).map(_.trim).filter(_.nonEmpty)).headOption
+          keys
+            .flatMap(k => obj(k).flatMap(_.asString).map(_.trim).filter(_.nonEmpty))
+            .headOption
             .orElse(obj.values.flatMap(_.asString).map(_.trim).filter(_.nonEmpty).headOption)
         }
     }
@@ -316,7 +319,13 @@ object PluginHub:
         }
 
   /** 市场列表：index + listing 合并、搜索/face/tag 过滤、分页。 */
-  def list(q: String, face: String, tag: String, page: Int, refresh: Boolean = false): IO[Either[String, HubListResult]] =
+  def list(
+    q: String,
+    face: String,
+    tag: String,
+    page: Int,
+    refresh: Boolean = false
+  ): IO[Either[String, HubListResult]] =
     fetchIndex(refresh).flatMap {
       case Left(err) => IO.pure(Left(err))
       case Right(index) =>
@@ -394,8 +403,7 @@ object PluginHub:
    * 任一校验失败 ⇒ 拒装且零副作用（不触碰 plugins/ 与账本）。
    */
   def install(id: String, version: Option[String]): IO[Either[String, String]] =
-    if !PluginRegistry.validPluginName(id) then
-      IO.pure(Left(s"invalid plugin id '$id' ($CodeIdNotFound)"))
+    if !PluginRegistry.validPluginName(id) then IO.pure(Left(s"invalid plugin id '$id' ($CodeIdNotFound)"))
     else
       fetchManifest(id, refresh = true).flatMap {
         case Left(err) =>
@@ -410,15 +418,15 @@ object PluginHub:
                 case None =>
                   IO.pure(
                     Left(
-                      s"version '$v' of '$id' is not listed in the hub manifest (available: ${
-                          manifest.versions.map(_.version).mkString(", ")
-                        }) ($CodeVersionNotFound)"
+                      s"version '$v' of '$id' is not listed in the hub manifest (available: ${manifest.versions.map(_.version).mkString(", ")}) ($CodeVersionNotFound)"
                     )
                   )
                 case Some(ventry) =>
                   ventry.artifacts.find(_.usableForZipInstall) match
                     case None =>
-                      IO.pure(Left(s"version '$id@$v' has no usable zip artifact in the hub manifest ($CodeArtifactUnusable)"))
+                      IO.pure(
+                        Left(s"version '$id@$v' has no usable zip artifact in the hub manifest ($CodeArtifactUnusable)")
+                      )
                     case Some(hubArtifact) =>
                       verifyAgainstInstallSource(id, v, hubArtifact).flatMap {
                         case Left(err) => IO.pure(Left(err))
@@ -446,7 +454,9 @@ object PluginHub:
               case Right((manifest, _)) =>
                 manifest.versions.find(_.version == version).flatMap(_.artifacts.find(_.usableForZipInstall)) match
                   case None =>
-                    IO.pure(Left(s"version $id@$version is missing from the install-source manifest ($CodeVersionNotFound)"))
+                    IO.pure(
+                      Left(s"version $id@$version is missing from the install-source manifest ($CodeVersionNotFound)")
+                    )
                   case Some(srcArtifact) =>
                     val hubSha = hubArtifact.sha256.map(_.toLowerCase)
                     val srcSha = srcArtifact.sha256.map(_.toLowerCase)
@@ -524,11 +534,16 @@ object PluginHub:
           val core = v.trim.stripPrefix("v").takeWhile(_ != '-')
           core.nonEmpty && core.split('.').map(_.toLongOption).forall(_.isDefined)
         if !parseable(min) || !parseable(engineVersion) then true
-        else try nebflow.core.hotupdate.VersionCheck.compareVersions(engineVersion, min) >= 0
-        catch case NonFatal(_) => true
+        else
+          try nebflow.core.hotupdate.VersionCheck.compareVersions(engineVersion, min) >= 0
+          catch case NonFatal(_) => true
 
   /** 市场列表单条投影：index 字段 + listing 摘要 + 安装态（installed/updateAvailable/compatible）。 */
-  def listedPluginJson(entry: IndexEntry, listing: Option[HubListing], installed: Option[PluginRegistry.PluginDef]): Json =
+  def listedPluginJson(
+    entry: IndexEntry,
+    listing: Option[HubListing],
+    installed: Option[PluginRegistry.PluginDef]
+  ): Json =
     val title = listing.flatMap(l => localizedText(l.title, "zh"))
     val summary = listing.flatMap(l => localizedText(l.summary, "zh")).orElse(entry.summary)
     val kinds = (entry.kind ++ listing.map(_.kind).getOrElse(Nil)).distinct

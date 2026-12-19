@@ -70,6 +70,7 @@ private[neblink] case class LoginResponse(
   /** #5540: optional registered-client snapshot next to `peers`; absent ⇒ Nil. */
   clients: List[nebflow.shared.ClientDeviceInfo] = Nil
 )
+
 // private[neblink]（M3 ③）：线解码对齐 spec 直接消费该 wire 类型（防字段漂移的
 // 验收面）——包内可见，包外仍不可见。
 private[neblink] case class HeartbeatResponse(

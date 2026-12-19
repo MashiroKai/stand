@@ -114,8 +114,7 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
       assertEquals(m2.segments.map(_.count), List(16, 1), "32 MB soft cap seals the segment before the 17th row")
       assert(m2.segments.head.bytes <= HistorySegments.SegmentMaxBytes, "sealed segment stays within the byte cap")
       assertEquals(m2.archivedCount, 17)
-    finally
-      os.remove.all(os.Path(tmp))
+    finally os.remove.all(os.Path(tmp))
 
   // ── 2. pre-trim ordering + content exact ──────────────────────────────────
 
@@ -216,7 +215,9 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
 
   // ── 4. lostBefore accounting & unknown shape ──────────────────────────────
 
-  test("lostBefore is exact for new sessions, unknown (null + lostBeforeUnknown) for pre-B2 trimmed sessions, and honors lostCount"):
+  test(
+    "lostBefore is exact for new sessions, unknown (null + lostBeforeUnknown) for pre-B2 trimmed sessions, and honors lostCount"
+  ):
     withTempStore { (store0, sessionsDir, tasksDir) =>
       val s = SessionStore(sessionsDir, tasksDir)
       val sidNew = s.createSession("new-exact").unsafeRunSync().id
@@ -423,7 +424,7 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
           None,
           Some("ws-req")
         )
-        _ = {
+        _ =
           assertEquals(ws.hcursor.get[String]("type").toOption, Some("historyPage"))
           assertEquals(ws.hcursor.get[String]("status").toOption, Some("ok"))
           // old fields
@@ -440,7 +441,6 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
           assertEquals(ws.hcursor.get[Boolean]("lostBeforeUnknown").toOption, Some(false))
           assertEquals(ws.hcursor.get[Int]("windowBaseOrdinal").toOption, Some(100))
           assertEquals(ws.hcursor.get[Boolean]("archiveDegraded").toOption, Some(false))
-        }
         // legacy unknown shape over WS
         _ <- IO.blocking {
           os.write.over(sessionsDir / "legacy-ws.ui.json", (1 to 1600).map(um).toList.asJson.noSpaces)
@@ -454,10 +454,9 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
           None,
           Some("ws-legacy")
         )
-        _ = {
+        _ =
           assert(wsLegacy.hcursor.downField("lostBefore").focus.exists(_.isNull), "unknown loss count is JSON null")
           assertEquals(wsLegacy.hcursor.get[Boolean]("lostBeforeUnknown").toOption, Some(true))
-        }
         // REST route over the real HttpRoutes with a temp store
         restRoot = Files.createTempDirectory("session-archive-rest")
         restSessions = os.Path(restRoot.resolve("sessions"))
@@ -500,7 +499,12 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
         }
         _ <- IO.blocking {
           if Files.exists(restRoot) then
-            Files.walk(restRoot).sorted(java.util.Comparator.reverseOrder()).iterator().asScala.foreach(Files.deleteIfExists)
+            Files
+              .walk(restRoot)
+              .sorted(java.util.Comparator.reverseOrder())
+              .iterator()
+              .asScala
+              .foreach(Files.deleteIfExists)
         }
       yield ()
       end for
@@ -508,7 +512,9 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
 
   // ── 8. locate* across archive / window / missing ──────────────────────────
 
-  test("locateUiMessageIndex and locateUiMessageIndexByMid resolve archive, active window, and missing in global ordinals"):
+  test(
+    "locateUiMessageIndex and locateUiMessageIndexByMid resolve archive, active window, and missing in global ordinals"
+  ):
     withTempStore { (store0, sessionsDir, tasksDir) =>
       val s = SessionStore(sessionsDir, tasksDir)
       val sid = s.createSession("locate-archive").unsafeRunSync().id
@@ -595,14 +601,13 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
         crossSeg.messages.map(_.asInstanceOf[UiMessage.User].text),
         (1971 to 2020).map(i => s"m-$i").toList
       )
-      _ = {
+      _ =
         assertEquals(all.size, total, "walk collected every message exactly once")
         assertEquals(all.map(_.asInstanceOf[UiMessage.User].text), (1 to total).map(i => s"m-$i").toList)
         assertEquals(all.distinct.size, total)
         assertEquals(pages.size, 84, "4200 / 50 = 84 pages")
         assert(pages.head._1 == 4150 && pages.head._2 == 50)
         assert(pages.last._1 == 0 && pages.last._2 == 50)
-      }
       readout =
         s"E2E_ARCHIVE_READOUT total=$total pages=${pages.size} pageSize=50 " +
           s"archivedCount=${manifest.archivedCount} segments=${manifest.segments.map(_.count).mkString("+")} " +

@@ -85,7 +85,10 @@ class VersionCheckManifestSpec extends CatsEffectSuite:
     val m = ReleaseManifest.parse(raw).getOrElse(fail("manifest must parse"))
     assertEquals(m.protocolVersion, 2)
     assertEquals(m.minClientVersion, Some("2026.11.1"))
-    assertEquals(m.ui, Some(UiManifest(Some("wf-1"), Some("https://mystand.space/updates/ui/manifest.json"), Some(sha))))
+    assertEquals(
+      m.ui,
+      Some(UiManifest(Some("wf-1"), Some("https://mystand.space/updates/ui/manifest.json"), Some(sha)))
+    )
     assertEquals(m.desktopArtifacts.keySet, Set("win"), "platform keys are lowercased")
     assertEquals(m.desktopArtifacts("win").sha256, Some(sha))
     assertEquals(m.desktopArtifacts("win").sizeBytes, Some(5000L))
@@ -96,7 +99,8 @@ class VersionCheckManifestSpec extends CatsEffectSuite:
   }
 
   test("parse: 旧清单缺新字段 ⇒ 缺省值（protocolVersion=1，ui/desktop/mobile 空）") {
-    val raw = """{"schema":1,"channel":"stable","version":"2026.10.20","artifacts":{"jar":{"url":"https://x/a.jar","sha256":"aabb","sizeBytes":1}}}"""
+    val raw =
+      """{"schema":1,"channel":"stable","version":"2026.10.20","artifacts":{"jar":{"url":"https://x/a.jar","sha256":"aabb","sizeBytes":1}}}"""
     val m = ReleaseManifest.parse(raw).getOrElse(fail("legacy manifest must parse"))
     assertEquals(m.protocolVersion, 1)
     assertEquals(m.minClientVersion, None)

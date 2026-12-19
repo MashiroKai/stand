@@ -275,7 +275,8 @@ object ReleaseManifest:
         jarUrl = jar.downField("url").as[String].toOption.map(_.trim).filter(_.nonEmpty),
         jarSha256 = jar.downField("sha256").as[String].toOption.map(_.trim.toLowerCase).filter(_.nonEmpty),
         jarSizeBytes = jar.downField("sizeBytes").as[Long].toOption.filter(_ > 0),
-        minCompatibleEngine = obj.hcursor.downField("minCompatibleEngine").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+        minCompatibleEngine =
+          obj.hcursor.downField("minCompatibleEngine").as[String].toOption.map(_.trim).filter(_.nonEmpty),
         protocolVersion = obj.hcursor.downField("protocolVersion").as[Int].toOption.filter(_ > 0).getOrElse(1),
         minClientVersion = nonEmptyStr(obj.hcursor, "minClientVersion"),
         ui = uiJson.filter(_.isObject).map { j =>

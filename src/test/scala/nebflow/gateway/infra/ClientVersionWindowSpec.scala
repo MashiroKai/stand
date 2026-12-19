@@ -71,7 +71,8 @@ class ClientVersionWindowSpec extends FunSuite:
   }
 
   test("fallback window: 读不到清单 ⇒ 政策兜底下界（不是引擎版本本身），协议号基线 1") {
-    val expectedFloor = ClientVersionHandshake.policyFloor(EngineVersion.string)
+    val expectedFloor = ClientVersionHandshake
+      .policyFloor(EngineVersion.string)
       .getOrElse(EngineVersion.string)
     val w = ClientVersionHandshake.windowFromManifest(None)
     assertEquals(w.minClientVersion, expectedFloor)
@@ -119,7 +120,10 @@ class ClientVersionWindowSpec extends FunSuite:
     )
     val w = ClientVersionHandshake.windowFromManifest(Some(m))
     assertEquals(w.minClientVersion, ClientVersionHandshake.derivedFloor)
-    assertEquals(w.minClientVersion, ClientVersionHandshake.policyFloor(EngineVersion.string).getOrElse(EngineVersion.string))
+    assertEquals(
+      w.minClientVersion,
+      ClientVersionHandshake.policyFloor(EngineVersion.string).getOrElse(EngineVersion.string)
+    )
     assertEquals(w.minCompatibleEngine, "2026.10.1")
     assertEquals(w.protocolVersion, 4)
   }

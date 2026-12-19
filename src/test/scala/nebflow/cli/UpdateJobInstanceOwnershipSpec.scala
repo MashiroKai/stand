@@ -153,7 +153,9 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
     finally os.remove.all(root)
   }
 
-  test("req1 (P0): account root reads .pid/.pid.meta from the effective root (account root), never the host root's ledger") {
+  test(
+    "req1 (P0): account root reads .pid/.pid.meta from the effective root (account root), never the host root's ledger"
+  ) {
     val host = tmpRoot("ownership-acct-")
     try
       val acct = host / "accounts" / "acct-a"

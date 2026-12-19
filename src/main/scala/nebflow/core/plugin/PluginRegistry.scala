@@ -1420,24 +1420,25 @@ object PluginRegistry:
           case None => None
       viewerContributions <- inlineViewers match
         case Some(vjson) => (Right(Some(vjson)): Either[(String, String), Option[Json]])
-        case None => viewersPath match
-          case None => (Right(None): Either[(String, String), Option[Json]])
-          case Some(p) =>
-            val size = os.size(p)
-            if size > MaxViewerDeclarationBytes then
-              warnings +=
-                s"viewers.json is $size bytes, over the $MaxViewerDeclarationBytes-byte inline declaration cap — viewer contribution ignored (serve heavy executor assets via /api/plugin-assets, not the control plane)"
-              (Right(None): Either[(String, String), Option[Json]])
-            else
-              io.circe.parser.parse(os.read(p)) match
-                case Left(err) =>
-                  warnings += s"viewers.json unparseable (${err.message}) — viewer contribution ignored"
-                  (Right(None): Either[(String, String), Option[Json]])
-                case Right(vjson) if !vjson.isObject =>
-                  warnings += s"viewers.json must contain a top-level object — viewer contribution ignored"
-                  (Right(None): Either[(String, String), Option[Json]])
-                case Right(vjson) =>
-                  (Right(Some(vjson)): Either[(String, String), Option[Json]])
+        case None =>
+          viewersPath match
+            case None => (Right(None): Either[(String, String), Option[Json]])
+            case Some(p) =>
+              val size = os.size(p)
+              if size > MaxViewerDeclarationBytes then
+                warnings +=
+                  s"viewers.json is $size bytes, over the $MaxViewerDeclarationBytes-byte inline declaration cap — viewer contribution ignored (serve heavy executor assets via /api/plugin-assets, not the control plane)"
+                (Right(None): Either[(String, String), Option[Json]])
+              else
+                io.circe.parser.parse(os.read(p)) match
+                  case Left(err) =>
+                    warnings += s"viewers.json unparseable (${err.message}) — viewer contribution ignored"
+                    (Right(None): Either[(String, String), Option[Json]])
+                  case Right(vjson) if !vjson.isObject =>
+                    warnings += s"viewers.json must contain a top-level object — viewer contribution ignored"
+                    (Right(None): Either[(String, String), Option[Json]])
+                  case Right(vjson) =>
+                    (Right(Some(vjson)): Either[(String, String), Option[Json]])
 
       // M1（SPEC §2.3）：把 viewers.json 规范化为 ViewerContribution[]（id 缺省取
       // name、fullId = <plugin>/<id>、extensions 小写带点、未知权限剔除、entry

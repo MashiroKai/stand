@@ -124,7 +124,10 @@ class GenerateImageToolSpec extends munit.FunSuite:
         val name = item.get[String]("name").toOption.get
         assert(name.startsWith("img-") && name.endsWith(".png"), s"unexpected name: $name")
         assertEquals(item.get[String]("ext").toOption, Some("png"))
-        assert(path.startsWith((tmp / "uploads" / "sess-genimg").toString), s"P4 stable path must land under uploads/<sid>: $path")
+        assert(
+          path.startsWith((tmp / "uploads" / "sess-genimg").toString),
+          s"P4 stable path must land under uploads/<sid>: $path"
+        )
         assert(os.exists(os.Path(path, os.pwd)), s"saved image missing at $path")
         assertEquals(os.read.bytes(os.Path(path, os.pwd)).toList, PngBytes.toList)
         // 原 imagegen/ 文件保留不删

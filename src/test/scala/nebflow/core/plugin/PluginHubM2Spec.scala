@@ -22,6 +22,7 @@ class PluginHubM2Spec extends FunSuite:
 
   private var prevRoot: os.Path = os.Path("/tmp")
   private var home: os.Path = os.Path("/tmp")
+
   private val propKeys = List(
     "nebflow.plugins.hubBaseUrl",
     "nebflow.plugins.hubCacheTtlMs",
@@ -180,7 +181,10 @@ class PluginHubM2Spec extends FunSuite:
   private def setHubEndpoints(fixture: FixtureHttp): Unit =
     System.setProperty("nebflow.plugins.hubBaseUrl", s"${fixture.base}/hub")
     System.setProperty("nebflow.plugins.indexUrl", s"${fixture.base}/plugins/index.json")
-    System.setProperty("nebflow.plugins.indexFallbackUrl", s"http://127.0.0.1:${FixtureHttp.deadPort()}/plugins/index.json")
+    System.setProperty(
+      "nebflow.plugins.indexFallbackUrl",
+      s"http://127.0.0.1:${FixtureHttp.deadPort()}/plugins/index.json"
+    )
 
   // ── 契约校验：12 个 listing 初稿与 goldens 都在 → 抽查解析路径 ──────────
 
@@ -311,7 +315,11 @@ class PluginHubM2Spec extends FunSuite:
 
       val byFace = PluginHub.list("", "canvas", "", 1).unsafeRunSync().toOption.get
       assertEquals(byFace.plugins.map(_.entry.id), List("canvas-pack"))
-      val byTag = PluginHub.list("", "", "search", 1).unsafeRunSync().toOption.get // 多余的 "" 实参删除（list 现为 (q, face, tag, page, refresh) 五参）
+      val byTag = PluginHub
+        .list("", "", "search", 1)
+        .unsafeRunSync()
+        .toOption
+        .get // 多余的 "" 实参删除（list 现为 (q, face, tag, page, refresh) 五参）
       assertEquals(byTag.plugins.map(_.entry.id), List("agent-pack"))
       val byQ = PluginHub.list("画布", "", "", 1).unsafeRunSync().toOption.get
       assertEquals(byQ.plugins.map(_.entry.id), List("canvas-pack"))
@@ -379,8 +387,8 @@ class PluginHubM2Spec extends FunSuite:
         200,
         """{"schema":1,"id":"canvas-pack","sequence":45,"versions":[{"version":"1.2.0","publishedAt":"2026-12-19T00:00:00Z",
           |"requires":{"minEngine":"2026.12.0","manifestSchema":"1.0.0"},
-          |"artifacts":[{"format":"zip","sizeBytes":10,"sha256":"aa","digest":"bb","url":"https://example/x.zip"}]}]}"""
-          .stripMargin.replaceAll("\n", "")
+          |"artifacts":[{"format":"zip","sizeBytes":10,"sha256":"aa","digest":"bb","url":"https://example/x.zip"}]}]}""".stripMargin
+          .replaceAll("\n", "")
       )
       fixture.serve("/hub/bad-schema/listing.json", 200, """{"schema":2,"id":"bad-schema"}""")
       setHubEndpoints(fixture)

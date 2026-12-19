@@ -93,8 +93,7 @@ class SessionRoutesFileChangesSpec extends CatsEffectSuite:
         Some(Json.obj("key" -> "0123456789abcdef0123456789abcdef".asJson, "files" -> 1.asJson, "bytes" -> 123.asJson))
       )
       os.write.over(sessionsDir / s"$sid.ui.json", List[UiMessage](row).asJson.noSpaces)
-      for
-        res <- SessionRoutes.queryFileChanges(store, sid, None, None, None, Some(300L))
+      for res <- SessionRoutes.queryFileChanges(store, sid, None, None, None, Some(300L))
       yield
         assert(res.isLeft, "missing sidecar must not fabricate a payload from the lightweight summary")
         assertEquals(res.left.toOption.get.hcursor.get[Boolean]("found").toOption, Some(false))

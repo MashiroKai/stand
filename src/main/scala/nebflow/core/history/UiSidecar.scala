@@ -11,6 +11,7 @@ object UiSidecar:
 
   val Magic: Int = 0x4e464958
   val Version: Int = 1
+
   /** 台账 #5566 合入：批2 侧车版本（头部长 36，多 8 字节首尾采样 hash）。 */
   val VersionV2: Int = 2
   private val SampleBytes: Int = 256
@@ -42,11 +43,13 @@ object UiSidecar:
 
   /** [[sampleHashOfChannel]] 的按路径封装（文件缺失/不可读时返回 0，由读侧校验兜底）。 */
   def sampleHash(dataPath: java.nio.file.Path): Long =
-    scala.util.Try {
-      val ch = java.nio.channels.FileChannel.open(dataPath, java.nio.file.StandardOpenOption.READ)
-      try sampleHashOfChannel(ch, ch.size())
-      finally ch.close()
-    }.getOrElse(0L)
+    scala.util
+      .Try {
+        val ch = java.nio.channels.FileChannel.open(dataPath, java.nio.file.StandardOpenOption.READ)
+        try sampleHashOfChannel(ch, ch.size())
+        finally ch.close()
+      }
+      .getOrElse(0L)
 
   /**
    * Streaming JSON array element-offset scanner: reads `path` in 64KB chunks

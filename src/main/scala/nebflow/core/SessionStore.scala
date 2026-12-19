@@ -943,7 +943,9 @@ class SessionStore(
                     IO.blocking(os.size(f)))
                     .map(newSize => List((f.last, oldSize, newSize, cached.length, reduced.length)))
                 case Left(err) =>
-                  logger.warn(s"history archive failed for $id during warm shrink (file left untrimmed): ${err.getMessage}") *>
+                  logger.warn(
+                    s"history archive failed for $id during warm shrink (file left untrimmed): ${err.getMessage}"
+                  ) *>
                     markArchiveDegraded(id) *>
                     IO.pure(List((f.last, oldSize, oldSize, cached.length, reduced.length)))
               }
@@ -1035,8 +1037,7 @@ class SessionStore(
     val (loaded, _) = HistorySegments.loadManifest(sessionsDir, id)
     val manifestExistsNow = os.exists(manifestPath)
     val base =
-      if !hadManifest && !manifestExistsNow then
-        loaded.copy(lostUnknown = loaded.lostUnknown || total >= cap)
+      if !hadManifest && !manifestExistsNow then loaded.copy(lostUnknown = loaded.lostUnknown || total >= cap)
       else loaded
     val prefixSkipEither: Either[String, Int] =
       if base.archivedCount <= 0 then Right(0)
@@ -2358,9 +2359,9 @@ class SessionStore(
                 nebflow.core.media.MediaIndexStore.deleteSessionMedia(conn, id)
               }
             catch case _: Throwable => ()
-            // #38 Layer C (2026-09-01): tool-results 目录（M3 落盘的超大结果
-            // 全文）随会话删除——此前残留，重启后 recoverOrphans 无从知道，
-            // 但磁盘上永久占着空间；一并删除保证「删干净」。
+              // #38 Layer C (2026-09-01): tool-results 目录（M3 落盘的超大结果
+              // 全文）随会话删除——此前残留，重启后 recoverOrphans 无从知道，
+              // 但磁盘上永久占着空间；一并删除保证「删干净」。
             val trd = PathUtil.dataRoot / "tool-results" / id
             if os.exists(trd) then os.remove.all(trd)
             // 消息身份牌映射（msgtokens 批 2026-10-31）：<sid>/msg-tokens.jsonl 随会话
@@ -4710,7 +4711,9 @@ class SessionStore(
             if updated != manifest then
               IO.blocking {
                 try HistorySegments.writeManifest(sessionsDir, id, updated)
-                catch case e: Throwable => logger.warnSync(s"history archive manifest update failed for $id: ${e.getMessage}")
+                catch
+                  case e: Throwable =>
+                    logger.warnSync(s"history archive manifest update failed for $id: ${e.getMessage}")
               }
             else IO.unit
           val refreshCache =
@@ -4765,30 +4768,28 @@ class SessionStore(
     val b = math.max(a, math.min(to, total))
     if b <= a then Right(Nil)
     else
-      scala.util
-        .Try {
-          val ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
-          try
-            val buf = List.newBuilder[UiMessage]
-            var i = a
-            while i < b do
-              val len = (ends(i) - starts(i)).toInt
-              if len <= 0 then throw new RuntimeException("empty element range")
-              val raw = new Array[Byte](len)
-              val bb = java.nio.ByteBuffer.wrap(raw)
-              var pos = starts(i)
-              while bb.hasRemaining do
-                val n = ch.read(bb, pos)
-                if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
-                pos += n
-              decode[UiMessage](new String(raw, java.nio.charset.StandardCharsets.UTF_8)) match
-                case Right(msg) => buf += msg
-                case Left(err) => throw new RuntimeException(s"ui.json slice decode: ${err.getMessage}")
-              i += 1
-            buf.result()
-          finally ch.close()
-        }
-        .toEither
+      scala.util.Try {
+        val ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
+        try
+          val buf = List.newBuilder[UiMessage]
+          var i = a
+          while i < b do
+            val len = (ends(i) - starts(i)).toInt
+            if len <= 0 then throw new RuntimeException("empty element range")
+            val raw = new Array[Byte](len)
+            val bb = java.nio.ByteBuffer.wrap(raw)
+            var pos = starts(i)
+            while bb.hasRemaining do
+              val n = ch.read(bb, pos)
+              if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
+              pos += n
+            decode[UiMessage](new String(raw, java.nio.charset.StandardCharsets.UTF_8)) match
+              case Right(msg) => buf += msg
+              case Left(err) => throw new RuntimeException(s"ui.json slice decode: ${err.getMessage}")
+            i += 1
+          buf.result()
+        finally ch.close()
+      }.toEither
 
   private def sidecarWindowAccess(
     sessionId: String,
@@ -5047,15 +5048,16 @@ class SessionStore(
         val (kept, updated, dropped) = HistorySegments.reconcileWindow(sessionsDir, sessionId, loaded, all)
         if updated != loaded then
           try HistorySegments.writeManifest(sessionsDir, sessionId, updated)
-          catch case e: Throwable => logger.warnSync(s"history archive manifest update failed for $sessionId: ${e.getMessage}")
+          catch
+            case e: Throwable =>
+              logger.warnSync(s"history archive manifest update failed for $sessionId: ${e.getMessage}")
         if dropped > 0 then
           logger.warnSync(s"history archive recovery: dropped $dropped already-archived prefix row(s) for $sessionId")
         (kept, updated, dropped)
       }.flatMap { case (kept, updated, dropped) =>
         (if dropped > 0 then
            uiCacheState.get.flatMap { st =>
-             if st.getVec(sessionId).isDefined then
-               updateUiCache(sessionId, kept, dirty = st.dirty.contains(sessionId))
+             if st.getVec(sessionId).isDefined then updateUiCache(sessionId, kept, dirty = st.dirty.contains(sessionId))
              else IO.unit
            }
          else IO.unit).as((kept, updated))
@@ -5166,7 +5168,9 @@ class SessionStore(
               if exact >= 0 then exactMsg
               else if best >= 0 then bestMsg
               else None
-            picked.flatMap(msg => ChatMessageIdentity.midOf(msg).map(canonical => (if exact >= 0 then exact else best, total, canonical)))
+            picked.flatMap(msg =>
+              ChatMessageIdentity.midOf(msg).map(canonical => (if exact >= 0 then exact else best, total, canonical))
+            )
           }
         yield result).handleErrorWith(_ => IO.pure(None))
 
@@ -5229,7 +5233,9 @@ class SessionStore(
         if os.exists(hist) then os.remove.all(hist)
         // 台账 #5496：旁路 sidecar 目录随会话一并删除（含清空历史/硬删/软删 TTL 清理）。
         FileChangesOffload.deleteSidecars(sessionsDir, sessionId)
-      } *> clearArchiveDegraded(sessionId) *> uiCacheState.modify(st => (st.removeAll(sessionId), ())) *> pendingUiShadow.update(
+      } *> clearArchiveDegraded(sessionId) *> uiCacheState.modify(st =>
+        (st.removeAll(sessionId), ())
+      ) *> pendingUiShadow.update(
         _ - sessionId
       )).uncancelable
     })

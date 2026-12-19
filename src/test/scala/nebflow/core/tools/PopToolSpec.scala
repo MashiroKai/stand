@@ -34,9 +34,11 @@ class PopToolSpec extends FunSuite:
   private val tempDataRoot: os.Path =
     os.pwd / "target" / s"test-pop-data-root-${java.util.UUID.randomUUID().toString.take(6)}"
   private val originalDataRoot = nebflow.shared.PathUtil.dataRoot
+
   override def beforeAll(): Unit =
     nebflow.shared.PathUtil.setDataRoot(tempDataRoot)
     os.makeDir.all(tempDataRoot)
+
   override def afterAll(): Unit =
     nebflow.shared.PathUtil.setDataRoot(originalDataRoot)
 

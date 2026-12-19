@@ -2795,7 +2795,9 @@ private[gateway] object PresenceRoutes:
       // sha256/digest（不一致拒装零副作用），通过才走既有 installOfficial。
       case req @ POST -> Root / "plugins" / "hub" / id / "install" =>
         withAuth(req) {
-          req.as[Json].attempt
+          req
+            .as[Json]
+            .attempt
             .map(_.toOption.flatMap(_.hcursor.get[String]("version").toOption).map(_.trim).filter(_.nonEmpty))
             .flatMap { versionOpt =>
               nebflow.core.plugin.PluginHub.install(id, versionOpt).flatMap {

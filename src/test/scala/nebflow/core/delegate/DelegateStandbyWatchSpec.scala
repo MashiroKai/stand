@@ -128,7 +128,10 @@ class DelegateStandbyWatchSpec extends CatsEffectSuite:
       resources <- SpecResources.mkResources(system, tempRoot, new SilentLlm).map(_.copy(actorSystem = system))
       _ <- resources.agentRegistry.update(
         _.updated(rootId, AgentRecord(rootId, rootRef, AgentKind.Root, rootId))
-          .updated(delegateId, AgentRecord(delegateId, delegateRef, AgentKind.Delegate, rootId, status = AgentStatus.Idle))
+          .updated(
+            delegateId,
+            AgentRecord(delegateId, delegateRef, AgentKind.Delegate, rootId, status = AgentStatus.Idle)
+          )
       )
       _ = DelegateRegistry.put(record(delegateId, since))
       sent <- Ref.of[IO, Map[String, (Long, Set[String])]](Map.empty)
@@ -155,12 +158,14 @@ class DelegateStandbyWatchSpec extends CatsEffectSuite:
       assert(external.forall(_.payload.contains("<system-reminder>")))
       assert(external.forall(_.payload.contains("waitFor: root approval")))
       assertEquals(delegated, Nil)
-    run.guarantee(system.stopAll.handleErrorWith(_ => IO.unit)).guarantee(IO {
-      previousWatch match
-        case Some(value) => sys.props.update("nebflow.delegate.standby.watchEnabled", value)
-        case None => sys.props.remove("nebflow.delegate.standby.watchEnabled")
-      ()
-    })
+    run
+      .guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
+      .guarantee(IO {
+        previousWatch match
+          case Some(value) => sys.props.update("nebflow.delegate.standby.watchEnabled", value)
+          case None => sys.props.remove("nebflow.delegate.standby.watchEnabled")
+        ()
+      })
   }
 
 end DelegateStandbyWatchSpec

@@ -521,7 +521,11 @@ class HealthRoutesSpec extends FunSuite:
     assert(compat.succeeded, "缺头也并 clientCompat 键（旧壳收到升级提示，只加不删）")
     assertEquals(compat.downField("reported").focus, Some(Json.Null), "缺头不猜版本：reported:null")
     assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(true), "旧壳 ⇒ 提示升级")
-    assertEquals(compat.downField("min").as[String].toOption, Some(ClientVersionHandshake.fallbackWindow.minClientVersion), "缺省窗口 = 政策兜底下界")
+    assertEquals(
+      compat.downField("min").as[String].toOption,
+      Some(ClientVersionHandshake.fallbackWindow.minClientVersion),
+      "缺省窗口 = 政策兜底下界"
+    )
     assertEquals(compat.downField("protocolVersion").as[Int].toOption, Some(1))
     assertEquals(compat.downField("minCompatibleEngine").as[String].toOption, Some(nebflow.Version.string))
     assert(compat.downField("window").succeeded, "窗口声明在场")
@@ -577,7 +581,11 @@ class HealthRoutesSpec extends FunSuite:
       assertEquals(resp.status, Status.Ok)
       val compat = bodyJson(resp).hcursor.downField(ClientVersionHandshake.Key)
       assertEquals(compat.downField("reported").as[String].toOption, Some(own))
-      assertEquals(compat.downField("min").as[String].toOption, Some(ClientVersionHandshake.fallbackWindow.minClientVersion), "最低版本 = 政策兜底下界")
+      assertEquals(
+        compat.downField("min").as[String].toOption,
+        Some(ClientVersionHandshake.fallbackWindow.minClientVersion),
+        "最低版本 = 政策兜底下界"
+      )
       assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(false), "同版本客户端不得被提示升级")
       val lines = appender.list.asScala.toList
       val hits = lines.filter(_.getLoggerName == "stand.gateway.ClientVersionHandshake")
@@ -597,7 +605,10 @@ class HealthRoutesSpec extends FunSuite:
     assertEquals(served.hcursor.downField("version").as[String].toOption, Some(nebflow.Version.string))
     val compat = served.hcursor.downField(ClientVersionHandshake.Key)
     assertEquals(compat.downField("reported").as[String].toOption, Some("2020.1.1"))
-    assertEquals(compat.downField("min").as[String].toOption, Some(ClientVersionHandshake.fallbackWindow.minClientVersion))
+    assertEquals(
+      compat.downField("min").as[String].toOption,
+      Some(ClientVersionHandshake.fallbackWindow.minClientVersion)
+    )
     assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(true), "落后 ⇒ 提示升级")
     assert(served.hcursor.downField("providers").succeeded, "健康读数不因握手缺席/出现而变")
 

@@ -99,9 +99,10 @@ object DeviceIdentityConflict:
   /** 两个 home 是否同一目录（字面归一化相同，或两者都存在且真实路径相同）。 */
   def samePath(a: String, b: String): Boolean =
     if normalizePath(a) == normalizePath(b) then true
-    else (realNorm(a), realNorm(b)) match
-      case (Some(x), Some(y)) => x == y
-      case _ => false
+    else
+      (realNorm(a), realNorm(b)) match
+        case (Some(x), Some(y)) => x == y
+        case _ => false
 
   /**
    * 默认根身份文件里的全部 deviceId（`<root>/device.json` 的 registrations 各值 + 顶层，
@@ -149,7 +150,8 @@ object DeviceIdentityConflict:
       val dir = claimsDir(defaultRoot)
       if !os.exists(dir) || !os.isDir(dir) then Nil
       else
-        os.list(dir).toList
+        os.list(dir)
+          .toList
           .filter(p => p.last.endsWith(".json"))
           .flatMap { p =>
             try io.circe.parser.decode[Claim](os.read(p)).toOption

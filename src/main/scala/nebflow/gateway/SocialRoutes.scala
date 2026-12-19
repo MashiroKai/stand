@@ -760,22 +760,26 @@ private[gateway] object SocialRoutes:
                 aroundOpt match
                   case None => BadRequest(Json.obj("error" -> "invalid_around".asJson))
                   case Some(aroundId) =>
-                    val beforeCount = math.max(0, math.min(req.params.get("before").flatMap(_.toIntOption).getOrElse(25), 200))
-                    val afterCount = math.max(0, math.min(req.params.get("after").flatMap(_.toIntOption).getOrElse(25), 200))
-                    fs.historyStore.listMessagesAroundWithMedia(conversationId, aroundId, beforeCount, afterCount).flatMap {
-                      case Left(err) => InternalServerError(err.asStructuredJson)
-                      case Right((records, hasBefore, hasAfter, found)) =>
-                        if !found then
-                          Ok(Json.obj("messages" -> Json.arr(), "hasMore" -> false.asJson, "found" -> false.asJson))
-                        else
-                          Ok(
-                            Json.obj(
-                              "messages" -> enrichRecords(records).asJson,
-                              "hasMore" -> (hasBefore || hasAfter).asJson,
-                              "found" -> true.asJson
+                    val beforeCount =
+                      math.max(0, math.min(req.params.get("before").flatMap(_.toIntOption).getOrElse(25), 200))
+                    val afterCount =
+                      math.max(0, math.min(req.params.get("after").flatMap(_.toIntOption).getOrElse(25), 200))
+                    fs.historyStore
+                      .listMessagesAroundWithMedia(conversationId, aroundId, beforeCount, afterCount)
+                      .flatMap {
+                        case Left(err) => InternalServerError(err.asStructuredJson)
+                        case Right((records, hasBefore, hasAfter, found)) =>
+                          if !found then
+                            Ok(Json.obj("messages" -> Json.arr(), "hasMore" -> false.asJson, "found" -> false.asJson))
+                          else
+                            Ok(
+                              Json.obj(
+                                "messages" -> enrichRecords(records).asJson,
+                                "hasMore" -> (hasBefore || hasAfter).asJson,
+                                "found" -> true.asJson
+                              )
                             )
-                          )
-                    }
+                      }
               else
                 beforeOpt match
                   case Some(before) =>

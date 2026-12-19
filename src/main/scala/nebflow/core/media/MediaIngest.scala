@@ -16,6 +16,7 @@ import java.util.Locale
 object MediaIngest:
 
   val MaxEmbedImageSize: Long = 5L * 1024 * 1024
+
   val EmbeddableImageExtensions: Set[String] =
     Set("png", "jpg", "jpeg", "gif", "webp", "svg", "bmp")
   val VideoExtensions: Set[String] = Set("mp4", "webm", "mov", "m4v", "ogv")
@@ -75,7 +76,9 @@ object MediaIngest:
       val candidates =
         if cleaned.startsWith("file:///") then List(Paths.get(cleaned.stripPrefix("file:///")))
         else
-          val direct = try Some(Paths.get(p)) catch case _: Throwable => None
+          val direct =
+            try Some(Paths.get(p))
+            catch case _: Throwable => None
           direct.toList ++ List(dataRoot.toNIO.resolve(cleaned))
       candidates.find(c => Files.isRegularFile(c))
 
@@ -98,15 +101,23 @@ object MediaIngest:
     if id.startsWith("ask-") then "ask"
     else
       val fromIndex =
-        scala.util.Try {
-          val idx = dataRoot / "sessions" / "_index.json"
-          if os.isFile(idx) then
-            parser.parse(os.read(idx)).toOption.flatMap(_.hcursor.downField("sessions").as[List[io.circe.Json]].toOption).flatMap { list =>
-              list.find(j => j.hcursor.downField("id").as[String].toOption.contains(id))
-                .flatMap(_.hcursor.downField("sessionKind").as[String].toOption)
-            }
-          else None
-        }.toOption.flatten
+        scala.util
+          .Try {
+            val idx = dataRoot / "sessions" / "_index.json"
+            if os.isFile(idx) then
+              parser
+                .parse(os.read(idx))
+                .toOption
+                .flatMap(_.hcursor.downField("sessions").as[List[io.circe.Json]].toOption)
+                .flatMap { list =>
+                  list
+                    .find(j => j.hcursor.downField("id").as[String].toOption.contains(id))
+                    .flatMap(_.hcursor.downField("sessionKind").as[String].toOption)
+                }
+            else None
+          }
+          .toOption
+          .flatten
       fromIndex.map(_.trim.toLowerCase(Locale.ROOT)) match
         case Some("temp") => "temp"
         case Some("ask") => "ask"

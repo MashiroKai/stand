@@ -462,7 +462,9 @@ object CardTool extends Tool:
               ref.path.flatMap { p =>
                 if !nebflow.core.media.MediaIngest.isEmbeddableImage(p.toString) then None
                 else
-                  val sz = try Files.size(p) catch case _: Throwable => -1L
+                  val sz =
+                    try Files.size(p)
+                    catch case _: Throwable => -1L
                   if sz <= 0L || sz > nebflow.core.media.MediaIngest.MaxEmbedImageSize then None
                   else
                     try

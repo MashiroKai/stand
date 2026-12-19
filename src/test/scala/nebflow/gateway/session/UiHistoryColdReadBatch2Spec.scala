@@ -299,7 +299,10 @@ class UiHistoryColdReadBatch2Spec extends FunSuite:
       val escaped = """[{"t":"ends with backslash \\"},{"t":"中文 ✓"},"raw",null,12]"""
       val res2 = scan(escaped).getOrElse(fail("escaped scan must succeed"))
       assertEquals(res2._3, 5)
-      assertEquals(slices(escaped, res2), List("""{"t":"ends with backslash \\"}""", """{"t":"中文 ✓"}""", "\"raw\"", "null", "12"))
+      assertEquals(
+        slices(escaped, res2),
+        List("""{"t":"ends with backslash \\"}""", """{"t":"中文 ✓"}""", "\"raw\"", "null", "12")
+      )
       assert(scan("""{"not":"array"}""").isEmpty)
       assert(scan("""[{"a":1},""").isEmpty)
       assert(scan("""[{"a":1},""" + "]").isEmpty)

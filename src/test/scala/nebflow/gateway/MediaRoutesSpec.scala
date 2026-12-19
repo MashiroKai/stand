@@ -93,8 +93,10 @@ class MediaRoutesSpec extends CatsEffectSuite:
   private def ingestOne(root: os.Path, sid: String, tag: Int, ts: Long, ord: Int): MediaIngest.Ingested =
     val src = os.temp(prefix = s"media-src-$tag-", suffix = ".png")
     os.write.over(src, pngBytes(tag))
-    try MediaIngest.ingestImage(root, sid, src.toNIO, "agent-pop", s"tool:$ts:Pop:$ord", ts, ord, "assistant", s"pic-$tag.png")
-      .getOrElse(fail("ingest failed"))
+    try
+      MediaIngest
+        .ingestImage(root, sid, src.toNIO, "agent-pop", s"tool:$ts:Pop:$ord", ts, ord, "assistant", s"pic-$tag.png")
+        .getOrElse(fail("ingest failed"))
     finally os.remove(src)
 
   test("GET /media lists ready items with msg_key/ord, keyset cursor and hasMore; empty DB returns empty"):
@@ -148,13 +150,21 @@ class MediaRoutesSpec extends CatsEffectSuite:
       bytes <- resp.body.compile.to(Array)
       _ = assertEquals(resp.status, Status.Ok)
       _ = assertEquals(bytes.toList, pngBytes(7).toList, "bytes must equal uploaded image")
-      _ = assertEquals(resp.headers.get(org.typelevel.ci.CIString("ETag")).map(_.head.value).map(_.stripPrefix("\"").stripSuffix("\"")), Some(ing.sha256))
+      _ = assertEquals(
+        resp.headers
+          .get(org.typelevel.ci.CIString("ETag"))
+          .map(_.head.value)
+          .map(_.stripPrefix("\"").stripSuffix("\"")),
+        Some(ing.sha256)
+      )
       _ = assert(resp.headers.get(org.typelevel.ci.CIString("Cache-Control")).exists(_.head.value.contains("private")))
       rangeResp <- get(s"/media/${ing.itemId}", headers = List("Range" -> "bytes=0-3"))
       rangeBytes <- rangeResp.body.compile.to(Array)
       _ = assertEquals(rangeResp.status, Status.PartialContent)
       _ = assertEquals(rangeBytes.toList, pngBytes(7).take(4).toList)
-      _ = assert(rangeResp.headers.get(org.typelevel.ci.CIString("Content-Range")).exists(_.head.value.startsWith("bytes 0-3/")))
+      _ = assert(
+        rangeResp.headers.get(org.typelevel.ci.CIString("Content-Range")).exists(_.head.value.startsWith("bytes 0-3/"))
+      )
       unknown <- get("/media/mi_does_not_exist")
       _ = assertEquals(unknown.status, Status.NotFound)
       // missing 行（文件不存在 / 不可服务）→ 410

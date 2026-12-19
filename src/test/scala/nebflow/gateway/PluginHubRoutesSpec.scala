@@ -129,8 +129,8 @@ class PluginHubRoutesSpec extends FunSuite:
     """{"schema":1,"sequence":47,"updatedAt":"2026-12-19T00:00:00Z","plugins":[
       |{"id":"canvas-pack","latest":"1.2.0","kind":["canvas"],"tags":["viewer"],"summary":"Canvas pack summary",
       | "publisher":{"id":"stand","displayName":"Stand Team","class":"official","verified":true}},
-      |{"id":"agent-pack","latest":"2.0.0","kind":["agent"],"tags":["search"],"summary":"Agent pack summary"}]}"""
-      .stripMargin.replaceAll("\n", "")
+      |{"id":"agent-pack","latest":"2.0.0","kind":["agent"],"tags":["search"],"summary":"Agent pack summary"}]}""".stripMargin
+      .replaceAll("\n", "")
 
   private val OfficialIndex =
     """{"schema":1,"sequence":47,"plugins":[{"id":"canvas-pack","latest":"1.2.0","sequence":45}]}"""
@@ -139,8 +139,8 @@ class PluginHubRoutesSpec extends FunSuite:
     s"""{"schema":1,"id":"$id","title":{"zh":"$titleZh","en":"$id EN"},"summary":{"zh":"$titleZh 摘要"},
        |"kind":["$face"],"tags":["$tag"],"license":"Apache-2.0","permissionsSummary":["file.read"],
        |"minEngine":"2026.12.0","sizeBytes":12345,
-       |"publisher":{"id":"stand","displayName":"Stand Team","class":"official","verified":true}}"""
-      .stripMargin.replaceAll("\n", "")
+       |"publisher":{"id":"stand","displayName":"Stand Team","class":"official","verified":true}}""".stripMargin
+      .replaceAll("\n", "")
 
   private def mkRoutes(): org.http4s.HttpRoutes[IO] =
     val api = new RestApiRoutes(
@@ -169,8 +169,7 @@ class PluginHubRoutesSpec extends FunSuite:
     val req = body match
       case Some(b) => base.withEntity(b).putHeaders(headers)
       case None => base.putHeaders(headers)
-    mkRoutes()
-      .orNotFound
+    mkRoutes().orNotFound
       .run(req)
       .flatMap(resp => resp.as[Json].map(j => (resp.status, j)))
       .unsafeRunSync()
@@ -242,7 +241,8 @@ class PluginHubRoutesSpec extends FunSuite:
   // ── POST /plugins/hub/:id/install ────────────────────────────────────────
 
   test("POST /plugins/hub/:id/install: 通过 digest 守卫后复用 installOfficial 装成"):
-    val (status, body) = request(Method.POST, "/plugins/hub/canvas-pack/install", Some(Json.obj("version" -> "1.2.0".asJson)))
+    val (status, body) =
+      request(Method.POST, "/plugins/hub/canvas-pack/install", Some(Json.obj("version" -> "1.2.0".asJson)))
     assertEquals(status, Status.Ok, s"got $body")
     assertEquals(body.hcursor.downField("ok").as[Boolean].toOption, Some(true))
     assert(os.isDir(home / "plugins" / "canvas-pack"), "包必须落盘")
@@ -256,7 +256,8 @@ class PluginHubRoutesSpec extends FunSuite:
     assertEquals(detail.hcursor.downField("updateAvailable").as[Boolean].toOption, Some(false))
 
   test("POST /plugins/hub/:id/install 未知版本 ⇒ 400 带 code HUB_VERSION_NOT_FOUND"):
-    val (status, body) = request(Method.POST, "/plugins/hub/agent-pack/install", Some(Json.obj("version" -> "9.9.9".asJson)))
+    val (status, body) =
+      request(Method.POST, "/plugins/hub/agent-pack/install", Some(Json.obj("version" -> "9.9.9".asJson)))
     assertEquals(status, Status.BadRequest, s"got $status: $body")
     assertEquals(field(body, "code"), Some(PluginHub.CodeVersionNotFound))
     assertEquals(body.hcursor.downField("ok").as[Boolean].toOption, Some(false))

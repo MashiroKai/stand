@@ -89,9 +89,7 @@ private[gateway] object UpdateCheckRoutes:
       "platform" -> platform.asJson
     )
 
-  /**
-   * 纯判定（便于测试直接驱动）：`manifest` 为 None 表示清单不可用。
-   */
+  /** 纯判定（便于测试直接驱动）：`manifest` 为 None 表示清单不可用。 */
   def evaluate(
     manifest: Option[ReleaseManifest],
     kind: String,
@@ -128,7 +126,8 @@ private[gateway] object UpdateCheckRoutes:
         // #5540：sizeBytes 必填面与官网 schema 对齐——desktop（win/mac）与 android 必填；
         // ios 官网不校验 sizeBytes（缺失不算不完整）。
         val sizeRequired = kind == "desktop-client" || platform == "android"
-        if artifact.isEmpty then missing += s"artifacts.${if kind == "desktop-client" then "desktop" else "mobile"}.$platform"
+        if artifact.isEmpty then
+          missing += s"artifacts.${if kind == "desktop-client" then "desktop" else "mobile"}.$platform"
         artifact.foreach { a =>
           if a.url.isEmpty then missing += "url"
           if a.sha256.isEmpty then missing += "sha256"
@@ -210,41 +209,40 @@ private[gateway] object UpdateCheckRoutes:
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
-    HttpRoutes.of[IO] {
-      case req @ POST -> Root / "update" / "client-check" =>
-        withAuth(req) {
-          req.as[Json].attempt.flatMap {
-            case Left(_) =>
+    HttpRoutes.of[IO] { case req @ POST -> Root / "update" / "client-check" =>
+      withAuth(req) {
+        req.as[Json].attempt.flatMap {
+          case Left(_) =>
+            BadRequest(
+              Json.obj(
+                "ok" -> false.asJson,
+                "verdict" -> "invalid-request".asJson,
+                "error" -> "request body must be JSON".asJson
+              )
+            )
+          case Right(body) =>
+            val hc = body.hcursor
+            val kindRaw = trimStr(hc, "kind").getOrElse("")
+            val version = trimStr(hc, "version").getOrElse("")
+            val webFingerprint = trimStr(hc, "webFingerprint")
+            val platformRaw = trimStr(hc, "platform").getOrElse("")
+            val kindOpt = normalizeKind(kindRaw)
+            if kindOpt.isEmpty || version.isEmpty || platformRaw.isEmpty then
               BadRequest(
                 Json.obj(
                   "ok" -> false.asJson,
                   "verdict" -> "invalid-request".asJson,
-                  "error" -> "request body must be JSON".asJson
+                  "error" -> "kind (desktop-client|mobile-client), version and platform are required".asJson
                 )
               )
-            case Right(body) =>
-              val hc = body.hcursor
-              val kindRaw = trimStr(hc, "kind").getOrElse("")
-              val version = trimStr(hc, "version").getOrElse("")
-              val webFingerprint = trimStr(hc, "webFingerprint")
-              val platformRaw = trimStr(hc, "platform").getOrElse("")
-              val kindOpt = normalizeKind(kindRaw)
-              if kindOpt.isEmpty || version.isEmpty || platformRaw.isEmpty then
-                BadRequest(
-                  Json.obj(
-                    "ok" -> false.asJson,
-                    "verdict" -> "invalid-request".asJson,
-                    "error" -> "kind (desktop-client|mobile-client), version and platform are required".asJson
-                  )
-                )
-              else
-                val kind = kindOpt.get
-                val platform = normalizePlatform(kind, platformRaw)
-                VersionCheck.fetchManifest(false).map { manifest =>
-                  val ev = evaluate(manifest, kind, version, webFingerprint, platform)
-                  Response[IO](Status.Ok).withEntity(ev.json)
-                }
-          }
+            else
+              val kind = kindOpt.get
+              val platform = normalizePlatform(kind, platformRaw)
+              VersionCheck.fetchManifest(false).map { manifest =>
+                val ev = evaluate(manifest, kind, version, webFingerprint, platform)
+                Response[IO](Status.Ok).withEntity(ev.json)
+              }
         }
+      }
     }
 end UpdateCheckRoutes

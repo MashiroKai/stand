@@ -138,7 +138,8 @@ class MediaIngestSpec extends FunSuite:
       assertEquals(it2.get[String]("mediaId").toOption, None)
       assert(!os.exists(root / "uploads" / sid), "no uploads dir / files created for skipped items")
       MediaIndexStore.withRead(root) { conn =>
-        val n = MediaIndexStore.queryAll(conn, "SELECT COUNT(*) FROM media_items WHERE session_key=?", Seq(sid))(_.getInt(1))
+        val n =
+          MediaIndexStore.queryAll(conn, "SELECT COUNT(*) FROM media_items WHERE session_key=?", Seq(sid))(_.getInt(1))
         assertEquals(n, List(0), "no media_items written")
       }
       os.remove.all(srcDir)
@@ -165,7 +166,9 @@ class MediaIngestSpec extends FunSuite:
       os.write.over(img, PngBytes)
       val sid = "temp-card-1"
       val html = s"""<html><body><h1>Chart</h1><img src="${img.toString.replace('\\', '/')}"></body></html>"""
-      val r = CardTool.call(JsonObject("html" -> html.asJson, "title" -> "Chart Card".asJson), cardCtx(Some(sid))).unsafeRunSync()
+      val r = CardTool
+        .call(JsonObject("html" -> html.asJson, "title" -> "Chart Card".asJson), cardCtx(Some(sid)))
+        .unsafeRunSync()
       val raw = r.toOption.getOrElse(fail(s"Card failed: $r"))
       val payload = cardPayloadOf(raw)
       assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(true))
@@ -196,7 +199,8 @@ class MediaIngestSpec extends FunSuite:
       assert(r2.isRight, s"Card must still render response for oversized image: $r2")
       assert(!os.exists(root / "uploads" / sid2), "oversized image must not be ingested")
       MediaIndexStore.withRead(root) { conn =>
-        val n = MediaIndexStore.queryAll(conn, "SELECT COUNT(*) FROM media_items WHERE session_key=?", Seq(sid2))(_.getInt(1))
+        val n =
+          MediaIndexStore.queryAll(conn, "SELECT COUNT(*) FROM media_items WHERE session_key=?", Seq(sid2))(_.getInt(1))
         assertEquals(n, List(0))
       }
       os.remove.all(srcDir)

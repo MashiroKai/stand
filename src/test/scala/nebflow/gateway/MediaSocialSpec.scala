@@ -135,7 +135,11 @@ class MediaSocialSpec extends CatsEffectSuite:
       msg(11L, 1766000011L, List(att("att-mirror1", "pic1.png", "", "ready"))),
       msg(12L, 1766000012L, List(att("att-exp1", "exp.png", "", "expired"))),
       msg(13L, 1766000013L, List(att("att-ondemand", "photo.png", onDemandSha, "ready"))),
-      msg(14L, 1766000014L, List(att("att-gone", "gone.png", MediaIndexStore.sha256Hex("gone-bytes".getBytes), "ready")))
+      msg(
+        14L,
+        1766000014L,
+        List(att("att-gone", "gone.png", MediaIndexStore.sha256Hex("gone-bytes".getBytes), "ready"))
+      )
     )
     val mediaPaths = Map(11L -> Map("att-mirror1" -> mirrorFile.toString))
     val r1 = store.upsertMessages("friend-1", "friend", "u-peer", "Peer", msgs, mediaPaths).unsafeRunSync()
@@ -235,7 +239,9 @@ class MediaSocialSpec extends CatsEffectSuite:
 
   private def onDemandBytesSha(bytes: Array[Byte]): String = MediaIndexStore.sha256Hex(bytes)
 
-  test("GET /media?scope=friend lists ready items only and skips missing; GET /media/{itemId} fetches on-demand attachment once"):
+  test(
+    "GET /media?scope=friend lists ready items only and skips missing; GET /media/{itemId} fetches on-demand attachment once"
+  ):
     val root = PathUtil.dataRoot
     val (_, onDemandBytes) = seed(root)
     val store = new SocialHistoryStore(() => root)
@@ -243,7 +249,8 @@ class MediaSocialSpec extends CatsEffectSuite:
       IO.pure(Left("HTTP 503: not configured"))
     )
     val fake = fakeClient(id => clientRef.get.flatMap(f => f(id)))
-    val fs = new FriendService(currentClient = IO.pure(Some(fake)), config = AgentMessagingConfig(), historyStore = store)
+    val fs =
+      new FriendService(currentClient = IO.pure(Some(fake)), config = AgentMessagingConfig(), historyStore = store)
     val someFs = Some(fs)
     for
       // list lazily indexes friend-1
@@ -253,7 +260,9 @@ class MediaSocialSpec extends CatsEffectSuite:
       items = listJson.hcursor.downField("items").as[List[io.circe.Json]].toOption.get
       _ = assertEquals(items.size, 3, "expired missing row is skipped (does not occupy)")
       _ = assert(items.forall(_.hcursor.get[Boolean]("available").toOption.contains(true)))
-      _ = assert(items.map(_.hcursor.get[Long]("ts").toOption.get) == List(1766000014000L, 1766000013000L, 1766000011000L))
+      _ = assert(
+        items.map(_.hcursor.get[Long]("ts").toOption.get) == List(1766000014000L, 1766000013000L, 1766000011000L)
+      )
       _ = assertEquals(items.head.hcursor.get[String]("msg_key").toOption, Some("social:friend-1:14"))
       _ = assertEquals(items.head.hcursor.get[Int]("ord").toOption, Some(0))
       onDemandItem = items.find(_.hcursor.get[String]("msg_key").toOption.contains("social:friend-1:13")).get
@@ -303,7 +312,10 @@ class MediaSocialSpec extends CatsEffectSuite:
       list2 <- get(someFs, "/media?scope=friend&id=friend-1&limit=100")
       list2Json <- bodyJson(list2)
       items2 = list2Json.hcursor.downField("items").as[List[io.circe.Json]].toOption.get
-      _ = assertEquals(items2.map(_.hcursor.get[String]("msg_key").toOption.get).toSet, Set("social:friend-1:13", "social:friend-1:11"))
+      _ = assertEquals(
+        items2.map(_.hcursor.get[String]("msg_key").toOption.get).toSet,
+        Set("social:friend-1:13", "social:friend-1:11")
+      )
       goneAgain <- get(someFs, s"/media/$goneId")
       _ = assertEquals(goneAgain.status, Status.Gone, "missing terminal stays 410 without upstream")
     yield ()
@@ -314,8 +326,13 @@ class MediaSocialSpec extends CatsEffectSuite:
     val listResp = get(None, "/media?scope=friend&id=friend-1&limit=100").unsafeRunSync()
     val listJson = bodyJson(listResp).unsafeRunSync()
     val items = listJson.hcursor.downField("items").as[List[io.circe.Json]].toOption.get
-    val id = items.find(_.hcursor.get[String]("msg_key").toOption.contains("social:friend-1:13")).get.hcursor
-      .get[String]("itemId").toOption.get
+    val id = items
+      .find(_.hcursor.get[String]("msg_key").toOption.contains("social:friend-1:13"))
+      .get
+      .hcursor
+      .get[String]("itemId")
+      .toOption
+      .get
     // friendService=None => 503 (retryable upstream unavailable)
     val resp = get(None, s"/media/$id").unsafeRunSync()
     assertEquals(resp.status, Status.ServiceUnavailable)
@@ -354,7 +371,12 @@ class MediaSocialSpec extends CatsEffectSuite:
       _ = assertEquals(j1.hcursor.get[Boolean]("found").toOption, Some(true))
       _ = assertEquals(j1.hcursor.get[Boolean]("hasMore").toOption, Some(true))
       _ = assertEquals(
-        j1.hcursor.downField("messages").as[List[io.circe.Json]].toOption.get.map(_.hcursor.get[Long]("id").toOption.get),
+        j1.hcursor
+          .downField("messages")
+          .as[List[io.circe.Json]]
+          .toOption
+          .get
+          .map(_.hcursor.get[Long]("id").toOption.get),
         List(2L, 3L, 4L)
       )
       r2 <- get(Some(fs), "/conversations/conv-http/messages?around=1&before=25&after=25")
@@ -377,7 +399,12 @@ class MediaSocialSpec extends CatsEffectSuite:
       j5 <- bodyJson(r5)
       _ = assertEquals(j5.hcursor.get[Boolean]("hasMore").toOption, Some(true))
       _ = assertEquals(
-        j5.hcursor.downField("messages").as[List[io.circe.Json]].toOption.get.map(_.hcursor.get[Long]("id").toOption.get),
+        j5.hcursor
+          .downField("messages")
+          .as[List[io.circe.Json]]
+          .toOption
+          .get
+          .map(_.hcursor.get[Long]("id").toOption.get),
         List(2L, 3L)
       )
     yield ()

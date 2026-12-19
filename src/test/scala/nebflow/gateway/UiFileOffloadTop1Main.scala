@@ -102,11 +102,11 @@ object UiFileOffloadTop1Main:
     val okPage = JsonArrayStream.foreach(ui) { j =>
       val idx = i2
       i2 += 1
-      if idx >= windowStart && idx < windowEnd then
-        j.as[UiMessage].toOption.foreach(pageRows += _)
+      if idx >= windowStart && idx < windowEnd then j.as[UiMessage].toOption.foreach(pageRows += _)
     }
     assert(okPage && pageRows.size == windowLimit, s"page extract failed: ${pageRows.size}/$windowLimit")
-    val beforePageBytes = WsSessionChatHandlers.compactHistoryMessagesForWs(pageRows.toList, windowStart)._1.map(_.noSpaces)
+    val beforePageBytes =
+      WsSessionChatHandlers.compactHistoryMessagesForWs(pageRows.toList, windowStart)._1.map(_.noSpaces)
     val beforePageSha = sha256(beforePageBytes.mkString("\n"))
     pageRows.clear()
     val scanMs = ms(scanStart)
@@ -119,13 +119,13 @@ object UiFileOffloadTop1Main:
     val heapBefore = usedHeapMB()
     val peakCentiMB = new AtomicLong((heapBefore * 100).toLong)
     val sampling = new AtomicBoolean(true)
-    val sampler = new Thread(() => {
+    val sampler = new Thread(() =>
       while sampling.get() do
         val cur = (usedHeapMB() * 100).toLong
         peakCentiMB.updateAndGet(p => math.max(p, cur))
         try Thread.sleep(25)
         catch case _: InterruptedException => ()
-    })
+    )
     sampler.setDaemon(true)
     sampler.start()
 
@@ -140,7 +140,8 @@ object UiFileOffloadTop1Main:
 
     val afterSize = os.size(ui)
     val sidecarDir = FileChangesOffload.sidecarDir(sessionsDir, sid)
-    val sidecarFiles = if os.exists(sidecarDir) then os.list(sidecarDir).filter(_.last.endsWith(".json")).toList else Nil
+    val sidecarFiles =
+      if os.exists(sidecarDir) then os.list(sidecarDir).filter(_.last.endsWith(".json")).toList else Nil
     val sidecarBytes = sidecarFiles.foldLeft(0L)((acc, p) => acc + os.size(p))
     var heavyAfter = 0
     val okAfterScan = JsonArrayStream.foreach(ui) { j =>

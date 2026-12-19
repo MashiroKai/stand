@@ -140,15 +140,18 @@ class UiHistoryColdReadBenchSpec extends FunSuite:
 
     // By default no-sidecar measurements delete the index before every sample so each
     // sample pays the cold scan path; sidecar measurements keep the primed index.
-    val times = (1 to samples).map { _ =>
-      if !withSidecar && Files.exists(idx) then Files.delete(idx)
-      else if withSidecar && !Files.exists(idx) then
-        // Recreate if a run path removed it unexpectedly.
-        coldReadOnce()
-      val (dt, ok) = coldReadOnce()
-      assert(ok, s"$label withSidecar=$withSidecar read returned wrong page/total")
-      dt
-    }.toVector.sorted
+    val times = (1 to samples)
+      .map { _ =>
+        if !withSidecar && Files.exists(idx) then Files.delete(idx)
+        else if withSidecar && !Files.exists(idx) then
+          // Recreate if a run path removed it unexpectedly.
+          coldReadOnce()
+        val (dt, ok) = coldReadOnce()
+        assert(ok, s"$label withSidecar=$withSidecar read returned wrong page/total")
+        dt
+      }
+      .toVector
+      .sorted
     val mode = if withSidecar then "sidecar" else "no-sidecar"
     println(
       "BENCH_RESULT " + io.circe.Json

@@ -72,7 +72,13 @@ class MediaIndexCoreSpec extends munit.FunSuite:
       MediaIndexStore.ensureSchema(root)
       val sha = MediaIndexStore.sha256Hex(pngBytes(1))
       MediaIndexStore.withWriteTx(root) { conn =>
-        MediaIndexStore.writeOccurrence(conn, item("s1", "mk1", 1000L, sha), "image/png", 100L, List(("upload", "uploads/s1/a.png")))
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("s1", "mk1", 1000L, sha),
+          "image/png",
+          100L,
+          List(("upload", "uploads/s1/a.png"))
+        )
       }
       // 非媒体表（象征既有 recall 数据）不能被媒体 schema 重建波及。
       val conn = java.sql.DriverManager.getConnection("jdbc:sqlite:" + MediaIndexStore.dbPathOf(root).toString)
@@ -89,14 +95,18 @@ class MediaIndexCoreSpec extends munit.FunSuite:
         finally ps.close()
       finally conn2.close()
       MediaIndexStore.ensureSchema(root)
-      val (itemsAfter, haveLegacy, version) = MediaIndexStore.withRead(root) { c =>
-        val n = MediaIndexStore.queryOne(c, "SELECT COUNT(*) FROM media_items")(_.getInt(1)).getOrElse(-1)
-        val legacy = MediaIndexStore.queryOne(c, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='legacy_keep'")(
-          _.getInt(1)
-        ).getOrElse(0)
-        val v = MediaIndexStore.queryOne(c, "SELECT value FROM meta WHERE key='media_schema_version'")(_.getString(1))
-        (n, legacy, v)
-      }.get
+      val (itemsAfter, haveLegacy, version) = MediaIndexStore
+        .withRead(root) { c =>
+          val n = MediaIndexStore.queryOne(c, "SELECT COUNT(*) FROM media_items")(_.getInt(1)).getOrElse(-1)
+          val legacy = MediaIndexStore
+            .queryOne(c, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='legacy_keep'")(
+              _.getInt(1)
+            )
+            .getOrElse(0)
+          val v = MediaIndexStore.queryOne(c, "SELECT value FROM meta WHERE key='media_schema_version'")(_.getString(1))
+          (n, legacy, v)
+        }
+        .get
       assertEquals(itemsAfter, 0, "版本不匹配只重建媒体表")
       assertEquals(haveLegacy, 1, "非媒体表保持原样")
       assertEquals(version, Some(MediaIndexStore.SchemaVersion.toString))
@@ -107,14 +117,22 @@ class MediaIndexCoreSpec extends munit.FunSuite:
       MediaIndexStore.ensureSchema(root)
       val sha = MediaIndexStore.sha256Hex(pngBytes(2))
       MediaIndexStore.withWriteTx(root) { conn =>
-        MediaIndexStore.writeOccurrence(conn, item("s-rebuild", "mk", 1000L, sha), "image/png", 10L, List(("upload", "uploads/s-rebuild/x.png")))
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("s-rebuild", "mk", 1000L, sha),
+          "image/png",
+          10L,
+          List(("upload", "uploads/s-rebuild/x.png"))
+        )
       }
       os.makeDir.all(root / "sessions")
       os.write.over(root / "sessions" / "_index.json", """{"sessions":[],"folders":[],"activeId":""}""")
       RecallEngine.update(root, source = "spec", rebuild = true)
-      val count = MediaIndexStore.withRead(root) { conn =>
-        MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_items")(_.getInt(1)).getOrElse(-1)
-      }.get
+      val count = MediaIndexStore
+        .withRead(root) { conn =>
+          MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_items")(_.getInt(1)).getOrElse(-1)
+        }
+        .get
       assertEquals(count, 1, "rebuild 后媒体出现行仍在")
     }
 
@@ -124,10 +142,28 @@ class MediaIndexCoreSpec extends munit.FunSuite:
       val sha = MediaIndexStore.sha256Hex(pngBytes(3))
       MediaIndexStore.withWriteTx(root) { conn =>
         // 同 sha 跨会话两条出现 → 1 asset、2 items、2 locations
-        MediaIndexStore.writeOccurrence(conn, item("s1", "m1", 1000L, sha), "image/png", 77L, List(("upload", "uploads/s1/a.png")))
-        MediaIndexStore.writeOccurrence(conn, item("s2", "m1", 1000L, sha), "image/png", 77L, List(("upload", "uploads/s2/a.png")))
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("s1", "m1", 1000L, sha),
+          "image/png",
+          77L,
+          List(("upload", "uploads/s1/a.png"))
+        )
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("s2", "m1", 1000L, sha),
+          "image/png",
+          77L,
+          List(("upload", "uploads/s2/a.png"))
+        )
         // 跨来源合并：同会话 + 同 role + 同 sha + |Δts|≤2000
-        MediaIndexStore.writeOccurrence(conn, item("s3", "u1", 10000L, sha, origin = "user", role = "user"), "image/png", 77L, List(("upload", "uploads/s3/a.png")))
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("s3", "u1", 10000L, sha, origin = "user", role = "user"),
+          "image/png",
+          77L,
+          List(("upload", "uploads/s3/a.png"))
+        )
         val mergedId = MediaIndexStore.writeOccurrence(
           conn,
           item("s3", "archive-key", 11200L, sha, origin = "archive", role = "user"),
@@ -136,17 +172,27 @@ class MediaIndexCoreSpec extends munit.FunSuite:
           List(("archive", "sessions/s3/compaction/x-before.json"))
         )
         // 工具出现折叠（card/generated 同一出现：入库 ts 与转录 ts 相差一个工具往返）
-        MediaIndexStore.writeOccurrence(conn, item("s3", "tool:1000:Card:0", 1000L, sha, origin = "card", role = "assistant"), "image/png", 77L, List(("upload", "uploads/s3/c.png")))
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("s3", "tool:1000:Card:0", 1000L, sha, origin = "card", role = "assistant"),
+          "image/png",
+          77L,
+          List(("upload", "uploads/s3/c.png"))
+        )
         val folded = MediaIndexStore.upsertItem(
           conn,
           item("s3", "tool:5000:Card:0", 5000L, sha, origin = "card", role = "assistant")
         )
         // missing 行不占位
-        MediaIndexStore.writeOccurrence(conn, item("s3", "missing-key", 12000L, "deadbeef", state = "missing", missingReason = "not_found"))
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("s3", "missing-key", 12000L, "deadbeef", state = "missing", missingReason = "not_found")
+        )
         (mergedId, folded)
       }
       MediaIndexStore.withRead(root) { conn =>
-        val assets = MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256=?", Seq(sha))(_.getInt(1)).get
+        val assets =
+          MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256=?", Seq(sha))(_.getInt(1)).get
         assertEquals(assets, 1, "同 sha 共享 1 个 asset")
         val locs = MediaIndexStore.locationsFor(conn, sha).map(_.storage).sorted
         assertEquals(locs, List("archive", "upload", "upload", "upload", "upload"), "所有出现位置的 location 都补齐")
@@ -171,7 +217,15 @@ class MediaIndexCoreSpec extends munit.FunSuite:
           item("sp", "k3", 2000L, "s4" + "a" * 60, ord = 1),
           item("sp", "k4", 3000L, "s5" + "a" * 60, ord = 0)
         )
-        rows.foreach(r => MediaIndexStore.writeOccurrence(conn, r, "image/png", 1L, List(("upload", s"uploads/sp/${r.sha256.take(4)}.png"))))
+        rows.foreach(r =>
+          MediaIndexStore.writeOccurrence(
+            conn,
+            r,
+            "image/png",
+            1L,
+            List(("upload", s"uploads/sp/${r.sha256.take(4)}.png"))
+          )
+        )
       }
       MediaIndexStore.withRead(root) { conn =>
         val p1 = MediaIndexStore.listPage(conn, "sp", "bot", None, 2)
@@ -197,19 +251,49 @@ class MediaIndexCoreSpec extends munit.FunSuite:
       val shaA = MediaIndexStore.sha256Hex("A")
       val shaB = MediaIndexStore.sha256Hex("B")
       MediaIndexStore.withWriteTx(root) { conn =>
-        MediaIndexStore.writeOccurrence(conn, item("sx", "m1", 1000L, shaA), "image/png", 1L, List(("upload", "u/a.png")))
-        MediaIndexStore.writeOccurrence(conn, item("sy", "m1", 1000L, shaB), "image/png", 1L, List(("upload", "u/b.png")))
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("sx", "m1", 1000L, shaA),
+          "image/png",
+          1L,
+          List(("upload", "u/a.png"))
+        )
+        MediaIndexStore.writeOccurrence(
+          conn,
+          item("sy", "m1", 1000L, shaB),
+          "image/png",
+          1L,
+          List(("upload", "u/b.png"))
+        )
         MediaIndexStore.putSourceFp(conn, "session:sx", "fp-x")
         MediaIndexStore.putSourceFp(conn, "session:sy", "fp-y")
       }
       val deleted = MediaIndexStore.withWriteTx(root) { conn => MediaIndexStore.deleteSessionMedia(conn, "sx") }
       assertEquals(deleted, 1)
       MediaIndexStore.withRead(root) { conn =>
-        assertEquals(MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_items WHERE session_key='sx'")(_.getInt(1)).get, 0)
-        assertEquals(MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_locations WHERE session_key='sx'")(_.getInt(1)).get, 0)
+        assertEquals(
+          MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_items WHERE session_key='sx'")(_.getInt(1)).get,
+          0
+        )
+        assertEquals(
+          MediaIndexStore
+            .queryOne(conn, "SELECT COUNT(*) FROM media_locations WHERE session_key='sx'")(_.getInt(1))
+            .get,
+          0
+        )
         assertEquals(MediaIndexStore.getSourceFp(conn, "session:sx"), None)
-        assertEquals(MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256=?", Seq(shaA))(_.getInt(1)).get, 0)
-        assertEquals(MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256=?", Seq(shaB))(_.getInt(1)).get, 1)
+        assertEquals(
+          MediaIndexStore
+            .queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256=?", Seq(shaA))(_.getInt(1))
+            .get,
+          0
+        )
+        assertEquals(
+          MediaIndexStore
+            .queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256=?", Seq(shaB))(_.getInt(1))
+            .get,
+          1
+        )
       }
       // 手工塞一条孤儿 asset/location → cleanupOrphans 清掉，已引用 shaB 保留
       MediaIndexStore.withWriteTx(root) { conn =>
@@ -219,8 +303,18 @@ class MediaIndexCoreSpec extends munit.FunSuite:
         assert(cleaned >= 2)
       }
       MediaIndexStore.withRead(root) { conn =>
-        assertEquals(MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256='orphan-sha'")(_.getInt(1)).get, 0)
-        assertEquals(MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256=?", Seq(shaB))(_.getInt(1)).get, 1)
+        assertEquals(
+          MediaIndexStore
+            .queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256='orphan-sha'")(_.getInt(1))
+            .get,
+          0
+        )
+        assertEquals(
+          MediaIndexStore
+            .queryOne(conn, "SELECT COUNT(*) FROM media_assets WHERE sha256=?", Seq(shaB))(_.getInt(1))
+            .get,
+          1
+        )
       }
     }
 
@@ -259,10 +353,12 @@ class MediaIndexCoreSpec extends munit.FunSuite:
       assertEquals(slice(first.images(0)), b64(img1))
       assertEquals(slice(first.images(1)), b64(img2))
       // 流式 sha256 + seek 解码字节一致
-      val (sha1, len1) = MediaArchiveScanner.sha256OfRange(file.toNIO, first.images(0).byteOffset, first.images(0).byteLength).get
+      val (sha1, len1) =
+        MediaArchiveScanner.sha256OfRange(file.toNIO, first.images(0).byteOffset, first.images(0).byteLength).get
       assertEquals(len1, img1.length.toLong)
       assertEquals(sha1, MediaIndexStore.sha256Hex(img1))
-      val back2 = MediaArchiveScanner.decodeRangeToBytes(file.toNIO, first.images(1).byteOffset, first.images(1).byteLength).get
+      val back2 =
+        MediaArchiveScanner.decodeRangeToBytes(file.toNIO, first.images(1).byteOffset, first.images(1).byteLength).get
       assert(java.util.Arrays.equals(back2, img2), "seek 解码字节必须与原图一致")
       // 损坏/越界区间 → None（available:false 的来源）
       assertEquals(MediaArchiveScanner.decodeRangeToBytes(file.toNIO, allBytes.length.toLong + 10L, 100L), None)
@@ -358,7 +454,11 @@ class MediaIndexCoreSpec extends munit.FunSuite:
       assert(st.items > 0)
       MediaIndexStore.withRead(root) { conn =>
         // 1) 归档字节区间可解码回原图
-        val rows = MediaIndexStore.queryAll(conn, "SELECT item_id, origin, sha256 FROM media_items WHERE session_key=? AND state='ready'", Seq(sid)) { rs =>
+        val rows = MediaIndexStore.queryAll(
+          conn,
+          "SELECT item_id, origin, sha256 FROM media_items WHERE session_key=? AND state='ready'",
+          Seq(sid)
+        ) { rs =>
           (rs.getString(1), rs.getString(2), rs.getString(3))
         }
         val shas = rows.map(_._3).toSet
@@ -376,7 +476,9 @@ class MediaIndexCoreSpec extends munit.FunSuite:
         val j = io.circe.parser.parse(loc.ref).toOption.get.hcursor
         val off = j.downField("byteOffset").as[Long].toOption.get
         val len = j.downField("byteLength").as[Long].toOption.get
-        val decoded = MediaArchiveScanner.decodeRangeToBytes(pathOf(root, j.downField("file").as[String].toOption.get).toNIO, off, len).get
+        val decoded = MediaArchiveScanner
+          .decodeRangeToBytes(pathOf(root, j.downField("file").as[String].toOption.get).toNIO, off, len)
+          .get
         assert(java.util.Arrays.equals(decoded, arcImg))
       }
       // 第二次索引：无变化时跳过（sessions=0）
@@ -407,7 +509,11 @@ class MediaIndexCoreSpec extends munit.FunSuite:
         ) { rs => (rs.getString(1), rs.getString(2), rs.getString(3)) }
         // 外链只登记 external（缺失/不可直接服务）且不计入 uploads
         assert(extRow.nonEmpty)
-        val locExt = MediaIndexStore.queryOne(conn, "SELECT COUNT(*) FROM media_locations WHERE storage='external' AND session_key=?", Seq(sid))(_.getInt(1)).get
+        val locExt = MediaIndexStore
+          .queryOne(conn, "SELECT COUNT(*) FROM media_locations WHERE storage='external' AND session_key=?", Seq(sid))(
+            _.getInt(1)
+          )
+          .get
         assert(locExt >= 1, "外链仅登记 external location")
       }
     }

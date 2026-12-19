@@ -22,7 +22,8 @@ import nebflow.shared.{JsonArrayStream, UiMessage}
 object UiFileOffloadEvidenceMain:
 
   private def sha256(s: String): String =
-    val d = java.security.MessageDigest.getInstance("SHA-256").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    val d =
+      java.security.MessageDigest.getInstance("SHA-256").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8))
     val sb = new StringBuilder(64)
     d.foreach(b => sb.append(f"${b & 0xff}%02x"))
     sb.result()
@@ -71,10 +72,8 @@ object UiFileOffloadEvidenceMain:
     val okPage = JsonArrayStream.foreach(ui) { j =>
       val idx = i2
       i2 += 1
-      if idx == sampleIdx then
-        sampleUser = j.as[UiMessage].toOption.collect { case u: UiMessage.User => u }
-      if idx >= windowStart && idx < windowEnd then
-        j.as[UiMessage].toOption.foreach(pageRows += _)
+      if idx == sampleIdx then sampleUser = j.as[UiMessage].toOption.collect { case u: UiMessage.User => u }
+      if idx >= windowStart && idx < windowEnd then j.as[UiMessage].toOption.foreach(pageRows += _)
     }
     assert(okPage && pageRows.size == windowLimit, s"page extract failed: ${pageRows.size}/$windowLimit")
     val beforePageOut = WsSessionChatHandlers.compactHistoryMessagesForWs(pageRows.toList, windowStart)._1
@@ -84,7 +83,8 @@ object UiFileOffloadEvidenceMain:
     val fullPayloadStr = fullPayload.noSpaces
     val fullPayloadSha = sha256(fullPayloadStr)
     val fullFileJson = fullPayload.hcursor.downField("files").downArray.focus
-    val mainUntouchedAfterScan = sha256(os.read(ui)) == initialHash && os.size(ui) == initialSize && os.mtime(ui) == initialMtime
+    val mainUntouchedAfterScan =
+      sha256(os.read(ui)) == initialHash && os.size(ui) == initialSize && os.mtime(ui) == initialMtime
     assert(mainUntouchedAfterScan, "pristine scan must not mutate the copied main file")
 
     // ── 2. Real startup shrink migration on the copy ──────────────────────────
@@ -92,7 +92,8 @@ object UiFileOffloadEvidenceMain:
     store.shrinkOversizedUiFilesForTest.unsafeRunSync()
     val afterSize = os.size(ui)
     val sidecarDir = FileChangesOffload.sidecarDir(sessionsDir, sid)
-    val sidecarFiles = if os.exists(sidecarDir) then os.list(sidecarDir).filter(_.last.endsWith(".json")).toList else Nil
+    val sidecarFiles =
+      if os.exists(sidecarDir) then os.list(sidecarDir).filter(_.last.endsWith(".json")).toList else Nil
     val sidecarBytes = sidecarFiles.foldLeft(0L)((acc, p) => acc + os.size(p))
     val rawAfter = os.read(ui)
     val heavyRemaining = rawAfter.contains("\"diffText\":")

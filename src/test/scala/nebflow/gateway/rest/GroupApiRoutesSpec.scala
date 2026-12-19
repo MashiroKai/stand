@@ -105,8 +105,10 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
          "selfUserId":"u1"}""".stripMargin.replaceAll("\\n\\s*", "")
     val botPatchJson =
       """{"ok":true,"bot":{"ownerUserId":"u1","botId":"b1","displayName":"新名字","state":"approved",
-         "intro":"答疑助手","hostDeviceId":"dev-1","hostDeviceOnline":true,"createdAtMs":1}}"""
-        .stripMargin.replaceAll("\\n\\s*", "")
+         "intro":"答疑助手","hostDeviceId":"dev-1","hostDeviceOnline":true,"createdAtMs":1}}""".stripMargin.replaceAll(
+        "\\n\\s*",
+        ""
+      )
 
     server.createContext(
       "/api/groups",
@@ -257,7 +259,12 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
     (Method.GET, "/api/groups/grp-1/bots", "/groups/grp-1/bots", None),
     (Method.POST, "/api/groups/grp-1/bots", "/groups/grp-1/bots", Some("""{"botId":"b1","displayName":"小红薯"}""")),
     (Method.POST, "/api/groups/grp-1/bots/u1/b1/approve", "/groups/grp-1/bots/u1/b1/approve", None),
-    (Method.POST, "/api/groups/grp-1/bots/u1/b1/activate", "/groups/grp-1/bots/u1/b1/activate", Some("""{"hostDeviceId":"dev-1"}""")),
+    (
+      Method.POST,
+      "/api/groups/grp-1/bots/u1/b1/activate",
+      "/groups/grp-1/bots/u1/b1/activate",
+      Some("""{"hostDeviceId":"dev-1"}""")
+    ),
     (Method.PATCH, "/api/groups/grp-1/bots/u1/b1", "/groups/grp-1/bots/u1/b1", Some("""{"displayName":"新名字"}""")),
     (Method.DELETE, "/api/groups/grp-1/bots/u1/b1", "/groups/grp-1/bots/u1/b1", None)
   )
@@ -516,7 +523,11 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
 
   test("群 Bot 请求体逐字转发：申请 / 激活 / PATCH 未知键保留、键序不变、不解析不重编码") {
     val cases = List(
-      (Method.POST, "/groups/grp-1/bots", """{"zzz_unknown":42,"botId":"b1","displayName":"小红薯","hostDeviceId":"dev-1"}"""),
+      (
+        Method.POST,
+        "/groups/grp-1/bots",
+        """{"zzz_unknown":42,"botId":"b1","displayName":"小红薯","hostDeviceId":"dev-1"}"""
+      ),
       (Method.POST, "/groups/grp-1/bots/u1/b1/activate", """{"zzz_unknown":true,"hostDeviceId":"dev-1"}"""),
       (Method.PATCH, "/groups/grp-1/bots/u1/b1", """{"zzz_unknown":9,"displayName":"新名字","intro":"答疑助手"}""")
     )
@@ -572,10 +583,28 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
 
   test("群 Bot 错误码逐字透传：409 / 410 / 403 / 404 不折成 502 或空成功") {
     val cases = List(
-      (Method.POST, "/groups/bot-name-taken/bots", """{"botId":"b1","displayName":"重名"}""", Status.Conflict, "bot_name_taken"),
-      (Method.POST, "/groups/bot-expired/bots", """{"botId":"b1","displayName":"过期"}""", Status.Gone, "bot_invite_expired"),
+      (
+        Method.POST,
+        "/groups/bot-name-taken/bots",
+        """{"botId":"b1","displayName":"重名"}""",
+        Status.Conflict,
+        "bot_name_taken"
+      ),
+      (
+        Method.POST,
+        "/groups/bot-expired/bots",
+        """{"botId":"b1","displayName":"过期"}""",
+        Status.Gone,
+        "bot_invite_expired"
+      ),
       (Method.POST, "/groups/bot-admin-only/bots/u1/b1/approve", "{}", Status.Forbidden, "not_group_admin"),
-      (Method.POST, "/groups/bot-creator-only/bots/u1/b1/activate", """{"hostDeviceId":"dev-1"}""", Status.Forbidden, "forbidden"),
+      (
+        Method.POST,
+        "/groups/bot-creator-only/bots/u1/b1/activate",
+        """{"hostDeviceId":"dev-1"}""",
+        Status.Forbidden,
+        "forbidden"
+      ),
       (Method.DELETE, "/groups/grp-1/bots/bot-missing/b1", "", Status.NotFound, "bot_not_found")
     )
     withMockServer { (_, client, fs) =>

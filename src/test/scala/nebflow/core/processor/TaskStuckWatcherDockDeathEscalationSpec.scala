@@ -5,16 +5,7 @@ import cats.effect.{IO, Ref}
 import fs2.Stream
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{
-  ActorRef,
-  ActorSystem,
-  AgentCommand,
-  AgentKind,
-  AgentRecord,
-  AgentStatus,
-  Behavior,
-  Behaviors
-}
+import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
@@ -49,6 +40,7 @@ class TaskStuckWatcherDockDeathEscalationSpec extends CatsEffectSuite:
   override def munitIOTimeout: FiniteDuration = 30.seconds
 
   private val subject = "dock-dead-1"
+
   private val detail =
     s"processing session orphaned: '$subject' is marked Processing but its actor handle is no longer live"
 

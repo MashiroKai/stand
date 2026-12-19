@@ -135,7 +135,8 @@ class FinishToolSpec extends FunSuite:
     assertEquals(payload.waitFor, Some("root approval"))
     assertEquals(payload.waitUntil, Some(1_700_000_000_000L))
     assertEquals(FinishPayload.fromJson(payload.toJson), Right(payload))
-    def fieldType(name: String): Option[String] = FinishTool.inputSchema("properties")
+    def fieldType(name: String): Option[String] = FinishTool
+      .inputSchema("properties")
       .flatMap(_.asObject)
       .flatMap(_(name))
       .flatMap(_.asObject)

@@ -142,15 +142,19 @@ object PluginCommand extends CliCommand:
       case Some(j) if j.isString => j.asString.getOrElse("")
       case Some(j) if j.isObject =>
         val obj = j.asObject.get
-        List("zh", "en").flatMap(k => obj(k).flatMap(_.asString)).headOption
+        List("zh", "en")
+          .flatMap(k => obj(k).flatMap(_.asString))
+          .headOption
           .orElse(obj.values.flatMap(_.asString).headOption)
           .getOrElse("")
       case _ => ""
 
   private object PluginSearch extends CliSubcommand:
     def name = "search"
+
     def description =
       "Search the plugin hub catalog (official static directory: name/title/summary/tags); filter by face or tag"
+
     def params = List(
       CliParam("query", None, "Keyword (id / title / summary / tags); omitted = list all"),
       CliParam("face", None, "Filter by capability face: agent | canvas"),
@@ -169,7 +173,8 @@ object PluginCommand extends CliCommand:
             ctx.args.get("tag").map(_.trim).filter(_.nonEmpty).map("tag" -> _),
             ctx.args.get("page").map(_.trim).filter(_.nonEmpty).map("page" -> _)
           ).flatten
-          val path = "/api/plugins/hub" + (if qs.isEmpty then "" else "?" + qs.map { case (k, v) => s"$k=${enc(v)}" }.mkString("&"))
+          val path = "/api/plugins/hub" + (if qs.isEmpty then ""
+                                           else "?" + qs.map { case (k, v) => s"$k=${enc(v)}" }.mkString("&"))
           client.get(path).map { resp =>
             if ctx.json then CliResult.Json(resp)
             else
@@ -201,7 +206,9 @@ object PluginCommand extends CliCommand:
 
   private object PluginInfo extends CliSubcommand:
     def name = "info"
-    def description = "Show hub catalog details for one plugin (summary, publisher, tags, license, versions, install state)"
+
+    def description =
+      "Show hub catalog details for one plugin (summary, publisher, tags, license, versions, install state)"
     def params = List(CliParam("id", None, "Plugin id (as listed by `stand plugin search`)"))
 
     def run(ctx: CliContext): IO[CliResult] =
@@ -251,8 +258,12 @@ object PluginCommand extends CliCommand:
                     }"),
                   Option.when(summary.nonEmpty)(s"  $summary"),
                   Option.when(desc.nonEmpty && desc != summary)(s"  $desc"),
-                  Some(s"  publisher: $pubName${if pubClass.isEmpty then "" else s" ($pubClass${if verified then ", verified" else ""})"}"),
-                  Some(s"  kind: ${if kinds.isEmpty then "-" else kinds.mkString(", ")}  tags: ${if tags.isEmpty then "-" else tags.mkString(", ")}"),
+                  Some(s"  publisher: $pubName${
+                      if pubClass.isEmpty then "" else s" ($pubClass${if verified then ", verified" else ""})"
+                    }"),
+                  Some(s"  kind: ${
+                      if kinds.isEmpty then "-" else kinds.mkString(", ")
+                    }  tags: ${if tags.isEmpty then "-" else tags.mkString(", ")}"),
                   Some(s"  license: $license  minEngine: $minEngine  size: ${sizeBytes.fold("-")(b => s"$b bytes")}"),
                   Option.when(perms.nonEmpty)(s"  permissions: ${perms.mkString(", ")}"),
                   Some(s"  $installedLine")

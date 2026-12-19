@@ -98,7 +98,10 @@ class PwaManifestRouteSpec extends FunSuite:
     val body = bodyOf(resp)
     assert(clue(body).contains("\"display\""), "manifest body missing display")
     assert(body.contains("\"standalone\""), "manifest display must be standalone")
-    assert(body.contains("favicon-192.png") && body.contains("favicon-512.png"), "manifest icons must reference existing favicons")
+    assert(
+      body.contains("favicon-192.png") && body.contains("favicon-512.png"),
+      "manifest icons must reference existing favicons"
+    )
   }
 
   test("whitelisted root favicons remain 200 and unknown root files stay 404") {

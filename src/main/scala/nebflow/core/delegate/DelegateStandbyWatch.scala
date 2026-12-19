@@ -160,7 +160,9 @@ object DelegateStandbyWatch:
                   .deliverToRootOrInbox(Some(resources.actorSystem), Some(resources.agentRegistry), rootId, event)
                   .map(_ != BgNotifyDelivery.Route.Undeliverable)
                   .handleErrorWith(e =>
-                    logger.warn(s"[standby-watch] $eventType delivery failed for '${rec.id}': ${e.getMessage}").as(false)
+                    logger
+                      .warn(s"[standby-watch] $eventType delivery failed for '${rec.id}': ${e.getMessage}")
+                      .as(false)
                   )
             delivered.flatMap { ok =>
               if !ok then IO.unit
@@ -203,8 +205,7 @@ object DelegateStandbyWatch:
            |The delegate will only be woken by Mail(address="delegate:${rec.id}").
            |Decide: release it (send Mail), keep it queued, or cancel it. Do not re-dispatch the same task.
            |</system-reminder>""".stripMargin
-      else
-        s"""<system-reminder>
+      else s"""<system-reminder>
            |This is a standby-overdue escalation: the delegate will only be woken by Mail(address="delegate:${rec.id}").
            |Decide: release it (send Mail), keep it queued, or cancel it. Do not re-dispatch the same task.
            |</system-reminder>""".stripMargin

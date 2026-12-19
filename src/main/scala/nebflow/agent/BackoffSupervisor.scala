@@ -1228,7 +1228,9 @@ object BackoffSupervisor:
                           val payload =
                             s"""[delegate-standby] delegate '$subagentId' declared Finish(waiting) via "$description" and is now parked on standby (standbySince=$since).
                                |This is NOT a completion receipt: the task is still running and the completion slot has NOT been released.
-                               |Waiting summary: ${if summaryHead.nonEmpty then summaryHead else "(no summary)"}${if waitBits.nonEmpty then "\n" + waitBits else ""}
+                               |Waiting summary: ${if summaryHead.nonEmpty then summaryHead else "(no summary)"}${
+                                if waitBits.nonEmpty then "\n" + waitBits else ""
+                              }
                                |Wake address: delegate:$subagentId — send Mail(address="delegate:$subagentId") to wake it; this is the only wake leg (an engine restart does not resume a pure standby).""".stripMargin
                           val event = AgentCommand.ExternalEvent(
                             source = "delegate-standby",
