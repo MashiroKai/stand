@@ -123,10 +123,16 @@ private[gateway] object WsSessionChatHandlers:
     maxBytes: Int = MaxHistorySingleMessageBytes
   ): Json =
     // Always strip heavy diff payloads from fileChanges on WS frames (loaded on demand via HTTP GET).
+    // 台账 #5496：磁盘行的 `fcRef` 是落盘专用旁路引用，不走 WS 出向 —— 剥离后
+    // 迁移前后的 historyPage 帧逐字节一致。
     val projected = j.asObject match
-      case Some(obj) if obj.contains("fileChanges") =>
-        val fc = obj("fileChanges").getOrElse(Json.Null)
-        Json.fromJsonObject(obj.add("fileChanges", FileChangesProjection.toLightweightSummary(fc)))
+      case Some(obj0) =>
+        val obj = if obj0.contains("fcRef") then obj0.remove("fcRef") else obj0
+        if obj.contains("fileChanges") then
+          val fc = obj("fileChanges").getOrElse(Json.Null)
+          Json.fromJsonObject(obj.add("fileChanges", FileChangesProjection.toLightweightSummary(fc)))
+        else if obj ne obj0 then Json.fromJsonObject(obj)
+        else j
       case _ => j
     if jsonUtf8Bytes(projected) <= maxBytes then projected
     else

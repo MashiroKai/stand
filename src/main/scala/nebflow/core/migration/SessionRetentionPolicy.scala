@@ -117,11 +117,16 @@ object SessionRetentionPolicy:
       retentionDays = DefaultRetentionDays
     )
 
-  /** 从磁盘会话文件名剥离标准后缀，得到规范 `sessionId`（`<id>.json` / `<id>.ui.json` / `<id>.meta.json`）。 */
+  /**
+   * 从磁盘会话文件名剥离标准后缀，得到规范 `sessionId`（`<id>.json` / `<id>.ui.json` /
+   * `<id>.meta.json` / `<id>.fc` 旁路 sidecar 目录——台账 #5496：随会话一起分组进
+   * 迁移包，避免主档在包内而旁路丢）。
+   */
   def sessionIdFromEntryName(name: String): Option[String] =
     if name == "_index.json" || name == "_index.json.tmp" || name.startsWith(".") then None
     else if name.endsWith(".ui.json") then Some(name.stripSuffix(".ui.json")).filter(_.nonEmpty)
     else if name.endsWith(".meta.json") then Some(name.stripSuffix(".meta.json")).filter(_.nonEmpty)
+    else if name.endsWith(".fc") then Some(name.stripSuffix(".fc")).filter(_.nonEmpty)
     else if name.endsWith(".json") then Some(name.stripSuffix(".json")).filter(_.nonEmpty)
     else if name.nonEmpty then Some(name)
     else None

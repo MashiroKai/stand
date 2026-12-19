@@ -832,6 +832,9 @@ class SessionStore(
    *   - 坏档沿用三态：`quarantineEvidence` 隔离（字节保全）后跳过，绝不写空覆盖。
    * 命中内存缓存时仍走原有落盘 + 驱逐（`saveUiMessagesUnlocked` + removeEntry，缓存值已在堆内）。
    */
+  /** 测试缝：同步跑一遍启动收缩迁移（不依赖后台 fiber 调度）。 */
+  private[nebflow] def shrinkOversizedUiFilesForTest: IO[Unit] = shrinkOversizedUiFiles
+
   private def shrinkOversizedUiFiles: IO[Unit] =
     dirScanGate
       .flatMap(_.permit.use { _ =>
@@ -884,13 +887,20 @@ class SessionStore(
       uiCacheState.get.flatMap { st =>
         st.get(id) match
           case Some(cached) =>
-            // Warm cache: the value is already resident — keep the existing
-            // save+evict semantics (write durable, clear dirty, drop entry).
-            val reduced = trimUiMessages(sanitizeForStorage(cached))
-            (saveUiMessagesUnlocked(id, reduced) *>
-              uiCacheState.modify(s => (s.removeEntry(id), ())) *>
-              IO.blocking(os.size(f)))
-              .map(newSize => List((f.last, oldSize, newSize, cached.length, reduced.length)))
+            // Warm cache: the value is already resident. No-op when nothing was
+            // trimmed, sanitized or externalized (台账 #5496 requirement: shrink
+            // must not rewrite a file when it changes nothing).
+            val (sanitizedCached, sanitizedChanged) = sanitizeForStorageWithFlag(cached)
+            val reduced = trimUiMessages(sanitizedCached)
+            val changed = sanitizedChanged ||
+              cached.length > SessionStore.MaxStoredUiMessages ||
+              cached.exists(FileChangesOffload.needsOffload)
+            if !changed then IO.pure(List((f.last, oldSize, oldSize, cached.length, reduced.length)))
+            else
+              (writeUiMessagesStreamingToDisk(id, reduced) *>
+                uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ())) *>
+                IO.blocking(os.size(f)))
+                .map(newSize => List((f.last, oldSize, newSize, cached.length, reduced.length)))
           case None =>
             IO.blocking(streamSanitizedUiTail(f)).flatMap {
               case Left(err) =>
@@ -937,7 +947,7 @@ class SessionStore(
             case Right(msg) =>
               total += 1
               val (clean, sanitized) = sanitizeOneForStorage(msg)
-              if sanitized then changed = true
+              if sanitized || FileChangesOffload.needsOffload(msg) then changed = true
               if kept.size == cap then kept.removeHead()
               kept.append(clean)
             case Left(err) =>
@@ -1027,7 +1037,14 @@ class SessionStore(
               val id = UUID.randomUUID().toString
               val now = System.currentTimeMillis()
               val meta =
-                SessionMeta(id, MainBotIdentity.Name, now, now, hasUnread = false, agentName = Some(MainBotIdentity.Name))
+                SessionMeta(
+                  id,
+                  MainBotIdentity.Name,
+                  now,
+                  now,
+                  hasUnread = false,
+                  agentName = Some(MainBotIdentity.Name)
+                )
               indexRef.set((id, meta :: allSessions, recoveredFolders)) *> activeMessagesRef.set(Nil) *>
                 AtomicJson.write(sessionFile(id), "[]") *> saveIndex
             case None => createDefaultSession
@@ -1910,6 +1927,9 @@ class SessionStore(
         agentName = sourceMeta.agentName,
         folderId = sourceMeta.folderId
       )
+      // 台账 #5496：旁路 sidecar 随 fork 复制（sourceUi 已外置的行只带 fcRef，
+      // 新会话目录没有对应 sidecar 就会出现「主文件在、旁路丢」的缺口）。
+      _ <- FileChangesOffload.copyReferencedSidecars(sessionsDir, sourceId, newMeta.id, sourceUi)
       _ <- saveUiMessages(newMeta.id, sourceUi, shadowDelta = sourceUi)
       // Copy modelRef and bridges so the fork inherits the same configuration
       _ <- indexRef.update { case (activeId, sessions, folders) =>
@@ -2969,15 +2989,21 @@ class SessionStore(
           case Right(msgs) => Right((msgs, true))
     }.flatMap {
       case Right((msgs, cacheable)) =>
-        (if cacheable then uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *> updateUiCache(id, msgs, dirty = false)
-         else IO.unit).as(msgs)
+        val prepared = if cacheable then normalizeLoadedUiMessages(id, msgs) else IO.pure(msgs)
+        prepared.flatMap { stored =>
+          (if cacheable then
+             uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *> updateUiCache(id, stored, dirty = false)
+           else IO.unit).as(stored)
+        }
       case Left(Some(readErr)) =>
         uiCacheState.update(_.markUnconfirmedCorrupt(id)) *> IO.raiseError(readErr)
       case Left(None) =>
         uiShadowStrict(id).flatMap {
           case Right(Some(recovered)) =>
-            uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *>
-              updateUiCache(id, recovered, dirty = false).as(recovered)
+            normalizeLoadedUiMessages(id, recovered).flatMap { stored =>
+              uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *>
+                updateUiCache(id, stored, dirty = false).as(stored)
+            }
           case Right(None) =>
             uiCacheState.update(_.markUnconfirmedCorrupt(id)) *>
               (if strict then
@@ -3031,10 +3057,28 @@ class SessionStore(
       if os.exists(idx) then os.remove(idx)
     }.handleErrorWith(_ => IO.unit)
 
+  /**
+   * Load-path offload (台账 #5496): legacy rows carrying inline heavy
+   * `fileChanges` are externalized once (durable sidecar first) so the cache
+   * holds the lightweight storage form. Best-effort: a sidecar write failure
+   * degrades to keeping the original row (history read must not fail); the
+   * next write/shrink pass retries, and the strict write path aborts the main
+   * rewrite on sidecar failure.
+   */
+  private def normalizeLoadedUiMessages(id: String, msgs: List[UiMessage]): IO[List[UiMessage]] =
+    FileChangesOffload
+      .normalize(sessionsDir, id, msgs)
+      .map(_._1)
+      .handleErrorWith(e => logger.warn(s"fileChanges offload on load failed for $id: ${e.getMessage}").as(msgs))
+
   private def writeUiMessagesToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
+    // 台账 #5496：重 fileChanges 先 durable 落旁路 sidecar，再重写主文件；
+    // sidecar 写失败会向上抛 ⇒ 主文件不动（崩溃安全：先旁路、后主档）。
     // db 接线第一阶（C8）：单点写穿影子（saveUiMessages 直写路与 scheduleFlush
     // debounce 路都过这里）。消费裁剪前入队的增量帧 ⇒ 真正 append-only；db 故障 WARN 不拦主写。
-    AtomicJson.writeDurable(uiFile(id), msgs.asJson.noSpaces) *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    FileChangesOffload.normalize(sessionsDir, id, msgs).flatMap { case (stored, _) =>
+      AtomicJson.writeDurable(uiFile(id), stored.asJson.noSpaces) *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    }
 
   /**
    * Streaming equivalent of [[writeUiMessagesToDisk]] for the startup shrink pass
@@ -3042,18 +3086,23 @@ class SessionStore(
    * the durable temp file, so no whole-file JSON string is materialized. Output
    * bytes are identical (`[msg,msg,...]`), and the sidecar index + db shadow
    * bookkeeping match the normal write path.
+   *
+   * 台账 #5496: heavy `fileChanges` payloads are externalized to their durable
+   * sidecars BEFORE the main temp file is written.
    */
   private def writeUiMessagesStreamingToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
-    AtomicJson.writeStreamingDurable(uiFile(id)) { w =>
-      w.write("[")
-      var first = true
-      msgs.foreach { m =>
-        if !first then w.write(",")
-        first = false
-        w.write(m.asJson.noSpaces)
-      }
-      w.write("]")
-    } *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    FileChangesOffload.normalize(sessionsDir, id, msgs).flatMap { case (stored, _) =>
+      AtomicJson.writeStreamingDurable(uiFile(id)) { w =>
+        w.write("[")
+        var first = true
+        stored.foreach { m =>
+          if !first then w.write(",")
+          first = false
+          w.write(m.asJson.noSpaces)
+        }
+        w.write("]")
+      } *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    }
 
   /**
    * Eager cache update + immediate disk write. Used by paths that need the
@@ -3065,12 +3114,16 @@ class SessionStore(
     msgs: List[UiMessage],
     shadowDelta: List[UiMessage] = Nil
   ): IO[Unit] =
-    val enqueueShadow =
-      if dbHandle.isDefined && shadowDelta.nonEmpty then
-        pendingUiShadow.update(m => m.updated(id, m.getOrElse(id, Nil) ++ shadowDelta))
-      else IO.unit
-    (enqueueShadow *> writeUiMessagesToDisk(id, msgs) *> updateUiCache(id, msgs, dirty = false) *>
-      uiCacheState.update(_.clearDirty(id))).uncancelable
+    FileChangesOffload.normalize(sessionsDir, id, msgs).flatMap { case (stored, _) =>
+      FileChangesOffload.normalize(sessionsDir, id, shadowDelta).flatMap { case (storedDelta, _) =>
+        val enqueueShadow =
+          if dbHandle.isDefined && storedDelta.nonEmpty then
+            pendingUiShadow.update(m => m.updated(id, m.getOrElse(id, Nil) ++ storedDelta))
+          else IO.unit
+        (enqueueShadow *> writeUiMessagesToDisk(id, stored) *> updateUiCache(id, stored, dirty = false) *>
+          uiCacheState.update(_.clearDirty(id))).uncancelable
+      }
+    }
 
   private def saveUiMessages(id: String, msgs: List[UiMessage], shadowDelta: List[UiMessage] = Nil): IO[Unit] =
     getAppendSemaphore(id).flatMap(_.permit.use(_ => saveUiMessagesUnlocked(id, msgs, shadowDelta)))
@@ -3108,6 +3161,11 @@ class SessionStore(
    */
   private def sanitizeForStorage(msgs: List[UiMessage]): List[UiMessage] =
     msgs.map(m => sanitizeOneForStorage(m)._1)
+
+  /** List form of [[sanitizeOneForStorage]] reporting whether anything changed. */
+  private def sanitizeForStorageWithFlag(msgs: List[UiMessage]): (List[UiMessage], Boolean) =
+    val results = msgs.map(sanitizeOneForStorage)
+    (results.map(_._1), results.exists(_._2))
 
   /** Single-message sanitize; the boolean reports whether this message was modified. */
   private def sanitizeOneForStorage(msg: UiMessage): (UiMessage, Boolean) =
@@ -3169,31 +3227,37 @@ class SessionStore(
       val sanitized = sanitizeForStorage(msgs)
       getAppendSemaphore(sessionId).flatMap { sem =>
         sem.permit.use { _ =>
-          // Eager cache update (keeps getHistoryPage coherent), then mark dirty
-          // for a debounced disk flush. Trim to the retention cap so the file
-          // (and thus the cold-read decode cost) stays bounded as a session
-          // grows long.
-          loadUiMessages(sessionId).flatMap { existing =>
-            val combined = trimUiMessages(existing ++ sanitized)
-            val enqueueShadow =
-              if dbHandle.isDefined then
-                pendingUiShadow.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) ++ sanitized))
-              else IO.unit
-            // Eager cache update (keeps getHistoryPage coherent) marks the entry
-            // dirty in the SAME atomic modify — that flag is also the eviction
-            // pin, so the unflushed value can't be dropped before it lands on
-            // disk. Then arm the debounced flush.
-            //
-            // 🔴 2026-12-15 P0（手机端上滑加载不出历史）：append 触发的**头部裁移**
-            // 不得 bumpTrimVersion。顶格长会话（MaxStoredUiMessages=1600）每次追加都前裁
-            // 一行；版本号随每条新消息 +1 ⇒ 读者上滑发出的 beforeIndex 请求带着上一页
-            // 的 trimVersion 恒被判 cursor_stale ⇒ 前端只能安静地 reconcile 回尾页，永远
-            // 翻不到更早页。头部裁移是纯单调左移：页游标可能与前页有 k 行重叠，前端
-            // mountedKeys 账本（historyRowKey）按内容去重后自然接续，不存在错位风险。
-            // 结构性变更（deleteLastUserMessage 召回等）仍由 bumpTrimVersion 触发对账。
-            enqueueShadow *>
-              uiCacheState.update(_.clearUnconfirmedCorrupt(sessionId)) *>
-              updateUiCache(sessionId, combined, dirty = true)
+          // 台账 #5496：新追加行的重 fileChanges 先在 append 内落 durable 旁路
+          // （失败则不更新缓存、append 报错，不丢载荷）；缓存只持有轻量行。
+          FileChangesOffload.normalize(sessionsDir, sessionId, sanitized).flatMap { case (storedNew, _) =>
+            // Eager cache update (keeps getHistoryPage coherent), then mark dirty
+            // for a debounced disk flush. Trim to the retention cap so the file
+            // (and thus the cold-read decode cost) stays bounded as a session
+            // grows long.
+            loadUiMessages(sessionId).flatMap { existing =>
+              FileChangesOffload.normalize(sessionsDir, sessionId, existing).flatMap { case (storedExisting, _) =>
+                val combined = trimUiMessages(storedExisting ++ storedNew)
+                val enqueueShadow =
+                  if dbHandle.isDefined then
+                    pendingUiShadow.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) ++ storedNew))
+                  else IO.unit
+                // Eager cache update (keeps getHistoryPage coherent) marks the entry
+                // dirty in the SAME atomic modify — that flag is also the eviction
+                // pin, so the unflushed value can't be dropped before it lands on
+                // disk. Then arm the debounced flush.
+                //
+                // 🔴 2026-12-15 P0（手机端上滑加载不出历史）：append 触发的**头部裁移**
+                // 不得 bumpTrimVersion。顶格长会话（MaxStoredUiMessages=1600）每次追加都前裁
+                // 一行；版本号随每条新消息 +1 ⇒ 读者上滑发出的 beforeIndex 请求带着上一页
+                // 的 trimVersion 恒被判 cursor_stale ⇒ 前端只能安静地 reconcile 回尾页，永远
+                // 翻不到更早页。头部裁移是纯单调左移：页游标可能与前页有 k 行重叠，前端
+                // mountedKeys 账本（historyRowKey）按内容去重后自然接续，不存在错位风险。
+                // 结构性变更（deleteLastUserMessage 召回等）仍由 bumpTrimVersion 触发对账。
+                enqueueShadow *>
+                  uiCacheState.update(_.clearUnconfirmedCorrupt(sessionId)) *>
+                  updateUiCache(sessionId, combined, dirty = true)
+              }
+            }
           }
         }
       } *> scheduleFlush
@@ -4110,6 +4174,11 @@ class SessionStore(
   /**
    * Look up a full `fileChanges` payload from disk/cache `.ui.json` for on-demand
    * diff loading (WS frames strip `diffText` by default).
+   *
+   * 台账 #5496: rows stored after offload carry only the lightweight summary and
+   * `fcRef`; the full payload is read back from `sessions/<sid>.fc/<key>.json`.
+   * Legacy rows with inline heavy fields return that inline payload directly —
+   * both shapes resolve to the same full `fileChanges` JSON.
    */
   def findFileChanges(
     sessionId: String,
@@ -4117,18 +4186,35 @@ class SessionStore(
     generatedAt: Option[Long] = None,
     timestamp: Option[Long] = None
   ): IO[Option[io.circe.Json]] =
-    loadHistoryMessages(sessionId).map { all =>
+    loadHistoryMessages(sessionId).flatMap { all =>
       val candidates = all.reverseIterator.collect {
-        case u: UiMessage.User if u.fileChanges.isDefined => (u.timestamp, u.fileChanges.get)
+        case u: UiMessage.User if u.fileChanges.isDefined || u.fcRef.isDefined => u
       }.toList
-      candidates
-        .find { case (ts, fc) =>
-          val tsOk = timestamp.forall(_ == ts)
-          val nodeOk = nodeId.forall(nid => fc.hcursor.get[String]("nodeId").toOption.contains(nid))
-          val genOk = generatedAt.forall(ga => fc.hcursor.get[Long]("generatedAt").toOption.contains(ga))
-          tsOk && nodeOk && genOk
-        }
-        .map(_._2)
+      def matches(u: UiMessage.User): Boolean =
+        val tsOk = timestamp.forall(_ == u.timestamp)
+        val nodeOk =
+          nodeId.forall(nid => u.fileChanges.exists(fc => fc.hcursor.get[String]("nodeId").toOption.contains(nid)))
+        val genOk = generatedAt.forall(ga =>
+          u.fileChanges.exists(fc => fc.hcursor.get[Long]("generatedAt").toOption.contains(ga))
+        )
+        tsOk && nodeOk && genOk
+      candidates.find(matches) match
+        case None => IO.pure(None)
+        case Some(u) =>
+          u.fcRef match
+            case None => IO.pure(u.fileChanges)
+            case Some(ref) =>
+              FileChangesOffload.refKey(ref) match
+                case None =>
+                  logger.warn(s"fileChanges sidecar ref malformed: session=$sessionId").as(None)
+                case Some(key) =>
+                  FileChangesOffload.readSidecar(sessionsDir, sessionId, key).flatMap {
+                    case some @ Some(_) => IO.pure(some)
+                    case None =>
+                      logger
+                        .warn(s"fileChanges sidecar unavailable: session=$sessionId key=$key")
+                        .as(None)
+                  }
     }
 
   /** Delete UI messages file when session is deleted. Already called from deleteSession. */
@@ -4139,6 +4225,8 @@ class SessionStore(
         if os.exists(f) then os.remove(f)
         val idx = uiIdxFile(sessionId)
         if os.exists(idx) then os.remove(idx)
+        // 台账 #5496：旁路 sidecar 目录随会话一并删除（含清空历史/硬删/软删 TTL 清理）。
+        FileChangesOffload.deleteSidecars(sessionsDir, sessionId)
       } *> uiCacheState.modify(st => (st.removeAll(sessionId), ())) *> pendingUiShadow.update(
         _ - sessionId
       )).uncancelable
