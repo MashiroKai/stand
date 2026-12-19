@@ -881,6 +881,7 @@ object GatewayMain extends IOApp:
                             mountedNames,
                             preferredSessionId = Some(bootRoot.id)
                           ) *>
+                            nebflow.core.MemoryBotIsolationMigration.runAtBoot() *>
                             nebflow.core.BotOnboardingService.runAtBoot(sessionStore)
                         } *>
                           // Hydrate persisted per-session model and thinking overrides on restart

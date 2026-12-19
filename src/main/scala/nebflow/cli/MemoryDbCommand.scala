@@ -5,7 +5,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.memory.{MemoryIndexSeed, StructuredMemoryStore}
 import nebflow.llm.memory.{MemoryBackfillRunner, SmallLlmMemoryExtractor}
-import nebflow.shared.PathUtil
+import nebflow.shared.{MemoryPaths, PathUtil}
 
 /**
  * `stand memory-db` —— 结构化记忆库（`structured-memory.db`）与 `Memory.md` 索引的 CLI 管理面：
@@ -126,32 +126,43 @@ object MemoryDbCommand extends CliCommand:
     def description = "幂等初始化或补齐 Memory.md（15+4 起始 case，绝不覆盖用户既有条目；默认 dry-run）"
 
     def params = List(
-      CliParam("file", description = "目标 Memory.md 路径（默认 <dataRoot>/Memory.md）"),
+      CliParam("file", description = "目标 Memory.md 路径（默认 <dataRoot>/bots/<bot>/Memory.md）"),
+      CliParam("data-root", description = "数据根目录（默认当前 dataRoot）"),
+      CliParam("bot", description = "目标 Bot id（默认 bot-default）"),
       CliParam("dry-run", description = "仅预览差异，不写盘（默认开启，除非传 --apply）", isFlag = true),
       CliParam("apply", description = "实际写入目标文件", isFlag = true),
-      CliParam("force-live", description = "允许写入生产 Memory.md（安全门：默认拒绝）", isFlag = true)
+      CliParam("force-live", description = "允许写入生产 Memory.md（全局或 per-bot；安全门：默认拒绝）", isFlag = true)
     )
 
     def run(ctx: CliContext): IO[CliResult] = IO.blocking {
-      val liveTarget = PathUtil.dataRoot / "Memory.md"
-      val target = ctx.args.get("file").map(resolvePath).getOrElse(liveTarget)
-      val dryRun = isFlagSet(ctx, "dry-run") || !isFlagSet(ctx, "apply")
-      val forceLive = isFlagSet(ctx, "force-live")
-
-      if !dryRun && isSamePath(target, liveTarget) && !forceLive then
-        CliResult.Error("安全门拦截：未传 --force-live 时禁止直接修改生产 Memory.md。请指定 --file <副本路径> 或 --dry-run。")
-      else
-        MemoryIndexSeed.initOrMerge(target, dryRun = dryRun) match
-          case Left(err) => CliResult.Error(err)
-          case Right(res) =>
-            if ctx.json then CliResult.Json(res.toJson)
-            else
-              CliResult.Text(
-                List(
-                  s"Memory.md init-index (${if res.dryRun then "DRY-RUN" else "APPLIED"}): ${res.targetPath}",
-                  s"  existing=${res.existingCount}, added=${res.addedCount}, skipped=${res.skippedCount}, total=${res.totalCount}"
-                ) ++ res.addedLines.map(l => s"  + $l")
-              )
+      val dataRoot = ctx.args.get("data-root").map(resolvePath).getOrElse(PathUtil.dataRoot)
+      val bot = ctx.args.get("bot").map(_.trim).filter(_.nonEmpty).getOrElse(MemoryPaths.DefaultBotId)
+      val targetRes: Either[String, os.Path] =
+        ctx.args.get("file").map(resolvePath) match
+          case Some(p) => Right(p)
+          case None => MemoryIndexSeed.botMemoryMdPath(dataRoot, bot)
+      targetRes match
+        case Left(err) => CliResult.Error(err)
+        case Right(target) =>
+          val dryRun = isFlagSet(ctx, "dry-run") || !isFlagSet(ctx, "apply")
+          val forceLive = isFlagSet(ctx, "force-live")
+          val touchesLive =
+            MemoryPaths.isGlobalMemoryPathAt(target.toString, PathUtil.dataRoot) ||
+              MemoryPaths.isBotMemoryPathAt(target.toString, PathUtil.dataRoot)
+          if !dryRun && touchesLive && !forceLive then
+            CliResult.Error("安全门拦截：未传 --force-live 时禁止直接修改生产 Memory.md（全局或 per-bot 索引）。请指定 --file <副本路径> 或 --dry-run。")
+          else
+            MemoryIndexSeed.initOrMerge(target, dryRun = dryRun) match
+              case Left(err) => CliResult.Error(err)
+              case Right(res) =>
+                if ctx.json then CliResult.Json(res.toJson)
+                else
+                  CliResult.Text(
+                    List(
+                      s"Memory.md init-index (${if res.dryRun then "DRY-RUN" else "APPLIED"}): ${res.targetPath}",
+                      s"  existing=${res.existingCount}, added=${res.addedCount}, skipped=${res.skippedCount}, total=${res.totalCount}"
+                    ) ++ res.addedLines.map(l => s"  + $l")
+                  )
     }
 
   private object ProposedList extends CliSubcommand:
@@ -200,10 +211,11 @@ object MemoryDbCommand extends CliCommand:
     def params = List(
       CliParam("id", description = "待审 caseId", required = true),
       CliParam("data-root", description = "数据根目录（默认当前 dataRoot）"),
-      CliParam("index-file", description = "目标 Memory.md 路径（默认 <dataRoot>/Memory.md）"),
+      CliParam("index-file", description = "目标 Memory.md 路径（默认 <dataRoot>/bots/<bot>/Memory.md）"),
+      CliParam("bot", description = "目标 Bot id（默认 bot-default）"),
       CliParam("dry-run", description = "仅演练校验，不写盘（默认开启，除非传 --apply）", isFlag = true),
       CliParam("apply", description = "实际合入并标记 approved", isFlag = true),
-      CliParam("force-live", description = "允许修改生产库与生产 Memory.md", isFlag = true)
+      CliParam("force-live", description = "允许修改生产库与生产 Memory.md（全局或 per-bot）", isFlag = true)
     )
 
     def run(ctx: CliContext): IO[CliResult] = IO.blocking {
@@ -211,22 +223,32 @@ object MemoryDbCommand extends CliCommand:
         case None => CliResult.Error("Missing or invalid --id <caseId>")
         case Some(caseId) =>
           val dataRoot = ctx.args.get("data-root").map(resolvePath).getOrElse(PathUtil.dataRoot)
-          val indexFile = ctx.args.get("index-file").map(resolvePath).getOrElse(dataRoot / "Memory.md")
-          val dryRun = isFlagSet(ctx, "dry-run") || !isFlagSet(ctx, "apply")
-          val forceLive = isFlagSet(ctx, "force-live")
-          val touchesLive =
-            isSamePath(dataRoot, PathUtil.dataRoot) || isSamePath(indexFile, PathUtil.dataRoot / "Memory.md")
+          val bot = ctx.args.get("bot").map(_.trim).filter(_.nonEmpty).getOrElse(MemoryPaths.DefaultBotId)
+          val indexRes: Either[String, os.Path] =
+            ctx.args.get("index-file").map(resolvePath) match
+              case Some(p) => Right(p)
+              case None => MemoryIndexSeed.botMemoryMdPath(dataRoot, bot)
+          indexRes match
+            case Left(err) => CliResult.Error(err)
+            case Right(indexFile) =>
+              val dryRun = isFlagSet(ctx, "dry-run") || !isFlagSet(ctx, "apply")
+              val forceLive = isFlagSet(ctx, "force-live")
+              val touchesLive =
+                isSamePath(dataRoot, PathUtil.dataRoot) ||
+                  MemoryPaths.isGlobalMemoryPathAt(indexFile.toString, PathUtil.dataRoot) ||
+                  MemoryPaths.isBotMemoryPathAt(indexFile.toString, PathUtil.dataRoot)
 
-          if !dryRun && touchesLive && !forceLive then CliResult.Error("安全门拦截：未传 --force-live 时禁止直接修改生产库或生产 Memory.md。")
-          else
-            MemoryIndexSeed.approveProposedCase(dataRoot, indexFile, caseId, dryRun = dryRun) match
-              case Left(err) => CliResult.Error(err)
-              case Right(res) =>
-                if ctx.json then CliResult.Json(res.toJson)
-                else
-                  CliResult.Text(
-                    List(s"Approved #${res.caseId} (${if res.dryRun then "DRY-RUN" else "APPLIED"}): ${res.caseLine}")
-                  )
+              if !dryRun && touchesLive && !forceLive then
+                CliResult.Error("安全门拦截：未传 --force-live 时禁止直接修改生产库或生产 Memory.md。")
+              else
+                MemoryIndexSeed.approveProposedCase(dataRoot, indexFile, caseId, dryRun = dryRun) match
+                  case Left(err) => CliResult.Error(err)
+                  case Right(res) =>
+                    if ctx.json then CliResult.Json(res.toJson)
+                    else
+                      CliResult.Text(
+                        List(s"Approved #${res.caseId} (${if res.dryRun then "DRY-RUN" else "APPLIED"}): ${res.caseLine}")
+                      )
     }
 
   private object ProposedReject extends CliSubcommand:

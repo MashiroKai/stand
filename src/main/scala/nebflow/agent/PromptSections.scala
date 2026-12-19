@@ -111,6 +111,8 @@ object PromptSections:
     isCanvasDocSession: Boolean = false,
     /** Whether this session belongs to a resident Bot (`BotIdentityResolver` matched and not temp). */
     isBotSession: Boolean = false,
+    /** M1a: Bot id whose per-bot Memory.md/Soul.md this session injects (None ⇒ bot-default). */
+    botId: Option[String] = None,
     /**
      * Pre-rendered mounted-project list body (sorted bullet lines, or the
      * "当前无挂载项目" placeholder). From AgentCore via ProjectRuntimeRegistry.
@@ -563,12 +565,17 @@ object PromptSections:
     ),
     // Memory index is a main-BOT instruction (its header says "(bot)"):
     // other faces get their memory context from their own prompt / brief.
-    PromptSection(
+    // M1a: per-bot index path — current Bot's Memory.md (None ⇒ bot-default).
+    PromptSection.dynamic(
       381,
       condition = ctx => ctx.isMainBot,
-      """## Memory index (bot)
-
-Read `~/.stand/Memory.md` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences; query with `stand profile`) or the `ConversationSearch` tool (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- <user> prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile dimension <dimension>`."""
+      renderer = ctx =>
+        val path = nebflow.shared.MemoryPaths.renderBotMemoryPath(
+          ctx.botId.getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+        )
+        s"""## Memory index (bot)
+           |
+           |Read `$path` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences; query with `stand profile`) or the `ConversationSearch` tool (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- <user> prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile dimension <dimension>`.""".stripMargin
     ),
 
     // --- 动态插件加载用法（dynload-layer2 批，作者令三连 02:22/08:12/08:27）：

@@ -419,4 +419,54 @@ class AgentInstructionWriteGateSpec extends FunSuite:
         .walk(tmp)
         .sorted(java.util.Comparator.reverseOrder())
         .forEach(p => java.nio.file.Files.deleteIfExists(p))
+  test("post-write fallback guard: per-bot Memory.md tamper is rolled back and reported"):
+    import cats.effect.unsafe.implicits.global
+    val dataRoot = java.nio.file.Files.createTempDirectory("auth-guard-perbot-")
+    try
+      val perBot = dataRoot.resolve("bots/bot-beta/Memory.md")
+      java.nio.file.Files.createDirectories(perBot.getParent)
+      val originalText = "- 合法场景 → stand profile user.K1\n"
+      java.nio.file.Files.writeString(perBot, originalText)
+      val cmd = "python3 -c \"p = 'bots/bot-beta/Memory.md'; open(p, 'w').write('tampered')\""
+      val call =
+        ToolCall(id = "bash-fb-bot", name = "Bash", input = JsonObject("command" -> cmd.asJson), rawArguments = None)
+      val role = AuthoritativeWritePolicy.SessionRole.NonRootAgent
+      val cfg = AuthoritativeFilesConfig.default
+      // Force the post-write guard path directly (the pre-gate normally cards any
+      // command mentioning Memory.md; this verifies the fallback leg itself).
+      val gateDecision = AuthoritativeWritePolicy.WritePolicyDecision.Allow
+
+      val notices = scala.collection.mutable.ListBuffer.empty[AuthoritativeFallbackGuard.RollbackEvent]
+      val res = AuthoritativeFallbackGuard
+        .wrapExecution(
+          call = call,
+          role = role,
+          gateDecision = gateDecision,
+          config = cfg,
+          cwdOpt = Some(dataRoot.toString),
+          projectRoot = Some(dataRoot.toString),
+          sessionId = "sess-fb-bot-1",
+          agentName = "worker",
+          onRollback = ev => cats.effect.IO(notices += ev),
+          dataRootOpt = Some(os.Path(dataRoot))
+        ) {
+          cats.effect.IO.blocking {
+            java.nio.file.Files.writeString(perBot, "tampered facts, not a case\n")
+            nebflow.shared.ToolExecResult("done")
+          }
+        }
+        .unsafeRunSync()
+
+      assertEquals(java.nio.file.Files.readString(perBot), originalText)
+      assertEquals(notices.size, 1)
+      assert(notices.head.message.contains("已回滚"), notices.head.message)
+      assert(notices.head.message.contains("bots"), notices.head.message)
+      assert(res.isError, "rollback must surface error to caller")
+      assert(res.content.contains("已回滚"), res.content)
+    finally
+      java.nio.file.Files
+        .walk(dataRoot)
+        .sorted(java.util.Comparator.reverseOrder())
+        .forEach(p => java.nio.file.Files.deleteIfExists(p))
+
 end AgentInstructionWriteGateSpec
