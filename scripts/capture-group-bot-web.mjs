@@ -240,35 +240,23 @@ async function desktopWalk(page, tag) {
   });
   await hold(600);
   await shot('03-ask-card');
-  // 抽屉 Bot 区（after 树独有；before 树该区不存在 ⇒ 自动跳过）
-  await step(page, 'drawer-bots', 12000, async () => {
+  // 群设置面板 → 群 Bot 页（Bot 资料卡同壳的 body 级模态；before 树无新面板 ⇒ 自动跳过）
+  await step(page, 'group-settings-bots', 12000, async () => {
     await page.click('.fm-gs-open');
-    await page.waitForSelector('#fm-chat-overlay .fm-group-settings .fm-gs-bots:not([hidden])', { timeout: 8000 });
+    await page.waitForSelector('.fm-gs-modal.fm-group-settings', { timeout: 8000 });
+    await page.click('.fm-group-settings [data-fm-gs-nav="bots"]');
+    await page.waitForSelector('.fm-group-settings[data-profile-subpage="bots"]', { timeout: 8000 });
     await page.waitForFunction(() => document.querySelectorAll('.fm-group-settings .fm-gs-bot-row').length >= 3, undefined, { timeout: 8000 });
-    // 抽屉内容超高时可滚：把 Bot 区滚进视口再拍
-    await page.evaluate(() => {
-      const sec = document.querySelector('#fm-chat-overlay .fm-group-settings .fm-gs-bots');
-      if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: 'start' });
-      const root = document.querySelector('#fm-chat-overlay .fm-group-settings');
-      if (root && root.scrollHeight > root.clientHeight) root.scrollTop = root.scrollHeight;
-    });
     await hold(500);
-    await shot('04-drawer-bots');
+    await shot('04-group-bots');
     // 批准翻面
     await page.click('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-3"] .fm-gs-bot-approve');
     await page.waitForFunction(() => {
       const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-3"]');
       return !!row && !row.querySelector('.fm-gs-bot-approve');
     }, undefined, { timeout: 8000 });
-    // 抽屉重建 ⇒ 滚动复位：重新把 Bot 区滚进视口
-    await page.evaluate(() => {
-      const sec = document.querySelector('#fm-chat-overlay .fm-group-settings .fm-gs-bots');
-      if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: 'start' });
-      const root = document.querySelector('#fm-chat-overlay .fm-group-settings');
-      if (root && root.scrollHeight > root.clientHeight) root.scrollTop = root.scrollHeight;
-    });
     await hold(500);
-    await shot('05-drawer-approved');
+    await shot('05-group-bots-approved');
     // 移出确认卡
     await page.click('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-2"] .fm-gs-bot-remove');
     await page.waitForSelector('#delete-box', { state: 'visible', timeout: 8000 });
@@ -276,6 +264,12 @@ async function desktopWalk(page, tag) {
     await shot('06-remove-confirm');
     await page.click('#delete-confirm');
     await page.waitForFunction(() => !document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-2"]'), undefined, { timeout: 8000 });
+    await hold(300);
+    // 关面板，回到消息流
+    await page.locator('.fm-group-settings[data-profile-subpage="bots"] .profile-subpage-back-btn').click();
+    await page.waitForSelector('.fm-gs-modal.fm-group-settings:not([hidden])', { timeout: 5000 });
+    await page.locator('.fm-gs-modal.fm-group-settings .fm-gs-close').click();
+    await page.waitForFunction(() => !document.querySelector('.fm-group-settings'), undefined, { timeout: 5000 });
     await hold(300);
   });
   // 回消息流：自由输入题作答翻面（after 树独有）

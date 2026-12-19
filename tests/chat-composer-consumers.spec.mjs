@@ -839,12 +839,12 @@ async function conversationInMainArea(browser, kind) {
       expect(back.bypassDisplay).not.toBe('none');
 
       if (kind === 'group') {
-        // The group's settings open from the name in the header, inside the window, below the header.
+        // 群聊配置面板（#4810 阶段 2）从窗头群名打开（Bot 资料卡同壳、body 级模态）。
         await target.open(page);
         await page.locator('#header .fm-main-head .fm-modal-name').click();
-        await expect(page.locator('.fm-modal-main > .fm-group-settings')).toHaveCount(1);
-        await page.locator('#header .fm-main-head .fm-modal-name').click();
-        await expect(page.locator('.fm-modal-main > .fm-group-settings')).toHaveCount(0);
+        await expect(page.locator('.fm-group-settings')).toHaveCount(1);
+        await page.locator('.fm-group-settings .fm-gs-close').click();
+        await expect(page.locator('.fm-group-settings')).toHaveCount(0);
       }
       if (kind === 'device') {
         // The device description control lives in the header with its icon drawn.

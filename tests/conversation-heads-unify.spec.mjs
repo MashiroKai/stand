@@ -453,9 +453,11 @@ test.describe('三种会话页头同构 + 悬浮身份头（375×812）', () => 
     expect(groupMenu, '群三点菜单 = 查看资料 + 群设置（禁第二套抽屉/Profile 实现）')
       .toEqual(['查看资料', '群设置']);
     await page.locator('.fm-context-menu button').filter({ hasText: '群设置' }).first().click();
-    await page.waitForSelector(`${CONV_PAGE} .fm-group-settings`, { timeout: 5000 });
-    // 抽屉入口仍通到件一 Profile 面（同一函数）
-    await page.locator(`${CONV_PAGE} .fm-group-settings .fm-gs-profile`).click();
+    // 群设置面板 = Bot 资料卡同壳的 body 级模态（手机层挂在 `.mobile-subpage` 下），
+    // 不再位于会话窗体 `${CONV_PAGE}` 内。
+    await page.waitForSelector('.fm-group-settings', { timeout: 5000 });
+    // 面板入口仍通到件一 Profile 面（同一函数）
+    await page.locator('.fm-group-settings .fm-gs-profile').click();
     await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 5000 });
     await page.locator('#profile-face-close').click();
     await expect(page.locator('#profile-face-overlay')).toBeHidden();
