@@ -74,6 +74,20 @@ const ASK2 = {
   requestId: 'ask-2',
   questions: [{ id: 'q1', question: '下次评审轮值主持人选？', options: ['Kai', 'Mashiro', '林一舟'] }],
 };
+const ASK3 = {
+  requestId: 'ask-3',
+  questions: [
+    { id: 'q1', question: '周五几点开始布置会场？', options: ['下午 2 点', '下午 4 点', '晚上 7 点'] },
+    { id: 'q2', question: '是否需要安排直播？', options: ['需要，全程直播', '不需要'] },
+  ],
+};
+const ASK4 = {
+  requestId: 'ask-4',
+  questions: [
+    { id: 'q1', question: '纪要模板沿用哪一版？', options: ['精简版', '完整版'] },
+    { id: 'q2', question: '补充说明（自由填写）', options: [] },
+  ],
+};
 
 const GROUP_MSGS = [
   { id: 101, senderId: 'u-kai', kind: 'text', body: '设计稿已经放到共享盘了，大家抽空看下第三版的交互标注。', createdAt: iso(T0 - 5400e3), attachments: [] },
@@ -159,6 +173,8 @@ const OWN_BOTS = [
 
 /** Node 侧捕获的群发请求（POST /api/groups/g-1/messages）。 */
 const SENT = [];
+/** Node 侧捕获的客户端 WS 上行帧（批4 项2：groupAskEarlySend 等）。 */
+const WS_SENT = [];
 const ROUTE_HITS = { botsG2: 0, applyBots: 0 };
 const APPLY_REQ = [];
 let applyFail404 = false;
@@ -330,6 +346,7 @@ async function newPage(browser, viewport = { width: 1280, height: 800 }, extraCo
     sendConfig(); sendSessions();
     ws.onMessage((raw) => {
       let msg; try { msg = JSON.parse(raw); } catch { return; }
+      WS_SENT.push(msg);
       if (msg.type === 'ping') { send({ type: 'pong' }); return; }
       if (msg.type === 'getConfig') sendConfig();
       else if (msg.type === 'getSessions' || msg.type === 'listSessions') sendSessions();
@@ -567,7 +584,7 @@ try {
     !!r6 && r6.q1Chip && r6.q1Chip.name === 'Mashiro' && r6.q1Chip.avatar && r6.q2Chip && r6.q2Chip.name === '林一舟',
     JSON.stringify({ q1: r6 && r6.q1Chip, q2: r6 && r6.q2Chip }));
 
-  // P6d 409 先答先得：ask-2/q1 被 林一舟 抢答 ⇒ toast + 卡回滚未答态
+  // P6d/P6e 409 先答先得：ask-2/q1 被 林一舟 抢答 ⇒ toast（点名答者）+ 冲突态（提示 + 既有答者 chip）
   const sentBefore409 = SENT.length;
   await page.click('.fm-msg[data-message-id="111"] [data-question-id="q1"] .option-btn[data-label="Mashiro"]');
   await page.click('.fm-msg[data-message-id="111"] [data-question-id="q1"] .fm-group-ask-submit');
@@ -576,7 +593,7 @@ try {
   try {
     await page.waitForFunction(() => {
       const t = document.querySelector('#fm-chat-overlay .fm-modal-toast');
-      return !!t && t.hidden === false && t.textContent.includes('该题已被他人先答');
+      return !!t && t.hidden === false && t.textContent.includes('林一舟') && t.textContent.includes('先答');
     }, undefined, { timeout: 6000 });
     toastSeen = true;
   } catch { toastSeen = false; }
@@ -584,14 +601,138 @@ try {
   let body409 = {};
   try { body409 = JSON.parse((sent409 && sent409.payload.body) || '{}'); } catch { /* 容忍 */ }
   const rolled = await page.evaluate(() => {
-    const q = document.querySelector('.fm-msg[data-message-id="111"] [data-question-id="q1"]');
-    return q && { answered: q.classList.contains('is-answered'), submitBack: !!q.querySelector('.fm-group-ask-submit') };
+    const box = document.querySelector('.fm-msg[data-message-id="111"] .option-box[data-request-id="ask-2"]');
+    const q = box && box.querySelector('[data-question-id="q1"]');
+    return q && {
+      answered: q.classList.contains('is-answered'),
+      conflict: q.classList.contains('is-conflict'),
+      conflictText: q.querySelector('.fm-group-ask-conflict-text') ? q.querySelector('.fm-group-ask-conflict-text').textContent : null,
+      conflictWho: q.querySelector('.fm-group-ask-conflict .fm-group-ask-answerer-name') ? q.querySelector('.fm-group-ask-conflict .fm-group-ask-answerer-name').textContent : null,
+      submitGone: !q.querySelector('.fm-group-ask-submit'),
+      inputGone: !q.querySelector('.fm-group-ask-input'),
+      earlyBtn: !!box.querySelector('.fm-group-ask-early-send'),
+    };
   });
-  check('P6d 409 already_answered：payload 同形（ask-2/q1）+ 可见 toast',
+  check('P6d 409 already_answered：payload 同形（ask-2/q1）+ 可见 toast 点名既有答者',
     toastSeen && !!sent409 && sent409.payload.kind === 'ask_answer' && body409.requestId === 'ask-2' && body409.questionId === 'q1',
     `toast=${toastSeen} payload=${JSON.stringify(sent409 && sent409.payload)}`);
-  check('P6e 409 后卡回滚未答态（提交键回到未答位）',
-    !!rolled && rolled.answered === false && rolled.submitBack === true, JSON.stringify(rolled));
+  check('P6e 409 后该题落冲突态：冲突提示「该题已被他人先答」+ 既有答者 chip「林一舟」，不再给作答面',
+    !!rolled && rolled.answered === false && rolled.conflict === true && rolled.conflictText === '该题已被他人先答'
+      && rolled.conflictWho === '林一舟' && rolled.submitGone && rolled.inputGone,
+    JSON.stringify(rolled));
+  const earlyOnAsk1 = await page.evaluate(() => !!document.querySelector('.fm-msg[data-message-id="106"] .fm-group-ask-early-send'));
+  check('P6e-1 提前送回入口可见性：零已答题（ask-2）与全题已答（ask-1）均不出现提前送回键',
+    !!rolled && rolled.earlyBtn === false && earlyOnAsk1 === false, JSON.stringify({ ask2: rolled && rolled.earlyBtn, ask1: earlyOnAsk1 }));
+
+  // P6f 失效推送（`groupAskClosed`）：ask-2 被 turn 中断 ⇒ 卡整枚只读（is-closed + 「已失效」，无作答/冲突面）
+  push({ type: 'groupAskClosed', conversationId: 'g-1', requestId: 'ask-2', reason: 'interrupted' });
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="111"] .option-box[data-request-id="ask-2"]');
+    return !!box && box.classList.contains('is-closed');
+  }, undefined, { timeout: 6000 });
+  const closedAsk2 = await page.evaluate(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="111"] .option-box[data-request-id="ask-2"]');
+    const q = box && box.querySelector('[data-question-id="q1"]');
+    return box && {
+      closed: box.classList.contains('is-closed'),
+      status: box.querySelector('.fm-group-ask-status') ? box.querySelector('.fm-group-ask-status').textContent : null,
+      conflictGone: !box.querySelector('.fm-group-ask-conflict'),
+      noSubmit: !(q && q.querySelector('.fm-group-ask-submit')),
+      noInput: !(q && q.querySelector('.fm-group-ask-input')),
+      noEarly: !box.querySelector('.fm-group-ask-early-send'),
+    };
+  });
+  check('P6f groupAskClosed 推帧 ⇒ 卡失效只读态（is-closed + 文案「已失效」+ 清空作答/冲突/提前送回面）',
+    !!closedAsk2 && closedAsk2.closed && closedAsk2.status === '已失效' && closedAsk2.conflictGone
+      && closedAsk2.noSubmit && closedAsk2.noInput && closedAsk2.noEarly, JSON.stringify(closedAsk2));
+
+  // P6g 提前送回（部分已答）：真实群会话推一张两题新卡（ask-3）并由 Mashiro 答 q1
+  push({ type: 'friend_event', event: 'message_new', conversationId: 'g-1', messageId: 301, senderId: 'u-kai', kind: 'ask', body: JSON.stringify(ASK3), createdAt: iso(T0 - 200e3), attachments: [], senderBot: BOT_HONGSHU });
+  await page.waitForSelector('.fm-msg[data-message-id="301"] .option-box[data-request-id="ask-3"]', { timeout: 8000 });
+  push({ type: 'friend_event', event: 'message_new', conversationId: 'g-1', messageId: 302, senderId: 'u-mashiro', kind: 'ask_answer', body: JSON.stringify({ requestId: 'ask-3', questionId: 'q1', answer: '下午 4 点' }), createdAt: iso(T0 - 190e3), attachments: [] });
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="301"] .option-box[data-request-id="ask-3"]');
+    return !!box && !!box.querySelector('[data-question-id="q1"].is-answered');
+  }, undefined, { timeout: 8000 });
+  const earlyVisible = await page.evaluate(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="301"] .option-box[data-request-id="ask-3"]');
+    const q2 = box && box.querySelector('[data-question-id="q2"]');
+    const btn = box && box.querySelector('.fm-group-ask-early-send');
+    return {
+      q1Answered: !!(box && box.querySelector('[data-question-id="q1"].is-answered')),
+      q2Interactive: !!(q2 && q2.querySelector('.fm-group-ask-submit') && q2.querySelector('.option-btn[data-label="需要，全程直播"]')),
+      earlyText: btn ? btn.textContent : null,
+      earlyDisabled: btn ? btn.disabled : null,
+    };
+  });
+  check('P6g 部分已答（ask-3 1/2 题已答）⇒ 卡尾出现「提前送回」键；未答题仍可作答',
+    earlyVisible.q1Answered && earlyVisible.q2Interactive && earlyVisible.earlyText === '提前送回' && earlyVisible.earlyDisabled === false,
+    JSON.stringify(earlyVisible));
+
+  const wsBeforeEarly = WS_SENT.length;
+  await page.click('.fm-msg[data-message-id="301"] .fm-group-ask-early-send');
+  const tEarly0 = Date.now();
+  while (!WS_SENT.slice(wsBeforeEarly).some((m) => m && m.type === 'groupAskEarlySend') && Date.now() - tEarly0 < 6000) await new Promise((r) => setTimeout(r, 80));
+  const earlyFrame = WS_SENT.slice(wsBeforeEarly).find((m) => m && m.type === 'groupAskEarlySend') || null;
+  check('P6h 点「提前送回」⇒ WS 上行帧 groupAskEarlySend {conversationId:g-1, requestId:ask-3}',
+    !!earlyFrame && earlyFrame.conversationId === 'g-1' && earlyFrame.requestId === 'ask-3', JSON.stringify(earlyFrame));
+
+  // 服务端受理：结果帧 ok=true + closed(early) ⇒ 卡只读「已送回」
+  push({ type: 'groupAskEarlySendResult', conversationId: 'g-1', requestId: 'ask-3', ok: true, reason: null });
+  push({ type: 'groupAskClosed', conversationId: 'g-1', requestId: 'ask-3', reason: 'early' });
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="301"] .option-box[data-request-id="ask-3"]');
+    return !!box && box.classList.contains('is-closed');
+  }, undefined, { timeout: 6000 });
+  const closedAsk3 = await page.evaluate(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="301"] .option-box[data-request-id="ask-3"]');
+    const q2 = box && box.querySelector('[data-question-id="q2"]');
+    return box && {
+      closed: box.classList.contains('is-closed'),
+      status: box.querySelector('.fm-group-ask-status') ? box.querySelector('.fm-group-ask-status').textContent : null,
+      q1Answered: !!box.querySelector('[data-question-id="q1"].is-answered'),
+      q2Readonly: !!(q2 && !q2.querySelector('.fm-group-ask-submit') && !q2.querySelector('.fm-group-ask-input') && !q2.querySelector('.option-btn')),
+      noEarly: !box.querySelector('.fm-group-ask-early-send'),
+    };
+  });
+  check('P6i 提前送回成功 ⇒ 卡只读「已送回」（已答题保留、未答题收走作答面、提前送回键退役）',
+    !!closedAsk3 && closedAsk3.closed && closedAsk3.status === '已送回' && closedAsk3.q1Answered && closedAsk3.q2Readonly && closedAsk3.noEarly,
+    JSON.stringify(closedAsk3));
+
+  // P6j 提前送回被拒（帧 ok=false）：toast 可见 + 卡仍可作答（提前送回键恢复可重试）
+  push({ type: 'friend_event', event: 'message_new', conversationId: 'g-1', messageId: 303, senderId: 'u-kai', kind: 'ask', body: JSON.stringify(ASK4), createdAt: iso(T0 - 180e3), attachments: [], senderBot: BOT_HONGSHU });
+  await page.waitForSelector('.fm-msg[data-message-id="303"] .option-box[data-request-id="ask-4"]', { timeout: 8000 });
+  push({ type: 'friend_event', event: 'message_new', conversationId: 'g-1', messageId: 304, senderId: 'u-lin', kind: 'ask_answer', body: JSON.stringify({ requestId: 'ask-4', questionId: 'q1', answer: '精简版' }), createdAt: iso(T0 - 170e3), attachments: [] });
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="303"] .option-box[data-request-id="ask-4"]');
+    return !!box && !!box.querySelector('.fm-group-ask-early-send');
+  }, undefined, { timeout: 8000 });
+  const wsBeforeFail = WS_SENT.length;
+  await page.click('.fm-msg[data-message-id="303"] .fm-group-ask-early-send');
+  const tFail0 = Date.now();
+  while (!WS_SENT.slice(wsBeforeFail).some((m) => m && m.type === 'groupAskEarlySend' && m.requestId === 'ask-4') && Date.now() - tFail0 < 6000) await new Promise((r) => setTimeout(r, 80));
+  push({ type: 'groupAskEarlySendResult', conversationId: 'g-1', requestId: 'ask-4', ok: false, reason: 'no_answers' });
+  let failToast = null;
+  try {
+    await page.waitForFunction(() => {
+      const t = document.querySelector('#fm-chat-overlay .fm-modal-toast');
+      return !!t && t.hidden === false && t.textContent.includes('提前送回失败');
+    }, undefined, { timeout: 6000 });
+    failToast = true;
+  } catch { failToast = false; }
+  const ask4AfterFail = await page.evaluate(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="303"] .option-box[data-request-id="ask-4"]');
+    const btn = box && box.querySelector('.fm-group-ask-early-send');
+    const q2 = box && box.querySelector('[data-question-id="q2"]');
+    return {
+      stillOpen: !!box && !box.classList.contains('is-closed'),
+      earlyBack: !!btn && btn.disabled === false,
+      q2Input: !!(q2 && q2.querySelector('.fm-group-ask-input')),
+    };
+  });
+  check('P6j 提前送回被拒（ok=false）⇒ toast「提前送回失败」+ 卡仍可作答、提前送回键恢复可重试',
+    failToast === true && ask4AfterFail.stillOpen && ask4AfterFail.earlyBack && ask4AfterFail.q2Input,
+    JSON.stringify({ failToast, ...ask4AfterFail }));
 
   // ── P7 composer 群发 @ → 结构化 mentions（GBP-SCN-008）───────────────────
   const composer = '#fm-chat-overlay textarea.fm-input';

@@ -94,7 +94,8 @@ object NeblinkWiring:
      * 原样透传（`None` = 不判定，逐字现状）。
      */
     historyStore: SocialHistoryStore = new SocialHistoryStore(() => nebflow.shared.PathUtil.dataRoot),
-    onGroupMessagesPulled: Option[(String, List[MessageSummary]) => IO[Unit]] = None
+    onGroupMessagesPulled: Option[(String, List[MessageSummary]) => IO[Unit]] = None,
+    onGroupBotChanged: Option[(String, io.circe.Json) => IO[Unit]] = None
   ): FriendService =
     new FriendService(
       clientProvider,
@@ -107,7 +108,8 @@ object NeblinkWiring:
       descriptionsRef = Ref.unsafe[IO, ProfileDescriptions](descriptions),
       historyStore = historyStore,
       remarkSyncRef = Ref.unsafe[IO, FriendRemarkSyncState](remarkSync),
-      onGroupMessagesPulled = onGroupMessagesPulled
+      onGroupMessagesPulled = onGroupMessagesPulled,
+      onGroupBotChanged = onGroupBotChanged
     )
 
   /**

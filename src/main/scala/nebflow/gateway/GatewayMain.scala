@@ -2546,8 +2546,42 @@ object GatewayMain extends IOApp:
                                                       inject = (sid, content, senderName) =>
                                                         groupBotInjectRef.get.flatMap(
                                                           _.fold(IO.unit)(f => f(sid, content, senderName))
-                                                        )
+                                                        ),
+                                                      // 群聊 Bot 批4 项3：N 可配置（缺省 10，范围 1..50；
+                                                      // 非法/越界回落 10 —— 配置解析全在 GroupBotConfig）。
+                                                      contextN = nebflow.shared.GroupBotConfig
+                                                        .load(config.groupBot)
+                                                        .contextN
                                                     )
+                                                  // 群聊 Bot 批4 项5（入群链路收口，GBP-SCN-031）：本地激活状态
+                                                  // 持久化（<dataRoot>/group-bot-activate.json，读失败折空 + WARN，
+                                                  // 与 profileDescriptions 同款 fail-safe）；group_bot_changed /
+                                                  // group_bot_invite 推送经晚绑定 triggerRef 触发一次同步拍。
+                                                  val groupBotActivationStatePath =
+                                                    PathUtil.dataRoot / "group-bot-activate.json"
+                                                  val groupBotActivationInitialStates =
+                                                    nebflow.neblink.social.GroupBotActivationEngine
+                                                      .loadState(groupBotActivationStatePath)
+                                                      .handleErrorWith { e =>
+                                                        logger.warn(
+                                                          s"group-bot-activate load failed (falling back to empty): ${e.getMessage}"
+                                                        ) *> IO.pure(
+                                                          Map
+                                                            .empty[String, nebflow.neblink.social.GroupBotActivateState]
+                                                        )
+                                                      }
+                                                      .unsafeRunSync()
+                                                  val groupBotSyncTriggerRef: cats.effect.Ref[IO, Option[IO[Unit]]] =
+                                                    cats.effect.Ref.unsafe(None)
+                                                  // 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：群内问题卡通道 ——
+                                                  // 晚绑定引用（桥在 friendService 之后构造；回灌腿在 wsRoutes
+                                                  // 之后绑定）。`groupAskBridgeRef` 供 onGroupMessagesPulled 喂答行。
+                                                  val groupAskBridgeRef: cats.effect.Ref[IO, Option[
+                                                    nebflow.social.GroupAskBridge
+                                                  ]] = cats.effect.Ref.unsafe(None)
+                                                  val groupAskForwardRef: cats.effect.Ref[IO, Option[
+                                                    (String, String, io.circe.Json) => IO[Unit]
+                                                  ]] = cats.effect.Ref.unsafe(None)
                                                   val friendService = nebflow.neblink.core.NeblinkWiring.friendService(
                                                     tsDiscovery.currentClient,
                                                     amConfig,
@@ -2615,7 +2649,18 @@ object GatewayMain extends IOApp:
                                                       (
                                                         cid: String,
                                                         msgs: List[nebflow.neblink.core.MessageSummary]
-                                                      ) => groupBotTriggerEngine.onPulledMessages(cid, msgs)
+                                                      ) =>
+                                                        groupBotTriggerEngine.onPulledMessages(cid, msgs) *>
+                                                          groupAskBridgeRef.get.flatMap(
+                                                            _.fold(IO.unit)(_.onGroupMessages(cid, msgs))
+                                                          )
+                                                    ),
+                                                    // 群聊 Bot 批4 项5：入群链路状态事件（批准/变更）⇒ 触发
+                                                    // 一次同步拍（晚绑定：syncCycle 在本行之后构造）。
+                                                    onGroupBotChanged = Some((_, _) =>
+                                                      groupBotSyncTriggerRef.get.flatMap(
+                                                        _.fold(IO.unit)(identity)
+                                                      )
                                                     )
                                                   )
                                                   // A2A 一期（#290 域 A）：SendMessage 工具接线——
@@ -2625,6 +2670,19 @@ object GatewayMain extends IOApp:
                                                   // Left("Not logged in") 表达；工具侧 `service match None`
                                                   // 兜底保留）。
                                                   FriendMessageTool.initialize(friendService)
+                                                  // 群聊 Bot 批4 项2（定案 2，GBP-SCN-020/022）：群内问题卡桥
+                                                  // —— 出卡（sendGroupAskCard）、收答聚合（onGroupMessages）、
+                                                  // 自动/提前送回（forwardAnswer 晚绑定 wsRoutes 桥面）、失效广播。
+                                                  val groupAskBridge = new nebflow.social.GroupAskBridge(
+                                                    historyStore = groupBotHistoryStore,
+                                                    sendGroupCard = (conv, body, sb) =>
+                                                      friendService.sendGroupAskCard(conv, body, sb),
+                                                    forwardAnswer = (rid, rootSid, payload) =>
+                                                      groupAskForwardRef.get.flatMap(
+                                                        _.fold(IO.unit)(f => f(rid, rootSid, payload))
+                                                      ),
+                                                    broadcast = json => wsHub.broadcast(json)
+                                                  )
                                                   // ── group-bot 批2（design §6）：对账器 + 出群回复桥 ──
                                                   // Reconciler = 唯一写 `BotRecord.group` 与
                                                   // `bridges["neblink-group"]` 的入口（GBP-SCN-014）；写缝 =
@@ -2644,13 +2702,42 @@ object GatewayMain extends IOApp:
                                                       localDeviceId = groupBotLocalDeviceId,
                                                       selfUserIdRef = groupBotSelfUserIdRef
                                                     )
+                                                  // 群聊 Bot 批4 项5（GBP-SCN-031/032）：创建者本机激活引擎 +
+                                                  // 统一同步循环（对账 → 取名册页 → 激活 approved → 若激活成功再
+                                                  // 对账一次），60s 周期拍与 group_bot_changed 即时拍共用 runOnce。
+                                                  val groupBotActivation =
+                                                    new nebflow.neblink.social.GroupBotActivationEngine(
+                                                      historyStore = groupBotHistoryStore,
+                                                      botStore = nebflow.core.BotStore.default,
+                                                      setBridge = (sid, cfg) =>
+                                                        sessionStore.updateSessionBridge(
+                                                          sid,
+                                                          nebflow.neblink.social.GroupBotBridge.BridgeKey,
+                                                          cfg
+                                                        ),
+                                                      titleOf = groupBotTitleOf,
+                                                      activateApi = (conv, owner, botId, host) =>
+                                                        friendService.activateGroupBot(conv, owner, botId, host),
+                                                      localDeviceId = groupBotLocalDeviceId,
+                                                      selfUserIdRef = groupBotSelfUserIdRef,
+                                                      statePath = Some(groupBotActivationStatePath),
+                                                      initialStates = groupBotActivationInitialStates
+                                                    )
+                                                  val groupBotSyncCycle =
+                                                    new nebflow.neblink.social.GroupBotSyncCycle(
+                                                      reconcileOnce = groupBotReconciler.reconcile().void,
+                                                      fetchPage = friendService.myGroupBots,
+                                                      activation = groupBotActivation,
+                                                      broadcast = json => wsHub.broadcast(json)
+                                                    )
                                                   // 出群回复桥：Bot turn 文本腿经 sendGroupBridgeReply 预授权
                                                   // 直发（限速桶沿用 FriendMessagingGuard，20/h·60/h 数值不动）。
                                                   val groupBotReplyBridge = new nebflow.social.GroupBotReplyBridge(
                                                     nebflow.core.BotStore.default,
                                                     groupBotLocalDeviceId,
                                                     (groupId, body, senderBot) =>
-                                                      friendService.sendGroupBridgeReply(groupId, body, senderBot)
+                                                      friendService.sendGroupBridgeReply(groupId, body, senderBot),
+                                                    askBridge = Some(groupAskBridge)
                                                   )
                                                   // relay tunnel 装配（2026-09-11 常驻）：不再由 boot 期
                                                   // 的 neblinkClient 快照门住 —— 全新 home 也要有隧道
@@ -3265,7 +3352,10 @@ object GatewayMain extends IOApp:
                                                                     nfTicketStore = nfTicketStore,
                                                                     nfPathPolicy = nfPathPolicy,
                                                                     connGuard = connGuard,
-                                                                    takeover = consoleTakeover
+                                                                    takeover = consoleTakeover,
+                                                                    // 群聊 Bot 批4 项2（GBP-SCN-022）：提前送回入口。
+                                                                    groupAskEarlySend =
+                                                                      (conv, rid) => groupAskBridge.earlySend(conv, rid)
                                                                   )
                                                                   wsRoutesHolder = Some(wsRoutes)
 
@@ -3300,7 +3390,8 @@ object GatewayMain extends IOApp:
                                                                     wsHub = wsHub,
                                                                     connGuard = connGuard,
                                                                     canvasTakeover = consoleTakeover,
-                                                                    readinessPhase = Some(phaseRef.get)
+                                                                    readinessPhase = Some(phaseRef.get),
+                                                                    groupBotSync = Some(groupBotSyncCycle)
                                                                   )
                                                                   bootCtxHolder = Some(restApiRoutes.restApiCtx)
 
@@ -3405,6 +3496,25 @@ object GatewayMain extends IOApp:
                                                                           )
                                                                         )
                                                                       case None => IO.unit
+                                                                    // 群聊 Bot 批4 项2：群内问题卡回灌缝晚绑定（桥面作答腿，
+                                                                    // 与飞书/微信桥同一 forwardBridgeInteractionAnswer 入口）。
+                                                                    val wireGroupAskForward = wsRoutesHolder match
+                                                                      case Some(routes) =>
+                                                                        groupAskForwardRef.set(
+                                                                          Some(
+                                                                            (
+                                                                              rid: String,
+                                                                              sid: String,
+                                                                              payload: io.circe.Json
+                                                                            ) =>
+                                                                              routes.forwardBridgeInteractionAnswer(
+                                                                                rid,
+                                                                                sid,
+                                                                                payload
+                                                                              )
+                                                                          )
+                                                                        )
+                                                                      case None => IO.unit
                                                                     val wireSessionEnsurer = wsRoutesHolder match
                                                                       case Some(routes) =>
                                                                         sharedResources.ensureSessionActorRef.set(
@@ -3431,7 +3541,8 @@ object GatewayMain extends IOApp:
                                                                           .void
                                                                       case None => IO.unit
                                                                     wireBridge *> wireSessionEnsurer *>
-                                                                      wireGroupBotInject *> bgRestartDisposition *> wireRootResume *>
+                                                                      wireGroupBotInject *> wireGroupAskForward *>
+                                                                      bgRestartDisposition *> wireRootResume *>
                                                                       phaseRef.set(GatewayReadiness.Phase.Ready.wire) *>
                                                                       liveAppRef.set(Some(readyApp)) *> (for
                                                                         _ <- logger.info(
@@ -3731,14 +3842,21 @@ object GatewayMain extends IOApp:
                                                                         // 无 socket 面，start/stop 零副作用，agent 事件由上方 hub
                                                                         // listener dispatchAgentEvent 推送）。
                                                                         _ <- bridgeManager.register(groupBotReplyBridge)
-                                                                        // group-bot 批2（design §6 / GBP-SCN-016）：对账循环 ——
-                                                                        // 启动即跑 + 每 60s 重跑（中途被移出群 / removed 翻转必须
-                                                                        // 能传播到本地绑定与桥配置；单拍失败静默降级，下一拍再试）。
-                                                                        _ <- (groupBotReconciler
-                                                                          .reconcile()
-                                                                          .void
-                                                                          .handleErrorWith(_ => IO.unit) *> IO
-                                                                          .sleep(60.seconds)).foreverM.start.void
+                                                                        // 群聊 Bot 批4 项5：把即时触发缝指向同步循环（此后
+                                                                        // group_bot_invite / group_bot_changed 推送会触发一拍）。
+                                                                        _ <- groupBotSyncTriggerRef.set(
+                                                                          Some(groupBotSyncCycle.runOnce)
+                                                                        )
+                                                                        // 群聊 Bot 批4 项2：群内问题卡桥上线（此后拉取到的
+                                                                        // ask_answer 行进入聚合与自动/提前送回）。
+                                                                        _ <- groupAskBridgeRef.set(Some(groupAskBridge))
+                                                                        // group-bot 批2（design §6 / GBP-SCN-016）+ 批4 项5：同步循环 ——
+                                                                        // 启动即跑 + 每 60s 重跑（对账 → 激活 approved → 再对账；
+                                                                        // 中途被移出群 / removed 翻转传播到本地绑定与桥配置；单拍
+                                                                        // 失败静默降级，下一拍再试）。
+                                                                        _ <- (groupBotSyncCycle.runOnce *> IO.sleep(
+                                                                          60.seconds
+                                                                        )).foreverM.start.void
                                                                         _ <-
                                                                           bridgeManager.startAll.start *> healthMonitor
                                                                             .start()

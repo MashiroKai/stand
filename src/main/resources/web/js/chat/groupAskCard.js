@@ -12,7 +12,10 @@
 // 答案流（先答先得 = **服务端**裁决，定案 2；本卡只保证展示一致）：点选项 → 提交键
 // → 群消息 `kind='ask_answer'`（body=`{requestId,questionId,answer}`，答者 =
 // 鉴权身份）。已答题（任何人先答，含自己）⇒ 卡内只读（答案文本 + 答者头像/名字）；
-// 409 `already_answered` 由调用方（messages.sendGroupAskAnswer）toast，本卡回滚未答态。
+// 409 `already_answered` 由调用方（messages.sendGroupAskAnswer）toast + 记冲突态，
+// 本卡把未答位改显冲突提示（含既有答者 chip），不再给作答面。
+// 批4 项2（GBP-SCN-020/022）：部分已答 ⇒ 卡尾「提前送回」入口；`groupAskClosed`
+// 到达 ⇒ 失效/已送回只读态（`.is-closed` + 状态行，无任何作答面）。
 //
 // 聚合展示的先答先得口径：按行 `createdAt` 取首条，后到行不覆盖（服务端已按
 // (conversation, requestId, questionId) 唯一裁决，这里是渲染侧的同向保险）。
@@ -77,28 +80,77 @@ export function collectGroupAskAnswers(msgs, requestId) {
   return byQuestion;
 }
 
-/** 卡内容签名（keyedDiff 复用腿的就地重组判据）：requestId + 题数 + 逐题答者态。
- *  答者行到达 / 我方乐观翻面 ⇒ 签名变化 ⇒ 卡行 recompose（同帧同一份 spec）。 */
-export function groupAskSig(parsed, answerMap) {
+/** 卡内容签名（keyedDiff 复用腿的就地重组判据）：requestId + 题数 + 逐题答者态 +
+ *  失效态 + 同题冲突态。答者行到达 / 我方乐观翻面 / 409 冲突 / `groupAskClosed`
+ *  到达 ⇒ 签名变化 ⇒ 卡行 recompose（同帧同一份 spec）。
+ *  `state`（批4 项2，可选）：`{ closedReason?: string, conflicts?: Map<qid, {senderId}> }`。 */
+export function groupAskSig(parsed, answerMap, state = {}) {
   const parts = [parsed.requestId, String(parsed.questions.length)];
   for (const q of parsed.questions) {
     const a = answerMap.get(q.id);
     parts.push(a ? `${q.id}:${a.senderId}:${a.at}:${a.answer}` : `${q.id}:-`);
   }
+  const closedReason = state && typeof state.closedReason === 'string' ? state.closedReason.trim() : '';
+  if (closedReason) parts.push(`closed:${closedReason}`);
+  const conflicts = state && state.conflicts instanceof Map ? state.conflicts : null;
+  if (conflicts) {
+    for (const q of parsed.questions) {
+      if (answerMap.get(q.id)) continue;
+      const c = conflicts.get(q.id);
+      if (c) parts.push(`conf:${q.id}:${c.senderId}`);
+    }
+  }
   return parts.join('|');
 }
 
-/** 装配问题卡 DOM（唯一装配实现）。`deps.onAnswer(questionId, answer) => Promise<boolean>`
- *  （true = 已提交；false = 失败，卡回滚未答态）；`deps.identityOf(senderId)` 答
- *  `{name, avatarUrl}`（解析不到 ⇒ null，卡内省略答者头像，禁造值）。 */
+/** 装配问题卡 DOM（唯一装配实现）。
+ *  - `deps.onAnswer(questionId, answer) => Promise<boolean>`（true = 已提交；false = 失败，卡回滚未答态）；
+ *  - `deps.identityOf(senderId)` 答 `{name, avatarUrl}`（解析不到 ⇒ null，卡内省略答者头像，禁造值）；
+ *  - `deps.closedReason`（批4 项2）：非空 ⇒ 卡失效/已送回只读态（无作答面 + 状态行）；
+ *  - `deps.conflicts`（批4 项2）：Map<qid, {senderId}>，同题 409 先答先得冲突的未答位
+ *    改显冲突提示 + 既有答者 chip（禁再给作答面）；
+ *  - `deps.onEarlySend() => Promise<boolean>`（批4 项2）：「提前送回」入口（部分已答时可见）。 */
 export function buildGroupAskCard(parsed, answerMap, deps = {}) {
   const box = document.createElement('div');
   box.className = 'option-box fm-group-ask';
   box.dataset.requestId = parsed.requestId;
   const identityOf = typeof deps.identityOf === 'function' ? deps.identityOf : () => null;
   const onAnswer = typeof deps.onAnswer === 'function' ? deps.onAnswer : null;
+  const closedReason = typeof deps.closedReason === 'string' ? deps.closedReason.trim() : '';
+  const closed = closedReason !== '';
+  const conflicts = deps.conflicts instanceof Map ? deps.conflicts : null;
+  if (closed) box.classList.add('is-closed');
+  let answeredCount = 0;
   for (const q of parsed.questions) {
-    box.appendChild(buildGroupAskQuestion(q, answerMap.get(q.id), identityOf, onAnswer));
+    const answered = answerMap.get(q.id);
+    if (answered) answeredCount += 1;
+    const conflict = (!closed && !answered && conflicts) ? conflicts.get(q.id) : null;
+    box.appendChild(buildGroupAskQuestion(q, answered, identityOf, onAnswer, { closed, conflict }));
+  }
+  if (closed) {
+    // 已送回（answered / early）与已失效（interrupted / closed / expired）分文案。
+    const sent = closedReason === 'answered' || closedReason === 'early';
+    box.appendChild(spanEl(
+      'fm-group-ask-status',
+      t(sent ? 'messages.groupAskClosedSent' : 'messages.groupAskClosedExpired'),
+    ));
+  } else if (answeredCount > 0 && answeredCount < parsed.questions.length && typeof deps.onEarlySend === 'function') {
+    // 部分已答 ⇒ 允许提前送回（全题已答走自动送回；一题未答无可送内容）。
+    const row = document.createElement('div');
+    row.className = 'fm-group-ask-early';
+    const earlyBtn = document.createElement('button');
+    earlyBtn.type = 'button';
+    earlyBtn.className = 'option-btn fm-group-ask-early-send';
+    earlyBtn.textContent = t('messages.groupAskEarlySend');
+    earlyBtn.addEventListener('click', async () => {
+      if (earlyBtn.disabled) return;
+      earlyBtn.disabled = true;
+      let ok = false;
+      try { ok = (await deps.onEarlySend()) !== false; } catch { ok = false; }
+      if (!ok) earlyBtn.disabled = false; // 失败（帧拒绝/断线）⇒ 恢复可重试；成功由 closed 帧重组移除
+    });
+    row.appendChild(earlyBtn);
+    box.appendChild(row);
   }
   return box;
 }
@@ -121,8 +173,24 @@ function formatAnswerText(answer) {
   return raw;
 }
 
-/** 单题节点：已答 ⇒ 只读态（答案 + 答者 chip）；未答 ⇒ 选项/自由输入 + 提交键。 */
-function buildGroupAskQuestion(q, answered, identityOf, onAnswer) {
+/** 答者 chip（头像 + 名字；解析不到 ⇒ null，禁造值）。已答行与冲突行共用。 */
+function answererChipEl(identityOf, senderId) {
+  const who = identityOf(senderId);
+  if (!who || (!who.name && !who.avatarUrl)) return null;
+  const chip = document.createElement('span');
+  chip.className = 'fm-group-ask-answerer';
+  if (who.avatarUrl) {
+    chip.appendChild(createAvatarElement({ name: who.name || '', avatarUrl: who.avatarUrl }, 16));
+  } else if (who.name) {
+    chip.appendChild(spanEl('fm-group-ask-answerer-av', String(who.name).charAt(0).toUpperCase() || '?'));
+  }
+  if (who.name) chip.appendChild(spanEl('fm-group-ask-answerer-name', who.name));
+  return chip;
+}
+
+/** 单题节点：已答 ⇒ 只读态（答案 + 答者 chip）；冲突 ⇒ 冲突提示 + 既有答者 chip；
+ *  失效 ⇒ 只留题面；未答 ⇒ 选项/自由输入 + 提交键。 */
+function buildGroupAskQuestion(q, answered, identityOf, onAnswer, opts = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'fm-group-ask-q';
   wrap.dataset.questionId = q.id;
@@ -136,18 +204,21 @@ function buildGroupAskQuestion(q, answered, identityOf, onAnswer) {
     const row = document.createElement('div');
     row.className = 'fm-group-ask-answer';
     row.appendChild(spanEl('fm-group-ask-answer-text', formatAnswerText(answered.answer)));
-    const who = identityOf(answered.senderId);
-    if (who && (who.name || who.avatarUrl)) {
-      const chip = document.createElement('span');
-      chip.className = 'fm-group-ask-answerer';
-      if (who.avatarUrl) {
-        chip.appendChild(createAvatarElement({ name: who.name || '', avatarUrl: who.avatarUrl }, 16));
-      } else if (who.name) {
-        chip.appendChild(spanEl('fm-group-ask-answerer-av', String(who.name).charAt(0).toUpperCase() || '?'));
-      }
-      if (who.name) chip.appendChild(spanEl('fm-group-ask-answerer-name', who.name));
-      row.appendChild(chip);
-    }
+    const chip = answererChipEl(identityOf, answered.senderId);
+    if (chip) row.appendChild(chip);
+    wrap.appendChild(row);
+    return wrap;
+  }
+
+  if (opts.closed) return wrap; // 卡已失效/已送回：未答题只留题面，不给作答面
+
+  if (opts.conflict) {
+    wrap.classList.add('is-conflict');
+    const row = document.createElement('div');
+    row.className = 'fm-group-ask-answer fm-group-ask-conflict';
+    row.appendChild(spanEl('fm-group-ask-conflict-text', t('messages.groupAskConflict')));
+    const chip = answererChipEl(identityOf, opts.conflict.senderId);
+    if (chip) row.appendChild(chip);
     wrap.appendChild(row);
     return wrap;
   }

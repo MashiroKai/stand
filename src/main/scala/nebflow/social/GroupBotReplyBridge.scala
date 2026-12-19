@@ -32,7 +32,12 @@ import nebflow.shared.NebflowLogger
 final class GroupBotReplyBridge(
   botStore: BotStore,
   localDeviceId: Option[String],
-  sendReply: (String, String, Option[SenderBotIdentity]) => IO[Either[String, Unit]]
+  sendReply: (String, String, Option[SenderBotIdentity]) => IO[Either[String, Unit]],
+  /**
+   * 群聊 Bot 批4 项2（定案 2）：群内问题卡通道（`askUser` 出卡 / `ask_answer` 收答聚合 /
+   * 自动送回 / 提前送回 / 中断失效）。缺省 `None` = 旧装配逐字现状（无群卡）。
+   */
+  askBridge: Option[GroupAskBridge] = None
 ) extends BridgePlugin:
 
   private val logger = NebflowLogger.forName("stand.group-bot")
@@ -79,8 +84,18 @@ final class GroupBotReplyBridge(
                       )
                   }
             }
-          case "interrupted" | "retryStatus" =>
+          case "interrupted" =>
+            // 群聊 Bot 批4 项2（GBP-SCN-022）：turn 中断 ⇒ 清文本缓冲 + 该会话待答群卡置失效。
+            pendingRef.update(_ - sessionId) *>
+              askBridge.traverse_(_.onTurnInterrupted(sessionId))
+          case "retryStatus" =>
             pendingRef.update(_ - sessionId)
+          case "askUser" =>
+            // 群聊 Bot 批4 项2：Bot 会话发起 AskUser ⇒ 出群卡（secret 题整卡不进群）。
+            askBridge.traverse_(_.onAskUser(bot, sessionId, event))
+          case "askUserClosed" =>
+            // hub 关卡（作答完成/取消/清理）⇒ 群卡置失效。
+            askBridge.traverse_(_.onAskUserClosed(sessionId, event))
           case _ => IO.unit
         )
     }

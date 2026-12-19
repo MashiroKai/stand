@@ -915,6 +915,43 @@ class NeblinkClient(
   def myGroupBots: IO[Either[String, MyGroupBotsPage]] =
     withSessionJson[MyGroupBotsPage]("GET", "/api/my-group-bots", "", allowSelfHeal = false)
 
+  /**
+   * 群聊 Bot 批4 项5（入群链路收口，GBP-SCN-031）：`POST /api/groups/{gid}/bots/{owner}/{botId}/activate`
+   * —— 创建者本人在本机完成本地绑定后的激活调用（服务端仅在 `approved` 时成功并翻转
+   * `active`、写 `bot_activated` 事件，此后才对群成员可见）。
+   *
+   * 保留状态码通道（[[sendRequestJsonWithStatus]]）：`403 forbidden`（调用者非路径
+   * `owner`）/ `409 invalid_bot_state` / `410 bot_invite_expired` / `404 bot_not_found`
+   * 都是**可判读终态**，调用方（[[nebflow.neblink.social.GroupBotActivationEngine]]）
+   * 据此给出可读原因；折叠成 `Left` 会让调用方只剩字符串。
+   *
+   * `allowSelfHeal = false`（与 [[myGroupBots]] 同因）：本方法在 60s 同步循环里被调用，
+   * 401/403 走 selfHeal 会在「同设备一活会话」下自踢并拆 relay 隧道；真令牌失效由
+   * heartbeat / 凭据腿照旧检测并重登。
+   *
+   * 请求体：`hostDeviceId` 在场（非空）⇒ `{"hostDeviceId":"…"}`；否则 `{}`（服务端
+   * body 可选，字段均为 Option）。
+   */
+  def activateGroupBot(
+    conversationId: String,
+    ownerUserId: String,
+    botId: String,
+    hostDeviceId: Option[String] = None
+  ): IO[Either[String, (Int, String)]] =
+    val body = hostDeviceId.map(_.trim).filter(_.nonEmpty) match
+      case Some(h) => Json.obj("hostDeviceId" -> h.asJson).noSpaces
+      case None => "{}"
+    withSession(
+      token =>
+        sendRequestJsonWithStatus(
+          "POST",
+          s"${config.url}/api/groups/${enc(conversationId)}/bots/${enc(ownerUserId)}/${enc(botId)}/activate",
+          body,
+          Some(token)
+        ),
+      allowSelfHeal = false
+    )
+
   /** keyset 分页拉消息（after=0 全量，limit 默认 50）。 */
   def listMessages(
     conversationId: String,
@@ -1059,7 +1096,13 @@ class NeblinkClient(
     body: String,
     origin: Option[String] = None,
     clientMsgId: Option[String] = None,
-    senderBot: Option[SenderBotIdentity] = None
+    senderBot: Option[SenderBotIdentity] = None,
+    /**
+     * 群聊 Bot 批4 项2（design §6 / GBP-REQ-008）：群消息 `kind`（服务端闭集
+     * `text | ask | ask_answer`，缺省 = `text`）。`None` ⇒ 省键 ⇒ 普通消息请求体
+     * 逐字节不变。出卡（`ask`）与作答行（`ask_answer`）都经白名单透传。
+     */
+    kind: Option[String] = None
   ): IO[Either[String, (Int, String)]] =
     withSession { token =>
       val fields = List(
@@ -1071,7 +1114,8 @@ class NeblinkClient(
         // `None` ⇒ 省键（非代发消息的请求体与加键前逐字节同形）。
         senderBot.map(b =>
           "senderBot" -> Json.fromFields(List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson))
-        )
+        ),
+        kind.map(k => "kind" -> k.asJson)
       ).flatten
       sendRequestJsonWithStatus(
         "POST",
