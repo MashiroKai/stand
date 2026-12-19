@@ -6,7 +6,19 @@
 import { onMessage } from './ws.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
+import { t } from './i18n.js';
 import { createCounterScheduler, createSecondTicker } from './chat/liveCounterScheduler.js';
+import {
+  formatCompactTokens,
+  normalizeTokenUsage,
+  createUsageTracker,
+  applyServerUsage,
+  applyRoundUsage,
+  trackerUsage,
+  trackerLastRound,
+} from './delegateUsage.js';
+
+export { formatCompactTokens, normalizeTokenUsage };
 
 /**
  * @typedef {Object} DelegateCardState
@@ -173,19 +185,6 @@ function formatModelName(raw) {
   return slashIdx > 0 ? trimmed.slice(slashIdx + 1).trim() : trimmed;
 }
 
-export function formatCompactTokens(raw) {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  if (n < 1000) return `${Math.round(n)}`;
-  if (n < 1_000_000) {
-    const k = n / 1000;
-    const str = k >= 100 ? Math.round(k).toString() : k.toFixed(1).replace(/\.0$/, '');
-    return `${str}k`;
-  }
-  const m = n / 1_000_000;
-  return `${m.toFixed(2).replace(/\.?0+$/, '')}M`;
-}
-
 export function normalizeDiffStats(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const additions = Number(raw.additions ?? raw.added ?? 0) || 0;
@@ -193,39 +192,6 @@ export function normalizeDiffStats(raw) {
   const files = Number(raw.files ?? 0) || 0;
   if (additions <= 0 && deletions <= 0) return null;
   return { additions, deletions, files };
-}
-
-export function normalizeTokenUsage(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const inputTokens = Math.max(0, Number(raw.inputTokens ?? 0) || 0);
-  const outputTokens = Math.max(0, Number(raw.outputTokens ?? 0) || 0);
-  const cacheReadTokens = Math.max(0, Number(raw.cacheReadTokens ?? 0) || 0);
-  const cacheWriteTokens = Math.max(0, Number(raw.cacheWriteTokens ?? 0) || 0);
-  const totalTokens = Math.max(
-    0,
-    Number(raw.totalTokens ?? inputTokens + outputTokens) || 0
-  );
-  const hasNetTokens =
-    raw.netTokens !== undefined &&
-    raw.netTokens !== null &&
-    Number.isFinite(Number(raw.netTokens));
-  const netTokens = hasNetTokens
-    ? Math.max(0, Number(raw.netTokens))
-    : totalTokens;
-  const displayTokens = hasNetTokens ? netTokens : totalTokens;
-  const rounds = Math.max(0, Number(raw.rounds ?? 0) || 0);
-  if (displayTokens <= 0 && totalTokens <= 0) return null;
-  return {
-    inputTokens,
-    outputTokens,
-    cacheReadTokens,
-    cacheWriteTokens,
-    totalTokens,
-    netTokens,
-    displayTokens,
-    hasNetTokens,
-    rounds,
-  };
 }
 
 /** DiffUtil 结果契约（src/main/scala/nebflow/core/tools/DiffUtil.scala）：Write/Edit 成功
@@ -269,16 +235,21 @@ function toolInputPath(input) {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
-/** @param {ReturnType<typeof normalizeTokenUsage>} usage */
-function usageAccumulatorFrom(usage) {
-  if (!usage) return null;
-  return {
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    cacheReadTokens: usage.cacheReadTokens,
-    cacheWriteTokens: usage.cacheWriteTokens,
-    rounds: usage.rounds || 0,
-  };
+/** Apply a server cumulative snapshot onto the state's usage tracker. */
+function applyServerUsageToState(st, rawUsage) {
+  if (!st.usageTracker) st.usageTracker = createUsageTracker();
+  if (!applyServerUsage(st.usageTracker, rawUsage)) return false;
+  st.tokenUsage = trackerUsage(st.usageTracker);
+  return true;
+}
+
+/** Apply one live round delta onto the state's usage tracker. */
+function applyRoundUsageToState(st, delta) {
+  if (!st.usageTracker) st.usageTracker = createUsageTracker();
+  if (!applyRoundUsage(st.usageTracker, delta)) return false;
+  st.tokenUsage = trackerUsage(st.usageTracker);
+  st.lastRoundUsage = trackerLastRound(st.usageTracker);
+  return true;
 }
 
 /** 服务端 worktree diffStats 优先；无 worktree 时回落到本轮本地解析累计。 */
@@ -610,6 +581,7 @@ function renderMetaRow(el, st) {
   const existing = /** @type {HTMLElement|null} */ (el.querySelector('.nf-dc-meta'));
   if (!modelName && !diff && !usage) {
     if (existing) existing.remove();
+    el.querySelector('.nf-dc-usage-sub')?.remove();
     prevMetaState.delete(el);
     return;
   }
@@ -617,7 +589,20 @@ function renderMetaRow(el, st) {
   const addText = diff && diff.additions > 0 ? `+${diff.additions}` : '';
   const delText = diff && diff.deletions > 0 ? `-${diff.deletions}` : '';
   const tokText = usage ? `${formatCompactTokens(usage.displayTokens)} tok` : '';
-  const sig = `${modelName}|${addText}|${delText}|${tokText}|${diff ? diff.files : 0}`;
+  const hitPct = usage && usage.inputTokens > 0 ? (usage.cacheReadTokens / usage.inputTokens) * 100 : null;
+  const usageSubText = usage
+    ? [
+        t('usage.card.window'),
+        hitPct != null
+          ? t('usage.card.hitLine', {
+              tokens: usage.cacheReadTokens.toLocaleString('en-US'),
+              pct: (Math.round(hitPct * 10) / 10).toFixed(1),
+            })
+          : null,
+        `${t('usage.card.net')} ${usage.netTokens.toLocaleString('en-US')}`,
+      ].filter(Boolean).join(' · ')
+    : '';
+  const sig = `${modelName}|${addText}|${delText}|${tokText}|${usageSubText}|${diff ? diff.files : 0}`;
   const prev = prevMetaState.get(el);
   if (prev && prev.sig === sig && existing) {
     return;
@@ -707,22 +692,22 @@ function renderMetaRow(el, st) {
         const dir = prev && usage.displayTokens < prev.tokNum ? 'down' : 'up';
         renderFlipText(tokEl, tokText, prev ? prev.tokText : '', dir);
       }
-      const parts =
-        usage.hasNetTokens && usage.netTokens !== usage.totalTokens
-          ? [
-              `净消耗 ${usage.displayTokens.toLocaleString('en-US')}`,
-              `输入 ${usage.inputTokens.toLocaleString('en-US')}`,
-              `输出 ${usage.outputTokens.toLocaleString('en-US')}`,
-              `累计请求 ${usage.totalTokens.toLocaleString('en-US')}`,
-            ]
-          : [
-              `输入 ${usage.inputTokens.toLocaleString('en-US')}`,
-              `输出 ${usage.outputTokens.toLocaleString('en-US')}`,
-              `合计 ${usage.totalTokens.toLocaleString('en-US')} tokens`,
-            ];
+      const parts = [
+        `${t('usage.card.window')}`,
+        `${t('usage.card.total')} ${usage.totalTokens.toLocaleString('en-US')} tokens`,
+        `${t('usage.input')} ${usage.inputTokens.toLocaleString('en-US')}`,
+        `${t('usage.output')} ${usage.outputTokens.toLocaleString('en-US')}`,
+        `${t('usage.card.net')} ${usage.netTokens.toLocaleString('en-US')}`,
+      ];
       if (usage.cacheReadTokens > 0) {
-        parts.push(`缓存命中 ${usage.cacheReadTokens.toLocaleString('en-US')}`);
+        parts.push(`${t('usage.cacheHit')} ${usage.cacheReadTokens.toLocaleString('en-US')}`);
       }
+      if (usage.estimatedInputTokens > 0 || usage.estimatedOutputTokens > 0) {
+        parts.push(
+          `${t('usage.estimated')} ${(usage.estimatedInputTokens + usage.estimatedOutputTokens).toLocaleString('en-US')}`
+        );
+      }
+      parts.push(t('usage.card.formula'));
       const tokTitle = parts.join(' · ');
       if (tokEl.title !== tokTitle) tokEl.title = tokTitle;
     } else if (tokEl) {
@@ -730,6 +715,23 @@ function renderMetaRow(el, st) {
     }
   } else if (rightEl) {
     rightEl.remove();
+  }
+
+  // Visible usage subline (author ruling A): 「整个会话 · 缓存命中 X（占 Y%）· 净消耗 Z」
+  let usgSubEl = /** @type {HTMLElement|null} */ (el.querySelector('.nf-dc-usage-sub'));
+  if (usageSubText) {
+    if (!usgSubEl) {
+      usgSubEl = document.createElement('div');
+      usgSubEl.className = 'nf-dc-usage-sub';
+      el.appendChild(usgSubEl);
+    }
+    setTextIfChanged(usgSubEl, usageSubText);
+    const formulaTitle = usage
+      ? `${usageSubText} · ${t('usage.card.formula')}`
+      : usageSubText;
+    if (usgSubEl.title !== formulaTitle) usgSubEl.title = formulaTitle;
+  } else if (usgSubEl) {
+    usgSubEl.remove();
   }
 
   prevMetaState.set(el, {
@@ -855,19 +857,23 @@ function ensureState(delegateId, seed = {}) {
       diffStats: normalizeDiffStats(seed.diffStats),
       serverDiffStats: normalizeDiffStats(seed.diffStats),
       localDiff: null,
-      tokenUsage: normalizeTokenUsage(seed.tokenUsage),
+      tokenUsage: null,
       liveUsage: null,
+      usageTracker: createUsageTracker(),
+      lastRoundUsage: null,
       startedAt: seed.startedAt || Date.now(),
       completedAt: seed.completedAt || 0,
       lastWsEventAt: 0,
     };
     delegateStates.set(delegateId, st);
+    if (seed.tokenUsage) applyServerUsageToState(st, seed.tokenUsage);
   } else {
     if (seed.name && (!st.name || st.name === st.delegateId)) st.name = seed.name;
     if (seed.project && !st.project) st.project = seed.project;
     if (seed.task && !st.task) st.task = seed.task;
     if (seed.executor && !st.executor) st.executor = seed.executor;
     if (seed.model && !st.model) st.model = formatModelName(seed.model);
+    if (seed.tokenUsage) applyServerUsageToState(st, seed.tokenUsage);
   }
   return st;
 }
@@ -970,11 +976,9 @@ function hydrateDelegateCard(delegateId, opts = {}) {
       const nextDiff = normalizeDiffStats(data.diffStats);
       if (nextDiff) st.serverDiffStats = nextDiff;
       applyEffectiveDiff(st);
-      const nextUsage = normalizeTokenUsage(data.tokenUsage);
-      if (nextUsage) {
-        st.tokenUsage = nextUsage;
-        st.liveUsage = usageAccumulatorFrom(nextUsage);
-      }
+      // Server cumulative session total is ALWAYS the baseline (refresh / re-enter /
+      // other device must show the full cumulative figure, never restart from 0).
+      if (data.tokenUsage) applyServerUsageToState(st, data.tokenUsage);
       if (typeof data.waitingReason === 'string') {
         st.waitingMode = data.waitingReason;
       }
@@ -1125,37 +1129,15 @@ function ensureWsSubscribed() {
         }
       }
       if (msg.tokenUsage !== undefined) {
-        const next = normalizeTokenUsage(msg.tokenUsage);
-        if (next) {
-          st.tokenUsage = next;
-          st.liveUsage = usageAccumulatorFrom(next);
-          changed = true;
-        }
+        // Server cumulative snapshot (authoritative baseline).
+        if (applyServerUsageToState(st, msg.tokenUsage)) changed = true;
       } else if (msg.inputTokens != null || msg.outputTokens != null) {
-        // 主会话 delegate 的 usageUpdate 帧逐轮给 inputTokens/outputTokens（没有汇总
-        // tokenUsage 对象）：前端按轮累计成卡片同口径的 tokenUsage，实时可见。
-        const inTok = Math.max(0, Number(msg.inputTokens) || 0);
-        const outTok = Math.max(0, Number(msg.outputTokens) || 0);
-        if (inTok > 0 || outTok > 0) {
-          const acc = st.liveUsage || {
-            inputTokens: 0,
-            outputTokens: 0,
-            cacheReadTokens: 0,
-            cacheWriteTokens: 0,
-            rounds: 0,
-          };
-          acc.inputTokens += inTok;
-          acc.outputTokens += outTok;
-          acc.rounds += 1;
-          st.liveUsage = acc;
-          st.tokenUsage = normalizeTokenUsage({
-            inputTokens: acc.inputTokens,
-            outputTokens: acc.outputTokens,
-            cacheReadTokens: acc.cacheReadTokens,
-            cacheWriteTokens: acc.cacheWriteTokens,
-            totalTokens: acc.inputTokens + acc.outputTokens,
-            rounds: acc.rounds,
-          });
+        // 主会话 delegate 的 usageUpdate 帧逐轮给 inputTokens/outputTokens（本轮量）：
+        // 只作为增量叠加在服务端会话累计基线上（横栏/卡片显示累计，本轮只作次要信息）。
+        if (applyRoundUsageToState(st, {
+          inputTokens: msg.inputTokens,
+          outputTokens: msg.outputTokens,
+        })) {
           changed = true;
         }
       }
@@ -1174,11 +1156,8 @@ function ensureWsSubscribed() {
         changed = true;
       }
       if (msg.tokenUsage !== undefined) {
-        const next = normalizeTokenUsage(msg.tokenUsage);
-        if (next) {
-          st.tokenUsage = next;
-          st.liveUsage = usageAccumulatorFrom(next);
-        }
+        // Server cumulative session summary (written after the usage record): authoritative.
+        applyServerUsageToState(st, msg.tokenUsage);
         if (msg.tokenUsage?.model) {
           const nextModel = formatModelName(msg.tokenUsage.model);
           if (nextModel && nextModel !== st.model) {

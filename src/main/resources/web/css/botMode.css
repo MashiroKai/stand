@@ -2056,6 +2056,19 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   white-space: nowrap;
 }
 
+/* Delegate 回执卡用量副行（作者裁定 A，2026-12-19）：统计窗口 + 缓存命中（占比）· 净消耗 */
+.nf-dc-usage-sub {
+  padding-left: 14px;
+  margin-top: 1px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .nf-dc-flip-char {
   position: relative;
   display: inline-block;
