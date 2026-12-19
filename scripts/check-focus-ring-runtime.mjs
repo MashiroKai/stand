@@ -282,6 +282,12 @@ for (const theme of THEMES) {
     apiStubs: {
       '/api/agents': { body: { agents: [] } },
       '/api/projects': { body: { projects: [{ id: 'p1', name: 'nebflow-stand', path: '/w/nebflow-stand' }] } },
+      // 夹具补桩（2026-12-20 技术裁定 B 案，与 r1 补桩同口径）：插件页常态数据。
+      // 真实形状照 PresenceRoutes GET /api/plugins（Ok(Json.obj("plugins" -> …,
+      //   "rejected" -> …, "viewerPrefs" -> Json.obj("openWith" -> openWithTable)))，
+      // 空注册表 = 页面常态空态。此前不 stub ⇒ 404 ⇒ 「插件清单加载失败」error 浮层
+      // （blur(24px) 玻璃）盖住分段标签上沿，环在 backdrop 里被重采样 ⇒ P-3 假红 ×6。
+      '/api/plugins': { body: { plugins: [], rejected: [], viewerPrefs: { openWith: {} } } },
     },
   });
   const { page } = session;
