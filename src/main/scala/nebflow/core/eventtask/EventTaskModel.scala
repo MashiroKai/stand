@@ -29,6 +29,12 @@ enum ConditionalProbeKind(val wire: String):
   case ShellProbe extends ConditionalProbeKind("sh")
   case GitTip extends ConditionalProbeKind("git-tip")
   case TaskTerminal extends ConditionalProbeKind("task-terminal")
+  /** Built-in event source: task ledger status/phase change (push + fallback). */
+  case TaskLedger extends ConditionalProbeKind("task-ledger")
+  /** Built-in event source: device online/offline (push + fallback). */
+  case DeviceOnline extends ConditionalProbeKind("device-online")
+  /** Probe template library (`probe:<template> [args...]`) — external state check scripts. */
+  case Probe extends ConditionalProbeKind("probe")
 
 object ConditionalProbeKind:
 
@@ -37,12 +43,19 @@ object ConditionalProbeKind:
       case "sh" | "shell" => Right(ShellProbe)
       case "git-tip" => Right(GitTip)
       case "task-terminal" => Right(TaskTerminal)
+      case "task-ledger" => Right(TaskLedger)
+      case "device-online" | "device" => Right(DeviceOnline)
+      case "probe" | "template" => Right(Probe)
       case other => Left(s"Unknown probe kind: $other")
 
   def detectFromCondition(condition: String): (ConditionalProbeKind, String) =
     val trimmed = condition.trim
     if trimmed.startsWith("git-tip:") then (GitTip, trimmed)
     else if trimmed.startsWith("task-terminal:") then (TaskTerminal, trimmed)
+    else if trimmed.startsWith("task-ledger:") then (TaskLedger, trimmed)
+    else if trimmed.startsWith("device-online:") || trimmed.startsWith("device-offline:") then
+      (DeviceOnline, trimmed)
+    else if trimmed.startsWith("probe:") then (Probe, trimmed)
     else (ShellProbe, trimmed)
 
   given Codec[ConditionalProbeKind] = Codec.from(
@@ -109,7 +122,10 @@ object EventTriggerSpec:
     repeat: Option[String] = None,
     conditionState: Option[String] = None,
     referencePath: Option[String] = None,
-    probeMode: Option[String] = None
+    probeMode: Option[String] = None,
+    /** Edge trigger: wake only on false→true transition. `Some(true)` = new event-driven
+      * contract; `None` = legacy stored row (level-triggered unless probeMode="edge"). */
+    edge: Option[Boolean] = None
   ) extends EventTriggerSpec
 
   final case class Heartbeat(
@@ -135,7 +151,8 @@ object EventTriggerSpec:
           repeat,
           conditionState,
           referencePath,
-          probeMode
+          probeMode,
+          edge
         ) =>
       Json.obj(
         "type" -> "conditional".asJson,
@@ -146,7 +163,8 @@ object EventTriggerSpec:
         "repeat" -> repeat.asJson,
         "conditionState" -> conditionState.asJson,
         "referencePath" -> referencePath.asJson,
-        "probeMode" -> probeMode.asJson
+        "probeMode" -> probeMode.asJson,
+        "edge" -> edge.asJson
       )
     case Heartbeat(intervalMs, nextBeatAt, referencePath) =>
       Json.obj(
@@ -176,7 +194,8 @@ object EventTriggerSpec:
           state <- c.getOrElse[Option[String]]("conditionState")(None)
           ref <- c.getOrElse[Option[String]]("referencePath")(None)
           mode <- c.getOrElse[Option[String]]("probeMode")(None)
-        yield Conditional(pk, pp, interval, next, repeat, state, ref, mode)
+          edge <- c.getOrElse[Option[Boolean]]("edge")(None)
+        yield Conditional(pk, pp, interval, next, repeat, state, ref, mode, edge)
       case "heartbeat" =>
         for
           interval <- c.get[Long]("intervalMs")
@@ -214,18 +233,20 @@ final case class EventTask(
   revision: Long = 0L,
   executionPolicy: Option[String] = None,
   botId: Option[String] = None,
+  /** Number of condition checks since the last trigger (evidence snapshot). */
+  checksSinceTrigger: Int = 0,
   version: Int = EventTask.CurrentVersion
 ):
   def isRunnable: Boolean = status == EventTaskStatus.Running
 
   def referencePath: Option[String] = triggerSpec match
     case EventTriggerSpec.Scheduled(_, _, ref, _) => ref
-    case EventTriggerSpec.Conditional(_, _, _, _, _, _, ref, _) => ref
+    case EventTriggerSpec.Conditional(_, _, _, _, _, _, ref, _, _) => ref
     case EventTriggerSpec.Heartbeat(_, _, ref) => ref
 
   def repeatPattern: Option[String] = triggerSpec match
     case EventTriggerSpec.Scheduled(_, r, _, _) => r
-    case EventTriggerSpec.Conditional(_, _, _, _, r, _, _, _) => r
+    case EventTriggerSpec.Conditional(_, _, _, _, r, _, _, _, _) => r
     case EventTriggerSpec.Heartbeat(_, _, _) => None
 
   def cronExpression: Option[String] = triggerSpec match
@@ -254,7 +275,7 @@ object EventTask:
   ): EventTask =
     val nextAt = triggerSpec match
       case EventTriggerSpec.Scheduled(at, _, _, _) => Some(at)
-      case EventTriggerSpec.Conditional(_, _, _, next, _, _, _, _) => Some(next)
+      case EventTriggerSpec.Conditional(_, _, _, next, _, _, _, _, _) => Some(next)
       case EventTriggerSpec.Heartbeat(_, next, _) => Some(next)
     EventTask(
       id = id,

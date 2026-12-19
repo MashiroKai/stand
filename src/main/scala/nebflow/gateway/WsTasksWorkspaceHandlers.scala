@@ -739,7 +739,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
             probeParam = rawParam,
             intervalMs = intervalMs,
             nextCheckAt = triggerAtOpt.filter(_ > 0L).orElse(fallbackTriggerAtOpt).getOrElse(now + intervalMs),
-            repeat = cleanRepeat
+            repeat = cleanRepeat,
+            edge = Some(true)
           )
         )
       case EventTaskKind.Heartbeat =>
@@ -903,7 +904,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
                   case Right(nextSpec) =>
                     val computedNext = nextSpec match
                       case EventTriggerSpec.Scheduled(at, _, _, _) => Some(at)
-                      case EventTriggerSpec.Conditional(_, _, _, at, _, _, _, _) => Some(at)
+                      case EventTriggerSpec.Conditional(_, _, _, at, _, _, _, _, _) => Some(at)
                       case EventTriggerSpec.Heartbeat(_, at, _) => Some(at)
                     ctx.sharedResources.eventTaskStore
                       .updateById(id) { cur2 =>

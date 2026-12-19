@@ -2993,6 +2993,55 @@ object GatewayMain extends IOApp:
                                                             )
                                                           )
                                                         dispatcher.unsafeRunAndForget(eventTaskService.start())
+                                                        // 事件驱动接线（台账 #5527）：三个内置事件源即时唤醒。
+                                                        // 1) 任务台账状态/phase 变化：TaskLedgerStore 写盘后同步回调
+                                                        //    （listener 在文件锁内，只做非阻塞派发）。
+                                                        nebflow.core.project.TaskLedgerStore.setChangeListener(Some { changes =>
+                                                          changes.foreach { ch =>
+                                                            dispatcher.unsafeRunAndForget(
+                                                              eventTaskService
+                                                                .onEngineEvent(
+                                                                  nebflow.core.eventtask.EngineEvent.LedgerChanged(ch.taskId)
+                                                                )
+                                                                .handleErrorWith(e =>
+                                                                  IO.delay(
+                                                                    logger.warn(
+                                                                      s"[event-task] ledger event handling failed: ${e.getMessage}"
+                                                                    )
+                                                                  )
+                                                                )
+                                                            )
+                                                          }
+                                                        })
+                                                        // 2) 设备上线/下线：provider 读 NeblinkService 在线名册；
+                                                        //    peer 变更回调触发即时评估（无 NebLink 时名册为空）。
+                                                        nebflow.core.eventtask.DevicePresenceProbe.setProvider(Some { () =>
+                                                          for
+                                                            peers <- neblinkService.peers
+                                                            sync <- neblinkService.syncIntervalSec
+                                                            now <- IO.realTime.map(_.toMillis)
+                                                          yield peers.map { p =>
+                                                            nebflow.core.eventtask.DevicePresence(
+                                                              p.deviceId,
+                                                              p.deviceName,
+                                                              nebflow.neblink.core.NeblinkService
+                                                                .isPeerOnline(p, now, sync)
+                                                            )
+                                                          }
+                                                        })
+                                                        dispatcher.unsafeRunAndForget(
+                                                          neblinkService
+                                                            .addPeerChangeCallback(
+                                                              eventTaskService.onEngineEvent(
+                                                                nebflow.core.eventtask.EngineEvent.DevicePresenceChanged
+                                                              )
+                                                            )
+                                                            .handleErrorWith(e =>
+                                                              IO.delay(
+                                                                logger.warn(s"[event-task] peer callback wiring failed: ${e.getMessage}")
+                                                              )
+                                                            )
+                                                        )
                                                         val sharedResourcesFinal = sharedResourcesWithBridge.copy(
                                                           eventTaskService = Some(eventTaskService)
                                                         )
