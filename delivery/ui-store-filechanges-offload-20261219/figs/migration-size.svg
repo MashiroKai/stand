@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="340" viewBox="0 0 760 340">
+<style>text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:#222}.t{font-size:16px;font-weight:600}.a{font-size:12px}.v{font-size:13px;font-weight:600}</style>
+<rect width="760" height="340" fill="#ffffff"/>
+<text class="t" x="70" y="28">Root session .ui.json size: before vs after offload (#5496)</text>
+<line x1="70" y1="270.0" x2="720" y2="270.0" stroke="#e5e7eb" stroke-width="1"/>
+<text class="a" x="62" y="274.0" text-anchor="end">0 MB</text>
+<line x1="70" y1="215.0" x2="720" y2="215.0" stroke="#e5e7eb" stroke-width="1"/>
+<text class="a" x="62" y="219.0" text-anchor="end">20 MB</text>
+<line x1="70" y1="160.0" x2="720" y2="160.0" stroke="#e5e7eb" stroke-width="1"/>
+<text class="a" x="62" y="164.0" text-anchor="end">40 MB</text>
+<line x1="70" y1="105.0" x2="720" y2="105.0" stroke="#e5e7eb" stroke-width="1"/>
+<text class="a" x="62" y="109.0" text-anchor="end">60 MB</text>
+<line x1="70" y1="50.0" x2="720" y2="50.0" stroke="#e5e7eb" stroke-width="1"/>
+<text class="a" x="62" y="54.0" text-anchor="end">80 MB</text>
+<line x1="70" y1="50" x2="70" y2="270" stroke="#9ca3af"/>
+<line x1="70" y1="270" x2="720" y2="270" stroke="#9ca3af"/>
+<line x1="70" y1="215.0" x2="720" y2="215.0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text class="a" x="716" y="210.0" text-anchor="end" fill="#b45309">20 MB target</text>
+<rect x="135.0" y="76.0" width="130" height="194.0" fill="#c0392b" rx="3"/>
+<text class="v" x="200.0" y="68.0" text-anchor="middle">70.55 MB</text>
+<text class="a" x="200.0" y="292.0" text-anchor="middle">Before: main .ui.json</text>
+<rect x="330.0" y="245.6" width="130" height="24.4" fill="#27ae60" rx="3"/>
+<text class="v" x="395.0" y="237.6" text-anchor="middle">8.89 MB</text>
+<text class="a" x="395.0" y="292.0" text-anchor="middle">After: main .ui.json</text>
+<rect x="525.0" y="98.1" width="130" height="171.9" fill="#2980b9" rx="3"/>
+<text class="v" x="590.0" y="90.1" text-anchor="middle">62.52 MB</text>
+<text class="a" x="590.0" y="292.0" text-anchor="middle">After: .fc sidecars</text>
+</svg>
