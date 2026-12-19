@@ -446,7 +446,8 @@ object ContextRefresher:
     val indexCountOver = indexCaseCount > indexMeta.caseLimit
     val (restartPending, compactPending) = lifecycleSignal
 
-    val safeBotId = botId.filter(nebflow.shared.MemoryPaths.isValidBotId).getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+    val safeBotId =
+      botId.filter(nebflow.shared.MemoryPaths.isValidBotId).getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
     val userLabel = s"${nebflow.shared.PathUtil.dataRootRenderValue}/User.md"
     val soulLabel = nebflow.shared.MemoryPaths.renderBotSoulPath(safeBotId)
     val indexLabel = nebflow.shared.MemoryPaths.renderBotMemoryPath(safeBotId)
