@@ -2204,6 +2204,7 @@ export default {
   'chat.codeOverlong': 'Not highlighted (too long)',
   'chat.copyFailed': 'Copy failed',
   'chat.noMoreMessages': '— No more messages —',
+  'chat.historyRetentionTop': '— Retention window top · Earlier messages require the archive interface —',
   'chat.loading': 'Loading...',
   'chat.thinking.now': 'Thinking',
   'chat.thinkingLabel': 'Thinking',

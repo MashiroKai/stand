@@ -1,6 +1,7 @@
 // main.js 抽取(FE组件化批次七 2026-09-28):history 指示器族 模块(行为保持)。
 import { chatViews, activeView } from '../chatView.js';
 import { t } from '../i18n.js';
+import { historyEndKind } from '../chat/historyPagination.js';
 
 function targetPrimaryChat() {
   return chatViews.primary?.dom?.chat || activeView?.dom?.chat;
@@ -95,13 +96,21 @@ export function showHistoryLoadFailedIn(chat, label, onRetry) {
   loader.style.visibility = 'visible';
 }
 
-/** 在指定聊天容器里显示「已加载全部消息」（主会话同一 `.history-end` 面）。 */
-export function showHistoryEndIn(chat) {
+/**
+ * 在指定聊天容器里显示到底面（主会话同一 `.history-end` 面）。
+ * `total`（可选）用来区分两种到底（#5519）：
+ *   · total >= HISTORY_RETENTION_WINDOW ⇒ 保留窗顶端（更早的消息需要归档接口）；
+ *   · 否则 ⇒ 真到最早一条（没有更多消息）。
+ * 不传 total ⇒ 保持旧文案（没有更多消息）。
+ */
+export function showHistoryEndIn(chat, total) {
   if (!chat) return;
   const loader = ensureHistoryLoader(chat);
   const end = document.createElement('span');
   end.className = 'history-end';
-  end.textContent = t('chat.noMoreMessages');
+  const kind = historyEndKind(total);
+  end.textContent = t(kind === 'retention' ? 'chat.historyRetentionTop' : 'chat.noMoreMessages');
+  end.dataset.nfHistoryEnd = kind;
   loader.replaceChildren(end);
   loader.dataset.nfHistoryState = 'end';
   loader.style.visibility = 'visible';
@@ -138,8 +147,8 @@ export function hideHistoryLoader() {
   hideHistoryLoaderIn(targetPrimaryChat());
 }
 
-export function showHistoryEnd() {
-  showHistoryEndIn(targetPrimaryChat());
+export function showHistoryEnd(total) {
+  showHistoryEndIn(targetPrimaryChat(), total);
 }
 
 export function clearHistoryIndicators() {

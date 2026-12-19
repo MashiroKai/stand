@@ -473,6 +473,10 @@ function chatMsgById(id) {
 let oldestLoadedId = 0;         // keyset anchor for load-more
 let hasMoreHistory = false;
 let loadingHistory = false;
+// #5519 批 1：滚动到顶自动加载更早消息；手动按钮保留为失败重试入口。
+// 失败后 historyLoadFailed=true 停自动加载，直到用户点按钮重试（或换会话复位）。
+let historyLoadFailed = false;
+const AUTO_LOAD_TOP_PX = 160;
 
 // ── 进入会话回到上次查看位置（作者 2026-12-17 22:10）────────────────────────
 // readingRestore = 本窗待恢复的锚点（convKey + messageId + 顶边偏移）；只在开窗后的
@@ -3677,6 +3681,7 @@ function renderChatModal(conv) {
   flow.addEventListener('scroll', () => {
     fmSyncFollowPill();
     scheduleReadingPositionSave();
+    fmMaybeAutoLoadOlderOnTop();
   }, { passive: true });
   // 胶囊 = **唯一组件**（单实现批 2026-11-06，作者令「回到底部的按钮不要自己造，
   // 要跟新消息通知 搜索聊天记录跳转 使用同一套」）：本体/显隐口径/落位/平滑贴底
@@ -3864,6 +3869,7 @@ function renderChatModal(conv) {
   oldestLoadedId = 0;
   hasMoreHistory = false;
   loadingHistory = false;
+  historyLoadFailed = false;
   // 进入会话回到上次查看位置（作者 2026-12-17 22:10）：有记录 ⇒ 锚点定位，无记录 ⇒ 落底。
   beginReadingRestore(conv);
 
@@ -6601,7 +6607,11 @@ function updateLoadMoreRow() {
   if (!hasMoreHistory) return;
   const row = el('div', 'fm-load-more-row');
   const btn = el('button', 'glass-control fm-load-more', t('messages.loadingOlder'));
-  btn.addEventListener('click', loadOlderMessages);
+  btn.addEventListener('click', () => {
+    // 手动按钮 = 失败重试入口：清失败闸后重跑（正常路径由滚顶自动加载）。
+    historyLoadFailed = false;
+    void loadOlderMessages();
+  });
   row.appendChild(btn);
   modalEls.flow.insertBefore(row, modalEls.flow.firstChild);
 }
@@ -6614,6 +6624,15 @@ function setLoadMoreState(state) {
   if (loading) btn.setAttribute('aria-busy', 'true');
   else btn.removeAttribute('aria-busy');
   btn.textContent = loading ? t('messages.loading') : t('messages.loadingOlder');
+}
+
+/** #5519 批 1：滚到顶自动补更早一页（手动按钮退为失败重试入口）。
+ *  只在有更早页、不在加载中、且上次未失败时触发；加载失败后由按钮重试。 */
+function fmMaybeAutoLoadOlderOnTop() {
+  if (!modalEls || !hasMoreHistory || loadingHistory || historyLoadFailed) return;
+  const flow = modalEls.flow;
+  if (!flow) return;
+  if (flow.scrollTop <= AUTO_LOAD_TOP_PX) void loadOlderMessages();
 }
 
 async function loadOlderMessages() {
@@ -6690,8 +6709,11 @@ async function loadOlderMessages() {
       // 仅当服务端明确返回 hasMore=false 时才收口，绝不因局部重名或稀疏间隔误判到底
       hasMoreHistory = false;
     }
+    historyLoadFailed = false;
   } catch {
     // ②-8：加载失败不得静默 —— 回 idle 文案 + 一次性可见反馈（可重试）。
+    // #5519：失败后停自动加载，按钮留作重试入口（下一次点击再清闸）。
+    historyLoadFailed = true;
     setLoadMoreState('idle');
     modalToast(t('messages.loadOlderFailed'));
   }

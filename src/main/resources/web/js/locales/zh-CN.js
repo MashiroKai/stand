@@ -2154,6 +2154,7 @@ export default {
   'fence.openViewer': '看大图',
   'chat.copyFailed': '复制失败',
   'chat.noMoreMessages': '— 没有更多消息 —',
+  'chat.historyRetentionTop': '— 已到保留窗顶端 · 更早的消息需要归档接口 —',
   'chat.loading': '加载中...',
   'chat.thinking.now': '思考中',
   'chat.thinkingLabel': '思考过程',

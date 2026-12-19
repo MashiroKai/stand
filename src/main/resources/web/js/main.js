@@ -2946,8 +2946,10 @@ onMessage('historyPage', (msg, view) => {
           view.pagination.offset > 0 && state.activeSessionId === sid &&
           (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4)) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
-      } else if (visibleRows === 0 && view.pagination.hasMore) {
-        showHistoryEnd();
+      } else if (visibleRows === 0 && !view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) {
+        // #5519：只有真到最早一条（hasMore=false 且游标归零）才显示到底面；
+        // hasMore=true 的零行页（全被隐藏/零痕迹系统行）不得显示假「没有更多」。
+        showHistoryEnd(msg.total);
       }
     });
   } else if (msg.offset >= view.pagination.offset) {
@@ -3001,7 +3003,8 @@ onMessage('historyPage', (msg, view) => {
       // 整页皆已挂载（裁移重叠）：窗口落账前进 + 放闸，无行可挂。
       view.pagination.offset = msg.offset;
       view.pagination.hasMore = msg.hasMore;
-      if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
+      if (typeof msg.total === 'number') view.pagination.total = msg.total;
+      if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd(msg.total);
       view.pagination.loading = false;
       hideHistoryLoader();
       // 整页皆重复键（压缩系统行共享同一 historyRowKey）：页面挂不出任何新行，
@@ -3039,6 +3042,7 @@ onMessage('historyPage', (msg, view) => {
         chat.style.overflowAnchor = previousOverflowAnchor;
         view.pagination.offset = msg.offset;
         view.pagination.hasMore = msg.hasMore;
+        if (typeof msg.total === 'number') view.pagination.total = msg.total;
         noteEmptyAutoFill(view, container.querySelectorAll('.row').length);
         prependCachedSessionHistory(sid, fresh, msg.offset, msg.hasMore);
         if (!msg._fromLocalEngine && typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && Array.isArray(msg.messages)) {
@@ -3051,7 +3055,7 @@ onMessage('historyPage', (msg, view) => {
             pageFingerprint: msg.pageFingerprint,
           });
         }
-        if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
+        if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd(msg.total);
         return true;
       },
       onDone: () => {
@@ -3064,9 +3068,9 @@ onMessage('historyPage', (msg, view) => {
             view.pagination.hasMore && !view.pagination.loading &&
             state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
           sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
-        } else if (!autoFillAllowed(view) && chat.querySelectorAll('.row').length === 0 && view.pagination.hasMore) {
-          showHistoryEnd();
         }
+        // #5519：删除旧「空页 + hasMore ⇒ showHistoryEnd」分支——hasMore 仍为 true
+        // 说明更早消息还在服务端，绝不能显示到底面（假「没有更多」）。
       },
     }).catch(() => {
       // 构建异常：放闸 + 收指示器，绝不楔死分页（与迟到帧同款落点）。
@@ -3125,6 +3129,7 @@ onMessage('historyAnchorResult', (msg, view) => {
   if (!fresh.length) {
     view.pagination.offset = page.offset;
     view.pagination.hasMore = page.hasMore;
+    if (typeof page.total === 'number') view.pagination.total = page.total;
     view.pagination.loading = false;
     hideHistoryLoader();
     dispatchAnchor(true);
@@ -3149,8 +3154,9 @@ onMessage('historyAnchorResult', (msg, view) => {
       chat.style.overflowAnchor = previousOverflowAnchor;
       view.pagination.offset = page.offset;
       view.pagination.hasMore = page.hasMore;
+      if (typeof page.total === 'number') view.pagination.total = page.total;
       prependCachedSessionHistory(sid, fresh, page.offset, page.hasMore);
-      if (!view.pagination.hasMore && view.pagination.offset === 0 && page.total > 0) showHistoryEnd();
+      if (!view.pagination.hasMore && view.pagination.offset === 0 && page.total > 0) showHistoryEnd(page.total);
       return true;
     },
     onDone: () => {
