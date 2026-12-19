@@ -21,6 +21,14 @@ object InteractionHubCommand:
   /** Agent → hub: a permission / AskUser request from any agent in the tree. */
   final case class Request(req: InteractionRequest) extends InteractionHubCommand
 
+  /**
+   * 带回执的 Request（作者 2026-12-19 裁定 B/R4）：`ack` 在 hub 完成落点解析 + 槽位注册 +
+   * 渲染尝试后 complete(true=卡帧已写入可达 root 的 wsSend / false=零可达或渲染失败)。
+   * 调用方（KillGateCardFace）据此保证「escalate 之后必有卡，或必有显式失败日志」。
+   */
+  final case class RequestAck(req: InteractionRequest, ack: cats.effect.Deferred[IO, Boolean])
+      extends InteractionHubCommand
+
   /** Gateway → hub: user answered (translated from permissionAnswer/askUserAnswer). */
   final case class Answered(ans: InteractionAnswered) extends InteractionHubCommand
 

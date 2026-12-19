@@ -2126,13 +2126,25 @@ onMessage('llmFailure', (msg, view) => {
   if (!view) return;
   try {
     const host = view.dom?.chat || llmFailureHost();
-    const key = llmFailureKey(msg.layer, msg.modelRef);
+    const key = llmFailureKey(msg.layer, msg.modelRef, msg.decisionLeg);
     if (!host) return console.warn('[llmFailure] no chat container; card not mounted', key);
     if (llmDismissed.has(key)) return;
     const stale = findLlmFailureCard(host, key);
     if (stale) stale.remove();
     const card = renderLlmFailureCard(msg, {
-      saveModel: saveSlotPreferredModel,
+      // F 项（2026-12-19）：判定腿失败卡的「换模型」写 small-llm 槽位（判定腿唯一模型槽）。
+      saveModel: (role, ref) => (msg.decisionLeg
+        ? saveSlotPreferredModel('small-llm', ref)
+        : saveSlotPreferredModel(role, ref)),
+      // 判定腿失败卡动作：重试 / 人工处理后继续（回传判定腿与轮次键给后端收卡）。
+      retryLeg: (m) => sendWs({
+        type: 'llmFailureAction', action: 'retry', leg: m.decisionLeg,
+        sessionId: m.sessionId, roundKey: m.roundKey, contextKey: m.contextKey,
+      }),
+      ackLeg: (m) => sendWs({
+        type: 'llmFailureAction', action: 'ack', leg: m.decisionLeg,
+        sessionId: m.sessionId, roundKey: m.roundKey, contextKey: m.contextKey,
+      }),
       modelRefs: getAllModelRefs,
       onDismiss: (k) => llmDismissed.add(k),
       // 窗口受限型「去设置」：同一设置面板打开入口（活动栏同款，单点接线）。
@@ -2151,7 +2163,7 @@ onMessage('llmFailure', (msg, view) => {
 
 onMessage('llmFailureRecovered', (msg, view) => {
   try {
-    const key = llmFailureKey(msg.layer, msg.modelRef);
+    const key = llmFailureKey(msg.layer, msg.modelRef, msg.decisionLeg);
     llmDismissed.clear(key);
     if (msg.sessionId && state.activeSessionId && msg.sessionId !== state.activeSessionId) return;
     if (!view) return;

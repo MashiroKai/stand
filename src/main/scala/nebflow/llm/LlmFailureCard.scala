@@ -306,6 +306,121 @@ object LlmFailureCard:
       }
     }
 
+  // ── 判定腿失败卡（作者 2026-12-19 16:02 裁定 · F 项）───────────────────────
+  //
+  // 判定腿（卡死判定 / 循环判定 / 规则判定 / AGENTS.md 写入判定）的小模型调用失败
+  // 复用同一套 `llmFailure` 帧与卡片运行时（不另造一种卡）。两种原因同卡面写清：
+  //   - `model_failure`      模型调用失败（空回文 / 超时 / HTTP 错误）；
+  //   - `judge_escalation`   判定要求转人工（判官说 escalate_human / undecided）。
+  // 合并口径 = `(sessionId, leg)` 一张卡（同轮同腿重复失败只更新计数，不刷屏；
+  // 新的一轮 `roundKey` 变更时计数归零但仍是同一张卡）。
+
+  final case class DecisionLegMember(
+    sessionId: String,
+    leg: String,
+    legLabel: String,
+    roundKey: String,
+    modelRef: String,
+    summary: String,
+    failureClass: String,
+    elapsedMs: Long,
+    reasonKind: String,
+    occurrences: Int,
+    contextKey: String
+  )
+
+  private var decisionGroups: Map[(String, String), DecisionLegMember] = Map.empty
+
+  private def decisionFrame(sessionId: String, m: DecisionLegMember): Json =
+    val reasonLabel = m.reasonKind match
+      case "model_failure" => "模型调用失败"
+      case "judge_escalation" => "判定要求转人工"
+      case other => other
+    Json.obj(
+      "type" -> "llmFailure".asJson,
+      "sessionId" -> sessionId.asJson,
+      "layer" -> "decision".asJson,
+      "modelRef" -> m.modelRef.asJson,
+      "noAttempt" -> false.asJson,
+      "agents" -> Json.arr(m.legLabel.asJson),
+      "summary" -> m.summary.asJson,
+      "failureClass" -> m.failureClass.asJson,
+      "windowDesc" -> "".asJson,
+      "waitable" -> true.asJson,
+      "switchable" -> true.asJson,
+      "retryable" -> true.asJson,
+      "ackable" -> true.asJson,
+      "decisionLeg" -> m.leg.asJson,
+      "decisionLegLabel" -> m.legLabel.asJson,
+      "roundKey" -> m.roundKey.asJson,
+      "reasonKind" -> m.reasonKind.asJson,
+      "reasonLabel" -> reasonLabel.asJson,
+      "elapsedMs" -> m.elapsedMs.asJson,
+      "occurrences" -> m.occurrences.asJson,
+      "contextKey" -> m.contextKey.asJson
+    )
+
+  /**
+   * 登记一次判定腿失败并返回 `llmFailure` 卡帧（同 sessionId + leg 合并成一张卡）。
+   * 重复失败不新建卡：`occurrences` 递增，摘要/耗时/原因更新为最新一次。
+   */
+  def recordDecisionLegFailure(
+    sessionId: String,
+    leg: String,
+    legLabel: String,
+    roundKey: String,
+    modelRef: String,
+    summary: String,
+    failureClass: String,
+    elapsedMs: Long,
+    reasonKind: String,
+    contextKey: String = ""
+  ): Json =
+    lock.synchronized {
+      val key = (sessionId, leg)
+      val prev = decisionGroups.get(key)
+      val sameRound = prev.exists(_.roundKey == roundKey)
+      val occurrences = if sameRound then prev.map(_.occurrences).getOrElse(0) + 1 else 1
+      val m = DecisionLegMember(
+        sessionId = sessionId,
+        leg = leg,
+        legLabel = if legLabel.nonEmpty then legLabel else leg,
+        roundKey = roundKey,
+        modelRef = modelRef,
+        summary = summary.replaceAll("\\s+", " ").trim.take(300),
+        failureClass = failureClass,
+        elapsedMs = elapsedMs,
+        reasonKind = reasonKind,
+        occurrences = occurrences,
+        contextKey = contextKey
+      )
+      decisionGroups = decisionGroups.updated(key, m)
+      decisionFrame(sessionId, m)
+    }
+
+  /** 收走某条判定腿失败卡（重试成功 / 人工处理后继续 / 新一轮恢复）；返回 recovered 帧。 */
+  def clearDecisionLegFailure(sessionId: String, leg: String): Option[Json] =
+    lock.synchronized {
+      val key = (sessionId, leg)
+      decisionGroups.get(key).map { m =>
+        decisionGroups = decisionGroups - key
+        Json.obj(
+          "type" -> "llmFailureRecovered".asJson,
+          "sessionId" -> sessionId.asJson,
+          "layer" -> "decision".asJson,
+          "modelRef" -> m.modelRef.asJson,
+          "agentName" -> m.legLabel.asJson,
+          "decisionLeg" -> m.leg.asJson,
+          "decisionLegLabel" -> m.legLabel.asJson,
+          "roundKey" -> m.roundKey.asJson
+        )
+      }
+    }
+
+  /** 当前挂着的判定腿失败卡（诊断/测试用）。 */
+  def activeDecisionLegs: Set[(String, String)] =
+    lock.synchronized(decisionGroups.keySet.toSet)
+
   /** 诊断用：当前处于失败态的代理名。 */
   def activeAgents: Set[String] =
     lock.synchronized(groups.values.flatMap(_.members.map(_.agent)).toSet)

@@ -97,12 +97,19 @@ final class RuleJudgeLeg private[decision] (
       }
       .getOrElse(Unavailable)
 
-  /** 裁决入口：任何失败折叠为 Unavailable（fail-closed 维持确定性原判）。 */
-  def judge(review: Review): IO[Verdict] =
+  /**
+   * 裁决入口（带失败事实）：任何失败折叠为 Unavailable（fail-closed 维持确定性原判），
+   * 同时把「错误原文摘要 / 耗时 / 模型 / 分类」回给调用方（F 项：失败要出卡）。
+   */
+  def judgeDetailed(review: Review): IO[(Verdict, Option[LegFailureInfo])] =
     val key = cacheKey(review)
     cache.get(key) match
-      case Some((at, v)) if System.currentTimeMillis() - at < CacheTtlMs => IO.pure(v)
+      case Some((at, v)) if System.currentTimeMillis() - at < CacheTtlMs => IO.pure((v, None))
       case _ =>
+        val started = System.currentTimeMillis()
+        val elapsed = () => System.currentTimeMillis() - started
+        def fail(info: LegFailureInfo, log: String): IO[(Verdict, Option[LegFailureInfo])] =
+          IO(logger.warnSync(log)).as((Unavailable, Some(info)))
         val call = LlmKernel.KernelCall(
           site = KernelCallSites.RuleJudge,
           systemPrefix = LlmKernel.SystemPrefix.Stable(JudgeSystemTemplate),
@@ -122,28 +129,36 @@ final class RuleJudgeLeg private[decision] (
               parseVerdict(reply.reply) match
                 case Unavailable =>
                   val excerpt = reply.reply.trim.take(160).replaceAll("\\s+", " ")
-                  IO(
-                    logger.warnSync(
-                      s"rule-judge[${review.gate}]: verdict unusable (raw head: $excerpt) — keep deterministic decision"
-                    )
-                  ) *>
-                    IO.pure(Unavailable)
+                  val modelRef = s"${reply.providerId}/${reply.model}"
+                  fail(
+                    if reply.reply.trim.isEmpty then
+                      DecisionLegInfo.unusableReplyInfo("空回文（empty reply）", elapsed(), modelRef)
+                    else DecisionLegInfo.unusableReplyInfo(s"回文不可解析（raw head: $excerpt）", elapsed(), modelRef),
+                    s"rule-judge[${review.gate}]: verdict unusable (raw head: $excerpt) — keep deterministic decision"
+                  )
                 case v =>
                   cache.put(key, (System.currentTimeMillis(), v))
-                  IO(logger.infoSync(s"rule-judge[${review.gate}]: ${v.wire}")) *> IO.pure(v)
+                  IO(logger.infoSync(s"rule-judge[${review.gate}]: ${v.wire}")).as((v, None))
             case Right(None) =>
-              IO(
-                logger.warnSync(s"rule-judge[${review.gate}]: candidate chain exhausted — keep deterministic decision")
-              ) *>
-                IO.pure(Unavailable)
+              fail(
+                LegFailureInfo(
+                  summary = s"判定模型无回文（候选链耗尽或超时，耗时 ${elapsed()}ms）",
+                  elapsedMs = elapsed(),
+                  modelRef = "small-llm",
+                  failureClass = "llm-timeout"
+                ),
+                s"rule-judge[${review.gate}]: candidate chain exhausted — keep deterministic decision"
+              )
             case Left(e) =>
-              IO(
-                logger.warnSync(
-                  s"rule-judge[${review.gate}]: call failed (${LlmKernel.describe(e)}) — keep deterministic decision"
-                )
-              ) *>
-                IO.pure(Unavailable)
+              val info = DecisionLegInfo.infoOf(e, elapsed())
+              fail(
+                info,
+                s"rule-judge[${review.gate}]: call failed (${LlmKernel.describe(e)}) — keep deterministic decision"
+              )
           }
+
+  /** 裁决入口：任何失败折叠为 Unavailable（fail-closed 维持确定性原判）。 */
+  def judge(review: Review): IO[Verdict] = judgeDetailed(review).map(_._1)
 
 end RuleJudgeLeg
 
