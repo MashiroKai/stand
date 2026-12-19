@@ -30,7 +30,17 @@ const { browser } = await launchBrowser(loadPlaywright().mod);
 async function measure(page, root) {
   return page.evaluate((sel) => {
     const root = document.querySelector(sel);
-    const text = [...root.querySelectorAll('.mobile-panel-capsule,.panel-title,.panel-header,.cfp-row-title,.cfp-row-src,.cfp-row-date,.cfp-empty,.explorer-empty')].map(el => ({name: el.className, sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight, overflow: getComputedStyle(el).textOverflow, oy: getComputedStyle(el).overflowY}));
+    const text = [...root.querySelectorAll('.panel-title,.panel-header,.cfp-row-title,.cfp-row-src,.cfp-row-date,.cfp-empty,.explorer-empty')].map(el => ({name: el.className, sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight, overflow: getComputedStyle(el).textOverflow, oy: getComputedStyle(el).overflowY}));
+    // 标题胶囊 = 单行省略契约（作者裁定 2026-12-19 05:16：「标题胶囊单行省略，改那条测试」；
+    // 与 tests/mobile-top-chrome.spec.mjs G2 同判据）：从「不得裁断」的受检文本集里取出，
+    // 单独按单行省略量（nowrap / hidden / ellipsis / 固定 48 档高 / 可见行≤1 / 纵向不溢出 /
+    // 横向溢出须 ellipsis）；其余元素一律维持「不得裁断 / 不得 ellipsis」。
+    const capsules = [...root.querySelectorAll('.mobile-panel-capsule')].map(el => {
+      const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+      const range = document.createRange(); range.selectNodeContents(el);
+      const tops = new Set([...range.getClientRects()].filter(x => x.width > 0 && x.height > 0).map(x => Math.round(x.top)));
+      return {name: el.className, sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight, ws: cs.whiteSpace, ox: cs.overflowX, oy: cs.overflowY, to: cs.textOverflow, h: r.height, lines: tops.size};
+    });
     const pairs = [];
     // Compare visible, non-ancestor leaf elements clipped by each overflow ancestor.
     // Ancestor/descendant pairs are intentional containment, not overlap.
@@ -110,7 +120,7 @@ async function measure(page, root) {
     // ↔ 中胶囊）——重叠判据改为双轴矩形相交（与上方 rows 判据同尺）；旧单轴
     // 纵向比较只对流内堆叠 sections 成立，悬浮壳会误报。
     for(let i=0;i<sections.length;i++) for(let j=i+1;j<sections.length;j++) { const a=sections[i],b=sections[j]; if(reallyOverlaps(a.r,b.r) && painted(a.el) && painted(b.el)) pairs.push([a.n,b.n]); }
-    return { text, pairs };
+    return { text, capsules, pairs };
   }, root);
 }
 function assertText(result) { for (const e of result.text) {
@@ -119,6 +129,16 @@ function assertText(result) { for (const e of result.text) {
     assert(e.sw <= e.cw+1, `clipped ${JSON.stringify(e)}`);
     if (!scrolls) assert(e.sh <= e.ch+1, `clipped ${JSON.stringify(e)}`);   // 竖向可滚盒 = 完整可读
     assert(e.overflow !== 'ellipsis', `clipped ${JSON.stringify(e)}`);
+  }
+  // 标题胶囊单行省略契约（作者裁定 2026-12-19 05:16；与 G2 同判据）。
+  for (const e of result.capsules || []) {
+    assert(e.ws === 'nowrap', `capsule single-line white-space=${e.ws} ${JSON.stringify(e)}`);
+    assert(e.ox === 'hidden' && e.oy === 'hidden', `capsule single-line overflow=${e.ox}/${e.oy} ${JSON.stringify(e)}`);
+    assert(e.to === 'ellipsis', `capsule single-line text-overflow=${e.to} ${JSON.stringify(e)}`);
+    assert(e.h >= 46.5 && e.h <= 50.5, `capsule single-line 固定 48 档高 h=${e.h} ${JSON.stringify(e)}`);
+    assert(e.lines <= 1, `capsule single-line 可见行=${e.lines} ${JSON.stringify(e)}`);
+    assert(e.sh <= e.ch + 1, `capsule vertical overflow sh=${e.sh} ch=${e.ch} ${JSON.stringify(e)}`);
+    if (e.sw > e.cw + 1) assert(e.to === 'ellipsis', `capsule horizontal overflow without ellipsis sw=${e.sw} cw=${e.cw} ${JSON.stringify(e)}`);
   } }
 function assertNoOverlap(result) { assert.deepEqual(result.pairs, [], 'independent visible siblings overlap'); }
 async function negativeOverlap(page, root, selector) {
@@ -276,9 +296,17 @@ try {
       // 内联 span（scrollWidth 不反映溢出），压其块级容器 .panel-header。
       const clipTarget = width < 500 ? `${root} .mobile-panel-capsule` : `${root} .panel-header`;
       const originalClipHtml = await s.page.locator(clipTarget).evaluate(el => el.getAttribute('style') || '');
-      await s.page.locator(clipTarget).evaluate(el=>{el.style.whiteSpace='nowrap';el.style.overflowWrap='normal';});
-      const badTitle=await measure(s.page,root);
-      assert.throws(()=>assertText(badTitle),/clipped/);
+      if (width < 500) {
+        // 负控（作者裁定 2026-12-19 05:16 单行省略契约）：临时解除胶囊单行契约
+        // （允许折行 / 撤掉 hidden+ellipsis / 高度自增），胶囊断言必须翻红。
+        await s.page.locator(clipTarget).evaluate(el=>{el.style.whiteSpace='normal';el.style.overflow='visible';el.style.textOverflow='clip';el.style.height='auto';el.style.lineHeight='normal';});
+        const badCapsule=await measure(s.page,root);
+        assert.throws(()=>assertText(badCapsule),/capsule single-line/);
+      } else {
+        await s.page.locator(clipTarget).evaluate(el=>{el.style.whiteSpace='nowrap';el.style.overflowWrap='normal';});
+        const badTitle=await measure(s.page,root);
+        assert.throws(()=>assertText(badTitle),/clipped/);
+      }
       await s.page.locator(clipTarget).evaluate((el,style)=>{style?el.setAttribute('style',style):el.removeAttribute('style');},originalClipHtml);
       await pageTitle.evaluate((el,text)=>{el.removeAttribute('style');el.textContent=text;},originalTitle);
       if(width>=1000) {

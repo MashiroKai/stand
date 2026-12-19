@@ -40,7 +40,8 @@ class UploadsRoutesSpec extends CatsEffectSuite:
       val resources = List(
         "sess-1/shot.png",
         "sess-1/截屏2026-10-09 07.10.22.png",
-        "sess-1/a+b.png"
+        "sess-1/a+b.png",
+        "sess-1/legacy-mislabeled.png"
       )
       activeOwnerStore.registerSession(rec) *>
         resources
@@ -157,6 +158,22 @@ class UploadsRoutesSpec extends CatsEffectSuite:
         _ = assertEquals(resp.status, Status.Ok)
         bytes = resp.body.compile.toVector.unsafeRunSync().toArray
         _ = assert(java.util.Arrays.equals(bytes, Array[Byte](1, 2, 3)))
+      yield ()
+    }
+  }
+
+  test("legacy .png holding JPEG bytes is served with Content-Type image/jpeg (#5432)") {
+    withTempUploads {
+      for
+        cred <- sessionCred
+        jpeg = Array[Byte](0xff.toByte, 0xd8.toByte, 0xff.toByte, 0xe0.toByte, 0, 16, 'J', 'F', 'I', 'F', 0, 1)
+        _ = os.write.over(PathUtil.dataRoot / "uploads" / "sess-1" / "legacy-mislabeled.png", jpeg, createFolders = true)
+        resp = get("/uploads/sess-1/legacy-mislabeled.png", cookie = Some(cred)).get
+        _ = assertEquals(resp.status, Status.Ok)
+        ct = resp.headers.get(org.typelevel.ci.CIString("Content-Type")).map(_.head.value)
+        _ = assert(ct.exists(_.startsWith("image/jpeg")), s"expected image/jpeg, got $ct")
+        bytes = resp.body.compile.toVector.unsafeRunSync().toArray
+        _ = assert(java.util.Arrays.equals(bytes, jpeg))
       yield ()
     }
   }

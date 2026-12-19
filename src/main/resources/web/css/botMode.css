@@ -1449,10 +1449,12 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 }
 
 .bot-identity-pill-name {
-  overflow: visible;
-  white-space: normal;
+  overflow: hidden;
+  white-space: nowrap;
   min-width: 0;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 .project-bot-badge {
   display: inline-flex;
@@ -1584,9 +1586,11 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   font-size: var(--ds-fs-body);
   font-weight: 600;
   color: var(--color-text);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 .nf-hr-bot-sub {
   font-size: var(--ds-fs-hint);
@@ -1703,9 +1707,11 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 .nf-bs-intro {
   font-size: var(--ds-fs-hint);
   color: var(--color-text-muted);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 .nf-bs-go {
   flex-shrink: 0;
@@ -2300,9 +2306,11 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
 }
 
 .nf-hm-source-label {
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 .nf-hm-actions {
   display: inline-flex;
@@ -2459,9 +2467,11 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
 }
 
 .bg-task-bot-name {
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 /* Phase 4: Discrete pop-in onboarding cards & animation */
 @keyframes ob-discrete-pop {
@@ -2972,11 +2982,13 @@ body:not(.mobile-layer) #header.bot-frameless-header #session-name {
   font-weight: 600;
   line-height: 1.2;
   max-width: 260px;
-  overflow: visible;
-  white-space: normal;
+  overflow: hidden;
+  white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 body:not(.mobile-layer) #header.bot-frameless-header .header-right {
   justify-self: end;
@@ -3181,6 +3193,7 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   white-space: nowrap;
   border: 0;
   pointer-events: none; overflow-y: auto;
+  clip-path: inset(50%);
 }
 
 /* 摘要行状态词（`.bot-conv-sub-row` 首个子节点 + 其后「 · 」分隔）：空闲不显示。

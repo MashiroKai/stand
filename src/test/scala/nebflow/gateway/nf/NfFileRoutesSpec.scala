@@ -180,6 +180,20 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     }
   }
 
+  test("serves mislabeled .png with JPEG bytes as Content-Type image/jpeg (#5432 magic correction)") {
+    val jpegHeader = Array[Byte](0xff.toByte, 0xd8.toByte, 0xff.toByte, 0xe0.toByte, 0, 16, 'J', 'F', 'I', 'F', 0, 1)
+    withSeedFile("legacy.png", jpegHeader) { p =>
+      IO {
+        val resp = get(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}").get
+        assertEquals(resp.status, Status.Ok)
+        assert(
+          headerOf(resp, "Content-Type").exists(_.startsWith("image/jpeg")),
+          s"expected image/jpeg, got ${headerOf(resp, "Content-Type")}"
+        )
+      }
+    }
+  }
+
   test("serves non-whitelisted executable types too (sh) — the extension gate is RETIRED (2026-10-07 flip)") {
     withSeedFile("evil.sh", "#!/bin/sh\n".getBytes(StandardCharsets.UTF_8)) { sh =>
       IO {

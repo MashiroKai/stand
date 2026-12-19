@@ -647,6 +647,13 @@ case class ExecutionContext(
   owedCompletion: List[ActorRef[AgentEvent]] = Nil,
   pendingImmediateInputs: List[AgentCommand.ImmediateInput] = Nil,
   emptyResponseRetries: Int = 0,
+  /**
+   * #5431（提交 B）：纯思考 + 输出上限（max_tokens/length）空烧轮的本轮自动续跑次数。
+   * 每轮最多 1 次（不许形成续跑循环）：首次空烧追加「直接给正文、不要再展开思考」的
+   * 续跑指令重发；再次空烧则交 handleEmptyResponse 的 isMaxTokens 链收尾并给可见提示。
+   * 回合收尾经 ExecutionContext.idle 重建归零。
+   */
+  thinkingBurnRetries: Int = 0,
   lastDispatch: Option[LastDispatch] = None,
   delegateCount: Int = 0,
   lastMaintenanceDelegateCount: Int = 0,
@@ -1458,6 +1465,9 @@ extension (s: AgentState)
 
   def withEmptyResponseRetries(count: Int): AgentState =
     s.copy(execution = s.execution.copy(emptyResponseRetries = count))
+  def thinkingBurnRetries: Int = s.execution.thinkingBurnRetries
+  def withThinkingBurnRetries(count: Int): AgentState =
+    s.copy(execution = s.execution.copy(thinkingBurnRetries = count))
   def llmFailRetries: Int = s.execution.llmFailRetries
 
   def withLlmFailRetries(count: Int): AgentState =

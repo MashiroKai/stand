@@ -147,9 +147,11 @@
 }
 
 .project-open-primary-label {
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 .project-open-caret {
   width: 22px;

@@ -1183,9 +1183,11 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   display: block;
   flex: 1 1 auto;
   min-width: 0;
-  white-space: normal;
-  overflow: visible;
-;overflow-wrap: anywhere;}
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .nf-internal-chip-text {
   display: inline-block;
   max-width: 100%;
@@ -1323,9 +1325,12 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text-sub);
-  overflow: visible;
+  overflow: hidden;
   overflow-wrap: anywhere;
-;display: block;}
+;display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .nf-link-card-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1416,16 +1421,20 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 11.5px;
   flex: 0 0 auto;
   max-width: 40%;
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .nf-source-title {
   color: var(--text);
   flex: 1 1 auto;
   min-width: 0;
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .nf-source-status {
   font-size: 10.5px;
   color: #b45309;

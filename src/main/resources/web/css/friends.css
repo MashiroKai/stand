@@ -127,8 +127,12 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   overflow-wrap: anywhere;
   word-break: normal;
   line-height: 1.45;
-  overflow: visible;
-;display: block;}
+  overflow: hidden;
+;display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  text-overflow: clip;
+}
 
 .fm-req-row .fm-row-meta,
 .fm-friend-row .fm-row-meta {
@@ -144,10 +148,12 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 .fm-result-card .fm-row-name,
 .fm-result-card .fm-row-sub {
   display: block;
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   line-height: 1.4;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 .fm-row-badge {
   flex-shrink: 0;
@@ -2678,10 +2684,12 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header 
   font-weight: var(--ds-panel-title-fw, 600);
   line-height: 1;
   color: var(--color-frame-text-bright);
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   pointer-events: none;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .fm-pick-back,
 .fm-pick-close {
   flex-shrink: 0;
@@ -2770,8 +2778,9 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   color: rgb(var(--sapphire) / 0.95);
 }
 .fm-msg-bot-owner {
-  overflow: visible;
+  overflow: hidden;
   color: var(--color-text-muted, #888);
+  text-overflow: ellipsis;
 }
 
 /* ③ 群设置抽屉 Bot 区（friendGroups.js botSec；行模型同 .fm-member-row 族）。
@@ -2804,15 +2813,19 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 .fm-gs-bot-name {
   font-size: var(--ds-fs-hint);
   color: var(--color-text);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .fm-gs-bot-sub {
   font-size: var(--ds-fs-meta);
   color: var(--color-text-muted, #888);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 /* 托管设备在线点（仅提示，不可点；在线 = sapphire 实心点，离线 = muted 空心） */
 .fm-gs-bot-host {
   display: inline-flex;
@@ -2860,16 +2873,20 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 }
 .fm-group-ask-answer-text {
   min-width: 0;
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .fm-group-ask-answerer { display: inline-flex; align-items: center; gap: var(--ds-space-half); flex-shrink: 0; min-width: 0; }
 .fm-group-ask-answerer-name {
   font-size: var(--ds-fs-meta);
   color: var(--color-text-muted, #888);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .fm-group-ask-actions { display: flex; justify-content: flex-end; }
 .fm-group-ask-submit { font-size: var(--ds-fs-hint); padding: var(--ds-space-1h) var(--ds-space-3); }
 .fm-group-ask-input {

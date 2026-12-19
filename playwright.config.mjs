@@ -72,6 +72,10 @@ const instanceBacked = [
   // 自足 mock 表达不了（需真 WS 发件 + 真 owner 台账 + 真 403/200）。
   'attachment-persistence.spec.mjs',
   'image-upload-no-data-regression.spec.mjs',
+  // upload-magic-content-type：台账 #5432「上传按魔数定真实类型/纠正错标扩展名」——
+  // 断言面横跨服务端上传响应（name/mimeType 纠正）、/uploads/ 取图 Content-Type
+  // 与真页面 <img> 显示，自足 mock 表达不了（需真实例 + 真 owner 台账 + 真 WS 发件）。
+  'upload-magic-content-type.spec.mjs',
   // mail-root-inbox-acceptance：Mail 根收件串显修复批真实宿主验收（2026-12-01，
   // 裁定 A）——instance-backed：编排器（run-acceptance.mjs，隔离 home + mock LLM +
   // DiskDist）拉起隔离实例后点名跑；无 BASE_URL/TOKEN env 即全 skip。

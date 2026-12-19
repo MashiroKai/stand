@@ -916,20 +916,16 @@ body.mobile-layer .mobile-panel-capsule {
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
-                                                    
-  /* 无截断悬浮（mobile-no-truncate 批）：标题胶囊随内容自适应高度换行，
-     短名仍保持 48px 档；禁固定高裁切、禁省略号（作者令「不用…号」）。 */
-  min-height: var(--band-d, 48px);
+  /* 居中标题胶囊严格单行省略（2026-12-08 作者实拍 IMG_2351）：绝不折行。 */
+  height: var(--band-d, 48px);
+  line-height: calc(var(--band-d, 48px) - 2px);
   max-width: calc(100% - 160px);
-  padding: var(--ds-space-1) var(--ds-space-4);
+  padding: 0 var(--ds-space-4);
   border-radius: var(--ds-radius-pill);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  white-space: normal;
-  overflow: visible;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
   pointer-events: none;
 }
@@ -2497,11 +2493,14 @@ body.mobile-layer .mf-strip-chip.on .mf-strip-label {
 }
 body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label {
   display: block;
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   min-width: 0;
   padding-right: 0;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+  text-overflow: ellipsis;
+}
 /* 防复活钉（水平渐隐）：签视觉层 / 展开腿在旧档里各挂过方向 mask，本批一并归零。
    scripts/check-mobile-canvas-strip.mjs S2 同时会红 —— 想再加水平羽化，先改本块
    注释、再改规范，别在实现面偷偷加。 */
@@ -2861,6 +2860,7 @@ body.mobile-layer .mf-deck-card {
      stage 的 JS 轴锁。 */
   cursor: pointer;
   touch-action: none;
+  contain: layout style paint;
 }
 body.mobile-layer .mf-deck-card.is-far { pointer-events: none; visibility: hidden; }
 /* 拖 Gesture 中跟手（JS 每次 layoutDeck 改变量）：过渡关掉，直写即跟手。 */
@@ -4653,11 +4653,13 @@ body.mobile-layer .nf-anchor-menu button .nf-anchor-ic svg {
 body.mobile-layer .nf-anchor-menu button .nf-anchor-label {
                                                    
                                                         
-  overflow: visible;
-  white-space: normal;
+  overflow: hidden;
+  white-space: nowrap;
   max-width: 100%;
   line-height: 1.2;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 /* 词条点击提示保留为视口内小弹层；此处不得将它改回页面化全屏卡。 */
 /* ── D 族：灯箱（本就已全屏）——只补返回钮层级与触击安全。 ────────────── */
@@ -5720,13 +5722,15 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--color-frame-text-bright, var(--color-frame-text));
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   text-align: center;
   -webkit-user-select: none;
   user-select: none;
   pointer-events: auto;                               
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name):empty {
   display: none;
 }
@@ -6457,6 +6461,7 @@ body.mobile-layer.mobile-layer :is(
 ) {
   -webkit-mask-image: none;
   mask-image: none;
+  text-overflow: ellipsis;
 }
 
 /* ── .ds-* 组件类在手机档取值 ─────────────────────────────────────────

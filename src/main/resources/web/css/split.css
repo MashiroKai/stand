@@ -252,9 +252,11 @@
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  white-space: normal;
-  overflow: visible;
-;overflow-wrap: anywhere;}
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .live-sessions-body {
   padding: 12px 16px 16px;
   overflow-y: auto;
@@ -318,15 +320,19 @@
 .live-session-title {
   font-size: 13px;
   font-weight: 500;
-  white-space: normal;
-  overflow: visible;
-;overflow-wrap: anywhere;}
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .live-session-sub {
   font-size: 11px;
   color: var(--color-text-muted);
-  white-space: normal;
-  overflow: visible;
-;overflow-wrap: anywhere;}
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .live-sessions-empty,
 .live-sessions-unsupported {
   padding: 12px;
@@ -551,9 +557,11 @@
 .fm-context-menu .fm-menu-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .fm-context-menu .fm-menu-badge {
   flex: none;
   font-size: 11px;
@@ -609,9 +617,11 @@
 .explorer-context-menu .fm-menu-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .explorer-context-menu .fm-menu-meta {
   flex: none;
   font-size: var(--ds-fs-meta, 11px);
@@ -1944,11 +1954,14 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
 .canvas-title:has(.bu-header-status:not([hidden])) .t-name,
 .canvas-tab[data-tab-id^="browser-"] .canvas-tab-title {
   display: block;
-  white-space: normal;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
   min-width: 0;
   padding-right: 0;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+  text-overflow: ellipsis;
+}
 
 /* ── 胶囊环（2026-10-22 作者令追加：hover 态展开为圆环排布）──────────
    作者令：平时态 = 单胶囊（缩小）；hover 态 = 各页签胶囊沿圆环排布，
@@ -2454,6 +2467,7 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   cursor: pointer;
   overflow: hidden;
   touch-action: none; overflow-y: auto;                                                                           
+  contain: layout style paint;
 }
 .deck-card[data-dim="0"] { box-shadow: inset 0 1px 0 var(--card-inset-hi), var(--card-dim-0); }
 .deck-card[data-dim="1"] { box-shadow: inset 0 1px 0 var(--card-inset-hi), 0 6px 18px rgb(0 0 0 / 0.08), 0 22px 48px rgb(0 0 0 / 0.10); }
@@ -2531,6 +2545,7 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   position: relative;
   background: var(--th-bg);
   border: 1px solid var(--th-border); overflow-y: auto;
+  contain: layout style paint;
 }
 
 /* ── uifix ③e：卡面 × 关闭钮（作者最新口径，推翻精修③竖排提示方案）──
@@ -2579,6 +2594,7 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   overflow: hidden;
   pointer-events: none;
   user-select: none; overflow-y: auto;
+  contain: layout style paint;
 }
 .deck-card .card-snap * { pointer-events: none !important; }
 .deck-card .card-snap-inner {
@@ -2873,11 +2889,13 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
 .nf-remote-pointer-path {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: visible;
-  white-space: normal;
+  overflow: hidden;
+  white-space: nowrap;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
-;overflow-wrap: anywhere;}
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .nf-remote-pointer-badge.is-expanded {
   flex-wrap: wrap;
 }
@@ -4922,8 +4940,11 @@ body.mobile-layer .cn-sel-toolbar .canvas-selection-ask-btn { padding: 0 7px; }
   padding-left: 8px;
   border-left: 2.5px solid var(--accent, #3b82f6);
   margin-bottom: 8px;
-  overflow: visible;
-;display: block;}
+  overflow: hidden;
+;display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .cn-note-composer-input {
   width: 100%;
   min-height: 62px;
@@ -5137,9 +5158,12 @@ body.mobile-layer .cn-notes-popover {
   font-size: 12px;
   line-height: 1.45;
   color: var(--color-text-sub);
-  overflow: visible;
+  overflow: hidden;
   margin-bottom: 4px;
-;display: block;}
+;display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .cn-note-item-body {
   font-size: 12.5px;
   line-height: 1.5;
@@ -5263,9 +5287,11 @@ body.mobile-layer .cn-notes-popover {
   font-weight: 600;
   color: var(--color-text, #111111);
   min-width: 0;
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .nf-term-search-back {
   border: var(--ds-border-width) solid var(--ds-border);
   border-radius: var(--ds-radius-button);
@@ -5365,9 +5391,11 @@ body.mobile-layer .cn-notes-popover {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text, #111111);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .nf-term-item-proj {
   font-size: 11px;
   color: var(--color-text-muted, #666666);
@@ -5378,8 +5406,11 @@ body.mobile-layer .cn-notes-popover {
   font-size: 12px;
   line-height: 1.4;
   color: var(--color-text-muted, #666666);
-  overflow: visible;
-;display: block;}
+  overflow: hidden;
+;display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .nf-term-search-detail {
   overflow-y: auto;
   padding: 16px;
@@ -5481,9 +5512,11 @@ body.mobile-layer .cn-notes-popover {
 .nf-term-ref-raw {
   font-size: 12px;
   color: var(--color-text-muted, #666666);
-  overflow: visible;
-  white-space: normal;
-;overflow-wrap: anywhere;}
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .nf-term-search-panel [hidden] { display: none; }
 @media (max-width: 767px) {
   .nf-term-search-backdrop {
@@ -6658,9 +6691,11 @@ html.nf-hide-chat-search [data-chrome="search"] {
   font-size: 9.5px;
   font-weight: 700;
   color: var(--color-text);
-  white-space: normal;
-  overflow: visible;
-;overflow-wrap: anywhere;}
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .ppt-thumb-mini-lines {
   display: flex;
   flex-direction: column;
@@ -6880,9 +6915,11 @@ html.nf-hide-chat-search [data-chrome="search"] {
   height: 34px;
   padding: 0 10px;
   font-size: 12.5px;
-  white-space: normal;
-  overflow: visible;
-;overflow-wrap: anywhere;}
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 .excel-table thead th {
   position: sticky;
   top: 0;
@@ -7003,8 +7040,9 @@ body.mobile-layer .office-open-wrap .project-open-split {
   }
   .office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-primary-label {
     max-width: 72px;
-    overflow: visible;
-  }
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
   .word-workspace {
     padding: 8px 10px 92px;
   }

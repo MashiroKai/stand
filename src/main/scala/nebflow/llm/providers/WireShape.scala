@@ -278,4 +278,18 @@ object WireShape:
       (low.contains("must be passed back") || low.contains("passed back to the api") ||
         low.contains("content[].thinking") || low.contains("reasoning_content"))
 
+  /**
+   * #5431 提交 E（2026-12-19）：端点 400 明确指向 `max_tokens` 过大（而不是
+   * 别的请求形状问题）。命中 ⇒ 适配器进程内记住该型号并降回 32768 重试一次。
+   * 判据只看状态码 400 + 上游原话里点名 max_tokens / max output tokens，不猜
+   * 上游内部状态；prompt-too-long 类 400（"maximum context length … tokens"）
+   * 不会命中。
+   */
+  def isMaxTokensRejection(status: Int, body: String): Boolean =
+    if status != 400 then false
+    else
+      val low = Option(body).getOrElse("").toLowerCase
+      low.contains("max_tokens") || low.contains("max tokens") ||
+      low.contains("max_output_tokens") || low.contains("max output tokens")
+
 end WireShape
