@@ -1550,6 +1550,9 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
    数字输入框的固有宽度（size 默认 ~20ch）在 320px 弹窗四件一行时顶出裁剪；
    flex-basis 120px + min-width:0 让它参与收缩，值域滚动由输入框内滚承担。 */
 .cfg-model-row .cfg-model-ctx { flex: 1 1 120px; min-width: 0; }
+/* provider-model-autofill 批 C：模型行内只读 Vision 徽标（复用 .vision-badge）——
+   卡片列表里的 margin-left:auto 在弹窗行内会顶开输入框，行内归零。 */
+.cfg-model-row .cfg-model-vision { margin-left: 0; }
 .cfg-model-remove {
   background: none;
   border: 1px solid transparent;

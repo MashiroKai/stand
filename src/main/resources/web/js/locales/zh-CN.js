@@ -1712,6 +1712,12 @@ export default {
   'provider.ctxExceedsCeiling': '模型 {id}：上下文窗口 {value} 超出支持的绝对上限 {max}',
   'provider.ctxDefaulted': '以下模型未填写上下文窗口，已按默认值 {def} 保存：{ids}',
   'provider.ctxClampedToMax': '模型 {id}：默认值 1,000,000 超过该模型上报的上限，已按 {max} 保存',
+  // provider-model-autofill 批 C：自动预填来源与只读识图徽标（仅 toast / title）
+  'provider.ctxPrefilled': '模型 {id}：上下文窗口已按{source}预填为 {value}',
+  'provider.ctxSourceProvider': '服务商返回',
+  'provider.ctxSourceCatalog': '内置模型目录',
+  'provider.ctxSourceTitle': '上下文窗口来源：{source}（可手改）',
+  'provider.visionBadgeTitle': '识图能力（仅展示）· 来源：{source}',
   // 模型不可用时段（model-schedule-unavailable 批）：**只保留 provider 级一份**
   // （config-single-source 批，作者裁定④ 2026-11-05）。常显文字只留标签与空态
   // 事实句（「无限制」），解释收进 `?` 悬停提示（裁定⑤）。
