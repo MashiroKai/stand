@@ -1249,11 +1249,51 @@ function buildHistoryRow(m, i, ctx) {
   const before = fragment ? fragment.childElementCount : 0;
   buildHistoryRowInner(m, i, ctx);
   const mid = midOfCarrier(m);
-  if (!mid || !fragment) return;
+  const isArchive = typeof ctx.isArchiveAt === 'function' && !!ctx.isArchiveAt(i);
+  if (!fragment || (!mid && !isArchive)) return;
   for (let k = before; k < fragment.childElementCount; k++) {
     const el = fragment.children[k];
-    if (el instanceof HTMLElement && el.classList.contains('row')) el.dataset.mid = mid;
+    if (!(el instanceof HTMLElement) || el.classList.contains('history-archive-divider')) continue;
+    if (mid && el.classList.contains('row')) el.dataset.mid = mid;
+    // 分段历史归档（裁定 ⑥/⑧）：归档行视觉与活跃窗口一致，只打来源标供样式与测试定位。
+    if (isArchive) {
+      el.dataset.nfArchive = '1';
+      el.classList.add('nf-history-archive-row');
+    }
   }
+}
+
+/** 归档段顶部淡分隔行「以下来自历史归档」。 */
+function buildHistoryArchiveDivider() {
+  const div = document.createElement('div');
+  div.className = 'history-archive-divider';
+  div.dataset.nfHistoryDivider = 'archive';
+  const label = document.createElement('span');
+  label.textContent = t('chat.historyFromArchive');
+  div.appendChild(label);
+  return div;
+}
+
+/**
+ * 归档行判据：消息的全局序号 = 页起全局序号 + 帧内下标（或显式 messageOrdinals），
+ * 小于 windowBaseOrdinal 即来自历史归档。任一边界字段缺失 ⇒ 不做归档标记（旧帧兼容）。
+ */
+function makeArchiveOrdinalCheck(opts) {
+  const below = typeof opts?.archiveBelowOrdinal === 'number' ? opts.archiveBelowOrdinal : null;
+  if (below == null) return { isArchiveAt: null };
+  const ordinals = Array.isArray(opts.messageOrdinals) ? opts.messageOrdinals : null;
+  const start = typeof opts.globalStartOrdinal === 'number' ? opts.globalStartOrdinal : null;
+  if (!ordinals && start == null) return { isArchiveAt: null };
+  const ordinalAt = (i) => {
+    const ord = ordinals ? ordinals[i] : start + i;
+    return typeof ord === 'number' ? ord : null;
+  };
+  return {
+    isArchiveAt: (i) => {
+      const ord = ordinalAt(i);
+      return ord != null && ord < below;
+    },
+  };
 }
 
 function buildHistoryRowInner(m, i, ctx) {
@@ -1849,10 +1889,16 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
     el.textContent = text || '';
     pendingRenders.push({ el, text, parseVoice, opts });
   };
-  const rowCtx = { msgs, fragment, deferMd, chatEl: chat, ownerSessionId, skip: false };
+  const archiveCheck = makeArchiveOrdinalCheck(opts);
+  const rowCtx = { msgs, fragment, deferMd, chatEl: chat, ownerSessionId, skip: false, isArchiveAt: archiveCheck.isArchiveAt };
   rowCtx.markSkip = () => { rowCtx.skip = true; };
+  let archiveDividerAdded = false;
   for (let i = 0; i < msgs.length; i++) {
     if (rowCtx.skip) { rowCtx.skip = false; continue; }
+    if (!archiveDividerAdded && archiveCheck.isArchiveAt && archiveCheck.isArchiveAt(i)) {
+      fragment.appendChild(buildHistoryArchiveDivider());
+      archiveDividerAdded = true;
+    }
     buildHistoryRow(msgs[i], i, rowCtx);
   }
   chat.appendChild(fragment);
@@ -2202,8 +2248,10 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     const container = document.createElement('div');
     const pendingRenders = [];
     const pendingToolBodies = [];
+    const archiveCheck = makeArchiveOrdinalCheck(opts);
     const ctx = {
       msgs, fragment: container,
+      isArchiveAt: archiveCheck.isArchiveAt,
       // 🔴 四参必须齐（report-filter-gap 批 2026-11-22）：本腿此前把行渲染点传来的
       // 第 4 参 `opts` 就地丢掉 ⇒ 上滑分页腿的 root 行既拿不到 `{report:true}`
       // 透明面（散标签按 HTML 元素吞掉块内 markdown），第一相又吐源文本 ⇒ 分页
@@ -2224,8 +2272,13 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       },
     };
     ctx.markSkip = () => { ctx.skip = true; };
+    let archiveDividerAdded = false;
     for (let i = 0; i < msgs.length; i++) {
       if (ctx.skip) { ctx.skip = false; continue; }
+      if (!archiveDividerAdded && archiveCheck.isArchiveAt && archiveCheck.isArchiveAt(i)) {
+        container.appendChild(buildHistoryArchiveDivider());
+        archiveDividerAdded = true;
+      }
       buildHistoryRow(msgs[i], i, ctx);
       if ((i + 1) % MOUNT_BUILD_CHUNK === 0 && i + 1 < msgs.length) {
         await nextMountFrame();

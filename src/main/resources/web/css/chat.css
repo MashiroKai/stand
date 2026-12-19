@@ -1495,6 +1495,24 @@
   color: #bbb;
   user-select: none;
 }
+/* 分段历史归档淡分隔（裁定 ⑥/⑧）：归档段顶部一条细线 + 「以下来自历史归档」。 */
+.history-archive-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  margin: var(--ds-space-2, 8px) 12px;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted, #999);
+  opacity: 0.72;
+  user-select: none;
+}
+.history-archive-divider::before,
+.history-archive-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--color-border, rgba(255, 255, 255, 0.12));
+}
 /* ---------- Initial-load placeholder（audit ②27，2026-10-25）→ 已整件退役
    （作者令 2026-11-05 12:28「进来就应该是加载好的 这个占位逻辑多余了」；实拍
    IMG_1744 = 消息流顶部 4 条大圆角占位泡，右侧那条是用户位绿泡）----------------

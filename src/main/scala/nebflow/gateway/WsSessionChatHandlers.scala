@@ -1942,8 +1942,10 @@ private[gateway] object WsSessionChatHandlers:
     offset: Int,
     hasMore: Boolean,
     fingerprint: Json,
-    frameJson: Json
+    frameJson: Json,
+    meta: SessionStore.HistoryMeta
   )
+
 
   private val MaxCachedWsHistoryPages = 64
 
@@ -1973,6 +1975,21 @@ private[gateway] object WsSessionChatHandlers:
     if extras.isEmpty then frame
     else frame.deepMerge(Json.obj(extras*))
 
+  /**
+   * 裁定 ⑥（#5317 B2）incremental protocol fields: archive/window boundary
+   * metadata added to every successful `historyPage` frame (full, unchanged,
+   * appendDelta). `lostBefore` is `null` + `lostBeforeUnknown:true` when the
+   * pre-B2 loss count cannot be reconstructed.
+   */
+  private def historyMetaJson(meta: SessionStore.HistoryMeta): Json =
+    Json.obj(
+      "archivedCount" -> meta.archivedCount.asJson,
+      "lostBefore" -> meta.lostBefore.fold(Json.Null)(_.asJson),
+      "lostBeforeUnknown" -> meta.lostBeforeUnknown.asJson,
+      "windowBaseOrdinal" -> meta.windowBaseOrdinal.asJson,
+      "archiveDegraded" -> meta.archiveDegraded.asJson
+    )
+
   private def unchangedHistoryFrame(
     sessionId: String,
     total: Int,
@@ -1980,19 +1997,22 @@ private[gateway] object WsSessionChatHandlers:
     hasMore: Boolean,
     fingerprint: Json,
     windowVersion: Long,
-    trimVersion: Long
+    trimVersion: Long,
+    meta: SessionStore.HistoryMeta
   ): Json =
-    Json.obj(
-      "type" -> "historyPage".asJson,
-      "status" -> "ok".asJson,
-      "sessionId" -> sessionId.asJson,
-      "unchanged" -> true.asJson,
-      "total" -> total.asJson,
-      "offset" -> offset.asJson,
-      "hasMore" -> hasMore.asJson,
-      "windowVersion" -> windowVersion.asJson,
-      "trimVersion" -> trimVersion.asJson,
-      "pageFingerprint" -> fingerprint
+    historyMetaJson(meta).deepMerge(
+      Json.obj(
+        "type" -> "historyPage".asJson,
+        "status" -> "ok".asJson,
+        "sessionId" -> sessionId.asJson,
+        "unchanged" -> true.asJson,
+        "total" -> total.asJson,
+        "offset" -> offset.asJson,
+        "hasMore" -> hasMore.asJson,
+        "windowVersion" -> windowVersion.asJson,
+        "trimVersion" -> trimVersion.asJson,
+        "pageFingerprint" -> fingerprint
+      )
     )
 
   private def historyPageErrorFrame(
@@ -2031,12 +2051,13 @@ private[gateway] object WsSessionChatHandlers:
     limit: Int,
     knownFingerprint: Option[Json],
     windowVersion: Long,
-    trimVersion: Long
+    trimVersion: Long,
+    meta: SessionStore.HistoryMeta
   ): Json =
     knownFingerprint match
       case None => fullFrame
       case Some(kfp) if kfp == fingerprint =>
-        unchangedHistoryFrame(sessionId, total, offset, hasMore, fingerprint, windowVersion, trimVersion)
+        unchangedHistoryFrame(sessionId, total, offset, hasMore, fingerprint, windowVersion, trimVersion, meta)
       case Some(kfp) =>
         val kc = kfp.hcursor
         val knownTotal = kc.downField("total").as[Int].getOrElse(-1)
@@ -2049,21 +2070,61 @@ private[gateway] object WsSessionChatHandlers:
             val prevTailTs =
               msgs.dropRight(delta).lastOption.flatMap(_.hcursor.downField("timestamp").as[Long].toOption).getOrElse(0L)
             if prevTailTs == knownLastAt then
-              Json.obj(
-                "type" -> "historyPage".asJson,
-                "status" -> "ok".asJson,
-                "sessionId" -> sessionId.asJson,
-                "appendDelta" -> true.asJson,
-                "messages" -> msgs.takeRight(delta).asJson,
-                "total" -> total.asJson,
-                "offset" -> (total - delta).asJson,
-                "hasMore" -> hasMore.asJson,
-                "windowVersion" -> windowVersion.asJson,
-                "trimVersion" -> trimVersion.asJson,
-                "pageFingerprint" -> fingerprint
+              historyMetaJson(meta).deepMerge(
+                Json.obj(
+                  "type" -> "historyPage".asJson,
+                  "status" -> "ok".asJson,
+                  "sessionId" -> sessionId.asJson,
+                  "appendDelta" -> true.asJson,
+                  "messages" -> msgs.takeRight(delta).asJson,
+                  "total" -> total.asJson,
+                  "offset" -> (total - delta).asJson,
+                  "hasMore" -> hasMore.asJson,
+                  "windowVersion" -> windowVersion.asJson,
+                  "trimVersion" -> trimVersion.asJson,
+                  "pageFingerprint" -> fingerprint
+                )
               )
             else fullFrame
           case _ => fullFrame
+
+  private def resultMeta(r: SessionStore.HistoryPageResult): SessionStore.HistoryMeta =
+    SessionStore.HistoryMeta(
+      r.total,
+      r.archivedCount,
+      r.lostBefore,
+      r.lostBeforeUnknown,
+      r.windowBaseOrdinal,
+      r.archiveDegraded
+    )
+
+  private def fullHistoryFrame(
+    sessionId: String,
+    msgsJson: List[Json],
+    total: Int,
+    offset: Int,
+    hasMore: Boolean,
+    windowVersion: Long,
+    trimVersion: Long,
+    fp: Json,
+    meta: SessionStore.HistoryMeta
+  ): Json =
+    historyMetaJson(meta).deepMerge(
+      Json.obj(
+        "type" -> "historyPage".asJson,
+        "status" -> "ok".asJson,
+        "sessionId" -> sessionId.asJson,
+        "messages" -> msgsJson.asJson,
+        "total" -> total.asJson,
+        "offset" -> offset.asJson,
+        "hasMore" -> hasMore.asJson,
+        "windowVersion" -> windowVersion.asJson,
+        "trimVersion" -> trimVersion.asJson,
+        // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
+        // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
+        "pageFingerprint" -> fp
+      )
+    )
 
   private[gateway] def fetchHistoryPageFrame(
     store: SessionStore,
@@ -2096,33 +2157,36 @@ private[gateway] object WsSessionChatHandlers:
               limit,
               knownFingerprint,
               cached.revision,
-              cached.trimVersion
+              cached.trimVersion,
+              cached.meta
             )
             IO.pure(withRequestEcho(outFrame, requestId, None))
           case None =>
             store
-              .getHistoryPage(sessionId, limit, None, Some(effectiveMaxBytes))
+              .getHistoryPageWithMeta(sessionId, limit, None, Some(effectiveMaxBytes))
               .attempt
               .flatMap {
-                case Right((msgs, total, offset, _)) =>
+                case Right(result) =>
+                  val msgs = result.messages
+                  val total = result.total
+                  val offset = result.offset
+                  val meta = resultMeta(result)
                   val (singleCap, frameCap) = effectiveWsCaps(effectiveMaxBytes)
                   val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset, singleCap, frameCap)
                   val finalHasMore = finalOffset > 0
                   val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
+                  val finalMeta = meta.copy(total = total)
                   store.uiHistoryVersions(sessionId).map { case (revAfter, trimAfter) =>
-                    val frameJson = io.circe.Json.obj(
-                      "type" -> "historyPage".asJson,
-                      "status" -> "ok".asJson,
-                      "sessionId" -> sessionId.asJson,
-                      "messages" -> msgsJson.asJson,
-                      "total" -> total.asJson,
-                      "offset" -> finalOffset.asJson,
-                      "hasMore" -> finalHasMore.asJson,
-                      "windowVersion" -> revAfter.asJson,
-                      "trimVersion" -> trimAfter.asJson,
-                      // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
-                      // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
-                      "pageFingerprint" -> fp
+                    val frameJson = fullHistoryFrame(
+                      sessionId,
+                      msgsJson,
+                      total,
+                      finalOffset,
+                      finalHasMore,
+                      revAfter,
+                      trimAfter,
+                      fp,
+                      finalMeta
                     )
                     val sameSnapshot = revAfter > 0L && (revAfter == revBefore || (revBefore == 0L && revAfter == 1L))
                     if sameSnapshot then
@@ -2136,7 +2200,8 @@ private[gateway] object WsSessionChatHandlers:
                           finalOffset,
                           finalHasMore,
                           fp,
-                          frameJson
+                          frameJson,
+                          finalMeta
                         )
                       )
                     val outFrame = negotiateHistoryFrame(
@@ -2149,7 +2214,8 @@ private[gateway] object WsSessionChatHandlers:
                       limit,
                       knownFingerprint,
                       revAfter,
-                      trimAfter
+                      trimAfter,
+                      finalMeta
                     )
                     withRequestEcho(outFrame, requestId, None)
                   }
@@ -2170,10 +2236,14 @@ private[gateway] object WsSessionChatHandlers:
       }
     else
       store
-        .getHistoryPage(sessionId, limit, beforeIndex, Some(effectiveMaxBytes))
+        .getHistoryPageWithMeta(sessionId, limit, beforeIndex, Some(effectiveMaxBytes))
         .attempt
         .flatMap {
-          case Right((msgs, total, offset, _)) =>
+          case Right(result) =>
+            val msgs = result.messages
+            val total = result.total
+            val offset = result.offset
+            val meta = resultMeta(result)
             store.uiHistoryVersions(sessionId).map { case (revAfter, trimAfter) =>
               val staleTrim = expectedTrimVersion.exists(_ != trimAfter)
               val staleBounds = requestId.isDefined && beforeIndex.exists(_ > total)
@@ -2195,19 +2265,18 @@ private[gateway] object WsSessionChatHandlers:
                 val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
                 val outFrame =
                   if knownFingerprint.contains(fp) then
-                    unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp, revAfter, trimAfter)
+                    unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp, revAfter, trimAfter, meta)
                   else
-                    io.circe.Json.obj(
-                      "type" -> "historyPage".asJson,
-                      "status" -> "ok".asJson,
-                      "sessionId" -> sessionId.asJson,
-                      "messages" -> msgsJson.asJson,
-                      "total" -> total.asJson,
-                      "offset" -> finalOffset.asJson,
-                      "hasMore" -> finalHasMore.asJson,
-                      "windowVersion" -> revAfter.asJson,
-                      "trimVersion" -> trimAfter.asJson,
-                      "pageFingerprint" -> fp
+                    fullHistoryFrame(
+                      sessionId,
+                      msgsJson,
+                      total,
+                      finalOffset,
+                      finalHasMore,
+                      revAfter,
+                      trimAfter,
+                      fp,
+                      meta
                     )
                 withRequestEcho(outFrame, requestId, beforeIndex)
             }

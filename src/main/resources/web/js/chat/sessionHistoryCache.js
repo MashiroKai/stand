@@ -2,6 +2,7 @@
 // Eliminates blank/spinner reloads when switching back to already-visited sessions.
 
 import { deviceScopedKey } from '../deviceScope.js';
+import { pickHistoryMeta } from './historyArchive.js';
 
 const MEMORY_LRU_CAP = 32;
 const MAX_CACHED_MESSAGES = 200;
@@ -60,6 +61,7 @@ function hydrateEntryFromSnap(sessionId, snap) {
     offset: snap.offset || 0,
     hasMore: !!snap.hasMore,
     pageFingerprint: snap.pageFingerprint || null,
+    ...pickHistoryMeta(snap),
     updatedAt: snap.updatedAt || Date.now(),
   };
 }
@@ -81,6 +83,7 @@ async function persistIdbSnapshot(sessionId, entry) {
       offset: tailOffset,
       hasMore: tailOffset > 0 || entry.hasMore,
       pageFingerprint: entry.pageFingerprint || null,
+      ...pickHistoryMeta(entry),
       updatedAt: entry.updatedAt || Date.now(),
     };
     const approxBytes = JSON.stringify(compact).length;
@@ -182,6 +185,7 @@ function persistCompactSnapshot(sessionId, entry) {
       offset: tailOffset,
       hasMore: tailOffset > 0 || entry.hasMore,
       pageFingerprint: entry.pageFingerprint || null,
+      ...pickHistoryMeta(entry),
       updatedAt: entry.updatedAt,
     };
     const serialized = JSON.stringify(compact);
@@ -221,6 +225,7 @@ export function getCachedSessionHistory(sessionId) {
       offset: snap.offset || 0,
       hasMore: !!snap.hasMore,
       pageFingerprint: snap.pageFingerprint || null,
+      ...pickHistoryMeta(snap),
       updatedAt: snap.updatedAt || Date.now(),
     };
     touchLru(sessionId, hydrated);
@@ -249,6 +254,7 @@ export function setCachedSessionHistory(sessionId, page) {
     offset,
     hasMore: offset > 0 || !!page.hasMore,
     pageFingerprint: page.pageFingerprint ?? prev?.pageFingerprint ?? null,
+    ...pickHistoryMeta(page),
     updatedAt: Date.now(),
   };
   touchLru(sessionId, entry);
@@ -270,10 +276,11 @@ export function setCachedSessionHistory(sessionId, page) {
   }
 }
 
-export function appendCachedSessionHistory(sessionId, newMessages, newTotal, newFingerprint) {
+export function appendCachedSessionHistory(sessionId, newMessages, newTotal, newFingerprint, metaFrame) {
   if (!sessionId || !Array.isArray(newMessages) || !newMessages.length) return null;
   const entry = getCachedSessionHistory(sessionId);
   if (!entry) return null;
+  if (metaFrame && typeof metaFrame === 'object') Object.assign(entry, pickHistoryMeta(metaFrame));
   const combined = [...entry.messages, ...newMessages];
   if (combined.length > MAX_CACHED_MESSAGES) {
     const trimmedHead = combined.length - MAX_CACHED_MESSAGES;

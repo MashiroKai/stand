@@ -122,6 +122,7 @@ import {
 // ON the turn line (dots + live timer), not in a bubble row.
 import { startWorklineDots, ensureWorklineDots, streamTextWorklineItem, beginRound } from './workline.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
+import { applyHistoryMeta, archiveBelowOrdinalOf, pickHistoryMeta } from './chat/historyArchive.js';
 // 进场落底「武装窗」撤窗口（手机端进场落顶修复批 · 2026-11-02）：回看补页腿
 // （分帧挂载 + 相对补偿）必须与每帧钉底互斥 —— 见下方补页分支的注释。
 import { cancelSettleBottom } from './chat/settleBottom.js';
@@ -2752,7 +2753,7 @@ onMessage('historyPage', (msg, view) => {
     // without touching the active session's DOM or hiding its loader.
     if (sid && !msg.unchanged && Array.isArray(msg.messages) && msg.requestedBeforeIndex == null) {
       if (msg.appendDelta === true) {
-        appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
+        appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint, msg);
       } else {
         const isTailPage = (msg.offset || 0) + msg.messages.length >= (msg.total || 0);
         if (isTailPage || !getCachedSessionHistory(sid)) {
@@ -2768,6 +2769,9 @@ onMessage('historyPage', (msg, view) => {
     return;
   }
   hideHistoryLoader();
+
+  // 分段历史归档元数据（裁定 ⑥/⑧）：每帧先落账，供到顶文案与归档段标记使用。
+  applyHistoryMeta(view.pagination, msg);
 
   if (msg.unchanged === true) {
     const olderKey = sid + ':' + ((msg.pageFingerprint && typeof msg.pageFingerprint.last === 'number') ? (msg.pageFingerprint.last + 1) : -1);
@@ -2814,7 +2818,7 @@ onMessage('historyPage', (msg, view) => {
     view.pagination.loading = false;
     view.pagination.total = typeof msg.total === 'number' ? msg.total : view.pagination.total;
     view.pagination.hasMore = typeof msg.hasMore === 'boolean' ? msg.hasMore : view.pagination.hasMore;
-    const updatedEntry = appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
+    const updatedEntry = appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint, msg);
     const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
     const deltaMsgs = [];
     for (const m of msg.messages) {
@@ -2928,7 +2932,7 @@ onMessage('historyPage', (msg, view) => {
       view.pagination.offset = typeof msg.offset === 'number' ? msg.offset : view.pagination.offset;
       view.pagination.hasMore = !!msg.hasMore;
       if (fresh.length) {
-        appendCachedSessionHistory(sid, fresh, msg.total, msg.pageFingerprint);
+        appendCachedSessionHistory(sid, fresh, msg.total, msg.pageFingerprint, msg);
         const paginationAtStart = view.pagination;
         mountHistoryPageChunked(fresh, { scrollAnchor: chatEl }, {
           onBuilt: (container) => {
@@ -2965,7 +2969,7 @@ onMessage('historyPage', (msg, view) => {
           (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4)) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
       } else if (visibleRows === 0 && view.pagination.hasMore) {
-        showHistoryEnd();
+        showHistoryEnd(view.pagination);
       }
     });
   } else if (msg.offset >= view.pagination.offset) {
@@ -3009,17 +3013,21 @@ onMessage('historyPage', (msg, view) => {
     // 服务端消失 = 数据面真相，不在此补（回放档语义）。
     const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
     const fresh = [];
-    for (const m of (msg.messages || [])) {
+    const msgOrdinals = [];
+    const pageMsgs = msg.messages || [];
+    for (let mi = 0; mi < pageMsgs.length; mi++) {
+      const m = pageMsgs[mi];
       const k = historyRowKey(m);
       if (ledger.has(k)) continue;
       ledger.add(k);
       fresh.push(m);
+      msgOrdinals.push(typeof msg.offset === 'number' ? msg.offset + mi : null);
     }
     if (!fresh.length) {
       // 整页皆已挂载（裁移重叠）：窗口落账前进 + 放闸，无行可挂。
       view.pagination.offset = msg.offset;
       view.pagination.hasMore = msg.hasMore;
-      if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
+      if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd(view.pagination);
       view.pagination.loading = false;
       hideHistoryLoader();
       // 整页皆重复键（压缩系统行共享同一 historyRowKey）：页面挂不出任何新行，
@@ -3033,7 +3041,11 @@ onMessage('historyPage', (msg, view) => {
       }
       return;
     }
-    mountHistoryPageChunked(fresh, { scrollAnchor: chat }, {
+    mountHistoryPageChunked(fresh, {
+      scrollAnchor: chat,
+      archiveBelowOrdinal: archiveBelowOrdinalOf(msg),
+      messageOrdinals: msgOrdinals,
+    }, {
       onBuilt: (container) => {
         // 中途被整替（resetPagination 换对象）⇒ 本页作废（行未挂载，整页弃置；
         // 已挂载行只会随 wipe 一起被清）。
@@ -3042,6 +3054,10 @@ onMessage('historyPage', (msg, view) => {
         container.style.display = 'flow-root';
         for (const child of container.children) {
           if (child.classList.contains('row')) child.classList.add('prepend-skip-anim');
+        }
+        // 归档段淡分隔只保留最顶一条（归档页不断向前补载时随之上移）。
+        if (container.querySelector('.history-archive-divider')) {
+          chat.querySelectorAll('.history-archive-divider').forEach((el) => el.remove());
         }
         const anchor = captureHistoryAnchor(chat);
         const loader = chat.querySelector(':scope > .history-loader');
@@ -3069,7 +3085,7 @@ onMessage('historyPage', (msg, view) => {
             pageFingerprint: msg.pageFingerprint,
           });
         }
-        if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
+        if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd(view.pagination);
         return true;
       },
       onDone: () => {
@@ -3083,7 +3099,7 @@ onMessage('historyPage', (msg, view) => {
             state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
           sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
         } else if (!autoFillAllowed(view) && chat.querySelectorAll('.row').length === 0 && view.pagination.hasMore) {
-          showHistoryEnd();
+          showHistoryEnd(view.pagination);
         }
       },
     }).catch(() => {
@@ -3112,6 +3128,7 @@ onMessage('historyAnchorResult', (msg, view) => {
   const page = msg.page;
   if (typeof page.windowVersion === 'number') view.pagination.windowVersion = page.windowVersion;
   if (typeof page.trimVersion === 'number') view.pagination.trimVersion = page.trimVersion;
+  applyHistoryMeta(view.pagination, page);
 
   if (msg.replace) {
     view.pagination.pendingInitialLoad = false;
@@ -3134,11 +3151,15 @@ onMessage('historyAnchorResult', (msg, view) => {
   const paginationAtStart = view.pagination;
   const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
   const fresh = [];
-  for (const m of (page.messages || [])) {
+  const msgOrdinals = [];
+  const pageMsgs = page.messages || [];
+  for (let mi = 0; mi < pageMsgs.length; mi++) {
+    const m = pageMsgs[mi];
     const k = historyRowKey(m);
     if (ledger.has(k)) continue;
     ledger.add(k);
     fresh.push(m);
+    msgOrdinals.push(typeof page.offset === 'number' ? page.offset + mi : null);
   }
   if (!fresh.length) {
     view.pagination.offset = page.offset;
@@ -3148,13 +3169,20 @@ onMessage('historyAnchorResult', (msg, view) => {
     dispatchAnchor(true);
     return;
   }
-  mountHistoryPageChunked(fresh, { scrollAnchor: chat }, {
+  mountHistoryPageChunked(fresh, {
+    scrollAnchor: chat,
+    archiveBelowOrdinal: archiveBelowOrdinalOf(page),
+    messageOrdinals: msgOrdinals,
+  }, {
     onBuilt: (container) => {
       if (view.pagination !== paginationAtStart) return false;
       container.classList.add('history-page');
       container.style.display = 'flow-root';
       for (const child of container.children) {
         if (child.classList.contains('row')) child.classList.add('prepend-skip-anim');
+      }
+      if (container.querySelector('.history-archive-divider')) {
+        chat.querySelectorAll('.history-archive-divider').forEach((el) => el.remove());
       }
       const anchor = captureHistoryAnchor(chat);
       const loader = chat.querySelector(':scope > .history-loader');
@@ -3168,7 +3196,7 @@ onMessage('historyAnchorResult', (msg, view) => {
       view.pagination.offset = page.offset;
       view.pagination.hasMore = page.hasMore;
       prependCachedSessionHistory(sid, fresh, page.offset, page.hasMore);
-      if (!view.pagination.hasMore && view.pagination.offset === 0 && page.total > 0) showHistoryEnd();
+      if (!view.pagination.hasMore && view.pagination.offset === 0 && page.total > 0) showHistoryEnd(view.pagination);
       return true;
     },
     onDone: () => {
@@ -6376,6 +6404,7 @@ onReconnect((isReconnect) => {
               offset: bHit.offset,
               hasMore: bHit.hasMore,
               pageFingerprint: bHit.pageFingerprint,
+              ...pickHistoryMeta(bHit),
               _fromCache: true,
             }, view);
             fetchPrimaryHistory(view, sid, {

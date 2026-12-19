@@ -8,6 +8,7 @@ import io.circe.syntax.*
 import io.circe.{Decoder, Encoder, Json, parser}
 import nebflow.actor.{AgentCommand, MainBotIdentity}
 import nebflow.core.flow.TurnStateStore
+import nebflow.core.history.{HistorySegments, UiSidecar}
 import nebflow.core.{AtomicJson, SessionStorePort}
 import nebflow.db.format.SessionEnvelope
 import nebflow.db.{DbHandle, DbHost, Quarantine, ReadResult}
@@ -228,6 +229,29 @@ object SessionStore:
 
   /** UI messages fetched per backward page while locating the session preview. */
   private val PreviewPageSize: Int = 50
+
+  /** Global-ordinal history page with archive metadata (裁定 ⑥ / #5317 B2). */
+  final case class HistoryPageResult(
+    messages: List[UiMessage],
+    total: Int,
+    offset: Int,
+    hasMore: Boolean,
+    archivedCount: Int,
+    lostBefore: Option[Int],
+    lostBeforeUnknown: Boolean,
+    windowBaseOrdinal: Int,
+    archiveDegraded: Boolean
+  )
+
+  /** Metadata carried by the REST global-range reader. */
+  final case class HistoryMeta(
+    total: Int,
+    archivedCount: Int,
+    lostBefore: Option[Int],
+    lostBeforeUnknown: Boolean,
+    windowBaseOrdinal: Int,
+    archiveDegraded: Boolean
+  )
 
 end SessionStore
 
@@ -450,6 +474,12 @@ class SessionStore(
   // same modify that captures the value for the disk write.
   private val uiCacheState: Ref[IO, UiCacheState] =
     Ref.unsafe[IO, UiCacheState](UiCacheState(0L, Map.empty, Set.empty, Map.empty))
+
+  /** Sessions whose last archive attempt failed (window kept untrimmed; response flag). */
+  private val archiveDegradedRef: Ref[IO, Set[String]] = Ref.unsafe[IO, Set[String]](Set.empty)
+  private def markArchiveDegraded(id: String): IO[Unit] = archiveDegradedRef.update(_ + id)
+  private def clearArchiveDegraded(id: String): IO[Unit] = archiveDegradedRef.update(_ - id)
+  private def isArchiveDegraded(id: String): IO[Boolean] = archiveDegradedRef.get.map(_.contains(id))
 
   // Per-session singleflight for cold .ui.json reads so concurrent getHistory
   // requests for the same uncached session share one disk read + JSON decode.
@@ -902,10 +932,21 @@ class SessionStore(
               cached.exists(FileChangesOffload.needsOffload)
             if !changed then IO.pure(List((f.last, oldSize, oldSize, cached.length, reduced.length)))
             else
-              (writeUiMessagesToDisk(id, reduced) *>
-                uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ())) *>
-                IO.blocking(os.size(f)))
-                .map(newSize => List((f.last, oldSize, newSize, cached.length, reduced.length)))
+              // 裁定 ⑥：缩容前先把将裁出的头部写入分段归档 + manifest，成功后才重写文件。
+              // （#5496 批合并注：writeUiMessagesStreamingToDisk 已收编为
+              // writeUiMessagesToDisk —— 批2 后两者逐字节同型，见写路径注释。）
+              archiveWindowIfNeeded(id, sanitizedCached).flatMap {
+                case Right(kept) =>
+                  (writeUiMessagesToDisk(id, kept) *>
+                    clearArchiveDegraded(id) *>
+                    uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ())) *>
+                    IO.blocking(os.size(f)))
+                    .map(newSize => List((f.last, oldSize, newSize, cached.length, reduced.length)))
+                case Left(err) =>
+                  logger.warn(s"history archive failed for $id during warm shrink (file left untrimmed): ${err.getMessage}") *>
+                    markArchiveDegraded(id) *>
+                    IO.pure(List((f.last, oldSize, oldSize, cached.length, reduced.length)))
+              }
           case None =>
             IO.blocking(planShrinkUiFile(f)).flatMap {
               case Left(err) =>
@@ -916,23 +957,34 @@ class SessionStore(
                 IO.pure(List((f.last, oldSize, oldSize, total, total)))
               case Right((total, _)) =>
                 val reducedCount = math.min(total, SessionStore.MaxStoredUiMessages)
-                for
-                  // Streaming migration (台账 #5496): rows are sanitized + offloaded
-                  // one at a time straight into the durable temp file; only the
-                  // current row is held in heap (largest Top1 file 586 MB stays
-                  // bounded instead of retaining every parsed heavy message).
-                  // 台账 #5566 合入：重写收尾按新字节区间原子重建 `.ui.idx`
-                  // （rewriteShrunkUiFileStreaming 内；侧车写失败才移除旧索引，
-                  // 读侧回退扫描重建，与常规写路径同一套不变量）。
-                  _ <- IO.blocking(rewriteShrunkUiFileStreaming(id, f, total))
-                  _ <- shadowUiAppend(id)
-                  // Boot-migration hygiene: sessions touched only by this pass are
-                  // (by definition) not being viewed — evict so the migration leaves
-                  // no long-lived copies behind (cache repopulates on real access).
-                  // Missing id = no-op; LRU order heals around the gap.
-                  _ <- uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ()))
-                  newSize <- IO.blocking(os.size(f))
-                yield List((f.last, oldSize, newSize, total, reducedCount))
+                // 裁定 ⑥（冷路径）：先流式把将裁出的头部（及崩溃恢复时已归档但仍在
+                // .ui.json 里的重叠前缀）写入分段归档 + manifest，成功后才重写保留窗口；
+                // 归档失败则不缩容（标 archiveDegraded），避免丢消息。
+                IO.blocking(shrinkColdWithArchive(id, f, total)).flatMap {
+                  case Left(err) =>
+                    logger.warn(s"history archive failed for $id during cold shrink (file left untrimmed): $err") *>
+                      markArchiveDegraded(id) *>
+                      IO.pure(List((f.last, oldSize, oldSize, total, total)))
+                  case Right((keepFrom, _)) =>
+                    for
+                      // Streaming migration (台账 #5496): rows are sanitized + offloaded
+                      // one at a time straight into the durable temp file; only the
+                      // current row is held in heap (largest Top1 file 586 MB stays
+                      // bounded instead of retaining every parsed heavy message).
+                      // 台账 #5566 合入：重写收尾在 rewriteShrunkUiFileStreaming 内按新
+                      // 字节区间原子重建 `.ui.idx`（侧车写失败才移除旧索引，读侧回退
+                      // 扫描重建，与常规写路径同一套不变量）。
+                      _ <- IO.blocking(rewriteShrunkUiFileStreaming(id, f, keepFrom))
+                      _ <- shadowUiAppend(id)
+                      // Boot-migration hygiene: sessions touched only by this pass are
+                      // (by definition) not being viewed — evict so the migration leaves
+                      // no long-lived copies behind (cache repopulates on real access).
+                      // Missing id = no-op; LRU order heals around the gap.
+                      _ <- uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ()))
+                      _ <- clearArchiveDegraded(id)
+                      newSize <- IO.blocking(os.size(f))
+                    yield List((f.last, oldSize, newSize, total, reducedCount))
+                }
             }
       }
     })
@@ -968,27 +1020,149 @@ class SessionStore(
     else Left(if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array or unreadable file")
 
   /**
-   * Stream the newest `MaxStoredUiMessages` rows straight into the durable temp
-   * file, sanitizing and offloading one row at a time (sidecars are written
-   * durably BEFORE the temp file is atomically moved over the main file — the
-   * same crash-safe order as the normal write path). Only the current row's
+   * Cold shrink step 1 (裁定 ⑥): archive rows `[prefixSkip, keepFrom)` of `f`
+   * into sealed segments + manifest before `.ui.json` is rewritten, where
+   * `prefixSkip` is the already-archived leading overlap left behind by a crash
+   * between a previous manifest update and `.ui.json` rewrite (matched by
+   * `windowHeadKey`) and `keepFrom = prefixSkip + drop` leaves the newest
+   * `MaxStoredUiMessages` rows. Returns `(keepFrom, droppedCount)` or a reason
+   * string when the file/manifest state is unsafe to shrink.
+   */
+  private def shrinkColdWithArchive(id: String, f: os.Path, total: Int): Either[String, (Int, Int)] =
+    val cap = SessionStore.MaxStoredUiMessages
+    val manifestPath = HistorySegments.manifestFile(sessionsDir, id)
+    val hadManifest = os.exists(manifestPath)
+    val (loaded, _) = HistorySegments.loadManifest(sessionsDir, id)
+    val manifestExistsNow = os.exists(manifestPath)
+    val base =
+      if !hadManifest && !manifestExistsNow then
+        loaded.copy(lostUnknown = loaded.lostUnknown || total >= cap)
+      else loaded
+    val prefixSkipEither: Either[String, Int] =
+      if base.archivedCount <= 0 then Right(0)
+      else
+        base.windowHeadKey match
+          case None =>
+            Left("manifest has archived rows but no windowHeadKey; refusing to shrink without reconciliation")
+          case Some(k) =>
+            findUiElementIndexByKey(id, f, k) match
+              case Some(j) => Right(j)
+              case None => Left(s"manifest windowHeadKey not present in .ui.json; refusing to shrink (rows=$total)")
+    prefixSkipEither.flatMap { prefixSkip =>
+      val effective = math.max(0, total - prefixSkip)
+      val drop = math.max(0, effective - cap)
+      val keepFrom = prefixSkip + drop
+      if drop > 0 then
+        val w = new HistorySegments.BatchWriter(sessionsDir, id, base)
+        var headMsg: Option[UiMessage] = None
+        var idx = 0
+        var decodeErr: String = null
+        val ok =
+          try
+            JsonArrayStream.foreach(f) { j =>
+              if idx >= prefixSkip && idx < keepFrom then
+                j.as[UiMessage] match
+                  case Right(m) => w.add(m)
+                  case Left(e) => throw new UiElementDecodeFailure(e.getMessage)
+              else if idx == keepFrom then
+                j.as[UiMessage] match
+                  case Right(m) => headMsg = Some(m)
+                  case Left(e) => throw new UiElementDecodeFailure(e.getMessage)
+              idx += 1
+            }
+          catch
+            case e: UiElementDecodeFailure =>
+              decodeErr = e.getMessage
+              false
+        if !ok then Left(if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array")
+        else
+          try
+            w.finish(headMsg)
+            Right((keepFrom, drop))
+          catch case e: Throwable => Left(Option(e.getMessage).getOrElse("archive write failed"))
+      else
+        // No new rows to archive. A leftover already-archived prefix still means
+        // `.ui.json` must be healed (keepFrom > 0). New/legacy sessions without a
+        // manifest get their initial one recorded on this rewrite so future loss
+        // classification stays exact.
+        if keepFrom == 0 && !manifestExistsNow then
+          val headKeyOpt =
+            try firstUiMessageOfFile(id, f).map(HistorySegments.messageKey)
+            catch case _: Throwable => None
+          try
+            HistorySegments.writeManifest(
+              sessionsDir,
+              id,
+              base.copy(
+                schemaVersion = HistorySegments.SchemaVersion,
+                windowBaseOrdinal = base.archivedCount,
+                windowHeadKey = headKeyOpt
+              )
+            )
+            Right((keepFrom, 0))
+          catch case e: Throwable => Left(Option(e.getMessage).getOrElse("manifest write failed"))
+        else Right((keepFrom, 0))
+    }
+
+  /** First decoded message of a `.ui.json` (sidecar range decode, bounded memory). */
+  private def firstUiMessageOfFile(id: String, f: os.Path): Option[UiMessage] =
+    val nio = f.toNIO
+    UiSidecar
+      .rangesFor(nio, uiIdxFile(id).toNIO)
+      .flatMap { case (starts, ends, count) =>
+        if count <= 0 then None else decodeUiElementAt(nio, starts, ends, 0)
+      }
+
+  /** 0-based index of the first row in `f` whose [[HistorySegments.messageKey]] equals `key`. */
+  private def findUiElementIndexByKey(id: String, f: os.Path, key: String): Option[Int] =
+    val nio = f.toNIO
+    UiSidecar.rangesFor(nio, uiIdxFile(id).toNIO).flatMap { case (starts, ends, count) =>
+      scala.util
+        .Try {
+          val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+          try
+            var i = 0
+            var found = -1
+            while i < count && found < 0 do
+              val len = (ends(i) - starts(i)).toInt
+              if len > 0 then
+                val raw = new Array[Byte](len)
+                val bb = java.nio.ByteBuffer.wrap(raw)
+                var pos = starts(i)
+                while bb.hasRemaining do
+                  val n = ch.read(bb, pos)
+                  if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
+                  pos += n
+                decode[UiMessage](new String(raw, java.nio.charset.StandardCharsets.UTF_8)).toOption.foreach { m =>
+                  if HistorySegments.messageKey(m) == key then found = i
+                }
+              i += 1
+            if found >= 0 then Some(found) else None
+          finally ch.close()
+        }
+        .toOption
+        .flatten
+    }
+
+  /**
+   * Stream rows from index `keepFrom` onward into the durable temp file,
+   * sanitizing and offloading one row at a time (sidecars are written durably
+   * BEFORE the temp file is atomically moved over the main file — the same
+   * crash-safe order as the normal write path). Only the current row's
    * AST/payload is held in heap, independent of the total file size.
    */
-  private def rewriteShrunkUiFileStreaming(id: String, f: os.Path, total: Int): Unit =
-    val cap = SessionStore.MaxStoredUiMessages
-    val keep = math.min(total, cap)
-    val drop = math.max(0, total - cap)
+  private def rewriteShrunkUiFileStreaming(id: String, f: os.Path, keepFrom: Int): Unit =
     var idx = 0
     var decodeErr: String = null
     // 台账 #5566 合入：保留行的新 UTF-8 字节区间在同一趟流式写里记下，主文件
     // durable 原子替换成功后随即原子重建 `.ui.idx`（v2：size+mtime+首尾采样 hash）
     // ——收缩迁移不再把侧车打回全量扫描；侧车写失败时移除旧索引，读侧回退扫描
     // 重建，与常规写路径（writeUiMessagesToDiskSync）同一套不变量。
+    // keepFrom 语义（#5529 合入）：保留行 = 序号 >= keepFrom；保留行数扫描前未知，
+    // 区间先收进可增长缓冲（≤ MaxStoredUiMessages 行，量级极小），收尾物化定长数组。
     val utf8 = java.nio.charset.StandardCharsets.UTF_8
-    val starts = new Array[Long](keep)
-    val ends = new Array[Long](keep)
+    val ranges = scala.collection.mutable.ArrayBuffer.empty[(Long, Long)]
     var pos = 0L
-    var written = 0
     AtomicJson.writeSyncStreamingBytesDurable(f) { out =>
       out.write('[')
       pos = 1L
@@ -998,7 +1172,7 @@ class SessionStore(
           JsonArrayStream.foreach(f) { j =>
             val i = idx
             idx += 1
-            if i >= drop then
+            if i >= keepFrom then
               j.as[UiMessage] match
                 case Right(msg) =>
                   val (clean, _) = sanitizeOneForStorage(msg)
@@ -1008,11 +1182,10 @@ class SessionStore(
                     pos += 1L
                   first = false
                   val bytes = stored.asJson.noSpaces.getBytes(utf8)
-                  starts(written) = pos
+                  val start = pos
                   out.write(bytes)
                   pos += bytes.length.toLong
-                  ends(written) = pos
-                  written += 1
+                  ranges += ((start, pos))
                 case Left(err) =>
                   throw new UiElementDecodeFailure(err.getMessage)
           }
@@ -1038,9 +1211,14 @@ class SessionStore(
       val hash =
         try uiSampleHash(ch, size)
         finally ch.close()
+      val count = ranges.length
+      val starts = new Array[Long](count)
+      val ends = new Array[Long](count)
+      var k = 0
+      ranges.foreach { case (s, e) => starts(k) = s; ends(k) = e; k += 1 }
       writeUiSidecarAtomic(
         uiIdxFile(id).toNIO,
-        UiSidecarData(size, mtime, hash, starts, ends, written)
+        UiSidecarData(size, mtime, hash, starts, ends, count)
       )
     catch
       case _: Throwable =>
@@ -3081,19 +3259,23 @@ class SessionStore(
       case Right((msgs, cacheable)) =>
         val prepared = if cacheable then normalizeLoadedUiMessages(id, msgs) else IO.pure(msgs)
         prepared.flatMap { stored =>
-          (if cacheable then
-             uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *> updateUiCache(id, stored, dirty = false)
-           else IO.unit).as(stored)
+          (if cacheable then reconcileLoadedUiWindow(id, stored) else IO.pure(stored)).flatMap { reconciled =>
+            (if cacheable then
+               uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *> updateUiCache(id, reconciled, dirty = false)
+             else IO.unit).as(reconciled)
+          }
         }
       case Left(Some(readErr)) =>
         uiCacheState.update(_.markUnconfirmedCorrupt(id)) *> IO.raiseError(readErr)
       case Left(None) =>
         uiShadowStrict(id).flatMap {
           case Right(Some(recovered)) =>
-            normalizeLoadedUiMessages(id, recovered).flatMap { stored =>
-              uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *>
-                updateUiCache(id, stored, dirty = false).as(stored)
-            }
+            normalizeLoadedUiMessages(id, recovered)
+              .flatMap(reconcileLoadedUiWindow(id, _))
+              .flatMap { stored =>
+                uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *>
+                  updateUiCache(id, stored, dirty = false).as(stored)
+              }
           case Right(None) =>
             uiCacheState.update(_.markUnconfirmedCorrupt(id)) *>
               (if strict then
@@ -3161,6 +3343,24 @@ class SessionStore(
       .normalize(sessionsDir, id, msgs)
       .map(_._1)
       .handleErrorWith(e => logger.warn(s"fileChanges offload on load failed for $id: ${e.getMessage}").as(msgs))
+
+  /**
+   * Crash-recovery reconciliation on cold load: adopt orphan segments (if any)
+   * and drop leading window messages that the manifest already archived. Updates
+   * the manifest's `windowHeadKey` when recovery changed it; the `.ui.json` file
+   * itself heals on the next flush (reads stay duplicate-free immediately).
+   */
+  private def reconcileLoadedUiWindow(id: String, loaded: List[UiMessage]): IO[List[UiMessage]] =
+    IO.blocking {
+      val (manifest, _) = HistorySegments.loadManifest(sessionsDir, id)
+      val (kept, updated, dropped) = HistorySegments.reconcileWindow(sessionsDir, id, manifest, loaded)
+      if updated != manifest then
+        try HistorySegments.writeManifest(sessionsDir, id, updated)
+        catch case e: Throwable => logger.warnSync(s"history archive manifest update failed for $id: ${e.getMessage}")
+      if dropped > 0 then
+        logger.warnSync(s"history archive recovery: dropped $dropped already-archived prefix row(s) for $id")
+      kept
+    }
 
   private def writeUiMessagesToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
     // 台账 #5496：重 fileChanges 先 durable 落旁路 sidecar，再重写主文件；
@@ -3355,7 +3555,12 @@ class SessionStore(
             // grows long.
             loadUiMessages(sessionId).flatMap { existing =>
               FileChangesOffload.normalize(sessionsDir, sessionId, existing).flatMap { case (storedExisting, _) =>
-                val combined = trimUiMessages(storedExisting ++ storedNew)
+                // 裁定 ⑥（#5317 B2）：裁剪不再在 append 里直接丢头——拼接完整列表，
+                // 由防抖落盘 `flushOneDirty` 执行「归档事务」：先把本轮将裁出的头部写入
+                // `history/seg-*.json` + manifest，成功后才把保留窗口写回 `.ui.json`。
+                // 两次落盘之间窗口可临时超过 `MaxStoredUiMessages`；归档失败时保持
+                // 未裁窗口并标 `archiveDegraded`，下次落盘重试（不丢消息）。
+                val combined = storedExisting ++ storedNew
                 val enqueueShadow =
                   if dbHandle.isDefined then
                     pendingUiShadow.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) ++ storedNew))
@@ -3568,6 +3773,71 @@ class SessionStore(
    * between "unpinned" and "read" can never strand the write. Returns the
    * sessionId flushed (or empty if none).
    */
+  /** Count rows in a `.ui.json` file via streaming decode (bounded memory). -1 on failure. */
+  private def countUiFileRows(f: os.Path): Int =
+    if !os.exists(f) then -1
+    else
+      var n = 0
+      val ok =
+        try JsonArrayStream.foreach(f) { _ => n += 1 }
+        catch case _: Throwable => false
+      if ok then n else -1
+
+  /**
+   * Pre-B2 loss classification for a session that has no manifest yet: a legacy
+   * window on disk that already holds `>= MaxStoredUiMessages` rows may have been
+   * trimmed before this archive existed (count unknown); anything smaller was
+   * never trimmed. A brand-new session (no `.ui.json` on disk yet) is exact: 0.
+   */
+  private def legacyLostUnknown(id: String): Boolean =
+    val f = uiFile(id)
+    if !os.exists(f) then false
+    else
+      val rows = countUiFileRows(f)
+      if rows < 0 then true else rows >= SessionStore.MaxStoredUiMessages
+
+  /**
+   * Archive transaction (裁定 ⑥): archive the head rows that this flush/trim will
+   * drop (segments → manifest, durable), returning the retained window to write
+   * into `.ui.json`. Ordering guarantees `.ui.json` is only trimmed after the
+   * archive + manifest are durable; on failure nothing was trimmed and the
+   * caller keeps the untrimmed window (marked `archiveDegraded`).
+   *
+   * A session with no manifest yet gets an initial manifest written here as well
+   * so new sessions are recorded as `lostUnknown=false` (exact accounting) before
+   * they ever reach the retention cap.
+   */
+  private def archiveWindowIfNeeded(id: String, msgs: List[UiMessage]): IO[Either[Throwable, List[UiMessage]]] =
+    val cap = SessionStore.MaxStoredUiMessages
+    val overflow = math.max(0, msgs.length - cap)
+    val dropped = if overflow > 0 then msgs.take(overflow) else Nil
+    val kept = if overflow > 0 then msgs.drop(overflow) else msgs
+    IO.blocking {
+      val manifestPath = HistorySegments.manifestFile(sessionsDir, id)
+      val hadManifest = os.exists(manifestPath)
+      val (loaded, _) = HistorySegments.loadManifest(sessionsDir, id)
+      val manifestExistsNow = os.exists(manifestPath)
+      val base =
+        if !hadManifest && !manifestExistsNow then
+          loaded.copy(lostUnknown = loaded.lostUnknown || legacyLostUnknown(id))
+        else loaded
+      if dropped.nonEmpty then
+        HistorySegments.commitDropped(sessionsDir, id, base, dropped, kept.headOption)
+        kept
+      else
+        if !manifestExistsNow then
+          HistorySegments.writeManifest(
+            sessionsDir,
+            id,
+            base.copy(
+              schemaVersion = HistorySegments.SchemaVersion,
+              windowBaseOrdinal = base.archivedCount,
+              windowHeadKey = kept.headOption.map(HistorySegments.messageKey)
+            )
+          )
+        kept
+    }.attempt
+
   private def flushOneDirty: IO[Option[String]] =
     uiCacheState.get.flatMap(_.dirty.headOption match
       case None => IO.pure(None)
@@ -3580,8 +3850,21 @@ class SessionStore(
               }
               .flatMap {
                 case Some(msgs) =>
-                  (beforeUiFlushWrite(sid) *> writeUiMessagesToDisk(sid, msgs)).uncancelable *>
-                    uiCacheState.update(_.clearDirty(sid))
+                  archiveWindowIfNeeded(sid, msgs).flatMap {
+                    case Right(kept) =>
+                      val trimmed = kept.length != msgs.length
+                      (beforeUiFlushWrite(sid) *> writeUiMessagesToDisk(sid, kept)).uncancelable *>
+                        (if trimmed then updateUiCache(sid, kept, dirty = false) else IO.unit) *>
+                        clearArchiveDegraded(sid) *>
+                        uiCacheState.update(_.clearDirty(sid))
+                    case Left(err) =>
+                      // 归档事务失败：本轮不裁剪（窗口临时超上限，下次落盘重试），
+                      // 仍把未裁窗口与新消息落盘，标 archiveDegraded 告知前端。
+                      logger.warn(s"history archive failed for $sid (keeping untrimmed window): ${err.getMessage}") *>
+                        markArchiveDegraded(sid) *>
+                        (beforeUiFlushWrite(sid) *> writeUiMessagesToDisk(sid, msgs)).uncancelable *>
+                        uiCacheState.update(_.clearDirty(sid))
+                  }
                 case None => IO.unit
               }
           })
@@ -4408,13 +4691,293 @@ class SessionStore(
       case _ =>
         (rawSlice, total, rawOffset, rawHasMore)
 
+  // ── Global-ordinal history pagination across archive + active window ──────
+
+  private final case class WindowAccess(
+    len: Int,
+    slice: (Int, Int) => Either[Throwable, List[UiMessage]]
+  )
+
+  private final case class HistoryReadContext(
+    manifest: HistorySegments.Manifest,
+    access: WindowAccess,
+    hasManifestFile: Boolean
+  )
+
+  private def reconcileCacheWindow(
+    id: String,
+    manifest: HistorySegments.Manifest,
+    vec: Vector[UiMessage]
+  ): IO[(HistorySegments.Manifest, WindowAccess)] =
+    if manifest.archivedCount == 0 && manifest.windowHeadKey.isEmpty then
+      IO.pure((manifest, WindowAccess(vec.size, (a, b) => Right(vec.slice(a, b).toList))))
+    else
+      IO.blocking(HistorySegments.reconcileWindow(sessionsDir, id, manifest, vec.toList)).flatMap {
+        case (kept, updated, dropped) =>
+          val persist =
+            if updated != manifest then
+              IO.blocking {
+                try HistorySegments.writeManifest(sessionsDir, id, updated)
+                catch case e: Throwable => logger.warnSync(s"history archive manifest update failed for $id: ${e.getMessage}")
+              }
+            else IO.unit
+          val refreshCache =
+            if dropped > 0 then
+              uiCacheState.get.flatMap { st =>
+                if st.get(id).isDefined then updateUiCache(id, kept, dirty = st.dirty.contains(id)) else IO.unit
+              }
+            else IO.unit
+          (persist *> refreshCache).as {
+            val keptVec = kept.toVector
+            (updated, WindowAccess(keptVec.size, (a, b) => Right(keptVec.slice(a, b).toList)))
+          }
+      }
+
+  private def decodeUiElementAt(
+    nioPath: java.nio.file.Path,
+    starts: Array[Long],
+    ends: Array[Long],
+    index: Int
+  ): Option[UiMessage] =
+    if index < 0 || index >= starts.length then None
+    else
+      scala.util
+        .Try {
+          val len = (ends(index) - starts(index)).toInt
+          if len <= 0 then None
+          else
+            val raw = new Array[Byte](len)
+            val ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
+            try
+              val bb = java.nio.ByteBuffer.wrap(raw)
+              var pos = starts(index)
+              while bb.hasRemaining do
+                val n = ch.read(bb, pos)
+                if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
+                pos += n
+            finally ch.close()
+            decode[UiMessage](new String(raw, java.nio.charset.StandardCharsets.UTF_8)).toOption
+        }
+        .toOption
+        .flatten
+
+  private def readUiSliceFromRanges(
+    nioPath: java.nio.file.Path,
+    starts: Array[Long],
+    ends: Array[Long],
+    from: Int,
+    to: Int
+  ): Either[Throwable, List[UiMessage]] =
+    val total = starts.length
+    val a = math.max(0, math.min(from, total))
+    val b = math.max(a, math.min(to, total))
+    if b <= a then Right(Nil)
+    else
+      scala.util
+        .Try {
+          val ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
+          try
+            val buf = List.newBuilder[UiMessage]
+            var i = a
+            while i < b do
+              val len = (ends(i) - starts(i)).toInt
+              if len <= 0 then throw new RuntimeException("empty element range")
+              val raw = new Array[Byte](len)
+              val bb = java.nio.ByteBuffer.wrap(raw)
+              var pos = starts(i)
+              while bb.hasRemaining do
+                val n = ch.read(bb, pos)
+                if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
+                pos += n
+              decode[UiMessage](new String(raw, java.nio.charset.StandardCharsets.UTF_8)) match
+                case Right(msg) => buf += msg
+                case Left(err) => throw new RuntimeException(s"ui.json slice decode: ${err.getMessage}")
+              i += 1
+            buf.result()
+          finally ch.close()
+        }
+        .toEither
+
+  private def sidecarWindowAccess(
+    sessionId: String,
+    manifest: HistorySegments.Manifest
+  ): IO[Option[WindowAccess]] =
+    IO.blocking[Either[Throwable, Option[WindowAccess]]] {
+      val f = uiFile(sessionId)
+      if !os.exists(f) then
+        if hasQuarantinedUiFile(sessionId) then
+          Left(
+            SessionStore.HistoryReadUnconfirmedException(
+              sessionId,
+              "ui.json missing with quarantined corrupt evidence"
+            )
+          )
+        else Right(Some(WindowAccess(0, (_, _) => Right(Nil))))
+      else
+        val nioPath = f.toNIO
+        val idxPath = uiIdxFile(sessionId).toNIO
+        UiSidecar.rangesFor(nioPath, idxPath) match
+          case None => Right(None)
+          case Some((starts, ends, count)) =>
+            val clean =
+              if count <= 0 then true
+              else
+                decodeUiElementAt(nioPath, starts, ends, 0) match
+                  case None => false
+                  case Some(first) =>
+                    manifest.windowHeadKey match
+                      case Some(k) => HistorySegments.messageKey(first) == k
+                      case None => manifest.archivedCount == 0
+            if !clean then Right(None)
+            else Right(Some(WindowAccess(count, (a, b) => readUiSliceFromRanges(nioPath, starts, ends, a, b))))
+    }.flatMap {
+      case Left(err) => IO.raiseError(err)
+      case Right(opt) => IO.pure(opt)
+    }
+
+  private def loadHistoryReadContext(sessionId: String): IO[HistoryReadContext] =
+    IO.blocking {
+      val (m, _) = HistorySegments.loadManifest(sessionsDir, sessionId)
+      val present = os.exists(HistorySegments.manifestFile(sessionsDir, sessionId)) || m.segments.nonEmpty
+      (m, present)
+    }.flatMap { case (manifest, present) =>
+      uiCacheState.get.flatMap { st =>
+        st.getVec(sessionId) match
+          case Some(vec) =>
+            reconcileCacheWindow(sessionId, manifest, vec).map { case (m2, access) =>
+              HistoryReadContext(m2, access, present)
+            }
+          case None =>
+            if st.isUnconfirmedCorrupt(sessionId) then
+              IO.raiseError(
+                SessionStore.HistoryReadUnconfirmedException(
+                  sessionId,
+                  "corrupt ui.json quarantined without shadow recovery"
+                )
+              )
+            else
+              sidecarWindowAccess(sessionId, manifest).flatMap {
+                case Some(access) => IO.pure(HistoryReadContext(manifest, access, present))
+                case None =>
+                  loadHistoryMessagesStrict(sessionId).flatMap { wins =>
+                    IO.blocking {
+                      val (m2, _) = HistorySegments.loadManifest(sessionsDir, sessionId)
+                      val present2 =
+                        os.exists(HistorySegments.manifestFile(sessionsDir, sessionId)) || m2.segments.nonEmpty
+                      (m2, present2)
+                    }.map { case (m2, present2) =>
+                      val winVec = wins.toVector
+                      HistoryReadContext(
+                        m2,
+                        WindowAccess(winVec.size, (a, b) => Right(winVec.slice(a, b).toList)),
+                        present2
+                      )
+                    }
+                  }
+              }
+      }
+    }
+
+  private def archiveRead(
+    sessionId: String,
+    manifest: HistorySegments.Manifest,
+    from: Int,
+    to: Int
+  ): IO[List[UiMessage]] =
+    if to <= from then IO.pure(Nil)
+    else
+      IO.blocking(HistorySegments.readArchiveRange(sessionsDir, sessionId, manifest, from, to)).flatMap {
+        case Right(msgs) => IO.pure(msgs)
+        case Left(err) => IO.raiseError(new RuntimeException(s"history archive read failed: $err"))
+      }
+
+  private def windowSlice(access: WindowAccess, from: Int, to: Int): IO[List[UiMessage]] =
+    if to <= from then IO.pure(Nil)
+    else access.slice(from, to).fold(IO.raiseError, IO.pure)
+
+  private def historyMetaOf(ctx: HistoryReadContext, degraded: Boolean): SessionStore.HistoryMeta =
+    val windowLen = ctx.access.len
+    val archived = ctx.manifest.archivedCount
+    val total = archived + windowLen
+    val lostUnknown =
+      if !ctx.hasManifestFile then windowLen >= SessionStore.MaxStoredUiMessages else ctx.manifest.lostUnknown
+    val lostBefore = if lostUnknown then None else Some(math.max(0L, ctx.manifest.lostCount).toInt)
+    SessionStore.HistoryMeta(total, archived, lostBefore, lostUnknown, ctx.manifest.windowBaseOrdinal, degraded)
+
+  def getHistoryPageWithMeta(
+    sessionId: String,
+    limit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int] = None
+  ): IO[SessionStore.HistoryPageResult] =
+    val safeLimit = Math.max(0, limit)
+    if sessionId.startsWith(nebflow.core.executor.ExternalSessionRunner.SessionPrefix) then
+      loadHistoryMessagesStrict(sessionId).map { all =>
+        val total = all.size
+        val (rawFrom, rawTo) = beforeIndex match
+          case None => (math.max(0, total - safeLimit), total)
+          case Some(before) =>
+            val clamped = math.max(0, math.min(before, total))
+            (math.max(0, clamped - safeLimit), clamped)
+        val (trimmed, _, finalOffset, finalHasMore) =
+          trimHistoryPageByBytes(all.slice(rawFrom, rawTo), rawFrom, total, rawFrom > 0, maxBytes)
+        SessionStore.HistoryPageResult(
+          trimmed,
+          total,
+          finalOffset,
+          finalHasMore,
+          archivedCount = 0,
+          lostBefore = Some(0),
+          lostBeforeUnknown = false,
+          windowBaseOrdinal = 0,
+          archiveDegraded = false
+        )
+      }
+    else
+      isArchiveDegraded(sessionId).flatMap { degraded =>
+        loadHistoryReadContext(sessionId).flatMap { ctx =>
+          val meta = historyMetaOf(ctx, degraded)
+          val total = meta.total
+          val archivedCount = ctx.manifest.archivedCount
+          val (rawFrom, rawTo) = beforeIndex match
+            case None => (math.max(0, total - safeLimit), total)
+            case Some(before) =>
+              val clamped = math.max(0, Math.min(before, total))
+              (math.max(0, clamped - safeLimit), clamped)
+          val rawHasMore = rawFrom > 0
+          val archiveTo = Math.min(rawTo, archivedCount)
+          val winGlobalFrom = math.max(rawFrom, archivedCount)
+          val winLocalFrom = winGlobalFrom - archivedCount
+          val winLocalTo = Math.max(winLocalFrom, rawTo - archivedCount)
+          (for
+            archivePart <- archiveRead(sessionId, ctx.manifest, rawFrom, archiveTo)
+            windowPart <- windowSlice(ctx.access, winLocalFrom, winLocalTo)
+            combined = archivePart ++ windowPart
+            (trimmed, _, finalOffset, finalHasMore) =
+              trimHistoryPageByBytes(combined, rawFrom, total, rawHasMore, maxBytes)
+          yield SessionStore.HistoryPageResult(
+            trimmed,
+            total,
+            finalOffset,
+            finalHasMore,
+            archivedCount,
+            meta.lostBefore,
+            meta.lostBeforeUnknown,
+            meta.windowBaseOrdinal,
+            degraded
+          )).flatTap { r =>
+            if beforeIndex.isEmpty && r.total > 0 then uiCacheState.update(_.ensureRevision(sessionId))
+            else IO.unit
+          }
+        }
+      }
+
   /**
-   * Single-read history page: loads UI messages once and computes slice in memory.
-   * For uncached initial loads (`beforeIndex = None`), uses fast byte-level tail
-   * scanning so large `.ui.json` files do not decode older messages.
-   * Returns (messages, total, offset, hasMore).
-   * - beforeIndex = None: return the latest `limit` messages (for initial load / session switch).
-   * - beforeIndex = Some(n): return up to `limit` messages before index n (for scroll-up pagination).
+   * Single-read history page in **global ordinals** (archive + active window):
+   * - beforeIndex = None: latest `limit` messages (initial load / session switch);
+   * - beforeIndex = Some(n): up to `limit` messages before global ordinal n;
+   *   a page crossing `archivedCount` stitches the archive tail + window head.
+   * Returns (messages, total, offset, hasMore) where total = archivedCount + windowLen.
    */
   def getHistoryPage(
     sessionId: String,
@@ -4422,43 +4985,43 @@ class SessionStore(
     beforeIndex: Option[Int],
     maxBytes: Option[Int] = None
   ): IO[(List[UiMessage], Int, Int, Boolean)] =
-    if !sessionId.startsWith(nebflow.core.executor.ExternalSessionRunner.SessionPrefix) then
-      uiCacheState
-        .modify { st =>
-          val touched = st.touch(sessionId)
-          (touched, touched.getVec(sessionId))
-        }
-        .flatMap {
-          case Some(vec) =>
-            val total = vec.size
-            val safeLimit = Math.max(0, limit)
-            val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
-              case None =>
-                val offset = Math.max(0, total - safeLimit)
-                (offset, vec.slice(offset, total).toList, offset > 0)
-              case Some(before) =>
-                val clampedBefore = Math.max(0, Math.min(before, total))
-                val offset = Math.max(0, clampedBefore - safeLimit)
-                val actualLimit = Math.min(safeLimit, clampedBefore)
-                (offset, vec.slice(offset, offset + actualLimit).toList, offset > 0)
-            IO.pure(trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes))
-          case None =>
-            loadUiPageFromSidecar(sessionId, Math.max(0, limit), beforeIndex, maxBytes)
-        }
-    else
+    getHistoryPageWithMeta(sessionId, limit, beforeIndex, maxBytes)
+      .map(r => (r.messages, r.total, r.offset, r.hasMore))
+
+  /** Forward global-ordinal range reader (REST `/sessions/<id>/history`). */
+  def getHistoryRangeWithMeta(
+    sessionId: String,
+    offset: Int,
+    limit: Int
+  ): IO[(List[UiMessage], SessionStore.HistoryMeta)] =
+    val start0 = math.max(0, offset)
+    if sessionId.startsWith(nebflow.core.executor.ExternalSessionRunner.SessionPrefix) then
       loadHistoryMessagesStrict(sessionId).map { all =>
         val total = all.size
-        val safeLimit = Math.max(0, limit)
-        val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
-          case None =>
-            val offset = Math.max(0, total - safeLimit)
-            (offset, all.slice(offset, total), offset > 0)
-          case Some(before) =>
-            val clampedBefore = Math.max(0, Math.min(before, total))
-            val offset = Math.max(0, clampedBefore - safeLimit)
-            val actualLimit = Math.min(safeLimit, clampedBefore)
-            (offset, all.slice(offset, offset + actualLimit), offset > 0)
-        trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes)
+        val start = math.min(start0, total)
+        val end = if limit <= 0 then total else math.min(total, start + limit)
+        (
+          all.slice(start, end),
+          SessionStore.HistoryMeta(total, 0, Some(0), false, 0, false)
+        )
+      }
+    else
+      isArchiveDegraded(sessionId).flatMap { degraded =>
+        loadHistoryReadContext(sessionId).flatMap { ctx =>
+          val meta = historyMetaOf(ctx, degraded)
+          val total = meta.total
+          val start = math.min(start0, total)
+          val end = if limit <= 0 then total else math.min(total, start + limit)
+          val archived = ctx.manifest.archivedCount
+          val archiveTo = math.min(end, archived)
+          val winGlobalFrom = math.max(start, archived)
+          val winLocalFrom = winGlobalFrom - archived
+          val winLocalTo = Math.max(winLocalFrom, end - archived)
+          for
+            archivePart <- archiveRead(sessionId, ctx.manifest, start, archiveTo)
+            windowPart <- windowSlice(ctx.access, winLocalFrom, winLocalTo)
+          yield (archivePart ++ windowPart, meta)
+        }
       }
 
   /**
@@ -4478,6 +5041,35 @@ class SessionStore(
    * 归一化规则见 [[normalizeForMatch]]（与前端 `chatSearch.js#stripForMatch`
    * 同口径）：空白、标点、大小写全部不计入比对。
    */
+  /**
+   * Active window + manifest with crash-recovery reconciliation applied (drops a
+   * window prefix that is already archived). Used by locate* so global ordinals
+   * never double-count a pending crash overlap.
+   */
+  private def loadReconciledWindowAndManifest(
+    sessionId: String
+  ): IO[(List[UiMessage], HistorySegments.Manifest)] =
+    loadHistoryMessagesStrict(sessionId).flatMap { all =>
+      IO.blocking {
+        val (loaded, _) = HistorySegments.loadManifest(sessionsDir, sessionId)
+        val (kept, updated, dropped) = HistorySegments.reconcileWindow(sessionsDir, sessionId, loaded, all)
+        if updated != loaded then
+          try HistorySegments.writeManifest(sessionsDir, sessionId, updated)
+          catch case e: Throwable => logger.warnSync(s"history archive manifest update failed for $sessionId: ${e.getMessage}")
+        if dropped > 0 then
+          logger.warnSync(s"history archive recovery: dropped $dropped already-archived prefix row(s) for $sessionId")
+        (kept, updated, dropped)
+      }.flatMap { case (kept, updated, dropped) =>
+        (if dropped > 0 then
+           uiCacheState.get.flatMap { st =>
+             if st.getVec(sessionId).isDefined then
+               updateUiCache(sessionId, kept, dirty = st.dirty.contains(sessionId))
+             else IO.unit
+           }
+         else IO.unit).as((kept, updated))
+      }
+    }
+
   def locateUiMessageIndex(
     sessionId: String,
     ts: Option[Long],
@@ -4505,23 +5097,26 @@ class SessionStore(
       val textOk = normPrefix.forall(p => SessionStore.normalizeForMatch(mText).contains(p))
       roleOk && tsOk && textOk
 
-    loadHistoryMessagesStrict(sessionId)
-      .map { all =>
-        val total = all.size
-        val idxByTs =
-          if ts.exists(_ > 0L) then
-            val i = all.lastIndexWhere(m => msgMatches(m, requireTs = true))
-            if i >= 0 then Some(i) else None
-          else None
-        val idx = idxByTs.orElse {
-          if normPrefix.isDefined then
-            val i = all.lastIndexWhere(m => msgMatches(m, requireTs = false))
-            if i >= 0 then Some(i) else None
-          else None
+    (for
+      (all, manifest) <- loadReconciledWindowAndManifest(sessionId)
+      result <- IO.blocking {
+        val archivedCount = manifest.archivedCount
+        val total = archivedCount + all.size
+        var idxByTs: Option[Int] = None
+        var idxByPrefix: Option[Int] = None
+        def consider(globalIdx: Int, msg: UiMessage): Unit =
+          if ts.exists(_ > 0L) && msgMatches(msg, requireTs = true) then idxByTs = Some(globalIdx)
+          if normPrefix.isDefined && msgMatches(msg, requireTs = false) then idxByPrefix = Some(globalIdx)
+        if manifest.segments.nonEmpty then
+          HistorySegments.foreachArchivedMessage(sessionsDir, sessionId, manifest)(consider)
+        var i = 0
+        all.foreach { m =>
+          consider(archivedCount + i, m)
+          i += 1
         }
-        idx.map(i => (i, total))
+        idxByTs.orElse(idxByPrefix).map(idx => (idx, total))
       }
-      .handleErrorWith(_ => IO.pure(None))
+    yield result).handleErrorWith(_ => IO.pure(None))
 
   /**
    * 以消息身份 `mid` 定位（聊天检索统一批1，2026-12-12）。
@@ -4544,29 +5139,44 @@ class SessionStore(
     ChatMessageIdentity.split(mid) match
       case None => IO.pure(None)
       case Some((targetTs, targetRole, targetFp)) =>
-        loadHistoryMessagesStrict(sessionId)
-          .map { all =>
-            val total = all.size
+        (for
+          (all, manifest) <- loadReconciledWindowAndManifest(sessionId)
+          result <- IO.blocking {
+            val archivedCount = manifest.archivedCount
+            val total = archivedCount + all.size
             var exact = -1
+            var exactMsg: Option[UiMessage] = None
             var best = -1
+            var bestMsg: Option[UiMessage] = None
             var bestDelta = Long.MaxValue
-            var i = 0
-            while i < total do
-              ChatMessageIdentity.partsOf(all(i)).foreach { case (mTs, mRole, mText) =>
+            def consider(globalIdx: Int, m: UiMessage): Unit =
+              ChatMessageIdentity.partsOf(m).foreach { case (mTs, mRole, mText) =>
                 if mRole == targetRole && ChatMessageIdentity.fingerprint(mText) == targetFp then
-                  if mTs == targetTs && exact < 0 then exact = i
+                  if mTs == targetTs then
+                    if exact < 0 then
+                      exact = globalIdx
+                      exactMsg = Some(m)
                   else
                     val delta = math.abs(mTs - targetTs)
                     if delta <= SessionStore.MidTsToleranceMs && delta < bestDelta then
-                      best = i
+                      best = globalIdx
+                      bestMsg = Some(m)
                       bestDelta = delta
               }
+            if manifest.segments.nonEmpty then
+              HistorySegments.foreachArchivedMessage(sessionsDir, sessionId, manifest)(consider)
+            var i = 0
+            all.foreach { m =>
+              consider(archivedCount + i, m)
               i += 1
-            val idx = if exact >= 0 then exact else best
-            if idx < 0 then None
-            else ChatMessageIdentity.midOf(all(idx)).map(m => (idx, total, m))
+            }
+            val picked =
+              if exact >= 0 then exactMsg
+              else if best >= 0 then bestMsg
+              else None
+            picked.flatMap(msg => ChatMessageIdentity.midOf(msg).map(canonical => (if exact >= 0 then exact else best, total, canonical)))
           }
-          .handleErrorWith(_ => IO.pure(None))
+        yield result).handleErrorWith(_ => IO.pure(None))
 
   /**
    * Look up a full `fileChanges` payload from disk/cache `.ui.json` for on-demand
@@ -4622,9 +5232,12 @@ class SessionStore(
         if os.exists(f) then os.remove(f)
         val idx = uiIdxFile(sessionId)
         if os.exists(idx) then os.remove(idx)
+        // 裁定 ⑥：分段历史归档目录随会话一并删除（含清空历史/硬删/软删 TTL 清理）。
+        val hist = HistorySegments.historyDir(sessionsDir, sessionId)
+        if os.exists(hist) then os.remove.all(hist)
         // 台账 #5496：旁路 sidecar 目录随会话一并删除（含清空历史/硬删/软删 TTL 清理）。
         FileChangesOffload.deleteSidecars(sessionsDir, sessionId)
-      } *> uiCacheState.modify(st => (st.removeAll(sessionId), ())) *> pendingUiShadow.update(
+      } *> clearArchiveDegraded(sessionId) *> uiCacheState.modify(st => (st.removeAll(sessionId), ())) *> pendingUiShadow.update(
         _ - sessionId
       )).uncancelable
     })
