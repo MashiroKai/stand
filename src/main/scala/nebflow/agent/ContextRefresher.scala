@@ -264,15 +264,17 @@ object ContextRefresher:
     !headless && !isTempSession && (isBot || agentName == MainBotIdentity.Name)
 
   /**
-   * Bot unify Phase 1: build the `# Memory` block for a Bot session using:
+   * Bot unify Phase 1 + M1a: build the `# Memory` block for a Bot session using:
    *   - Per-bot independent `Soul.md` (`<dataRoot>/bots/<botId>/Soul.md`)
+   *   - Per-bot `Memory.md` index (`<dataRoot>/bots/<botId>/Memory.md`)
    *   - Global shared `User.md` (`<dataRoot>/User.md`)
    */
   def buildMemoryBlockForBot(
     botId: String,
     contextWindow: Int = nebflow.shared.Defaults.ContextWindow
   ): String =
-    val botSoul = MemoryStore.loadBotSoulMemory(botId)
+    val botSoul = MemoryStore.loadEffectiveBotSoulMemory(botId, MainBotIdentity.Name)
+    val botIndex = MemoryStore.loadEffectiveBotMemoryIndex(botId)
     val cfg = nebflow.shared.MemoryMergeConfig.current()
     val ledger = nebflow.core.project.TaskLedgerStore.open()
     val tasksBlock =
@@ -283,7 +285,9 @@ object ContextRefresher:
       botSoul,
       MemoryHygieneSignal.takePending(),
       tasksBlock,
-      contextWindow
+      contextWindow,
+      memoryIndexContent = botIndex,
+      botId = Some(botId)
     )
   end buildMemoryBlockForBot
 
@@ -318,7 +322,9 @@ object ContextRefresher:
     agentName: String,
     contextWindow: Int = nebflow.shared.Defaults.ContextWindow
   ): String =
-    val agentMemory = MemoryStore.loadSoulMemory(agentName)
+    val defaultBotId = nebflow.shared.MemoryPaths.DefaultBotId
+    val agentMemory = MemoryStore.loadEffectiveBotSoulMemory(defaultBotId, agentName)
+    val botIndex = MemoryStore.loadEffectiveBotMemoryIndex(defaultBotId)
     val cfg = nebflow.shared.MemoryMergeConfig.current()
     val ledger = nebflow.core.project.TaskLedgerStore.open()
     val tasksBlock =
@@ -329,7 +335,9 @@ object ContextRefresher:
       agentMemory,
       MemoryHygieneSignal.takePending(),
       tasksBlock,
-      contextWindow
+      contextWindow,
+      memoryIndexContent = botIndex,
+      botId = Some(defaultBotId)
     )
   end buildMemoryBlock
 
@@ -360,10 +368,13 @@ object ContextRefresher:
     agentContent: Option[String],
     lifecycleSignal: (Boolean, Boolean),
     openTasksLine: String = "",
-    contextWindow: Int = nebflow.shared.Defaults.ContextWindow
+    contextWindow: Int = nebflow.shared.Defaults.ContextWindow,
+    memoryIndexContent: Option[String] = None,
+    botId: Option[String] = None
   ): String =
     val sections = List(
       agentContent.map(content => s"## Soul\n\n$content"),
+      memoryIndexContent.map(content => s"## Memory index\n\n$content"),
       userContent.map(content => s"## User\n\n$content")
     ).flatten
 
@@ -380,7 +391,8 @@ object ContextRefresher:
            |
            |${sections.mkString("\n\n")}""".stripMargin
 
-    val notice = memoryHygieneNotice(userContent, agentContent, lifecycleSignal, contextWindow)
+    val notice =
+      memoryHygieneNotice(userContent, agentContent, lifecycleSignal, contextWindow, memoryIndexContent, botId)
     List(base, notice, openTasksLine).filter(_.nonEmpty).mkString("\n\n---\n\n")
   end renderMemoryBlock
 
@@ -399,37 +411,58 @@ object ContextRefresher:
     userContent: Option[String],
     agentContent: Option[String],
     lifecycleSignal: (Boolean, Boolean),
-    contextWindow: Int = nebflow.shared.Defaults.ContextWindow
+    contextWindow: Int = nebflow.shared.Defaults.ContextWindow,
+    memoryIndexContent: Option[String] = None,
+    botId: Option[String] = None
   ): String =
     val bytesOf = (s: Option[String]) =>
       s.map(_.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong).getOrElse(0L)
     val userBytes = bytesOf(userContent)
     val agentBytes = bytesOf(agentContent)
+    val indexMeta = nebflow.shared.MemoryBudget.indexMeta(memoryIndexContent.getOrElse(""))
+    val indexBytes = indexMeta.bytes
+    val indexCaseCount = indexMeta.caseCount
+    val indexCountOver = indexCaseCount > indexMeta.caseLimit
     val (restartPending, compactPending) = lifecycleSignal
+
+    val safeBotId = botId.filter(nebflow.shared.MemoryPaths.isValidBotId).getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+    val userLabel = s"${nebflow.shared.PathUtil.dataRootRenderValue}/User.md"
+    val soulLabel = nebflow.shared.MemoryPaths.renderBotSoulPath(safeBotId)
+    val indexLabel = nebflow.shared.MemoryPaths.renderBotMemoryPath(safeBotId)
 
     val userSoft = nebflow.shared.MemoryBudget.userInjectionSoftBytes(contextWindow)
     val agentSoft = nebflow.shared.MemoryBudget.agentInjectionSoftBytes(contextWindow)
+    val indexSoft = nebflow.shared.MemoryBudget.indexInjectionSoftBytes(contextWindow)
     val userHard = nebflow.shared.MemoryBudget.userInjectionHardBytes(contextWindow)
     val agentHard = nebflow.shared.MemoryBudget.agentInjectionHardBytes(contextWindow)
+    val indexHard = nebflow.shared.MemoryBudget.indexInjectionHardBytes(contextWindow)
 
     val userOver = userBytes > userSoft
     val agentOver = agentBytes > agentSoft
+    val indexOver = indexBytes > indexSoft
 
-    if userOver || agentOver then
+    if userOver || agentOver || indexOver then
+      val indexLine =
+        s"- $indexLabel: $indexBytes bytes (soft line $indexSoft, hard $indexHard; $indexCaseCount cases — advisory guideline ≤ ${indexMeta.caseLimit}, count never blocks a write) — case-only index; trim stale/duplicate `- trigger → memory source` lines in place"
       val lines = List(
         Option.when(userOver)(
-          s"- ~/.stand/User.md: $userBytes bytes (soft line $userSoft, hard $userHard)"
+          s"- $userLabel: $userBytes bytes (soft line $userSoft, hard $userHard)"
         ),
         Option.when(agentOver)(
-          s"- ~/.stand/Soul.md: $agentBytes bytes (soft line $agentSoft, hard $agentHard)"
-        )
+          s"- $soulLabel: $agentBytes bytes (soft line $agentSoft, hard $agentHard)"
+        ),
+        Option.when(indexOver)(indexLine)
       ).flatten
       s"""## Memory hygiene — IMMEDIATE TASK
          |
-         |A persona file is over the 80% budget line:
+         |A memory file is over the 80% budget line:
          |${lines.mkString("\n")}
          |
-         |Clean it up THIS TURN (memory-consolidation skill): `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only. Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries — past work memory lives in conversation search (the `ConversationSearch` tool), and the write-side gate will reject appends at the hard line.""".stripMargin
+         |Clean it up THIS TURN (memory-consolidation skill): `$soulLabel` and `$userLabel` hold persona only — Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries. `$indexLabel` is a case-only lookup index — trim stale/duplicate `- trigger → memory source` lines in place and never store facts, summaries or task state. Past work memory lives in conversation search (the `ConversationSearch` tool), and the write-side gate will reject appends at the hard line.""".stripMargin
+    else if indexCountOver then
+      s"""## Memory index advisory
+         |
+         |`$indexLabel` has $indexCaseCount cases (advisory guideline ≤ ${indexMeta.caseLimit} lines). This is advisory only — the write gate never blocks by line count (only bytes > ${nebflow.shared.MemoryBudget.IndexHardBytes} are refused). Trim stale/duplicate `- trigger → memory source` lines in place; never store facts, summaries or task state.""".stripMargin
     else if restartPending || compactPending then
       val cause = (restartPending, compactPending) match
         case (true, true) => "The host just restarted AND your memory was just compacted"
@@ -437,7 +470,7 @@ object ContextRefresher:
         case _ => "Your memory was just compacted"
       s"""## Memory hygiene
          |
-         |$cause. `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only — never working notes, dispatch lessons, incident records or task state. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (the `ConversationSearch` tool) for past work.""".stripMargin
+         |$cause. `$soulLabel` and `$userLabel` hold persona only — never working notes, dispatch lessons, incident records or task state. `$indexLabel` is a case-only index (one `- trigger → memory source` line per entry), never a store for facts. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (the `ConversationSearch` tool) for past work.""".stripMargin
     else ""
     end if
   end memoryHygieneNotice

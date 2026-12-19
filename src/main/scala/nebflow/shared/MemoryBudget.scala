@@ -56,6 +56,54 @@ object MemoryBudget:
   /** 单项目 memory.md 软警线 8KB（80%）。 */
   val ProjectSoftBytes: Long = 8L * 1024
 
+  /**
+   * `Memory.md` case-only 索引硬顶 4KB（M1a 记忆按 Bot 隔离批，2026-12-19）。
+   * 索引是查阅目录而非记忆正文；4KB 足够容纳常用触发场景路由，超出应删除
+   * 过期/重复的 `- trigger → memory source` 行，而不是把事实压成摘要。
+   */
+  val IndexHardBytes: Long = 4L * 1024
+
+  /** `Memory.md` 索引软警线 3.2KB（80% × 4KB）。 */
+  val IndexSoftBytes: Long = (IndexHardBytes * 4) / 5
+
+  /**
+   * Memory index advisory case-count guideline (author ruling 2026-12-19 14:30):
+   * ≤ 25 lines is recommended; COUNT IS ADVISORY ONLY — it never blocks a write.
+   * Only UTF-8 bytes > [[IndexHardBytes]] hard-refuse the write.
+   */
+  val IndexAdvisoryCases: Int = 25
+
+  /** Non-empty case lines in an index (the "条数" shown by UI / advisory). */
+  def indexCaseCount(content: String): Int =
+    content.linesIterator.map(_.trim).count(_.nonEmpty)
+
+  /** Structured index budget/advisory snapshot shared by routes, gate and reminders. */
+  final case class IndexMeta(
+    bytes: Long,
+    limitBytes: Long,
+    softLimitBytes: Long,
+    caseCount: Int,
+    caseLimit: Int,
+    advisoryOnly: Boolean,
+    advisoryReasons: List[String]
+  )
+
+  def indexMeta(content: String): IndexMeta =
+    val bytes = content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong
+    val cases = indexCaseCount(content)
+    val reasons =
+      (if bytes > IndexSoftBytes then List("softLine") else Nil) ++
+        (if cases > IndexAdvisoryCases then List("caseCount") else Nil)
+    IndexMeta(
+      bytes = bytes,
+      limitBytes = IndexHardBytes,
+      softLimitBytes = IndexSoftBytes,
+      caseCount = cases,
+      caseLimit = IndexAdvisoryCases,
+      advisoryOnly = reasons.nonEmpty,
+      advisoryReasons = reasons
+    )
+
   // ---------------------------------------------------------------
   // 注入预算 × 上下文窗口联动（personal-agent 批 ⑥，2026-10-04）
   // ---------------------------------------------------------------
@@ -115,6 +163,12 @@ object MemoryBudget:
   /** agent（Soul）级注入软线（窗口联动）。 */
   def agentInjectionSoftBytes(contextWindow: Int): Long = effectiveSoftBytes(AgentHardBytes, contextWindow)
 
+  /** index（Memory.md）级注入硬顶（窗口联动）。 */
+  def indexInjectionHardBytes(contextWindow: Int): Long = effectiveHardBytes(IndexHardBytes, contextWindow)
+
+  /** index（Memory.md）级注入软线（窗口联动，默认 80% × 4KB = 3.2KB）。 */
+  def indexInjectionSoftBytes(contextWindow: Int): Long = effectiveSoftBytes(IndexHardBytes, contextWindow)
+
   // ---------------------------------------------------------------
   // 判定
   // ---------------------------------------------------------------
@@ -150,6 +204,10 @@ object MemoryBudget:
       case "project" =>
         if newSizeBytes > ProjectHardBytes then Exceeded(newSizeBytes, ProjectHardBytes)
         else if newSizeBytes > ProjectSoftBytes then Warn(newSizeBytes, ProjectSoftBytes, ProjectHardBytes)
+        else Within
+      case "index" =>
+        if newSizeBytes > IndexHardBytes then Exceeded(newSizeBytes, IndexHardBytes)
+        else if newSizeBytes > IndexSoftBytes then Warn(newSizeBytes, IndexSoftBytes, IndexHardBytes)
         else Within
       case other => throw new IllegalArgumentException(s"unknown memory target '$other'")
 
@@ -214,6 +272,7 @@ object MemoryBudget:
       case "user" => ("~/.stand/User.md", UserHardBytes)
       case "agent" => ("~/.stand/Soul.md", AgentHardBytes)
       case "project" => (targetPath, ProjectHardBytes)
+      case "index" => (targetPath, IndexHardBytes)
       case other => (other, -1L)
     val pct = if hard > 0 then f"${newSizeBytes * 100.0 / hard}%.0f%%" else "?"
     val actionHint =
@@ -222,6 +281,8 @@ object MemoryBudget:
     val trimHint =
       if target == "user" || target == "agent" then
         "Soul.md and User.md hold persona only — delete non-persona content (working notes, lessons, incident records, task state) rather than consolidating (memory-consolidation skill)."
+      else if target == "index" then
+        s"Memory.md is a case-only index (recommended ≤ $IndexAdvisoryCases lines; line count is advisory only, only bytes > $IndexHardBytes are refused) — trim stale/duplicate `- trigger → memory source` lines in place; never store facts, personal details, summaries or task state (memory-consolidation skill)."
       else
         "Trim stale/duplicate entries in place (the append and the remove/update are paired in the same round; memory-consolidation skill)."
     s"""Memory write ($action) rejected — $label would reach $newSizeBytes bytes ($pct of the $hard-byte hard budget).

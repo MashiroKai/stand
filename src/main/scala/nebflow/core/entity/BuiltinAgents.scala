@@ -110,18 +110,35 @@ object BuiltinAgents:
    * 策略（坏 JSON / 缺文件 ⇒ 回落机制名）。
    */
   def displayNameForRoot: String =
+    val fallback = "Stand"
     try
-      val p = PathUtil.dataRoot / "agents" / nebflow.actor.MainBotIdentity.Name / "agent.json"
-      if !os.exists(p) then nebflow.actor.MainBotIdentity.Name
+      val botsFile = PathUtil.dataRoot / "bots" / "bots.json"
+      val fromBots = if !os.isFile(botsFile) then None
       else
-        io.circe.parser
-          .parse(os.read(p))
-          .toOption
-          .flatMap(_.hcursor.downField("displayName").as[Option[String]].toOption.flatten)
+        io.circe.parser.parse(os.read(botsFile)).toOption
+          .flatMap(_.hcursor.downField("bots").as[List[io.circe.Json]].toOption)
+          .flatMap { bots =>
+            bots
+              .find(j => j.hcursor.downField("id").as[String].toOption.contains(nebflow.shared.MemoryPaths.DefaultBotId))
+              .orElse(bots.find(j => j.hcursor.downField("isDefault").as[Boolean].toOption.contains(true)))
+          }
+          .flatMap(_.hcursor.downField("name").as[String].toOption)
           .map(_.trim)
           .filter(_.nonEmpty)
-          .getOrElse(nebflow.actor.MainBotIdentity.Name)
-    catch case _: Throwable => nebflow.actor.MainBotIdentity.Name
+      fromBots
+        .orElse {
+          val p = PathUtil.dataRoot / "agents" / nebflow.actor.MainBotIdentity.Name / "agent.json"
+          if !os.exists(p) then None
+          else
+            io.circe.parser
+              .parse(os.read(p))
+              .toOption
+              .flatMap(_.hcursor.downField("displayName").as[Option[String]].toOption.flatten)
+              .map(_.trim)
+              .filter(_.nonEmpty)
+        }
+        .getOrElse(fallback)
+    catch case _: Throwable => fallback
 
   /**
    * 读 model-chain sidecar 的 `preset` / `model` 引用（缺文件 / 坏 JSON ⇒ 空引用，

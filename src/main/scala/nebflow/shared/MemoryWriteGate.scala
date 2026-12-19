@@ -79,6 +79,9 @@ object MemoryWriteGate:
     /** 写前快照失败：拒绝（fail-closed，零写入）。 */
     val Snapshot: String = "MEMORYSTORE_SNAPSHOT"
 
+    /** Memory.md 索引内容非法（非 case 行 / 来源不在白名单）：拒绝，零写入。 */
+    val IndexValidation: String = "MEMORYSTORE_INDEX_INVALID"
+
   /** 软线放行的日志标记（可 grep；与结构化拒绝同族的可判出口）。 */
   val WarnMarker: String = "MEMORYSTORE_BUDGET_WARN"
 
@@ -133,29 +136,42 @@ object MemoryWriteGate:
     newContent: String,
     shrinkChannel: Boolean = false
   ): Either[Rejected, Unit] =
-    val bytes = newContent.getBytes(StandardCharsets.UTF_8).length.toLong
-    val exempt = shrinkExempt(preSizeBytes(path), bytes, shrinkChannel)
-    val budget: Either[Rejected, Unit] =
-      if exempt then Right(())
-      else
-        MemoryBudget.verdict(target, bytes) match
-          case MemoryBudget.Exceeded(_, hard) =>
-            // 闸 1（前置）：超硬顶 = 结构化拒绝。🔴 此处**不得有任何文件写**（含备份面）——
-            // 快照在预算放行之后才发生（作者 09-14 裁定 (a)）。
-            Left(Rejected(Code.Budget, budgetDetail(target, path, bytes, hard, newContent)))
-          case MemoryBudget.Warn(_, soft, hard) =>
-            logger.warnSync(warnDetail(target, path, bytes, soft, hard))
-            Right(())
-          case MemoryBudget.Within =>
-            Right(())
-    budget.flatMap { _ =>
-      // 闸 2（唯一触发点 = 「预算闸放行、即将落盘」）：无快照不落笔（fail-closed）。
-      MemorySnapshot.snapshotBeforeWrite(path) match
-        case Left(reason) => Left(Rejected(Code.Snapshot, snapshotDetail(target, path, reason)))
-        case Right(_) => Right(())
+    val validation: Either[Rejected, Unit] =
+      if target == "index" then
+        MemoryIndexRules.validateIndex(newContent) match
+          case Left(err) => Left(Rejected(Code.IndexValidation, indexDetail(path, err)))
+          case Right(_) => Right(())
+      else Right(())
+    validation.flatMap { _ =>
+      val bytes = newContent.getBytes(StandardCharsets.UTF_8).length.toLong
+      val exempt = shrinkExempt(preSizeBytes(path), bytes, shrinkChannel)
+      val budget: Either[Rejected, Unit] =
+        if exempt then Right(())
+        else
+          MemoryBudget.verdict(target, bytes) match
+            case MemoryBudget.Exceeded(_, hard) =>
+              // 闸 1（前置）：超硬顶 = 结构化拒绝。🔴 此处**不得有任何文件写**（含备份面）——
+              // 快照在预算放行之后才发生（作者 09-14 裁定 (a)）。
+              Left(Rejected(Code.Budget, budgetDetail(target, path, bytes, hard, newContent)))
+            case MemoryBudget.Warn(_, soft, hard) =>
+              logger.warnSync(warnDetail(target, path, bytes, soft, hard))
+              Right(())
+            case MemoryBudget.Within =>
+              Right(())
+      budget.flatMap { _ =>
+        // 闸 2（唯一触发点 = 「预算闸放行、即将落盘」）：无快照不落笔（fail-closed）。
+        MemorySnapshot.snapshotBeforeWrite(path) match
+          case Left(reason) => Left(Rejected(Code.Snapshot, snapshotDetail(target, path, reason)))
+          case Right(_) => Right(())
+      }
     }
 
   end decide
+
+  private def indexDetail(path: os.Path, err: String): String =
+    s"""$path is the case-only memory index and the content is invalid:
+       |$err
+       |Only one-line `- trigger → memory source` cases with a whitelisted source are accepted; nothing was written. (${Code.IndexValidation})""".stripMargin
 
   /**
    * IO 形态：`Left` ⇒ `raiseError`（错误沿 IO 通道向上；调用方无法在不知不觉中吞掉，
@@ -186,12 +202,16 @@ object MemoryWriteGate:
       case "agent" => s"${PathUtil.dataRootRenderValue}/Soul.md"
       case other => path.toString
     val isPersona = target == "user" || target == "agent"
+    val isIndex = target == "index"
     val actionHint =
       if isPersona then "Delete non-persona content first, then write"
+      else if isIndex then "Trim stale/duplicate case lines first, then write"
       else "Consolidate first, then write"
     val trimHint =
       if isPersona then
         "Soul.md and User.md hold persona only — delete non-persona content (working notes, lessons, incident records, task state) rather than consolidating."
+      else if isIndex then
+        "Memory.md is a case-only index — trim stale/duplicate `- trigger → memory source` lines in place; never store facts, personal details, summaries or task state."
       else "Trim stale/duplicate entries in place."
     s"""$path would reach $bytes bytes ($pct of the $hard-byte hard budget for target='$target'), so the write was refused; $label is untouched.
        |Budget is enforced on the WRITE side (injection is never truncated — an over-budget memory taxes every future session instead).
@@ -206,6 +226,8 @@ object MemoryWriteGate:
     val nextAction =
       if target == "user" || target == "agent" then
         "Delete any non-persona content this turn (memory-consolidation skill)."
+      else if target == "index" then
+        "Trim stale/duplicate `- trigger → memory source` lines in place this turn (case-only index)."
       else "Schedule a consolidation pass this turn or at the next lifecycle node."
     s"$WarnMarker target='$target' $path is now $bytes bytes (over the 80% soft line of $soft bytes; hard budget $hard) — " +
       s"the write was allowed. $nextAction"

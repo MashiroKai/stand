@@ -1,6 +1,6 @@
 package nebflow.core.tools
 
-import nebflow.shared.{MemoryBudget, MemoryPaths, MemoryWriteGate}
+import nebflow.shared.{MemoryBudget, MemoryIndexRules, MemoryPaths, MemoryWriteGate}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -51,83 +51,11 @@ object MemoryDirectWriteGuard:
   /** Anti-harassment window (same key = same file path). */
   private val SuppressionWindowMs: Long = 24L * 60 * 60 * 1000
 
-  private val CaseLine = "^\\s*[-*]\\s*([^→:：]{2,80})(?:→|：|:)\\s*([^→:：]{1,120})\\s*$".r
-
-  /**
-   * 阶段四来源词法白名单（对齐合流设计 §3 五种合法词形）：
-   * 工具+参数 / 命令+检索词 / 库+定位键 / 文档或路径锚点 / 回退链。
-   * 任何不以合法记忆源前缀开头的条目（如伪装成 case 的事实句）一律拒绝。
-   */
-  val AllowedSourcePrefixes: List[String] = List(
-    // 1. 工具 + 参数
-    "TaskSearch",
-    "Task get",
-    "Task ",
-    "StructuredMemorySearch",
-    "StructuredMemory",
-    "ConversationSearch",
-    "Read ",
-    "Grep ",
-    "Glob ",
-    // 2. 命令 + 检索词
-    "stand-recall",
-    "stand recall",
-    "stand-profile",
-    "stand profile",
-    "stand-terms",
-    "stand terms",
-    "stand-messages",
-    "stand messages",
-    "stand-plugins",
-    "stand plugins",
-    "stand secrets",
-    "stand-secrets",
-    // 3. 库 + 定位键
-    "profile-db",
-    "结构化任务账本",
-    "结构化记忆库",
-    "对话历史库",
-    "任务账本",
-    // 4. 文档 / 路径锚点
-    "agent-requirements",
-    "仓内路径",
-    "归档路径",
-    "项目路径",
-    "文档路径",
-    "openspec/",
-    "docs/",
-    ".stand/",
-    "src/",
-    "scripts/",
-    "tools/",
-    "delivery/",
-    "evidence/",
-    "~/.stand/"
-  )
-
-  private def isAllowedSource(rawSource: String): Boolean =
-    val s = rawSource.trim
-    if s.isEmpty then false
-    else
-      val lower = s.toLowerCase(java.util.Locale.ROOT)
-      AllowedSourcePrefixes.exists { prefix =>
-        val pLower = prefix.toLowerCase(java.util.Locale.ROOT)
-        lower.startsWith(pLower)
-      }
+  /** Single-sourced in [[MemoryIndexRules]] (shared) so `MemoryStore` validates the same rules. */
+  val AllowedSourcePrefixes: List[String] = MemoryIndexRules.AllowedSourcePrefixes
 
   /** Memory.md accepts only one-line trigger → memory-source cases with whitelisted sources. */
-  def validateIndex(content: String): Either[String, Unit] =
-    val lines = content.linesIterator.map(_.trim).filter(_.nonEmpty).toList
-    if lines.isEmpty then Left("Memory.md 只能包含 case 行。请按「- 场景 → 记忆来源」逐行改写；不得写记忆事实、摘要或经历。")
-    else
-      lines.collectFirst {
-        case line if !CaseLine.matches(line) =>
-          s"拒绝写入 Memory.md：第一个不符合 case 格式的条目为「${line.take(80)}」。仅允许「- 触发场景 → 记忆来源」一行一条；删除具体事实并改写为查阅指引。"
-        case CaseLine(_, source) if !isAllowedSource(source) =>
-          s"拒绝写入 Memory.md：记忆来源未命中合法白名单「${source.trim.take(80)}」。来源须以合法工具名（TaskSearch/Task get/StructuredMemorySearch/ConversationSearch）、命令（stand-recall/stand-profile）、库名（profile-db/结构化任务账本/结构化记忆库/对话历史库）或文档/路径前缀开头。"
-      } match
-        case Some(err) => Left(err)
-        case None => Right(())
+  def validateIndex(content: String): Either[String, Unit] = MemoryIndexRules.validateIndex(content)
 
   private val lastRemindedAt = new ConcurrentHashMap[String, Long]()
 
@@ -154,6 +82,7 @@ object MemoryDirectWriteGuard:
     if bases.exists(b => normalized == s"$b/User.md") then Some("user")
     else if bases.exists(b => normalized == s"$b/Soul.md") then Some("agent")
     else if bases.exists(b => normalized.equalsIgnoreCase(s"$b/Memory.md")) then Some("index")
+    else if MemoryPaths.botIdFromMemoryPath(normalized).isDefined then Some("index")
     else if bases.exists(b => normalized == s"$b/agents/$rootName/memory.md") then Some("agent")
     else if (normalized.endsWith("/.stand/memory.md") || normalized.endsWith("/.nebflow/memory.md"))
       && !MemoryPaths.isUnderGlobalBase(normalized, bases)
@@ -180,17 +109,21 @@ object MemoryDirectWriteGuard:
   def preCheck(pathStr: String, projectedContent: String): Either[ToolError, Unit] =
     classify(pathStr) match
       case None => Right(())
-      case Some("index") => validateIndex(projectedContent).left.map(message => ToolError(message))
       case Some(target) =>
-        val projected = projectedContent.getBytes(StandardCharsets.UTF_8).length.toLong
-        val exempt = MemoryWriteGate.shrinkExempt(preSizeBytes(pathStr), projected, shrinkChannel = true)
-        if exempt then Right(())
-        else
-          MemoryBudget.verdict(target, projected) match
-            case MemoryBudget.Exceeded(_, _) =>
-              Left(ToolError(MemoryBudget.exceededMessage("write", target, pathStr, projected, projectedContent)))
-            case MemoryBudget.Warn(_, _, _) => Right(())
-            case MemoryBudget.Within => Right(())
+        val validation: Either[ToolError, Unit] =
+          if target == "index" then validateIndex(projectedContent).left.map(message => ToolError(message))
+          else Right(())
+        validation.flatMap { _ =>
+          val projected = projectedContent.getBytes(StandardCharsets.UTF_8).length.toLong
+          val exempt = MemoryWriteGate.shrinkExempt(preSizeBytes(pathStr), projected, shrinkChannel = true)
+          if exempt then Right(())
+          else
+            MemoryBudget.verdict(target, projected) match
+              case MemoryBudget.Exceeded(_, _) =>
+                Left(ToolError(MemoryBudget.exceededMessage("write", target, pathStr, projected, projectedContent)))
+              case MemoryBudget.Warn(_, _, _) => Right(())
+              case MemoryBudget.Within => Right(())
+        }
 
   /**
    * Post-write reminder text (""): empty = no reminder (not a budgeted layer,
@@ -206,22 +139,56 @@ object MemoryDirectWriteGuard:
           case "user" => (MemoryBudget.UserSoftBytes, MemoryBudget.UserHardBytes)
           case "agent" => (MemoryBudget.AgentSoftBytes, MemoryBudget.AgentHardBytes)
           case "project" => (MemoryBudget.ProjectSoftBytes, MemoryBudget.ProjectHardBytes)
-          case "index" => (Long.MaxValue, Long.MaxValue)
+          case "index" => (MemoryBudget.IndexSoftBytes, MemoryBudget.IndexHardBytes)
           case other => (-1L, -1L) // unreachable: classify only yields guarded layers
         val bytes = preSizeBytes(pathStr)
-        if bytes <= soft then ""
+        val indexCaseCount =
+          if target == "index" then
+            Try(new String(Files.readAllBytes(Paths.get(pathStr)), StandardCharsets.UTF_8))
+              .toOption
+              .map(MemoryBudget.indexCaseCount)
+              .getOrElse(0)
+          else 0
+        val countOver = target == "index" && indexCaseCount > MemoryBudget.IndexAdvisoryCases
+        if bytes <= soft && !countOver then ""
         else
           val key = s"$target:$pathStr"
           val last = Option(lastRemindedAt.get(key)).getOrElse(0L)
           if nowMs - last < SuppressionWindowMs then ""
           else
             lastRemindedAt.put(key, nowMs)
-            reminderText(pathStr, bytes, soft, hard)
+            reminderText(target, pathStr, bytes, soft, hard, indexCaseCount)
 
   /** Reminder copy (§4.3 drafts: soft-line variant / hard-cap variant). */
-  private def reminderText(pathStr: String, bytes: Long, soft: Long, hard: Long): String =
+  private def reminderText(
+    target: String,
+    pathStr: String,
+    bytes: Long,
+    soft: Long,
+    hard: Long,
+    indexCaseCount: Int = 0
+  ): String =
     val pct = if hard > 0 then f"${bytes * 100.0 / hard}%.0f%%" else "?"
-    if bytes > hard then
+    if target == "index" then
+      val countNote =
+        if indexCaseCount > MemoryBudget.IndexAdvisoryCases then
+          s" Current case count: $indexCaseCount (advisory guideline ≤ ${MemoryBudget.IndexAdvisoryCases}; count never blocks a write)."
+        else ""
+      if bytes > hard then
+        s"""<system-reminder>
+           |Memory index HARD CAP: $pathStr is at $bytes bytes, over the $hard-byte hard cap. Writes that grow this index are refused. Shrink first — trim stale/duplicate `- trigger → memory source` lines in place (never store facts, summaries or task state), snapshot to `~/.stand/memory-backups/<ts>/` before editing, then retry the write.$countNote
+           |</system-reminder>"""
+      else if bytes > soft then
+        s"""<system-reminder>
+           |Memory index budget: $pathStr is at $bytes bytes ($pct% of the $hard-byte hard cap; soft line $soft).$countNote
+           |Trim stale/duplicate `- trigger → memory source` lines in place this turn — this file is a case-only lookup index, not a memory store. Further writes past the hard cap will be refused until the index is back under budget.
+           |</system-reminder>"""
+      else
+        s"""<system-reminder>
+           |Memory index advisory: $pathStr has $indexCaseCount cases (advisory guideline ≤ ${MemoryBudget.IndexAdvisoryCases} lines; line count never blocks a write — only bytes > $hard are refused).
+           |Trim stale/duplicate `- trigger → memory source` lines in place this turn — this file is a case-only lookup index, not a memory store.
+           |</system-reminder>"""
+    else if bytes > hard then
       s"""<system-reminder>
          |Memory budget HARD CAP: $pathStr is at $bytes bytes, over the $hard-byte hard cap. Writes that grow this layer are refused. Shrink first (rewrite the largest `## ` section down, delete stale `- ` entries), snapshot to `~/.stand/memory-backups/<ts>/` before editing, then retry the write.
          |</system-reminder>"""

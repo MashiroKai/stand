@@ -91,4 +91,52 @@ class MemoryHygieneSpec extends FunSuite:
     assert(block.contains("IMMEDIATE TASK"), "提醒追加在主体之后")
     assert(block.indexOf("IMMEDIATE TASK") > block.indexOf("# Memory"))
 
+  // ---------------------------------------------------------------
+  // M1a: per-bot Memory index block + index budget reminder
+  // ---------------------------------------------------------------
+
+  test("render: Memory index section renders between Soul and User; empty index omitted"):
+    val block = ContextRefresher.renderMemoryBlock(
+      small,
+      Some("I am Beta."),
+      (false, false),
+      memoryIndexContent = Some("- 查画像 → stand profile"),
+      botId = Some("bot-beta")
+    )
+    assert(block.contains("## Soul\n\nI am Beta."))
+    assert(block.contains("## Memory index\n\n- 查画像 → stand profile"))
+    assert(block.contains("## User\n\n# User"))
+    val soulIdx = block.indexOf("## Soul")
+    val memIdx = block.indexOf("## Memory index")
+    val userIdx = block.indexOf("## User")
+    assert(soulIdx >= 0 && memIdx > soulIdx && userIdx > memIdx, s"order Soul < Memory index < User: $block")
+    val withoutIndex =
+      ContextRefresher.renderMemoryBlock(small, Some("I am Beta."), (false, false), botId = Some("bot-beta"))
+    assert(!withoutIndex.contains("## Memory index"), "空索引不渲染")
+    val notice = ContextRefresher.memoryHygieneNotice(
+      small,
+      Some("I am Beta."),
+      (false, false),
+      memoryIndexContent = Some("x" * 3300),
+      botId = Some("bot-beta")
+    )
+    assert(notice.contains("IMMEDIATE TASK"), "索引超软线 ⇒ 即时任务")
+    assert(notice.contains("/bots/bot-beta/Memory.md"), s"提醒文案指向当前 Bot 路径: $notice")
+    assert(notice.contains("case-only index"), "索引口径为 case-only")
+
+  test("notice: index count >25 below byte soft line shows advisory-only notice"):
+    val content = Some("- 场景 → stand profile user.K1\n" * 26)
+    val n = ContextRefresher.memoryHygieneNotice(
+      small,
+      Some("I am Beta."),
+      (false, false),
+      memoryIndexContent = content,
+      botId = Some("bot-beta")
+    )
+    assert(n.contains("## Memory index advisory"), n)
+    assert(n.contains("26 cases"), n)
+    assert(n.contains("advisory only"), n)
+    assert(n.contains("/bots/bot-beta/Memory.md"), n)
+
 end MemoryHygieneSpec
+

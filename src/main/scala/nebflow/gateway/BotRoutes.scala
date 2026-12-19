@@ -9,7 +9,7 @@ import nebflow.agent.BotIdentityResolver
 import nebflow.core.plugin.PluginRegistry
 import nebflow.core.executor.ExecutorRegistry
 import nebflow.core.{BotAvatar, BotOnboardingService, BotPetConfig, BotRecord, BotStore, SafetyMode}
-import nebflow.shared.{MemoryStore, MemoryWriteGate, PathUtil, ThinkingConfig}
+import nebflow.shared.{MemoryIndexPayload, MemoryStore, MemoryWriteGate, PathUtil, ThinkingConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -36,6 +36,8 @@ import java.util.Base64
  * - `PUT    /api/bots/:id/pet/sheet.png`  -> `{ "bot": {...} }`（JSON `{dataUrl}`，只收 PNG，≤4MB）
  */
 private[gateway] object BotRoutes:
+
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.gateway.bots")
 
   private val MaxAvatarBytes = 200 * 1024
   private val DataUrlPattern = """^data:image/(png|jpeg|jpg|webp);base64,(.+)$""".r
@@ -278,6 +280,38 @@ private[gateway] object BotRoutes:
       syncModel *>
       syncPlugins *>
       broadcastBotUpdated).attempt.void
+
+  /**
+   * M1a rename linkage (profile write path): when the Bot name changes —
+   *  - default Bot also syncs `agents/Nebula/agent.json` displayName;
+   *  - every Bot updates the existing `## 自我认知` `- 名字：` line in its own
+   *    `Soul.md` (missing section/line ⇒ untouched, never inserted).
+   * Best-effort: failures are logged as warnings, never fail the request.
+   */
+  private def syncProfileRename(ctx: RestApiCtx, existing: BotRecord, updated: BotRecord): IO[Unit] =
+    if updated.name == existing.name then IO.unit
+    else
+      val defaultLeg =
+        if updated.isDefault then
+          nebflow.core.entity.AgentIdentityStore
+            .writeDisplayName(nebflow.actor.MainBotIdentity.Name, updated.name)
+            .attempt
+            .flatMap {
+              case Right(_) => IO.unit
+              case Left(e) =>
+                logger.warn(s"profile rename: agent.json displayName sync failed (non-fatal): ${e.getMessage}")
+            }
+        else IO.unit
+      val soulLeg =
+        nebflow.core.entity.AgentIdentityStore
+          .touchBotSoulNameLine(updated.id, updated.name)
+          .attempt
+          .flatMap {
+            case Right(_) => IO.unit
+            case Left(e) =>
+              logger.warn(s"profile rename: bot Soul name line sync failed (non-fatal): ${e.getMessage}")
+          }
+      defaultLeg *> soulLeg
 
   private def handleUpdateBot(ctx: RestApiCtx, store: BotStore, botId: String, req: Request[IO]): IO[Response[IO]] =
     req.as[Json].flatMap { body =>
@@ -609,8 +643,20 @@ private[gateway] object BotRoutes:
           store.get(botId).flatMap {
             case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
             case Some(bot) =>
-              IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
-                Ok(Json.obj("bot" -> bot.asJson, "soul" -> soul.asJson))
+              IO.blocking {
+                val soul =
+                  MemoryStore.loadEffectiveBotSoulMemory(botId, nebflow.actor.MainBotIdentity.Name).getOrElse("")
+                val memory = MemoryStore.loadEffectiveBotMemoryIndex(botId).getOrElse("")
+                (soul, memory)
+              }.flatMap { case (soul, memory) =>
+                Ok(
+                  Json.obj(
+                    "bot" -> bot.asJson,
+                    "soul" -> soul.asJson,
+                    "memory" -> memory.asJson,
+                    "memoryMeta" -> MemoryIndexPayload.metaJson(memory)
+                  )
+                )
               }
           }
         }
@@ -653,6 +699,7 @@ private[gateway] object BotRoutes:
                   else None
                 val projectIds = parseProjectIds(c)
                 val soulOpt = c.downField("soul").as[Option[String]].toOption.flatten
+                val memoryOpt = c.downField("memory").as[Option[String]].toOption.flatten
                 // 宠物形象 B1：资料卡浮层也可能改形象 —— 与 PUT /api/bots/:id 同一条纪律。
                 val parsedPet = parseBotPet(c)
                 // #5146：Bot 默认执行器（与 PUT /api/bots/:id 同一条校验/清空纪律）。
@@ -675,44 +722,82 @@ private[gateway] object BotRoutes:
                               .saveBotSoulMemory(botId, content)
                               .as(Right(()))
                               .recover { case rej: MemoryWriteGate.Rejected => Left(rej.detail) }
+                        val saveMemoryIo: IO[Either[(String, String), Unit]] = memoryOpt match
+                          case None => IO.pure(Right(()))
+                          case Some(content) =>
+                            MemoryStore
+                              .saveBotMemoryIndex(botId, content)
+                              .as(Right(()))
+                              .recover {
+                                case rej: MemoryWriteGate.Rejected => Left((rej.code, rej.detail))
+                                case e: IllegalArgumentException =>
+                                  Left(
+                                    (
+                                      MemoryWriteGate.Code.IndexValidation,
+                                      Option(e.getMessage).getOrElse("invalid botId")
+                                    )
+                                  )
+                              }
                         saveSoulIo.flatMap {
                           case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                           case Right(_) =>
-                            val hasBotUpdate =
-                              name.isDefined || avatar.isDefined || intro.isDefined ||
-                                validPlugins.isDefined || modelRef.isDefined ||
-                                subagentModelRef.isDefined || safetyMode.isDefined ||
-                                avatarUrl.isDefined || projectIds.isDefined || pet.isDefined ||
-                                defaultExecutor.isDefined
-                            val updateIo =
-                              if hasBotUpdate then
-                                store.update(
-                                  botId,
-                                  name = name,
-                                  avatar = avatar,
-                                  intro = intro,
-                                  plugins = validPlugins,
-                                  modelRef = modelRef,
-                                  subagentModelRef = subagentModelRef,
-                                  avatarUrl = avatarUrl,
-                                  projectIds = projectIds,
-                                  safetyMode = safetyMode,
-                                  pet = pet,
-                                  defaultExecutor = defaultExecutor
+                            saveMemoryIo.flatMap {
+                              case Left((code, detail)) =>
+                                BadRequest(
+                                  MemoryIndexPayload.rejectedFields(memoryOpt.getOrElse(""), code, detail)
                                 )
-                              else IO.pure(Right(existing))
-                            updateIo.flatMap {
-                              case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-                              case Right(updatedBot) =>
-                                syncBotRuntimeAfterUpdate(
-                                  ctx,
-                                  updatedBot,
-                                  modelRefUpdated = modelRefField.succeeded,
-                                  pluginsUpdated = pluginsOpt.isDefined
-                                ) *>
-                                  IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
-                                    Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
-                                  }
+                              case Right(_) =>
+                                val hasBotUpdate =
+                                  name.isDefined || avatar.isDefined || intro.isDefined ||
+                                    validPlugins.isDefined || modelRef.isDefined ||
+                                    subagentModelRef.isDefined || safetyMode.isDefined ||
+                                    avatarUrl.isDefined || projectIds.isDefined || pet.isDefined ||
+                                    defaultExecutor.isDefined
+                                val updateIo =
+                                  if hasBotUpdate then
+                                    store.update(
+                                      botId,
+                                      name = name,
+                                      avatar = avatar,
+                                      intro = intro,
+                                      plugins = validPlugins,
+                                      modelRef = modelRef,
+                                      subagentModelRef = subagentModelRef,
+                                      avatarUrl = avatarUrl,
+                                      projectIds = projectIds,
+                                      safetyMode = safetyMode,
+                                      pet = pet,
+                                      defaultExecutor = defaultExecutor
+                                    )
+                                  else IO.pure(Right(existing))
+                                updateIo.flatMap {
+                                  case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                                  case Right(updatedBot) =>
+                                    syncProfileRename(ctx, existing, updatedBot) *>
+                                      syncBotRuntimeAfterUpdate(
+                                        ctx,
+                                        updatedBot,
+                                        modelRefUpdated = modelRefField.succeeded,
+                                        pluginsUpdated = pluginsOpt.isDefined
+                                      ) *>
+                                      IO.blocking {
+                                        val soul =
+                                          MemoryStore
+                                            .loadEffectiveBotSoulMemory(botId, nebflow.actor.MainBotIdentity.Name)
+                                            .getOrElse("")
+                                        val memory = MemoryStore.loadEffectiveBotMemoryIndex(botId).getOrElse("")
+                                        (soul, memory)
+                                      }.flatMap { case (soul, memory) =>
+                                        Ok(
+                                          Json.obj(
+                                            "bot" -> updatedBot.asJson,
+                                            "soul" -> soul.asJson,
+                                            "memory" -> memory.asJson,
+                                            "memoryMeta" -> MemoryIndexPayload.metaJson(memory)
+                                          )
+                                        )
+                                      }
+                                }
                             }
                         }
                     }

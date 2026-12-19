@@ -212,13 +212,27 @@ private[gateway] object RegistryRoutes:
             resolvedBotIdIo.flatMap { botIdOpt =>
               val content = scope match
                 case "user" => nebflow.shared.MemoryStore.loadUserMemory.getOrElse("")
-                case "agent" | "soul" =>
-                  botIdOpt
-                    .flatMap(nebflow.shared.MemoryStore.loadBotSoulMemory)
-                    .orElse(nebflow.shared.MemoryStore.loadSoulMemory(agentName))
+                case "memory" =>
+                  nebflow.shared.MemoryStore
+                    .loadEffectiveBotMemoryIndex(
+                      botIdOpt.getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+                    )
                     .getOrElse("")
+                case "agent" | "soul" =>
+                  botIdOpt match
+                    case Some(bid) =>
+                      nebflow.shared.MemoryStore.loadEffectiveBotSoulMemory(bid, agentName).getOrElse("")
+                    case None =>
+                      nebflow.shared.MemoryStore
+                        .loadEffectiveBotSoulMemory(nebflow.shared.MemoryPaths.DefaultBotId, agentName)
+                        .getOrElse("")
                 case _ => ""
-              Ok(Json.obj("scope" -> scope.asJson, "content" -> content.asJson))
+              val base = Json.obj("scope" -> scope.asJson, "content" -> content.asJson)
+              val body =
+                if scope == "memory" then
+                  base.deepMerge(Json.obj("memoryMeta" -> nebflow.shared.MemoryIndexPayload.metaJson(content)))
+                else base
+              Ok(body)
             }
           }
         }
@@ -248,12 +262,22 @@ private[gateway] object RegistryRoutes:
 
       case req @ POST -> Root / "memory" / "proposed-cases" / LongVar(caseId) / "approve" =>
         withAuth(req) {
-          IO.blocking {
-            val root = nebflow.shared.PathUtil.dataRoot
-            nebflow.core.memory.MemoryIndexSeed.approveProposedCase(root, root / "Memory.md", caseId, dryRun = false)
-          }.flatMap {
-            case Right(res) => Ok(res.toJson)
-            case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+          val queryBot = req.params.get("botId").map(_.trim).filter(_.nonEmpty)
+          req.as[Json].attempt.flatMap { bodyRes =>
+            val bodyBot =
+              bodyRes.toOption
+                .flatMap(_.hcursor.downField("botId").as[String].toOption)
+                .map(_.trim)
+                .filter(_.nonEmpty)
+            val botId =
+              queryBot.orElse(bodyBot).getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+            IO.blocking {
+              val root = nebflow.shared.PathUtil.dataRoot
+              nebflow.core.memory.MemoryIndexSeed.approveProposedCaseForBot(root, botId, caseId, dryRun = false)
+            }.flatMap {
+              case Right(res) => Ok(res.toJson)
+              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+            }
           }
         }
 
