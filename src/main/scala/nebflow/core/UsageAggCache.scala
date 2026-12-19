@@ -20,7 +20,28 @@ import java.time.{LocalDateTime, ZoneId}
  * [[UsageRecordStore.aggregateFull]] both derive top-level and per-bucket
  * cost from it, and the dashboard reads the emitted bucket field.
  */
-final case class UsageCounters(count: Long, input: Long, output: Long, cacheRead: Long, cacheWrite: Long):
+final case class UsageCounters(
+  count: Long,
+  input: Long,
+  output: Long,
+  cacheRead: Long,
+  /**
+   * 口径（作者裁定 2026-12-19）：`cacheWrite` / `reasoning` 是"供应商上报才记账"的
+   * 字段，未上报 = None（面板显示「未上报」而不是 0）。加法合并：None+None=None，
+   * 任一侧有值则相加（缺的一侧按 0）。
+   */
+  cacheWrite: Option[Long] = None,
+  reasoning: Option[Long] = None,
+  /** 其中 `usageSource=estimated` 的成功调用（计入 total，面板单列）。 */
+  estimatedCount: Long = 0L,
+  estimatedInput: Long = 0L,
+  estimatedOutput: Long = 0L,
+  /** `status=failed` 的失败尝试（估算；默认不计入 total，面板单列）。 */
+  failedCount: Long = 0L,
+  failedInput: Long = 0L,
+  failedOutput: Long = 0L
+):
+  import UsageCounters.sumOpt
 
   def +(other: UsageCounters): UsageCounters =
     UsageCounters(
@@ -28,16 +49,30 @@ final case class UsageCounters(count: Long, input: Long, output: Long, cacheRead
       input + other.input,
       output + other.output,
       cacheRead + other.cacheRead,
-      cacheWrite + other.cacheWrite
+      cacheWrite = sumOpt(cacheWrite, other.cacheWrite),
+      reasoning = sumOpt(reasoning, other.reasoning),
+      estimatedCount = estimatedCount + other.estimatedCount,
+      estimatedInput = estimatedInput + other.estimatedInput,
+      estimatedOutput = estimatedOutput + other.estimatedOutput,
+      failedCount = failedCount + other.failedCount,
+      failedInput = failedInput + other.failedInput,
+      failedOutput = failedOutput + other.failedOutput
     )
 
   /** Billed-token equivalent of the INPUT side: cacheRead bills once at 0.1x. */
   def costEquivalent: Long = (input - cacheRead) + (cacheRead * 0.1).toLong
 
 object UsageCounters:
-  val zero: UsageCounters = UsageCounters(0L, 0L, 0L, 0L, 0L)
+  val zero: UsageCounters = UsageCounters(0L, 0L, 0L, 0L)
   given Encoder[UsageCounters] = deriveEncoder
   given Decoder[UsageCounters] = deriveDecoder
+
+  private def sumOpt(a: Option[Long], b: Option[Long]): Option[Long] =
+    (a, b) match
+      case (None, None) => None
+      case (Some(x), None) => Some(x)
+      case (None, Some(y)) => Some(y)
+      case (Some(x), Some(y)) => Some(x + y)
 
 /**
  * One cell of the aggregate cache: a (provider, model, agent, category) tuple inside one
@@ -125,15 +160,34 @@ object UsageAggCacheFile:
 object UsageAggCache:
 
   /**
-   * 缓存 schema。**5**（D1 归位批 2026-12-17）：canvas 文档会话（`ask-*`）归 temp
-   * 第三类——归属键口径从 `bot:bot-default` 改为 `temp`（category=temp），旧缓存里
-   * 已落的 ask- 桶仍按旧口径，故版本 +1 触发整份重建。
+   * 缓存 schema。**6**（token 用量记账完整性批 2026-12-19）：`UsageCounters` 增加
+   * `cacheWrite`/`reasoning`（Option：未上报 = null）、`estimated*`（usageSource=estimated
+   * 的成功调用）与 `failed*`（status=failed 的失败尝试，默认不计入 total）分列；
+   * 旧缓存（≤5）在 schema 闸处判为过期 ⇒ 整份重建（重建前旧缓存文件原样保留为
+   * `usage-agg-v1.json.v<old>.bak` 备份，不删）。
+   *
+   * 5（D1 归位批 2026-12-17）：canvas 文档会话（`ask-*`）归 temp 第三类——归属键口径
+   * 从 `bot:bot-default` 改为 `temp`（category=temp），旧缓存里已落的 ask- 桶仍按旧口径。
    *
    * 4（按 Bot 拆分 + 类别第二维批）：`UsageAggCell` 增加 `category` 列、归属键口径
-   * 改为 `bot:<id>`，旧缓存（≤3）在 schema 闸处判为过期 ⇒ 整份重建
-   * （`UsageRecordStore` 的 V-级校验：schemaVersion 不匹配 = 重建，不是错误）。
+   * 改为 `bot:<id>`。
    */
-  val SchemaVersion: Int = 5
+  val SchemaVersion: Int = 6
+
+  /**
+   * provider 别名表（集中维护；**读时归一、不改写 jsonl**——历史行保持原字节）。
+   * 键按小写匹配；`Zai/*` 与 `zhipu/*` 是同一供应商的历史分裂键（12-15～12-18），
+   * 归一后 `dim=provider` 不再拆行、provider 过滤不漏行。
+   */
+  val ProviderAliases: Map[String, String] = Map(
+    "zai" -> "zhipu",
+    "z.ai" -> "zhipu"
+  )
+
+  /** 读时归一的 provider 名（未登记的保持去空白后的原样，不猜来源）。 */
+  def canonicalProvider(raw: String): String =
+    val p = Option(raw).map(_.trim).filter(_.nonEmpty).getOrElse(UnknownProvider)
+    ProviderAliases.getOrElse(p.toLowerCase, p)
 
   /** The dimensions `aggregate` accepts (anything else falls back to totals only). */
   val Dims: Set[String] = Set("provider", "model", "provider_model", "agent", "category", "hour", "day")
@@ -346,17 +400,37 @@ object UsageAggCache:
     (start.toInstant.toEpochMilli, start.plusHours(1).toInstant.toEpochMilli)
 
   def countersOf(r: LlmUsageRecord): UsageCounters =
-    UsageCounters(
-      count = 1L,
-      input = r.inputTokens.toLong,
-      output = r.outputTokens.toLong,
-      cacheRead = r.cacheReadTokens.toLong,
-      cacheWrite = r.cacheWriteTokens.toLong
-    )
+    if r.status == LlmUsageRecord.StatusFailed then
+      // 失败尝试：估算记录，单列且默认不计入 total（作者裁定 4）。
+      UsageCounters(
+        count = 0L,
+        input = 0L,
+        output = 0L,
+        cacheRead = 0L,
+        failedCount = 1L,
+        failedInput = math.max(0L, r.inputTokens.toLong),
+        failedOutput = math.max(0L, r.outputTokens.toLong)
+      )
+    else
+      val estimated = r.usageSource == LlmUsageRecord.UsageSourceEstimated
+      val in = math.max(0L, r.inputTokens.toLong)
+      val out = math.max(0L, r.outputTokens.toLong)
+      UsageCounters(
+        count = 1L,
+        input = in,
+        output = out,
+        cacheRead = math.max(0L, r.cacheReadTokens.toLong),
+        cacheWrite = r.cacheWriteTokens,
+        reasoning = r.reasoningTokens,
+        estimatedCount = if estimated then 1L else 0L,
+        estimatedInput = if estimated then in else 0L,
+        estimatedOutput = if estimated then out else 0L
+      )
 
   def cellOf(r: LlmUsageRecord, hourKey: String): UsageAggCell =
     val (key, category) = canonicalize(r)
-    UsageAggCell(hourKey, r.provider, r.model, key, category, countersOf(r))
+    // 读时归一 provider（别名表），历史 jsonl 不改写
+    UsageAggCell(hourKey, canonicalProvider(r.provider), r.model, key, category, countersOf(r))
 
   /** Merge two disjoint cell tables (prefix + delta); output order is the on-disk invariant. */
   def mergeCells(base: List[UsageAggCell], delta: List[UsageAggCell]): List[UsageAggCell] =
@@ -439,13 +513,15 @@ object UsageAggCache:
     model: Option[String],
     agent: Option[String]
   ): UsageAggregate =
+    val providerFilter = provider.map(canonicalProvider)
     val filtered = cells.filter { c =>
-      provider.forall(_ == c.provider) && model.forall(_ == c.model) && agent.forall(_ == c.agent)
+      providerFilter.forall(_ == canonicalProvider(c.provider)) &&
+      model.forall(_ == c.model) && agent.forall(_ == c.agent)
     }
     val dimKey: UsageAggCell => String = dim.map(_.toLowerCase) match
-      case Some("provider") => c => c.provider
+      case Some("provider") => c => canonicalProvider(c.provider)
       case Some("model") => c => c.model
-      case Some("provider_model") => c => providerModelKey(c.provider, c.model)
+      case Some("provider_model") => c => providerModelKey(canonicalProvider(c.provider), c.model)
       case Some("agent") => c => c.agent
       case Some("category") => c => c.category
       case Some("hour") => c => c.hourKey
@@ -459,30 +535,12 @@ object UsageAggCache:
           .sortBy(_._1)
           .map { case (key, cs) =>
             val t = cs.foldLeft(UsageCounters.zero)(_ + _.counters)
-            UsageBucket(
-              key = key,
-              count = t.count.toInt,
-              inputTokens = t.input,
-              outputTokens = t.output,
-              cacheReadTokens = t.cacheRead,
-              cacheWriteTokens = t.cacheWrite,
-              // task-4755：桶级计费等效 —— 面板「最耗」排名的口径（真正的 Top），
-              // 公式单源于 [[UsageCounters.costEquivalent]]，不在读方重复实现。
-              costEquivalent = t.costEquivalent
-            )
+            UsageBucket.fromCounters(key, t)
           }
       case _ => Nil
     val total = filtered.foldLeft(UsageCounters.zero)(_ + _.counters)
     val costEquivalent = total.costEquivalent
-    UsageAggregate(
-      totalInput = total.input,
-      totalOutput = total.output,
-      totalCacheRead = total.cacheRead,
-      totalCacheWrite = total.cacheWrite,
-      count = total.count.toInt,
-      costEquivalent = costEquivalent,
-      buckets = buckets
-    )
+    UsageAggregate.fromCounters(total, costEquivalent, buckets)
   end build
 
 end UsageAggCache

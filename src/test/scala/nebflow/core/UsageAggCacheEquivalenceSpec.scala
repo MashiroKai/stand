@@ -119,7 +119,8 @@ class UsageAggCacheEquivalenceSpec extends FunSuite:
     out: Int = 100,
     cr: Int = 900,
     cw: Int = 0
-  ): LlmUsageRecord = LlmUsageRecord(ts, p, m, a, Some("s1"), in, out, cr, cw)
+  ): LlmUsageRecord =
+    LlmUsageRecord(ts, p, m, a, Some("s1"), in, out, cr, if cw > 0 then Some(cw.toLong) else None)
 
   private def jsonLine(r: LlmUsageRecord): String = r.asJson.noSpaces
 
@@ -407,7 +408,7 @@ class UsageAggCacheEquivalenceSpec extends FunSuite:
     assertEquals(inc, full)
     assertEquals(
       inc.buckets.map(b => b.key -> b.inputTokens).toMap,
-      Map("zhipu/glm-5.4" -> 1000L, "Zai/glm-5.4" -> 2000L, "zhipu/glm-5.3-flash" -> 3000L)
+      Map("zhipu/glm-5.4" -> 3000L, "zhipu/glm-5.3-flash" -> 3000L)
     )
     val totals = store.aggregate(None, None, None).unsafeRunSync()
     assertEquals(inc.totalInput, totals.totalInput)

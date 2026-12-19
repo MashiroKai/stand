@@ -39,7 +39,8 @@ class UsageAggCacheSpec extends FunSuite:
     out: Int = 100,
     cr: Int = 900,
     cw: Int = 0
-  ): LlmUsageRecord = LlmUsageRecord(ts, p, m, a, Some("s1"), in, out, cr, cw)
+  ): LlmUsageRecord =
+    LlmUsageRecord(ts, p, m, a, Some("s1"), in, out, cr, if cw > 0 then Some(cw.toLong) else None)
 
   private def writeLedger(dir: os.Path, rs: List[LlmUsageRecord]): Unit =
     os.write.over(dir / "usage-records.jsonl", rs.map(_.asJson.noSpaces).mkString("", "\n", "\n"), createFolders = true)
@@ -91,8 +92,8 @@ class UsageAggCacheSpec extends FunSuite:
   }
 
   test("costEquivalent is recomputed on the merged totals; per-cell truncation is not additive") {
-    val c1 = UsageAggCell("2026-12-31T22", "p", "m", "a", "default", UsageCounters(1L, 1000L, 0L, 905L, 0L))
-    val c2 = UsageAggCell("2026-12-31T22", "p", "m", "a", "default", UsageCounters(1L, 1000L, 0L, 907L, 0L))
+    val c1 = UsageAggCell("2026-12-31T22", "p", "m", "a", "default", UsageCounters(1L, 1000L, 0L, 905L, None))
+    val c2 = UsageAggCell("2026-12-31T22", "p", "m", "a", "default", UsageCounters(1L, 1000L, 0L, 907L, None))
     val agg = UsageAggCache.build(List(c1, c2), None, None, None, None)
     assertEquals(agg.costEquivalent, (2000L - 1812L) + (1812L * 0.1).toLong)
     val perCell = ((1000L - 905L) + (905L * 0.1).toLong) + ((1000L - 907L) + (907L * 0.1).toLong)
@@ -107,16 +108,16 @@ class UsageAggCacheSpec extends FunSuite:
     // equivalent, so the dashboard's max-by-costEquivalent pickTop selects the
     // real top consumer even when it is not the lexically-first bucket.
     val cells = List(
-      UsageAggCell("2026-12-31T20", "p", "m1", "agent-alpha", "default", UsageCounters(1L, 10_000L, 0L, 0L, 0L)),
+      UsageAggCell("2026-12-31T20", "p", "m1", "agent-alpha", "default", UsageCounters(1L, 10_000L, 0L, 0L, None)),
       UsageAggCell(
         "2026-12-31T20",
         "p",
         "m2",
         "subagent",
         "default",
-        UsageCounters(2L, 2_000_000L, 0L, 1_500_000L, 0L)
+        UsageCounters(2L, 2_000_000L, 0L, 1_500_000L, None)
       ),
-      UsageAggCell("2026-12-31T21", "p", "m3", "temp", "default", UsageCounters(1L, 50_000L, 0L, 25_000L, 0L))
+      UsageAggCell("2026-12-31T21", "p", "m3", "temp", "default", UsageCounters(1L, 50_000L, 0L, 25_000L, None))
     )
     val agg = UsageAggCache.build(cells, Some("agent"), None, None, None)
     val byKey = agg.buckets.map(b => b.key -> b).toMap
@@ -129,12 +130,12 @@ class UsageAggCacheSpec extends FunSuite:
 
   test("mergeCells is order independent, additive per key, and sorted by key") {
     val a = List(
-      UsageAggCell("2026-12-31T20", "p1", "m", "a", "default", UsageCounters(1L, 10L, 0L, 0L, 0L)),
-      UsageAggCell("2026-12-31T21", "p2", "m", "a", "default", UsageCounters(2L, 20L, 0L, 0L, 0L))
+      UsageAggCell("2026-12-31T20", "p1", "m", "a", "default", UsageCounters(1L, 10L, 0L, 0L, None)),
+      UsageAggCell("2026-12-31T21", "p2", "m", "a", "default", UsageCounters(2L, 20L, 0L, 0L, None))
     )
     val b = List(
-      UsageAggCell("2026-12-31T21", "p2", "m", "a", "default", UsageCounters(3L, 30L, 0L, 0L, 0L)),
-      UsageAggCell("2026-12-31T22", "p1", "m", "a", "default", UsageCounters(4L, 40L, 0L, 0L, 0L))
+      UsageAggCell("2026-12-31T21", "p2", "m", "a", "default", UsageCounters(3L, 30L, 0L, 0L, None)),
+      UsageAggCell("2026-12-31T22", "p1", "m", "a", "default", UsageCounters(4L, 40L, 0L, 0L, None))
     )
     val ab = UsageAggCache.mergeCells(a, b)
     val ba = UsageAggCache.mergeCells(b, a)
@@ -157,7 +158,7 @@ class UsageAggCacheSpec extends FunSuite:
       1,
       zone.getId,
       UsageAggWatermark(0L, 0L, 0L, 0L, "", ""),
-      List(UsageAggCell(hk, "p", "m", "a", "default", UsageCounters(1L, 1L, 0L, 0L, 0L))),
+      List(UsageAggCell(hk, "p", "m", "a", "default", UsageCounters(1L, 1L, 0L, 0L, None))),
       Map(hk -> HourSpan(0L, 10L))
     )
     assertEquals(UsageAggCache.interiorCells(cache, Some(hs + 60_000L), Some(he), zone).size, 0)

@@ -36,7 +36,18 @@ case class LlmUsageRecord(
   inputTokens: Int,
   outputTokens: Int,
   cacheReadTokens: Int,
-  cacheWriteTokens: Int,
+  /**
+   * 缓存写 token：None = 供应商未上报（写 null，面板显示「未上报」，不是 0）。
+   * 历史行（旧版把所有 None 压成 0 写入）解码时把 0 归一为 None（读时归一，
+   * jsonl 原字节不动）。
+   */
+  cacheWriteTokens: Option[Long] = None,
+  /** 推理 token（已含在 outputTokens 内，单列不重复累加）；None = 未上报。 */
+  reasoningTokens: Option[Long] = None,
+  /** `provider`（实测）| `estimated`（Stand 侧估算，计入 total，面板可辨）。 */
+  usageSource: String = LlmUsageRecord.UsageSourceProvider,
+  /** `ok`（成功完结）| `failed`（失败/超时/取消的尝试；估算，默认不计入 total）。 */
+  status: String = LlmUsageRecord.StatusOk,
   requestId: Option[String] = None,
   /**
    * 用量类别（第二维）：`default`（Bot 自身会话）/ `subagent` / `small-llm` /
@@ -59,11 +70,22 @@ case class LlmUsageRecord(
 object LlmUsageRecord:
   given Encoder[LlmUsageRecord] = deriveEncoder
 
+  val UsageSourceProvider: String = "provider"
+  val UsageSourceEstimated: String = "estimated"
+  val StatusOk: String = "ok"
+  val StatusFailed: String = "failed"
+
   private val rawDecoder: Decoder[LlmUsageRecord] = deriveDecoder[LlmUsageRecord]
 
   /**
    * 解码容错：历史行若缺 `provider`（或缺空/非字符串），按 `"unknown"` 补齐而不是
    * 整行丢弃 —— `dim=provider_model` 下它单独落 `unknown/<model>` 一行，不猜来源。
+   *
+   * 读时归一：
+   *   - 历史 `cacheWriteTokens: 0`（旧写法把 None 压成 0）解码为 None（未上报）——
+   *     新记录里该字段编码为 null 或正整数，jsonl 原字节不改写。
+   *   - 缺 `reasoningTokens` / `usageSource` / `status` 的旧行取默认值 None /
+   *     provider / ok。
    */
   given Decoder[LlmUsageRecord] = Decoder.instance { c =>
     val value = c.value
@@ -72,7 +94,12 @@ object LlmUsageRecord:
       case Some(obj) =>
         io.circe.Json.fromJsonObject(obj.add("provider", io.circe.Json.fromString(UsageAggCache.UnknownProvider)))
       case None => value
-    rawDecoder.decodeJson(fixed)
+    rawDecoder.decodeJson(fixed).map { r =>
+      val cw = r.cacheWriteTokens match
+        case Some(0L) => None
+        case other => other
+      if cw == r.cacheWriteTokens then r else r.copy(cacheWriteTokens = cw)
+    }
   }
 
 /** One aggregation bucket (grouped by dimension). */
@@ -89,11 +116,40 @@ case class UsageBucket(
    * emitted per bucket so the dashboard's「最耗」ranking picks the REAL top
    * consumer; the formula lives only on [[UsageCounters.costEquivalent]].
    */
-  costEquivalent: Long
+  costEquivalent: Long,
+  /** token 记账完整性批（2026-12-19）新增分列字段；旧字段语义不变。 */
+  estimatedCount: Int = 0,
+  estimatedInputTokens: Long = 0,
+  estimatedOutputTokens: Long = 0,
+  failedCount: Int = 0,
+  failedInputTokens: Long = 0,
+  failedOutputTokens: Long = 0,
+  /** false = 该桶内没有任何记录上报 cacheWrite（面板显示「未上报」）。 */
+  cacheWriteReported: Boolean = false,
+  reasoningTokens: Option[Long] = None
 )
 
 object UsageBucket:
   given Encoder[UsageBucket] = deriveEncoder
+
+  def fromCounters(key: String, t: UsageCounters): UsageBucket =
+    UsageBucket(
+      key = key,
+      count = t.count.toInt,
+      inputTokens = t.input,
+      outputTokens = t.output,
+      cacheReadTokens = t.cacheRead,
+      cacheWriteTokens = t.cacheWrite.getOrElse(0L),
+      costEquivalent = t.costEquivalent,
+      estimatedCount = t.estimatedCount.toInt,
+      estimatedInputTokens = t.estimatedInput,
+      estimatedOutputTokens = t.estimatedOutput,
+      failedCount = t.failedCount.toInt,
+      failedInputTokens = t.failedInput,
+      failedOutputTokens = t.failedOutput,
+      cacheWriteReported = t.cacheWrite.isDefined,
+      reasoningTokens = t.reasoning
+    )
 
 /**
  * Aggregate result for GET /api/usage/aggregate.
@@ -116,11 +172,41 @@ case class UsageAggregate(
   totalCacheWrite: Long,
   count: Int,
   costEquivalent: Long,
-  buckets: List[UsageBucket]
+  buckets: List[UsageBucket],
+  /** token 记账完整性批（2026-12-19）新增分列字段；旧字段语义不变。 */
+  estimatedCount: Int = 0,
+  estimatedInput: Long = 0,
+  estimatedOutput: Long = 0,
+  /** 失败尝试（status=failed，估算）：默认不计入 total，面板单列。 */
+  failedCount: Int = 0,
+  failedInput: Long = 0,
+  failedOutput: Long = 0,
+  /** false = 区间内无任何记录上报 cacheWrite（面板显示「未上报」）。 */
+  totalCacheWriteReported: Boolean = false,
+  totalReasoning: Option[Long] = None
 )
 
 object UsageAggregate:
   given Encoder[UsageAggregate] = deriveEncoder
+
+  def fromCounters(total: UsageCounters, costEquivalent: Long, buckets: List[UsageBucket]): UsageAggregate =
+    UsageAggregate(
+      totalInput = total.input,
+      totalOutput = total.output,
+      totalCacheRead = total.cacheRead,
+      totalCacheWrite = total.cacheWrite.getOrElse(0L),
+      count = total.count.toInt,
+      costEquivalent = costEquivalent,
+      buckets = buckets,
+      estimatedCount = total.estimatedCount.toInt,
+      estimatedInput = total.estimatedInput,
+      estimatedOutput = total.estimatedOutput,
+      failedCount = total.failedCount.toInt,
+      failedInput = total.failedInput,
+      failedOutput = total.failedOutput,
+      totalCacheWriteReported = total.cacheWrite.isDefined,
+      totalReasoning = total.reasoning
+    )
 
 /** Per-session accumulated LLM usage and latest model (for delegate receipt cards). */
 case class SessionUsageSummary(
@@ -217,7 +303,28 @@ class UsageRecordStore(baseDir: os.Path):
   def record(r: LlmUsageRecord): IO[Unit] = withAppendLock {
     lastSeen.put(r.agent, r.timestamp)
     os.write.append(logPath, r.asJson.noSpaces + "\n", createFolders = true)
+    logRawUsageSummary(r)
   }
+
+  /**
+   * D 项（2026-12-19）：每个 provider 每小时第一条记录的原始 usage 摘要，DEBUG 级
+   * （默认 INFO 不落盘）——用于核对供应商上报字段是否被完整解析
+   * （cacheWrite / reasoning 为 null 即「未上报」）。
+   */
+  private val debugHourByProvider = new java.util.concurrent.ConcurrentHashMap[String, Long]()
+  private def logRawUsageSummary(r: LlmUsageRecord): Unit =
+    try
+      val p = UsageAggCache.canonicalProvider(r.provider)
+      val hour = r.timestamp / 3600000L
+      val prev = debugHourByProvider.put(p, hour)
+      if prev == null || prev.longValue() != hour then
+        logger.debugSync(
+          s"usage-raw-summary provider=$p model=${r.model} input=${r.inputTokens} output=${r.outputTokens} " +
+            s"cacheRead=${r.cacheReadTokens} cacheWrite=${r.cacheWriteTokens.getOrElse("unreported")} " +
+            s"reasoning=${r.reasoningTokens.map(_.toString).getOrElse("unreported")} " +
+            s"usageSource=${r.usageSource} status=${r.status} hour=$hour"
+        )
+    catch case NonFatal(_) => ()
 
   /** Epoch millis of the agent's most recent record; 0 if never recorded. */
   def lastActivityMs(agent: String): Long = lastSeen.getOrDefault(agent, 0L)
@@ -287,37 +394,40 @@ class UsageRecordStore(baseDir: os.Path):
       if size > start then
         val (_, consumedEnd) = scanLines(logPath, start, -1L) { (_, _, recOpt) =>
           recOpt.foreach { r =>
-            r.sessionId.map(_.trim).filter(_.nonEmpty).foreach { sid =>
-              val modelOpt = Option(r.model).map(_.trim).filter(_.nonEmpty)
-              sessionCache.compute(
-                sid,
-                (_, prev) =>
-                  if prev == null then
-                    val in = math.max(0L, r.inputTokens.toLong)
-                    val out = math.max(0L, r.outputTokens.toLong)
-                    SessionUsageSummary(
-                      model = modelOpt,
-                      inputTokens = in,
-                      outputTokens = out,
-                      cacheReadTokens = math.max(0L, r.cacheReadTokens.toLong),
-                      cacheWriteTokens = math.max(0L, r.cacheWriteTokens.toLong),
-                      totalTokens = in + out,
-                      rounds = 1
-                    )
-                  else
-                    val in = prev.inputTokens + math.max(0L, r.inputTokens.toLong)
-                    val out = prev.outputTokens + math.max(0L, r.outputTokens.toLong)
-                    SessionUsageSummary(
-                      model = modelOpt.orElse(prev.model),
-                      inputTokens = in,
-                      outputTokens = out,
-                      cacheReadTokens = prev.cacheReadTokens + math.max(0L, r.cacheReadTokens.toLong),
-                      cacheWriteTokens = prev.cacheWriteTokens + math.max(0L, r.cacheWriteTokens.toLong),
-                      totalTokens = in + out,
-                      rounds = prev.rounds + 1
-                    )
-              )
-            }
+            // 作者裁定 2026-12-19：会话合计默认排除 status=failed 的失败尝试记录
+            // （与面板 total 同一口径：合计 = input + output，input 含 cacheRead）。
+            if r.status != LlmUsageRecord.StatusFailed then
+              r.sessionId.map(_.trim).filter(_.nonEmpty).foreach { sid =>
+                val modelOpt = Option(r.model).map(_.trim).filter(_.nonEmpty)
+                sessionCache.compute(
+                  sid,
+                  (_, prev) =>
+                    if prev == null then
+                      val in = math.max(0L, r.inputTokens.toLong)
+                      val out = math.max(0L, r.outputTokens.toLong)
+                      SessionUsageSummary(
+                        model = modelOpt,
+                        inputTokens = in,
+                        outputTokens = out,
+                        cacheReadTokens = math.max(0L, r.cacheReadTokens.toLong),
+                        cacheWriteTokens = r.cacheWriteTokens.getOrElse(0L),
+                        totalTokens = in + out,
+                        rounds = 1
+                      )
+                    else
+                      val in = prev.inputTokens + math.max(0L, r.inputTokens.toLong)
+                      val out = prev.outputTokens + math.max(0L, r.outputTokens.toLong)
+                      SessionUsageSummary(
+                        model = modelOpt.orElse(prev.model),
+                        inputTokens = in,
+                        outputTokens = out,
+                        cacheReadTokens = prev.cacheReadTokens + math.max(0L, r.cacheReadTokens.toLong),
+                        cacheWriteTokens = prev.cacheWriteTokens + r.cacheWriteTokens.getOrElse(0L),
+                        totalTokens = in + out,
+                        rounds = prev.rounds + 1
+                      )
+                )
+              }
           }
         }
         sessionWatermark.set(consumedEnd)
@@ -371,18 +481,20 @@ class UsageRecordStore(baseDir: os.Path):
     agent: Option[String] = None
   ): IO[UsageAggregate] =
     loadAll().map { records =>
+      val providerFilter = provider.map(UsageAggCache.canonicalProvider)
       val filtered = records.filter { r =>
         val okFrom = from.forall(r.timestamp >= _)
         val okTo = to.forall(r.timestamp < _)
-        val okProvider = provider.forall(_ == r.provider)
+        val okProvider = providerFilter.forall(_ == UsageAggCache.canonicalProvider(r.provider))
         val okModel = model.forall(_ == r.model)
         val okAgent = agent.forall(_ == UsageAggCache.canonicalAgent(r))
         okFrom && okTo && okProvider && okModel && okAgent
       }
       val dimKey: LlmUsageRecord => String = dim.map(_.toLowerCase) match
-        case Some("provider") => r => r.provider
+        case Some("provider") => r => UsageAggCache.canonicalProvider(r.provider)
         case Some("model") => r => r.model
-        case Some("provider_model") => r => UsageAggCache.providerModelKey(r.provider, r.model)
+        case Some("provider_model") =>
+          r => UsageAggCache.providerModelKey(UsageAggCache.canonicalProvider(r.provider), r.model)
         case Some("agent") => r => UsageAggCache.canonicalAgent(r)
         case Some("category") => r => UsageAggCache.canonicalCategory(r)
         case Some("hour") => r => hourKey(r.timestamp)
@@ -395,41 +507,12 @@ class UsageRecordStore(baseDir: os.Path):
             .toList
             .sortBy(_._1)
             .map { case (key, rs) =>
-              val t = rs.foldLeft(UsageCounters.zero)((acc, r) =>
-                acc + UsageCounters(
-                  1L,
-                  r.inputTokens.toLong,
-                  r.outputTokens.toLong,
-                  r.cacheReadTokens.toLong,
-                  r.cacheWriteTokens.toLong
-                )
-              )
-              UsageBucket(
-                key = key,
-                count = rs.size,
-                inputTokens = t.input,
-                outputTokens = t.output,
-                cacheReadTokens = t.cacheRead,
-                cacheWriteTokens = t.cacheWrite,
-                costEquivalent = t.costEquivalent
-              )
+              val t = rs.foldLeft(UsageCounters.zero)((acc, r) => acc + UsageAggCache.countersOf(r))
+              UsageBucket.fromCounters(key, t)
             }
         case _ => Nil
-      val totalInput = filtered.map(_.inputTokens.toLong).sum
-      val totalOutput = filtered.map(_.outputTokens.toLong).sum
-      val totalCacheRead = filtered.map(_.cacheReadTokens.toLong).sum
-      val totalCacheWrite = filtered.map(_.cacheWriteTokens.toLong).sum
-      val costEquivalent =
-        UsageCounters(filtered.size.toLong, totalInput, totalOutput, totalCacheRead, totalCacheWrite).costEquivalent
-      UsageAggregate(
-        totalInput = totalInput,
-        totalOutput = totalOutput,
-        totalCacheRead = totalCacheRead,
-        totalCacheWrite = totalCacheWrite,
-        count = filtered.size,
-        costEquivalent = costEquivalent,
-        buckets = buckets
-      )
+      val total = filtered.foldLeft(UsageCounters.zero)((acc, r) => acc + UsageAggCache.countersOf(r))
+      UsageAggregate.fromCounters(total, total.costEquivalent, buckets)
     }
 
   private def zoned(ts: Long): ZonedDateTime = ZonedDateTime.ofInstant(Instant.ofEpochMilli(ts), ZoneId.systemDefault())
@@ -621,7 +704,7 @@ class UsageRecordStore(baseDir: os.Path):
           case Some(r) =>
             val hk = UsageAggCache.hourKey(r.timestamp, zone)
             val (key, category) = UsageAggCache.canonicalize(r)
-            val cellKey = (hk, r.provider, r.model, key, category)
+            val cellKey = (hk, UsageAggCache.canonicalProvider(r.provider), r.model, key, category)
             cells.update(cellKey, cells.getOrElse(cellKey, UsageCounters.zero) + UsageAggCache.countersOf(r))
             spans.update(
               hk,
@@ -721,6 +804,31 @@ class UsageRecordStore(baseDir: os.Path):
           quarantine(s"unreadable: ${e.getMessage}")
           None
 
+  /**
+   * Schema 升级（5→6）重建前的备份：把旧缓存文件**原样**复制为
+   * `usage-agg-v1.json.v<old>.bak`（不删原文件、不改内容；新缓存落盘覆盖
+   * `usage-agg-v1.json` 后备份仍在）。只在 schemaVersion 不匹配时触发；
+   * 同一版本只备份一次（已存在则不覆盖，保证备份就是首次升级前的那份）。
+   */
+  private def backupStaleSchemaCache(): Unit =
+    if os.exists(cachePath) then
+      try
+        val root = io.circe.parser.parse(os.read(cachePath)).toOption.flatMap { j =>
+          j.hcursor.downField("schemaVersion").as[Int].toOption
+        }
+        root.foreach { v =>
+          if v != UsageAggCache.SchemaVersion then
+            val dest = baseDir / s"usage-agg-v1.json.v$v.bak"
+            if !os.exists(dest) then
+              java.nio.file.Files.copy(
+                cachePath.toNIO,
+                dest.toNIO,
+                java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
+              )
+              logger.warnSync("usage aggregate cache backed up before schema rebuild", "schema" -> v.toString, "backup" -> dest.last)
+        }
+      catch case NonFatal(e) => logger.warnSync("usage aggregate cache backup failed (rebuild continues)", "error" -> e.getMessage)
+
   private def cacheFileStamp: (Boolean, Long, Long) =
     if os.exists(cachePath) then (true, os.size(cachePath), os.mtime(cachePath))
     else (false, 0L, 0L)
@@ -787,6 +895,7 @@ class UsageRecordStore(baseDir: os.Path):
 
   private def loadOrRebuild(size: Long): UsageAggCacheFile =
     val zone = ZoneId.systemDefault()
+    backupStaleSchemaCache()
     val onDisk = readCacheFile()
     val valid = onDisk.filter { c =>
       invalidReason(c, size) match
