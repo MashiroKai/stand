@@ -48,6 +48,9 @@ import scala.util.Try
  */
 object MemoryDirectWriteGuard:
 
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.memory.writegate")
+  private val auditLogger = nebflow.shared.NebflowLogger.forName("stand.audit")
+
   /** Anti-harassment window (same key = same file path). */
   private val SuppressionWindowMs: Long = 24L * 60 * 60 * 1000
 
@@ -151,7 +154,9 @@ object MemoryDirectWriteGuard:
     val normalized = MemoryPaths.normalizePath(pathStr)
     val bases = MemoryPaths.globalBases
     val rootName = nebflow.actor.MainBotIdentity.Name
-    if bases.exists(b => normalized == s"$b/User.md") then Some("user")
+    if normalized.equalsIgnoreCase("AGENTS.md") || normalized.toLowerCase(java.util.Locale.ROOT).endsWith("/agents.md")
+    then Some("agents_doc")
+    else if bases.exists(b => normalized == s"$b/User.md") then Some("user")
     else if bases.exists(b => normalized == s"$b/Soul.md") then Some("agent")
     else if bases.exists(b => normalized.equalsIgnoreCase(s"$b/Memory.md")) then Some("index")
     else if bases.exists(b => normalized == s"$b/agents/$rootName/memory.md") then Some("agent")
@@ -181,6 +186,22 @@ object MemoryDirectWriteGuard:
     classify(pathStr) match
       case None => Right(())
       case Some("index") => validateIndex(projectedContent).left.map(message => ToolError(message))
+      case Some("agents_doc") =>
+        // AGENTS.md 规则目录长度闸（M1b）：硬顶 4KB / 40 行拒绝（零写入 + 审计），
+        // 超软线 2KB / 32 行放行 + WARN（提醒由 postWriteReminder 追加）。不参与
+        // 记忆收缩豁免（AGENTS.md 不是记忆预算层）。
+        MemoryBudget.agentsDocContentVerdict(projectedContent) match
+          case MemoryBudget.Exceeded(_, _) =>
+            auditLogger.warnSync(
+              s"[agents-doc-cap-reject] write refused path=$pathStr size=${MemoryBudget.agentsDocSizeLine(projectedContent)}"
+            )
+            Left(ToolError(MemoryBudget.agentsDocExceededMessage(projectedContent)))
+          case MemoryBudget.Warn(_, _, _) =>
+            logger.warnSync(
+              s"${MemoryWriteGate.WarnMarker} target='agents_doc' $pathStr size=${MemoryBudget.agentsDocSizeLine(projectedContent)} — write allowed; cleanup due"
+            )
+            Right(())
+          case MemoryBudget.Within => Right(())
       case Some(target) =>
         val projected = projectedContent.getBytes(StandardCharsets.UTF_8).length.toLong
         val exempt = MemoryWriteGate.shrinkExempt(preSizeBytes(pathStr), projected, shrinkChannel = true)
@@ -201,6 +222,20 @@ object MemoryDirectWriteGuard:
   def postWriteReminder(pathStr: String, nowMs: Long = System.currentTimeMillis()): String =
     classify(pathStr) match
       case None => ""
+      case Some("agents_doc") =>
+        val bytes = preSizeBytes(pathStr)
+        val content =
+          Try(new String(Files.readAllBytes(Paths.get(pathStr)), StandardCharsets.UTF_8)).getOrElse("")
+        val lines = MemoryBudget.agentsDocLineCount(content)
+        MemoryBudget.agentsDocVerdict(bytes, lines) match
+          case MemoryBudget.Within => ""
+          case _ =>
+            val key = s"agents_doc:$pathStr"
+            val last = Option(lastRemindedAt.get(key)).getOrElse(0L)
+            if nowMs - last < SuppressionWindowMs then ""
+            else
+              lastRemindedAt.put(key, nowMs)
+              agentsDocReminderText(pathStr, bytes, lines)
       case Some(target) =>
         val (soft, hard) = target match
           case "user" => (MemoryBudget.UserSoftBytes, MemoryBudget.UserHardBytes)
@@ -217,6 +252,13 @@ object MemoryDirectWriteGuard:
           else
             lastRemindedAt.put(key, nowMs)
             reminderText(pathStr, bytes, soft, hard)
+
+  /** AGENTS.md over-soft-line reminder (M1b): rule catalog, not memory. */
+  private def agentsDocReminderText(pathStr: String, bytes: Long, lines: Int): String =
+    s"""<system-reminder>
+       |AGENTS.md budget WARN: $pathStr is at $bytes bytes / $lines lines (soft line ${MemoryBudget.AgentsDocSoftBytes} bytes / ${MemoryBudget.AgentsDocSoftLines} lines; hard cap ${MemoryBudget.AgentsDocHardBytes} bytes / ${MemoryBudget.AgentsDocHardLines} lines — writes past the hard cap are refused).
+       |AGENTS.md is a short rule catalog, not memory: keep only short rule entries or links, move long explanations into linked docs, and delete work notes, lessons or task status now.
+       |</system-reminder>"""
 
   /** Reminder copy (§4.3 drafts: soft-line variant / hard-cap variant). */
   private def reminderText(pathStr: String, bytes: Long, soft: Long, hard: Long): String =

@@ -3607,7 +3607,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       else ToolExecResult(AgentCore.permissionWaitTimedOutMessage(afterMs), isError = true)
                     auditTimeout *> logToolStructured(call, toolCtx, r).as(r)
                   case AgentCore.PermissionWaitOutcome.Answered(approved) =>
-                    if approved then executeTool(call, toolCtx)
+                    if approved then
+                      // 审批放行的 Bash 写仍走权威文件守卫（M1b AGENTS.md 长度闸：
+                      // 超硬顶回滚 + 审计、超软线 WARN；其它文件/工具零行为变化）。
+                      withAuthoritativeFallbackGuard(call, toolCtx, resources, state, state.sessionId)(
+                        executeTool(call, toolCtx)
+                      )
                     else
                       // cu-align-1：写类用户拒绝 → 落审计行（拒绝不再计连败——熔断退役）。
                       val writeAudit: IO[Unit] =

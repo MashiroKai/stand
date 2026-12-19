@@ -321,4 +321,39 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
     }
   }
 
+  // PUT ⑤ M1b AGENTS.md 长度闸：人类编辑超硬顶（4KB / 40 行）拒绝并提示拆分到文档；
+  // 超软线（2KB / 32 行）仍允许保存（WARN）。
+  test("PUT: over hard cap (4KB / 40 lines) is rejected with a split-into-docs message and file is untouched") {
+    val ws = tempRoot / "ws-put-over-hard"
+    os.makeDir.all(ws)
+    mkProject("af-put-over-hard", ws).flatMap { _ =>
+      val before = os.read(ws / "AGENTS.md")
+      val overHard = (1 to 45).map(i => s"- rule $i with a long description").mkString("\n")
+      val body = io.circe.Json.obj("content" -> overHard.asJson)
+      run(authed(Request[IO](Method.PUT, Uri.unsafeFromString("/projects/af-put-over-hard/agent.md")).withEntity(body)))
+        .flatMap { resp =>
+          resp.as[io.circe.Json].map { j =>
+            assertEquals(resp.status, Status.BadRequest)
+            assertEquals(j.hcursor.downField("code").as[String].toOption, Some("AGENTS_DOC_BUDGET"))
+            val err = j.hcursor.downField("error").as[String].getOrElse("")
+            assert(err.contains("hard cap"), err)
+            assert(err.contains("linked docs") || err.contains("split"), err)
+            assertEquals(os.read(ws / "AGENTS.md"), before, "rejected save leaves AGENTS.md untouched")
+          }
+        }
+    }
+  }
+
+  test("PUT: over soft line (2KB / 32 lines) but under hard cap saves normally") {
+    val ws = tempRoot / "ws-put-over-soft"
+    os.makeDir.all(ws)
+    mkProject("af-put-over-soft", ws).flatMap { _ =>
+      val soft = (1 to 33).map(i => s"- rule $i").mkString("\n")
+      val body = io.circe.Json.obj("content" -> soft.asJson)
+      run(authed(Request[IO](Method.PUT, Uri.unsafeFromString("/projects/af-put-over-soft/agent.md")).withEntity(body)))
+        .flatMap(resp => IO(assertEquals(resp.status, Status.Ok)))
+        .flatMap { _ => IO(assertEquals(os.read(ws / "AGENTS.md"), soft)) }
+    }
+  }
+
 end ProjectAgentFileRoutesSpec
