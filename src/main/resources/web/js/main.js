@@ -2455,10 +2455,23 @@ onMessage('askPermission', (msg, view) => {
   // 去重——引擎现在把权限卡纳入 pending 快照/订阅重放（replayed:true），不去重 =
   // 每次重连在对话流里叠一张同 id 卡。
   notePermissionAskSeen(msg);
+  // 裁决卡可答批（2026-12-14）：HumanDecision 转人工卡的裁决载荷（title/question/
+  // detail/kind/options）此前在帧里就被丢弃（本 handler 只读工具权限字段 ⇒ 卡面退化
+  // 成通用「允许 ?」）。现在整体收进 decision 对象传给渲染器 + 随行落盘（非活动会话
+  // 腿），历史恢复/重放腿同形还原。旧帧（无 decisionEscalation）⇒ null ⇒ 既有面。
+  const decisionPayload = msg && msg.decisionEscalation
+    ? {
+      title: typeof msg.title === 'string' ? msg.title : '',
+      question: typeof msg.question === 'string' ? msg.question : '',
+      detail: typeof msg.detail === 'string' ? msg.detail : '',
+      kind: typeof msg.decisionKind === 'string' && msg.decisionKind ? msg.decisionKind : 'notify',
+      options: Array.isArray(msg.options) ? msg.options.map(o => String(o)) : []
+    }
+    : null;
   if (msg.replayed || msg.replaces) {
     if (view) {
       reclaimAskUserCards(view.dom.chat, msg.requestId);
-      renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+      renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail, decisionPayload);
       if (msg.timedOut) markPermissionCardTimedOut(msg.sessionId, msg.requestId);
     }
     // 无视图（非活动会话）：不再重复落盘（后端历史已有该行），快照清扫与重放腿
@@ -2466,11 +2479,11 @@ onMessage('askPermission', (msg, view) => {
     return;
   }
   if (view) {
-    renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+    renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail, decisionPayload);
     if (msg.timedOut) markPermissionCardTimedOut(msg.sessionId, msg.requestId);
   } else if (sid) {
     // Non-active session: persist so it can be restored on session switch
-    saveMsg({ type: 'askPermission', toolName: msg.toolName, summary: msg.summary, input: msg.input, dangerLevel: msg.dangerLevel, sourceAgent: msg.sourceAgent, sourceSession: msg.sourceSession, sourceTeam: msg.sourceTeam, requestId: msg.requestId, safetyMode: msg.safetyMode, retargetedFrom: msg.retargetedFrom, permDetail: msg.permDetail }, sid);
+    saveMsg({ type: 'askPermission', toolName: msg.toolName, summary: msg.summary, input: msg.input, dangerLevel: msg.dangerLevel, sourceAgent: msg.sourceAgent, sourceSession: msg.sourceSession, sourceTeam: msg.sourceTeam, requestId: msg.requestId, safetyMode: msg.safetyMode, retargetedFrom: msg.retargetedFrom, permDetail: msg.permDetail, ...(decisionPayload && { decision: decisionPayload }) }, sid);
   }
 });
 

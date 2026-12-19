@@ -65,6 +65,7 @@ function formatDiffInner(html) {
 
 /**
  * `.perm-cmd` 折叠/展开开关（折叠纪律单点：① 调用正文与 ①′ 真实 diff 正文共用）。
+ * 裁决卡可答批（2026-12-14）：导出给裁决卡详情折叠复用（同一实现，禁第二份折叠逻辑）。
  * 行数上限只在 CSS（`--perm-cmd-lines`），JS 只翻类名与开关文案 —— 折叠/展开不写
  * 第二份尺寸。
  * @param {HTMLElement} host 开关挂载点（与正文同容器，紧随正文之后）
@@ -74,7 +75,7 @@ function formatDiffInner(html) {
  * @param {(key: string, params?: Record<string, string|number>) => string} t
  * @returns {HTMLButtonElement}
  */
-function mountCmdFold(host, pre, lines, t) {
+export function mountCmdFold(host, pre, lines, t) {
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'perm-cmd-toggle';

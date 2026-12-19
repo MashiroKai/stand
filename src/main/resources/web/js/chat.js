@@ -114,7 +114,7 @@ import { applyTurnChrome, setComposerText } from './input/composer.js';
 import { withFocusKey } from './focusTrap.js';
 // 审批卡三要素（命令正文 / 为什么危险 / 作用域）单点 —— 报障批 2026-11-19。
 // live 渲染与两条历史重放腿共用同一个 builder，卡面形态不得分叉。
-import { permDetailFrom, renderPermDetail, writeFaceOf } from './permDetail.js';
+import { permDetailFrom, renderPermDetail, writeFaceOf, mountCmdFold } from './permDetail.js';
 export { formatDuration, formatLiveDuration, pickThinkingPhrase, createMsgFooterBadge, createDurationBadgeElement, renderDurationBadge } from './chat/durationBadges.js';
 // Pop 族合流（A 侧 pop-upgrade 批单源化）：`popArtifactFromInput` / `openPopArtifact`
 // 的再导出改由下方 A 侧 `./popArtifacts.js` 单源承担（chatSearch.js 既有 import 面
@@ -4281,7 +4281,14 @@ function formatHistoryAnswer(answerText) {
 }
 
 // ---------- Permission prompt ----------
-export function renderPermissionPrompt(toolName, summary, inputJson, permSessionId, dangerLevel, sourceAgent, sourceSession, sourceTeam, requestId, safetyMode, retargetedFrom, permDetail) {
+// 裁决卡可答批（2026-12-14）：第 13 参 `decision` = HumanDecision 转人工卡的裁决载荷
+// （`{title, question, detail, kind, options}`；普通工具权限卡 = null，逐字节走既有面）。
+// decision 在场 ⇒ 卡面 = 标题（.option-q 问句位）+ 问句全文（.perm-decision-question）
+// + 可折叠详情（.perm-cmd + mountCmdFold 既有折叠单点）+ 后端下发的选项（不再硬编
+// 允许/拒绝）；作答映射：选首项（继续）+ 确认 = approved:true，选「放弃」+ 确认 =
+// approved:false，取消键 = 本地收起不帧（沉默不是裁决——引擎侧绝不因超时/关卡触发
+// 唤醒或取消）。授权类 gate（无 decisionEscalation）不受任何影响。
+export function renderPermissionPrompt(toolName, summary, inputJson, permSessionId, dangerLevel, sourceAgent, sourceSession, sourceTeam, requestId, safetyMode, retargetedFrom, permDetail, decision) {
   const chat = activeView.dom.chat;
   const row = document.createElement('div');
   row.className = 'row ai';
@@ -4387,6 +4394,25 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
 
   const targetSid = permSessionId || activeView.sessionId;
 
+  // ── 裁决卡分流（decision 在场 = HumanDecision 转人工卡；工具权限卡走既有面）──
+  const isDecision = !!(decision && typeof decision.title === 'string' && decision.title.trim());
+  const decisionOptions = isDecision && Array.isArray(decision.options)
+    ? decision.options.map(o => String(o)).filter(s => s.trim())
+    : [];
+  // 裁决卡文案本地化（作者 2026-12-14 19:51 裁定「改成用户口吻」）：delegate-life 的
+  // 固定文案（标题 / 两个选项 / 白话说明）走 locale 键，中英文案同一处维护；引擎侧
+  // 中文原文仍在帧里（非 Web 消费方与日志用），这里只覆盖卡面。notify 档照旧用帧文字。
+  const isDelegateLife = isDecision && decision.kind === 'delegate-life';
+  const decisionLabels = isDelegateLife
+    ? [t('chat.decisionContinueRun'), t('chat.decisionAbandon')]
+    : decisionOptions;
+  // 作答映射的「继续」= 卡面**实际渲染**的首项（本地化后可能与帧里 options 文字不同，
+  // 所以必须比对渲染标签，不能比对帧里的原文）。
+  const decisionContinueLabel = decisionLabels[0] || t('chat.decisionContinue');
+  const decisionStuckText = isDelegateLife
+    ? t('chat.decisionStuck', { n: (decision.retryCount || 2) })
+    : (decision && typeof decision.question === 'string' ? decision.question : '');
+
   // 🔴 Silent auto-approve REMOVED (permshield F1, 2026-09-13): this is where
   // `state.bypassSessions` used to answer `permissionAnswer{approved:true}` for
   // the user with no interaction and no visible card. Per S1's backend
@@ -4399,9 +4425,14 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // Build the question text（命令正文已在三要素块里完整给出 ⇒ 问句只问「允许谁？」）
   // 写类卡（cu-write-card 批 · 样张）：问句按动词派生「允许这次桌面键入吗？」，
   // 允许键「允许执行」（写类是系统级动作，「允许」二字不足以说明批准的是什么）。
-  const questionText = writeFace
-    ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + writeFace.actionKey) })
-    : t('chat.allowTool', { tool: toolName });
+  // 裁决卡：问句位 = 标题（delegate-life 走 locale「这个任务卡住了，需要你决定」；
+  // notify 用帧内 title）——修前这里用不存在的 toolName 派生出通用「允许 ?」，
+  // title/question/detail 全被丢掉（缺陷一）。
+  const questionText = isDecision
+    ? escapeHtml(isDelegateLife ? t('chat.decisionTitle') : decision.title)
+    : writeFace
+      ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + writeFace.actionKey) })
+      : t('chat.allowTool', { tool: toolName });
 
   const allowLabel = writeFace ? t('chat.allowExecute') : t('chat.allow');
   const denyLabel = t('chat.deny');
@@ -4409,10 +4440,16 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // 卡上**没有任何事实块**（旧帧无 permDetail 且无可派生正文）时作为唯一信息回落 ——
   // 有事实块时它就是同一条调用的复述，不得再出现。
   const hasFacts = !!(detailInfo.command || detailInfo.reason || detailInfo.scope);
-  const permOptions = [
-    { label: allowLabel, desc: hasFacts ? '' : (summary || '') },
-    { label: denyLabel, desc: '' }
-  ];
+  // 裁决卡：选项 = 本地化后的标签（delegate-life = 继续运行/放弃任务；notify = 帧内单
+  // 「继续」），不再硬编允许/拒绝——按钮语义必须与引擎实际执行的动作一致（缺陷二）。
+  const permOptions = isDecision
+    ? (decisionLabels.length
+        ? decisionLabels.map(label => ({ label }))
+        : [{ label: decisionContinueLabel }])
+    : [
+      { label: allowLabel, desc: hasFacts ? '' : (summary || '') },
+      { label: denyLabel, desc: '' }
+    ];
   /* Permission escalation chain (Backend contract a56f7437; #5151 口径对齐):
      when the card's mode is one step below the tool's class, offer an upgrade
      option that approves this call AND changes the mode — the mode is the
@@ -4430,7 +4467,9 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
      (`AgentCore.askUserPermission` → `SharedResources.effectiveSafetyModeFor`). */
   let upgradeLabel = null;
   let upgradeMode = null;
-  if (toolName === 'stand plugin mount') {
+  if (isDecision) {
+    // 裁决卡没有档位升级梯——按钮 = 后端 options，作答映射见下方 approved。
+  } else if (toolName === 'stand plugin mount') {
     /* 2026-12-12（插件挂载审批统一批，作者令「插件加载改为跟权限卡一样，如果全部放行
        之后，就应该不弹卡」）：`stand plugin mount` 是宿主合成的会话级动作卡，引擎侧
        判定（`ToolReversibility.askReason`）在全部放行档**根本不出卡** ⇒ 这张卡只可能
@@ -4456,7 +4495,11 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   const items = [{
     question: questionText,
     options: permOptions,
-    otherAttach: false
+    otherAttach: false,
+    // 裁决卡禁「其他…」自由输入（裁决卡可答批 2026-12-14）：Other 文本会写进
+    // answers[0] ⇒ 按「非首项」映射成 approved:false ⇒ delegate-life 卡上误触
+    // 取消 delegate。裁决卡的答案只有卡上那几个显式选项，禁死路自由文本。
+    ...(isDecision ? { allowOther: false, freeInput: false } : {})
   }];
   const cardBox = showOptions(bubble, items, (answers) => {
     // permcard 批（2026-12-01，#3619）：点击闸（终局兜底；正常路径 = 快照清扫已先行
@@ -4471,8 +4514,12 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     }
     // approved only on Allow or the upgrade option (Other/custom text stays
     // non-approving, same as the pre-escalation semantics).
-    const approved = answers[0] === allowLabel || (upgradeLabel !== null && answers[0] === upgradeLabel);
-    const doUpgrade = approved && upgradeMode && answers[0] === upgradeLabel ? upgradeMode : null;
+    // 裁决卡：approved = 选中的是首选项（「继续」）——第二项「放弃」= approved:false
+    // ⇒ 引擎侧 DelegateDecisionActions 消费（true = 唤醒 / false = 取消该 delegate）。
+    const approved = isDecision
+      ? answers[0] === decisionContinueLabel
+      : answers[0] === allowLabel || (upgradeLabel !== null && answers[0] === upgradeLabel);
+    const doUpgrade = !isDecision && approved && upgradeMode && answers[0] === upgradeLabel ? upgradeMode : null;
     // ③ 重连窗口（作者 2026-12-12）：WS 不在 OPEN ⇒ 入队 + 卡面待发送态，行**不摘**
     // （补发成功后由 onSent 摘行 —— 修前整帧丢失而卡照常消失）。
     const sentAllow = sendAnswerFrame({ type: 'permissionAnswer', sessionId: targetSid, approved, ...(requestId && { requestId }), ...(doUpgrade && { upgradeMode: doUpgrade }) }, {
@@ -4505,6 +4552,14 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     if (sentAllow) row.remove();
     window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
   }, t('chat.confirm'), () => {
+    // 裁决卡：取消键 = 本地收起，**不发帧**——沉默不是裁决（引擎侧对超时/关卡一律
+    // 零动作）；「放弃」必须走显式选项 + 确认（approved:false）才会下达取消。
+    // 权限卡照旧：取消 = 拒绝腿（既有语义不变）。
+    if (isDecision) {
+      if (requestId) removePendingAsk(requestId);
+      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
+      return;
+    }
     // permcard 批（2026-12-01，#3619）：拒绝腿同一点击闸——超时/撤回的死卡点了拒绝
     // 同样不发帧、不摘行，锁卡 + 明确反馈。
     if (requestId && isAskCertainlyClosed(requestId)) {
@@ -4529,7 +4584,38 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // 再往下才是「允许 Bash？」与选项 —— 先看清事实，再作答。
   // 同一事实只落一处：Write/Edit 的正文（内容 / -+ 行）由本块唯一给出，原先并列的
   // `permissionDetails` 第二份「完整区」已退役（见 permissionDetails.js 删除批注）。
-  if (cardBox && cardBox.firstElementChild) {
+  // 裁决卡：不渲染工具三要素（无工具调用可解析），改渲染自己的事实面——问句全文
+  // （完整可见）+ 详情折叠块（mountCmdFold 既有折叠单点，默认 6 行，展开不截断）。
+  // 不用成排灰色小字 kv 堆卡面（作者 2026-12-14 报障点）。
+  // 作者 2026-12-14 19:51（改用户口吻）：delegate-life 卡面只留一句白话（发生了什么 +
+  // 两个选择的后果，locale 模板 `chat.decisionStuck`，次数 = 帧内 retryCount）；
+  // 空烧判定/冻结机制/worktree/段键等机制词语只进日志，**不上卡面**——detail 不渲染。
+  // notify 档照旧：帧内 question + 折叠 detail。
+  if (isDecision && cardBox) {
+    const facts = document.createElement('div');
+    facts.className = 'perm-decision-facts';
+    if (decisionStuckText && decisionStuckText.trim()) {
+      const qLine = document.createElement('div');
+      qLine.className = 'perm-decision-question';
+      qLine.textContent = decisionStuckText;
+      facts.appendChild(qLine);
+    }
+    if (!isDelegateLife && typeof decision.detail === 'string' && decision.detail.trim()) {
+      const detailPre = document.createElement('pre');
+      detailPre.className = 'perm-cmd';
+      detailPre.textContent = decision.detail;
+      detailPre.tabIndex = 0;
+      detailPre.setAttribute('aria-label', t('perm.detail.expand', { lines: decision.detail.split('\n').length }));
+      facts.appendChild(detailPre);
+      mountCmdFold(facts, detailPre, decision.detail.split('\n').length, t);
+    }
+    // 裁决卡的标题（.option-q 问句位）必须**居首**——事实块（问句全文 + 折叠详情）
+    // 插到标题之后、选项之前；普通权限卡仍按既有口径插在最前（事实 → 「允许 Bash？」）。
+    const titleEl = cardBox.querySelector('.option-q');
+    if (titleEl) titleEl.insertAdjacentElement('afterend', facts);
+    else if (cardBox.firstElementChild) cardBox.insertBefore(facts, cardBox.firstElementChild);
+    else cardBox.appendChild(facts);
+  } else if (cardBox && cardBox.firstElementChild) {
     renderPermDetail(cardBox, detailInfo, t, { before: cardBox.firstElementChild, labelShown: level >= 2 && !!riskLabel });
   } else if (cardBox) {
     renderPermDetail(cardBox, detailInfo, t, { labelShown: level >= 2 && !!riskLabel });
