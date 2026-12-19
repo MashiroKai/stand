@@ -1,8 +1,6 @@
 # Worktree Manifest — 独立App段2M手机端套壳（iOS 优先）
 
----
-
-# 以下为基线 `feat/base`（ecd4b475d）自带的历史 Manifest 原文（5429 先例：逐任务流程文档并存，未经改写）
+（本节为本批（段2M）记录；文末另附基线 `feat/base`（ecd4b475d）自带的历史 Manifest 原文——5429 先例：逐任务流程文档并存，未经改写。）
 
 
 - Branch: `feat/app-stage2m-mobile-shell-20261220`（worktree `.stand/worktrees/app-stage2m-mobile-shell-20261220`，基线 `feat/base` @ `ecd4b475d`；未合入、未 push）
