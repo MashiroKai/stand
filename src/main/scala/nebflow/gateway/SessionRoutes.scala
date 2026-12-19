@@ -5,7 +5,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.BotStore
+import nebflow.core.{BotStore, SessionStore}
 import nebflow.shared.UiMessage
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -169,8 +169,27 @@ private[gateway] object SessionRoutes:
               else WsSessionChatHandlers.clampHistoryLimit(rawLimit.flatMap(_.toIntOption))
             val offset =
               if latest then -1 else req.params.get("offset").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(0)
-            sessionStore.getUiMessages(sessionId, offset, limit).flatMap { case (messages, total) =>
-              val start0 = if latest then math.max(0, total - limit) else math.min(offset, total)
+            // 裁定 ⑥（#5317 B2）：REST 历史口与 WS 共用全局序号（归档段 + 活跃窗口），
+            // `total = archivedCount + windowLen`；旧字段语义/字节裁剪规则不变，新增
+            // 的归档元数据字段为增量（旧客户端忽略即可）。
+            val pageIo: IO[(List[UiMessage], Int, Int, SessionStore.HistoryMeta)] =
+              if latest then
+                sessionStore.getHistoryPageWithMeta(sessionId, limit, None).map { r =>
+                  val meta = SessionStore.HistoryMeta(
+                    r.total,
+                    r.archivedCount,
+                    r.lostBefore,
+                    r.lostBeforeUnknown,
+                    r.windowBaseOrdinal,
+                    r.archiveDegraded
+                  )
+                  (r.messages, r.total, r.offset, meta)
+                }
+              else
+                sessionStore.getHistoryRangeWithMeta(sessionId, offset, limit).map { case (msgs, meta) =>
+                  (msgs, meta.total, math.min(offset, meta.total), meta)
+                }
+            pageIo.flatMap { case (messages, total, start0, meta) =>
               val (kept, dropped) =
                 if unlimited then (messages, 0) // 本地直连批量导出面：保持不限量
                 else trimHistoryMessagesToBytes(messages, HistoryResponseByteCap)
@@ -186,7 +205,12 @@ private[gateway] object SessionRoutes:
                   "limit" -> limit.asJson,
                   "hasMore" -> (start + returned < total).asJson,
                   "truncated" -> (dropped > 0).asJson,
-                  "byteCap" -> HistoryResponseByteCap.asJson
+                  "byteCap" -> HistoryResponseByteCap.asJson,
+                  "archivedCount" -> meta.archivedCount.asJson,
+                  "lostBefore" -> meta.lostBefore.fold(Json.Null)(_.asJson),
+                  "lostBeforeUnknown" -> meta.lostBeforeUnknown.asJson,
+                  "windowBaseOrdinal" -> meta.windowBaseOrdinal.asJson,
+                  "archiveDegraded" -> meta.archiveDegraded.asJson
                 )
               )
             }
