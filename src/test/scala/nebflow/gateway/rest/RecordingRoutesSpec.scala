@@ -704,6 +704,134 @@ class RecordingRoutesSpec extends CatsEffectSuite:
       os.remove.all(tmp)
       RecordingPanel.reset().unsafeRunSync()
   }
+
+  test("删除运行中/排队中的录音：409 ALREADY_RUNNING，不取消也不删记录；终态仍可删") {
+    val tmp = os.temp.dir(prefix = "rec-del-running-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions, _) <- makeApi(tmp)
+        acc <- sessions.create("acc-del", GatewaySessionStore.OriginRelayMint, "test")
+        base = RecordingRecord.fresh(
+          title = "进行中的录音",
+          audioPath = None,
+          sourceUrl = None,
+          mimeType = None,
+          sizeBytes = None,
+          hotwords = Nil,
+          projectId = None,
+          nowMs = System.currentTimeMillis()
+        )
+        statuses = List(RecordingStatus.Queued, RecordingStatus.Submitting, RecordingStatus.Running)
+        _ <- statuses.traverse_ { st =>
+          val rec = base.copy(id = RecordingRecord.newId(), status = st)
+          for
+            saved <- RecordingStore.save(rec)
+            owned <- OwnerStore
+              .forDataRoot(tmp.toNIO)
+              .createResource("recording", saved.id, Credential.ViaSession(acc))
+            _ = assert(owned, s"owner row must be written for ${saved.id}")
+            resp <- api(
+              Request[IO](Method.DELETE, Uri.unsafeFromString(s"/recordings/${saved.id}"))
+                .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+            ).value
+            _ = assertEquals(resp.map(_.status), Some(Status.Conflict), s"status=$st")
+            body <- resp.get.as[Json]
+            _ = assertEquals(body.hcursor.downField("code").as[String], Right("ALREADY_RUNNING"))
+            still <- RecordingStore.read(saved.id)
+            _ = assert(still.isDefined, s"record must still exist for $st")
+            _ = assertEquals(still.map(_.status), Some(st))
+          yield ()
+        }
+        done = base.copy(id = RecordingRecord.newId(), status = RecordingStatus.Completed)
+        savedDone <- RecordingStore.save(done)
+        _ <- OwnerStore
+          .forDataRoot(tmp.toNIO)
+          .createResource("recording", savedDone.id, Credential.ViaSession(acc))
+        del <- jsonReq(api, Method.DELETE, s"/recordings/${savedDone.id}", Json.Null, acc)
+        _ = assertEquals(del.hcursor.downField("ok").as[Boolean], Right(true))
+        gone <- RecordingStore.read(savedDone.id)
+        _ = assert(gone.isEmpty, "completed record must be deleted")
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
+
+  test("PATCH 改名：trim 生效并刷新 updatedAtMs；空/超长/缺失/非字符串/越权按口径拒绝") {
+    val tmp = os.temp.dir(prefix = "rec-rename-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions, _) <- makeApi(tmp)
+        acc <- sessions.create("acc-rename", GatewaySessionStore.OriginRelayMint, "test")
+        base = RecordingRecord.fresh(
+          title = "旧标题",
+          audioPath = None,
+          sourceUrl = None,
+          mimeType = None,
+          sizeBytes = None,
+          hotwords = Nil,
+          projectId = None,
+          nowMs = System.currentTimeMillis() - 5000L
+        )
+        saved <- RecordingStore.save(base.copy(status = RecordingStatus.Completed))
+        _ <- OwnerStore
+          .forDataRoot(tmp.toNIO)
+          .createResource("recording", saved.id, Credential.ViaSession(acc))
+        patched <- jsonReq(api, Method.PATCH, s"/recordings/${saved.id}", Json.obj("title" -> "  新标题  ".asJson), acc)
+        _ = assertEquals(patched.hcursor.downField("recording").downField("title").as[String], Right("新标题"))
+        _ = assert(
+          patched
+            .hcursor
+            .downField("recording")
+            .downField("updatedAtMs")
+            .as[Long]
+            .toOption
+            .exists(_ >= saved.updatedAtMs),
+          "updatedAtMs must be refreshed"
+        )
+        // `fresh` 与 PATCH 共用同一长度上限。
+        _ = assertEquals(
+          RecordingRecord
+            .fresh("x" * 500, None, None, None, None, Nil, None, 0L)
+            .title
+            .length,
+          RecordingRecord.TitleMaxLength
+        )
+        badCases = List(
+          Json.obj(),
+          Json.obj("title" -> "   ".asJson),
+          Json.obj("title" -> ("x" * (RecordingRecord.TitleMaxLength + 1)).asJson),
+          Json.obj("title" -> 42.asJson)
+        )
+        _ <- badCases.traverse_ { payload =>
+          api(
+            Request[IO](Method.PATCH, Uri.unsafeFromString(s"/recordings/${saved.id}"))
+              .withEntity(payload)
+              .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          ).value.flatMap { resp =>
+            IO(assertEquals(resp.map(_.status), Some(Status.BadRequest), s"payload=$payload"))
+          }
+        }
+        unchanged <- RecordingStore.read(saved.id)
+        _ = assertEquals(unchanged.map(_.title), Some("新标题"))
+        other <- sessions.create("acc-rename-other", GatewaySessionStore.OriginRelayMint, "test")
+        cross <- api(
+          Request[IO](Method.PATCH, Uri.unsafeFromString(s"/recordings/${saved.id}"))
+            .withEntity(Json.obj("title" -> "越权改名".asJson))
+            .addCookie(GatewaySessionStore.CookieName, other.sessionId)
+        ).value
+        _ = assertEquals(cross.map(_.status), Some(Status.NotFound))
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
 end RecordingRoutesSpec
 
 object RecordingRoutesSpec:
