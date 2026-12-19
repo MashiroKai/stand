@@ -149,6 +149,16 @@ object PluginRegistry:
   val CanonicalSchema = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 
   /**
+   * M2（SPEC §2.2/§2.3，Q2 裁定）：Stand 公开 schema 1.1.0 —— 1.0.0 的超集，
+   * 在 1.0.0 之上扩展 `kind` / `engines` / `contributes.viewers`（内联 viewer
+   * 声明）。1.1.0 的 `mcp.json` 仍使用 1.0.0 canonical（`CanonicalMcpSchema`）。
+   */
+  val StandSchema110 = "https://mystand.space/schemas/plugin/1.1.0/plugin.schema.json"
+
+  /** 装载接受的 manifest `$schema` 集合（旧 1.0.0 包零改动；未知版本仍拒载）。 */
+  val AcceptedSchemas: Set[String] = Set(CanonicalSchema, StandSchema110)
+
+  /**
    * §7.2.1 canonical mcp.json $schema。缺失/非 canonical → MCP 组件 invalid
    * （插件继续装载其余组件，§6.2 边界）。
    */
@@ -187,7 +197,10 @@ object PluginRegistry:
     // 插件系统 SPEC §2.1/§2.2 M1（零 $schema 变更）：`kind`（能力面声明，字符串或
     // 数组，缺省按内容推断）与 `engines`（兼容下限，如 {"stand":">=2026.12.0"}）。
     "kind",
-    "engines"
+    "engines",
+    // M2（SPEC §2.2，schema 1.1.0）：内联贡献面 `contributes.viewers`（与
+    // org.nebflow/viewers.json 二选一；冲突取 contributes + 告警）。
+    "contributes"
   )
 
   /** M1 `kind` 合法取值（能力面，多值）。 */
@@ -1118,10 +1131,10 @@ object PluginRegistry:
       schema = c.downField("$schema").as[String].toOption.getOrElse("")
       _ <- pass(schema.nonEmpty, name0 -> "manifest missing required field '$schema' (§5.3)")
       _ <- pass(
-        schema == CanonicalSchema,
+        AcceptedSchemas.contains(schema),
         name0 ->
-          (s"unsupported Agent Plugins version: '$schema' is not the canonical 1.0.0 identifier " +
-            s"($CanonicalSchema) — client MUST reject (§5.2) (PLUGIN_SCHEMA_UNSUPPORTED)")
+          (s"unsupported Agent Plugins version: '$schema' is not an accepted identifier " +
+            s"(1.0.0 $CanonicalSchema | 1.1.0 $StandSchema110) — client MUST reject (§5.2) (PLUGIN_SCHEMA_UNSUPPORTED)")
       )
 
       // name：必填 + §5.5 命名约束（违反 = manifest invalid → 拒载）
@@ -1379,24 +1392,52 @@ object PluginRegistry:
               None
             else Some(d)
         end match
-      viewerContributions <- viewersPath match
-        case None => (Right(None): Either[(String, String), Option[Json]])
-        case Some(p) =>
-          val size = os.size(p)
-          if size > MaxViewerDeclarationBytes then
-            warnings +=
-              s"viewers.json is $size bytes, over the $MaxViewerDeclarationBytes-byte inline declaration cap — viewer contribution ignored (serve heavy executor assets via /api/plugin-assets, not the control plane)"
-            (Right(None): Either[(String, String), Option[Json]])
-          else
-            io.circe.parser.parse(os.read(p)) match
-              case Left(err) =>
-                warnings += s"viewers.json unparseable (${err.message}) — viewer contribution ignored"
-                (Right(None): Either[(String, String), Option[Json]])
-              case Right(vjson) if !vjson.isObject =>
-                warnings += s"viewers.json must contain a top-level object — viewer contribution ignored"
-                (Right(None): Either[(String, String), Option[Json]])
-              case Right(vjson) =>
-                (Right(Some(vjson)): Either[(String, String), Option[Json]])
+      // M2（SPEC §2.2/§2.3，Q2）：schema 1.1.0 允许 `contributes.viewers` 内联声明
+      // （与 org.nebflow/viewers.json 的 viewers[] 同数组形状）。与 sidecar 二选一；
+      // 冲突时以 contributes 为准并告警。上限/畸形降级路径与 sidecar 同款（组件级降级）。
+      inlineViewers =
+        c.downField("contributes").focus match
+          case Some(cj) if cj.isObject =>
+            cj.hcursor.downField("viewers").focus match
+              case Some(vj) if vj.isArray =>
+                val wrapped = Json.obj("schema" -> 1.asJson, "viewers" -> vj)
+                val size = wrapped.noSpaces.length
+                if size > MaxViewerDeclarationBytes then
+                  warnings +=
+                    s"contributes.viewers is $size bytes, over the $MaxViewerDeclarationBytes-byte inline declaration cap — viewer contribution ignored"
+                  None
+                else
+                  if viewersPath.isDefined then
+                    warnings += "both contributes.viewers and a viewers sidecar (org.nebflow/viewers.json) are present — contributes.viewers wins"
+                  Some(wrapped)
+              case Some(_) =>
+                warnings += "manifest field 'contributes.viewers' must be an array — ignored"
+                None
+              case None => None
+          case Some(_) =>
+            warnings += "manifest field 'contributes' must be an object — ignored"
+            None
+          case None => None
+      viewerContributions <- inlineViewers match
+        case Some(vjson) => (Right(Some(vjson)): Either[(String, String), Option[Json]])
+        case None => viewersPath match
+          case None => (Right(None): Either[(String, String), Option[Json]])
+          case Some(p) =>
+            val size = os.size(p)
+            if size > MaxViewerDeclarationBytes then
+              warnings +=
+                s"viewers.json is $size bytes, over the $MaxViewerDeclarationBytes-byte inline declaration cap — viewer contribution ignored (serve heavy executor assets via /api/plugin-assets, not the control plane)"
+              (Right(None): Either[(String, String), Option[Json]])
+            else
+              io.circe.parser.parse(os.read(p)) match
+                case Left(err) =>
+                  warnings += s"viewers.json unparseable (${err.message}) — viewer contribution ignored"
+                  (Right(None): Either[(String, String), Option[Json]])
+                case Right(vjson) if !vjson.isObject =>
+                  warnings += s"viewers.json must contain a top-level object — viewer contribution ignored"
+                  (Right(None): Either[(String, String), Option[Json]])
+                case Right(vjson) =>
+                  (Right(Some(vjson)): Either[(String, String), Option[Json]])
 
       // M1（SPEC §2.3）：把 viewers.json 规范化为 ViewerContribution[]（id 缺省取
       // name、fullId = <plugin>/<id>、extensions 小写带点、未知权限剔除、entry
