@@ -573,7 +573,10 @@ function botSessionFallbackSummary(s, botMatch) {
 
 function getActiveDraftKey() {
   if (modalEls && modalEls.conv) return convDraftKey(modalEls.conv);
-  if (!isMobileLayer() && state.currentSession) return draftKeyForSession(state.currentSession);
+  // b88ba9d92 起活跃会话的 [草稿] 标签隐藏（草稿已在输入框里可见）；原写
+  // `state.currentSession` 是死分支（state 上只有 activeSessionId），桌面端
+  // 活跃 bot 会话因此仍显示重复标签 —— S0-3 走查修正属性名。
+  if (!isMobileLayer() && state.activeSessionId) return draftKeyForSession(state.activeSessionId);
   return '';
 }
 

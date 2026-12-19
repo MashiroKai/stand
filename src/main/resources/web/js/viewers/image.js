@@ -289,8 +289,12 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
     // itself — a dropped host connection (relay tunnel flap) fails the
     // /api/nf-file fetch exactly like a broken file does. Say both, and give
     // a manual retry (the automatic re-mint above already ran once).
-    let reason = 'Could not load the image. The host connection may have dropped, or the file is not a valid image format.';
-    if (size && size < 500) reason += ` (File is only ${size} bytes — likely an error page or placeholder, not a real image.)`;
+    // 离线（S0-3）时明确说明网络不可用，而不是把原因含糊归到「连接可能断了/文件损坏」。
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    let reason = offline
+      ? t('canvas.loadOffline')
+      : 'Could not load the image. The host connection may have dropped, or the file is not a valid image format.';
+    if (!offline && size && size < 500) reason += ` (File is only ${size} bytes — likely an error page or placeholder, not a real image.)`;
     renderCanvasError(pane, {
       kind: 'viewer-error',
       tone: 'error',

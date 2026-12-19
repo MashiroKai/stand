@@ -269,6 +269,16 @@ function nfPathOf(src) {
   return p === null ? '' : p;
 }
 
+/** 离线判定（S0-3 判据「未浏览媒体给明确离线提示」）：浏览器明确离线时
+ *  取图失败不是文件坏了，而是网络不可用 —— 文案要说明原因，别只说「加载失败」。
+ *  `navigator.onLine === false` 才走离线文案（与 ws.js isBrowserOffline 同口径的
+ *  无法区分网络不可达时的保守侧：在线但主机不可达仍按既有 loadError）。 */
+function loadErrorText() {
+  return (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ? t('lightbox.loadOffline')
+    : t('lightbox.loadError');
+}
+
 /** True when `src` is the contentWindow of a frame THIS APP renders: a chat
  *  Card iframe (`data-nf-card-id`) or a Canvas HTML viewer iframe
  *  (`data-nf-canvas-html`).
@@ -1168,7 +1178,7 @@ async function runOriginalLoad() {
     if (mySeq !== origSeq || seqAtStart !== openSeq) return;
     setOriginError();
     statusEl.className = 'nf-lightbox-status error';
-    statusEl.textContent = t('lightbox.loadError');
+    statusEl.textContent = loadErrorText();
     statusEl.style.display = '';
   }
 }
@@ -1219,7 +1229,7 @@ function presentImage(src, alt, path, opts) {
   const fail = () => {
     if (seq !== openSeq) return;
     statusEl.className = 'nf-lightbox-status error';
-    statusEl.textContent = t('lightbox.loadError');
+    statusEl.textContent = loadErrorText();
     statusEl.style.display = '';
   };
   /** 既有直取腿（C2-20 语义逐字：本腿永远新铸票据、字节自取）——现在只由账本腿
@@ -1684,7 +1694,7 @@ function loadGalleryAv(item, media, seq) {
   let attempt = 0;
   const fail = () => {
     if (seq !== galSlideSeq) return;
-    statusEl.textContent = t('lightbox.loadError');
+    statusEl.textContent = loadErrorText();
     statusEl.className = 'nf-lightbox-status error';
     statusEl.style.display = '';
   };
@@ -1923,7 +1933,7 @@ function galGo(i) {
   const fail = () => {
     if (seq !== galSlideSeq) return;
     statusEl.className = 'nf-lightbox-status error';
-    statusEl.textContent = t('lightbox.loadError');
+    statusEl.textContent = loadErrorText();
   };
   const s = typeof item.src === 'string' ? item.src : '';
   if (s) return apply(s, item.path || nfPathOf(s));
