@@ -7,11 +7,14 @@ import com.comcast.ip4s.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.llm.{ModelCatalog, ModelCatalogRefresh, ModelCatalogRefreshConfig}
+import nebflow.net.{FetchError, FetchOk}
 import nebflow.shared.*
 import org.http4s.ember.server.EmberServerBuilder
 import org.http4s.implicits.*
 
 import java.net.{HttpURLConnection, ServerSocket, SocketTimeoutException, URI}
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * `POST /api/provider/model-info` 路由契约 spec（provider-model-autofill 批 B）：
@@ -24,13 +27,23 @@ class ModelCatalogRouteSpec extends FunSuite:
 
   private val AuthToken = "fixture-model-info-auth"
 
+  private def noRefreshFetcher: ModelCatalogRefresh.Fetcher =
+    (_, _) => Left(FetchError.Transport(new java.net.ConnectException("refresh disabled in spec"), "direct"))
+
   /** 起一个隔离的 RestApiRoutes + EmberServer，把 request 助手交给测试体。 */
-  private def runWithRoutes[A](config: NebflowServiceConfig)(
+  private def runWithRoutes[A](
+    config: NebflowServiceConfig,
+    refresh: Option[(ModelCatalogRefreshConfig, ModelCatalogRefresh.Fetcher)] = None
+  )(
     f: ((String, String, Option[String]) => IO[(Int, String, Map[String, List[String]])]) => IO[A]
   ): A =
     val root = os.temp.dir(prefix = "model-info-http-")
     val original = PathUtil.dataRoot
     PathUtil.setDataRoot(root)
+    ModelCatalog.resetToSeed()
+    refresh match
+      case Some((cfg, fetcher)) => ModelCatalogRefresh.installForTest(cfg, fetcher)
+      case None => ModelCatalogRefresh.installForTest(ModelCatalogRefreshConfig(enabled = false), noRefreshFetcher)
     try
       val configRef = Ref.unsafe[IO, NebflowServiceConfig](config)
       val routes = new RestApiRoutes(
@@ -76,6 +89,8 @@ class ModelCatalogRouteSpec extends FunSuite:
         }
         .unsafeRunSync()
     finally
+      ModelCatalogRefresh.resetForTest()
+      ModelCatalog.resetToSeed()
       PathUtil.setDataRoot(original)
       os.remove.all(root)
 
@@ -197,6 +212,103 @@ class ModelCatalogRouteSpec extends FunSuite:
         yield ()
       }
     finally trap.close()
+  }
+
+  test("gateway alias UTSC/deepseek-flash hits the canonical catalog entry via the route") {
+    runWithRoutes(NebflowServiceConfig()) { request =>
+      val payload = """{"models":["UTSC/deepseek-flash","UTSC/qwen3.8-flash-next"]}"""
+      for
+        resp <- request("/provider/model-info", payload, Some(AuthToken))
+        (status, body, _) = resp
+        _ <- IO {
+          assertEquals(status, 200, s"body=$body")
+          val models = parseModels(body)
+          assertEquals(models.keys.toSet, Set("UTSC/deepseek-flash", "UTSC/qwen3.8-flash-next"))
+          val ds = models("UTSC/deepseek-flash").getOrElse(fail("missing alias entry"))
+          assertEquals(ds.hcursor.downField("matchedId").as[String].toOption, Some("deepseek-flash"))
+          assertEquals(ds.hcursor.downField("contextLength").as[Long].toOption, Some(1000000L))
+          assertEquals(ds.hcursor.downField("maxOutputTokens").as[Long].toOption, Some(384000L))
+          assertEquals(ds.hcursor.downField("vision").as[Boolean].toOption, Some(true))
+          val qwen = models("UTSC/qwen3.8-flash-next").getOrElse(fail("missing alias entry"))
+          assertEquals(qwen.hcursor.downField("matchedId").as[String].toOption, Some("qwen3-8-flash-next"))
+          assertEquals(qwen.hcursor.downField("contextLength").as[Long].toOption, Some(262144L))
+        }
+      yield ()
+    }
+  }
+
+  test("local hit performs zero outbound refreshes even when refresh is enabled") {
+    val calls = new AtomicInteger(0)
+    val fetcher: ModelCatalogRefresh.Fetcher = (_, _) =>
+      calls.incrementAndGet()
+      Left(FetchError.Transport(new java.net.ConnectException("must not be called"), "direct"))
+    val refreshCfg = ModelCatalogRefreshConfig(enabled = true, ttlSec = 600L, timeoutMs = 4000L, minEntries = 1)
+    runWithRoutes(NebflowServiceConfig(), Some((refreshCfg, fetcher))) { request =>
+      for
+        resp <- request("/provider/model-info", """{"models":["gpt-5.5"]}""", Some(AuthToken))
+        (status, body, _) = resp
+        _ <- IO {
+          assertEquals(status, 200, s"body=$body")
+          assert(body.contains("\"matchedId\":\"gpt-5-5\""), s"body=$body")
+          assertEquals(calls.get(), 0, "a local hit must never trigger the refresh fetcher")
+        }
+      yield ()
+    }
+  }
+
+  test("miss + TTL expired triggers exactly one refresh and the second lookup returns the new entry") {
+    val calls = new AtomicInteger(0)
+    val fixtureBody =
+      """{"acme":{"models":{"fixture-model-route":{"limit":{"context":222000,"output":9000},"modalities":{"input":["text","image"]}}}}}"""
+    val fetcher: ModelCatalogRefresh.Fetcher = (_, _) =>
+      calls.incrementAndGet()
+      Right(FetchOk(fixtureBody, "direct", fixtureBody.length, 2L))
+    val refreshCfg = ModelCatalogRefreshConfig(enabled = true, ttlSec = 600L, timeoutMs = 4000L, minEntries = 1)
+    runWithRoutes(NebflowServiceConfig(), Some((refreshCfg, fetcher))) { request =>
+      val payload = """{"models":["fixture-model-route"]}"""
+      for
+        first <- request("/provider/model-info", payload, Some(AuthToken))
+        (status1, body1, _) = first
+        _ <- IO {
+          assertEquals(status1, 200, s"body=$body1")
+          val models = parseModels(body1)
+          val entry = models("fixture-model-route").getOrElse(fail(s"missing refreshed entry: $body1"))
+          assertEquals(entry.hcursor.downField("matchedId").as[String].toOption, Some("fixture-model-route"))
+          assertEquals(entry.hcursor.downField("contextLength").as[Long].toOption, Some(222000L))
+          assertEquals(entry.hcursor.downField("maxOutputTokens").as[Long].toOption, Some(9000L))
+          assertEquals(entry.hcursor.downField("vision").as[Boolean].toOption, Some(true))
+          assertEquals(calls.get(), 1)
+        }
+        second <- request("/provider/model-info", payload, Some(AuthToken))
+        (status2, body2, _) = second
+        _ <- IO {
+          assertEquals(status2, 200, s"body=$body2")
+          assert(parseModels(body2).keys.toSet.contains("fixture-model-route"))
+          assertEquals(calls.get(), 1, "within TTL a second miss must not hit upstream again")
+        }
+      yield ()
+    }
+  }
+
+  test("refresh failure still returns 200 with local hits only and never 5xx") {
+    val calls = new AtomicInteger(0)
+    val fetcher: ModelCatalogRefresh.Fetcher = (_, _) =>
+      calls.incrementAndGet()
+      Left(FetchError.Transport(new java.net.ConnectException("offline"), "direct"))
+    val refreshCfg = ModelCatalogRefreshConfig(enabled = true, ttlSec = 600L, timeoutMs = 4000L, minEntries = 1)
+    val payload = """{"models":["gpt-5.5","unknown-refresh-model-xyz"]}"""
+    runWithRoutes(NebflowServiceConfig(), Some((refreshCfg, fetcher))) { request =>
+      for
+        resp <- request("/provider/model-info", payload, Some(AuthToken))
+        (status, body, _) = resp
+        _ <- IO {
+          assertEquals(status, 200, s"body=$body")
+          val models = parseModels(body)
+          assertEquals(models.keys.toSet, Set("gpt-5.5"), "unknown id stays absent after a failed refresh")
+          assertEquals(calls.get(), 1)
+        }
+      yield ()
+    }
   }
 
   test("malformed body does not 5xx (treated as no ids)") {

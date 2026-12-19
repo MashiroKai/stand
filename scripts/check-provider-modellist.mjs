@@ -119,6 +119,8 @@ const PROVIDERS_UI_JS = 'src/main/resources/web/js/sidebar/providersUi.js';
 const FACES = 'src/main/scala/nebflow/llm/providers/ModelListFaces.scala';
 const ANTHROPIC = 'src/main/scala/nebflow/llm/providers/AnthropicAdapter.scala';
 const OPENAI = 'src/main/scala/nebflow/llm/providers/OpenAiAdapter.scala';
+const MODEL_CATALOG_SCALA = 'src/main/scala/nebflow/llm/ModelCatalog.scala';
+const MODEL_CATALOG_REFRESH = 'src/main/scala/nebflow/llm/ModelCatalogRefresh.scala';
 
 function read(rel) {
   const p = join(flags.root, rel);
@@ -230,7 +232,52 @@ const STRUCTURAL = [
         .map((key) => `${PROBE}: missing metadata key ${key}`);
     },
     fix: 'keep the OpenRouter/Gemini/NewAPI metadata keys in ProviderProbe.extractModels'
-  }
+  },
+  {
+    name: 'catalog-refresh-atomic',
+    what: 'the on-demand catalog refresh writes the dataRoot cache through AtomicJson (never a bare write)',
+    run: () => {
+      const out = [];
+      const refresh = read(MODEL_CATALOG_REFRESH);
+      const catalog = read(MODEL_CATALOG_SCALA);
+      if (!/AtomicJson\.writeSync\s*\(/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: cache write does not go through AtomicJson.writeSync`);
+      if (!/ModelCatalog\.CacheFileName/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: cache path does not use ModelCatalog.CacheFileName`);
+      if (/\bFiles\.write\b|\bos\.write\b/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: bare file write to the cache is forbidden`);
+      if (!/CacheFileName\s*=\s*"model-catalog\.json"/.test(catalog)) out.push(`${MODEL_CATALOG_SCALA}: cache file name drifted from model-catalog.json`);
+      return out;
+    },
+    fix: 'write <dataRoot>/model-catalog.json only via AtomicJson and keep the exact file name in ModelCatalog.CacheFileName'
+  },
+  {
+    name: 'catalog-refresh-no-timer',
+    what: 'catalog refresh happens only inside the model-info request (no timers, no background polling)',
+    run: () => {
+      const refresh = read(MODEL_CATALOG_REFRESH);
+      const hits = [];
+      const banned = [/\bawakeEvery\b/, /\bIO\.sleep\b/, /\bscheduleAtFixedRate\b/, /\bscheduleWithFixedDelay\b/, /\bTimer\b/];
+      for (const re of banned) {
+        if (re.test(refresh)) hits.push(`${MODEL_CATALOG_REFRESH}: forbidden timer primitive ${re}`);
+      }
+      if (!/refreshIfAllowed\s*\(\s*\)/.test(read(PRESENCE))) hits.push(`${PRESENCE}: model-info route does not call ModelCatalogRefresh.refreshIfAllowed()`);
+      return hits;
+    },
+    fix: 'refresh only on demand inside POST /api/provider/model-info when a lookup misses; never register timers or background fibers'
+  },
+  {
+    name: 'catalog-refresh-gate',
+    what: 'the outbound refresh leg is gated by the enabled switch and ExecutorRoleGate',
+    run: () => {
+      const out = [];
+      const refresh = read(MODEL_CATALOG_REFRESH);
+      if (!/ExecutorRoleGate\.allowed/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: refresh does not consult ExecutorRoleGate.allowed`);
+      if (!/ExecutorRoleGate\.noteSkipped\(\s*"route\.provider\.model-info\.refresh"\s*\)/.test(refresh))
+        out.push(`${MODEL_CATALOG_REFRESH}: gate skip is not audited via noteSkipped("route.provider.model-info.refresh")`);
+      if (!/cfg\.enabled/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: refresh does not check the enabled switch`);
+      if (!/nebflow\.modelCatalog\.refresh\.enabled/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: missing nebflow.modelCatalog.refresh.enabled config key`);
+      return out;
+    },
+    fix: 'keep both gates before any outbound fetch: enabled switch + ExecutorRoleGate (with noteSkipped audit); local lookup stays ungated'
+  },
 ];
 
 function runStructural() {

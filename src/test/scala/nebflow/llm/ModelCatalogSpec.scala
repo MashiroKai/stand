@@ -184,6 +184,146 @@ class ModelCatalogSpec extends FunSuite:
     assertEquals(empty.resolve("anthropic/claude-sonnet-4.5"), None)
   }
 
+  // ── B2：别名 / 网关模型名（批 A 提取保留网关 id，查询期剥前缀命中规范 id）──
+  test("gateway aliases (UTSC/...) hit canonical catalog entries via prefix stripping") {
+    val ds = ModelCatalog.resolve("UTSC/deepseek-flash")
+    assertEquals(ds.map(_._1), Some("deepseek-flash"), "UTSC/deepseek-flash must hit deepseek-flash")
+    assertEquals(ds.flatMap(_._2.context), Some(1000000L))
+    assertEquals(ds.flatMap(_._2.maxOutput), Some(384000L))
+    assertEquals(ds.map(_._2.vision), Some(true))
+
+    val qwen = ModelCatalog.resolve("UTSC/qwen3.8-flash-next")
+    assertEquals(qwen.map(_._1), Some("qwen3-8-flash-next"), "UTSC/qwen3.8-flash-next must hit qwen3-8-flash-next")
+    assertEquals(qwen.flatMap(_._2.context), Some(262144L))
+    assertEquals(qwen.flatMap(_._2.maxOutput), Some(131072L))
+
+    // 批量解析只包含命中的原始 id
+    val all = ModelCatalog.resolveAll(List("UTSC/deepseek-flash", "Irical/unknown-x"))
+    assertEquals(all.keys.toSet, Set("UTSC/deepseek-flash"))
+  }
+
+  // ── B2：dataRoot 缓存优先级 / 损坏降级 / 投影规则 / MIT 元数据 ──
+  private def withTempDataRoot[A](f: os.Path => A): A =
+    val root = os.temp.dir(prefix = "model-catalog-cache-")
+    val original = nebflow.shared.PathUtil.dataRoot
+    nebflow.shared.PathUtil.setDataRoot(root)
+    try
+      ModelCatalog.reload()
+      f(root)
+    finally
+      nebflow.shared.PathUtil.setDataRoot(original)
+      ModelCatalog.reload()
+      os.remove.all(root)
+
+  test("dataRoot cache takes priority over the packaged seed") {
+    withTempDataRoot { root =>
+      val sha = "a" * 64
+      val cache =
+        s"""{"schema":1,"source":"https://models.dev/api.json","license":"MIT","sourceCopyright":"Copyright (c) 2025 models.dev","fetchedAt":"2026-12-19","sourceSha256":"$sha","models":{"cache-only-model":{"context":4321,"maxOutput":123,"vision":true}}}"""
+      os.write(root / ModelCatalog.CacheFileName, cache)
+      ModelCatalog.reload()
+      assertEquals(ModelCatalog.resolve("cache-only-model").map(_._1), Some("cache-only-model"))
+      assertEquals(ModelCatalog.lookup("cache-only-model"), Some(CatalogEntry(Some(4321L), Some(123L), true)))
+      assertEquals(ModelCatalog.lookup("gpt-5.5"), None, "valid cache replaces the seed as the effective catalog")
+      assertEquals(ModelCatalog.entryCount, 1)
+    }
+  }
+
+  test("corrupt, half-written, wrong-schema or empty cache degrades to the packaged seed without throwing") {
+    val badCaches = List(
+      "{not json",
+      """{"schema":1,"models":{""",
+      """{"schema":2,"models":{"m-1":{"context":1}}}""",
+      """{"schema":1,"models":{}}""",
+      """{"schema":1,"models":{"m-1":"bad"}}"""
+    )
+    for bad <- badCaches do
+      withTempDataRoot { root =>
+        os.write(root / ModelCatalog.CacheFileName, bad)
+        ModelCatalog.reload()
+        assert(ModelCatalog.entryCount >= ModelCatalog.MinCatalogEntries, s"must fall back to seed for cache: $bad")
+        assertEquals(ModelCatalog.resolve("gpt-5.5").map(_._1), Some("gpt-5-5"))
+      }
+  }
+
+  test("unreadable cache path (a directory in place of the file) degrades to the seed") {
+    withTempDataRoot { root =>
+      os.makeDir.all(root / ModelCatalog.CacheFileName)
+      ModelCatalog.reload()
+      assertEquals(ModelCatalog.resolve("gpt-5.5").map(_._1), Some("gpt-5-5"))
+    }
+  }
+
+  test("projectRaw matches the JS projection rules (skip slash ids, normalize, merge, sort, vision only true)") {
+    val fixture =
+      """{
+        |  "zeta": {"models": {
+        |    "Model-X": {"limit": {"output": 900}, "modalities": {"input": ["image"]}},
+        |    "glm-5.4": {"limit": {"context": 1048576, "output": 131072}, "attachment": true}
+        |  }},
+        |  "openrouter-gateway": {"models": {
+        |    "anthropic/claude-sonnet-4.5": {"limit": {"context": 999, "output": 1}, "attachment": true},
+        |    "vendor/glm-5.4": {"limit": {"context": 1000000000, "output": 1000000000}, "attachment": true}
+        |  }},
+        |  "alpha": {"models": {
+        |    "Model-X": {"limit": {"context": 1000, "output": 100}, "modalities": {"input": ["text"]}},
+        |    "Claude-Sonnet-4.5": {"limit": {"context": 200000, "output": 64000}, "modalities": {"input": ["text", "image"]}},
+        |    "gpt-4o-mini": {"limit": {"context": 128000, "output": 16384}, "modalities": {"input": ["text"]}}
+        |  }},
+        |  "beta": {"models": {
+        |    "model-x": {"limit": {"context": 7777, "output": 8888}, "attachment": true}
+        |  }}
+        |}""".stripMargin
+    val sha = "a" * 64
+    val doc = ModelCatalog
+      .projectRaw(io.circe.parser.parse(fixture).toOption.get, "https://models.dev/api.json", "2026-12-16", sha)
+      .toOption
+      .get
+    assertEquals(doc.entries.keys.toList.sorted, List("claude-sonnet-4-5", "glm-5-4", "gpt-4o-mini", "model-x"))
+    assertEquals(
+      doc.entries("model-x"),
+      CatalogEntry(Some(1000L), Some(100L), true),
+      "first non-empty context/maxOutput in sorted provider order, vision OR"
+    )
+    assertEquals(doc.entries("gpt-4o-mini"), CatalogEntry(Some(128000L), Some(16384L), false))
+    assertEquals(doc.entries("glm-5-4"), CatalogEntry(Some(1048576L), Some(131072L), true))
+    assertEquals(doc.meta.license, "MIT")
+    assertEquals(doc.meta.sourceCopyright, "Copyright (c) 2025 models.dev")
+    assertEquals(doc.meta.fetchedAt, "2026-12-16")
+    assertEquals(doc.meta.sourceSha256, sha)
+    assert(!doc.jsonText.contains("\"vision\":false"), "vision must only appear as true")
+    // deterministic serialization: reverse provider key order yields byte-identical output
+    val reversedTop = io.circe.parser.parse(fixture).toOption.get.asObject.get.toIterable.toList.reverse
+    val reversedDoc = ModelCatalog
+      .projectRaw(
+        io.circe.Json.fromJsonObject(io.circe.JsonObject.fromIterable(reversedTop)),
+        "https://models.dev/api.json",
+        "2026-12-16",
+        sha
+      )
+      .toOption
+      .get
+    assertEquals(reversedDoc.jsonText, doc.jsonText)
+    // projected text round-trips through the cache parser
+    assertEquals(ModelCatalog.parseCacheText(doc.jsonText), Right(doc.entries))
+    assert(ModelCatalog.projectRaw(io.circe.parser.parse("[]").toOption.get).isLeft)
+  }
+
+  test("packaged seed carries MIT license metadata and a 64-hex source sha") {
+    val stream = Option(getClass.getClassLoader.getResourceAsStream(ModelCatalog.ResourceName))
+    assert(stream.isDefined)
+    val text =
+      try new String(stream.get.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+      finally stream.get.close()
+    val top = io.circe.parser.parse(text).toOption.flatMap(_.asObject).get
+    assertEquals(top("schema").flatMap(_.asNumber).flatMap(_.toInt), Some(1))
+    assertEquals(top("license").flatMap(_.asString), Some("MIT"))
+    assertEquals(top("sourceCopyright").flatMap(_.asString), Some("Copyright (c) 2025 models.dev"))
+    assert(top("source").flatMap(_.asString).exists(_.contains("models.dev")))
+    assert(top("fetchedAt").flatMap(_.asString).exists(_.matches("\\d{4}-\\d{2}-\\d{2}")))
+    assert(top("sourceSha256").flatMap(_.asString).exists(_.matches("[0-9a-f]{64}")))
+  }
+
   test("data source is injectable: install swaps active catalog, resetToSeed restores packaged seed") {
     val custom = new ModelCatalog(
       Map(
