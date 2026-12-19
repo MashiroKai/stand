@@ -130,13 +130,17 @@ async function runMockAutoLoad(browser) {
     await page.click('#messages-btn');
     await page.waitForSelector('#fm-conversations .fm-conv-row[data-conversation-id="c-auto"]', { state: 'visible', timeout: 15000 });
     await page.click('#fm-conversations .fm-conv-row[data-conversation-id="c-auto"]');
-    await page.waitForSelector('.fm-load-more', { state: 'visible', timeout: 10000 });
+    await page.waitForFunction(() => {
+      const flow = document.querySelector('.fm-flow');
+      return !!flow && (flow.textContent || '').includes('recent-msg-200');
+    }, null, { timeout: 15000 });
 
     const before = await page.evaluate(() => ({
       hasOldest: (document.querySelector('.fm-flow')?.textContent || '').includes('oldest-msg-1'),
       scrollTop: document.querySelector('.fm-flow')?.scrollTop,
+      btnRow: !!document.querySelector('.fm-flow .fm-load-more-row, .fm-flow .fm-load-more'),
     }));
-    ok('A1: tail page loaded first, older history not loaded yet', !before.hasOldest, JSON.stringify(before));
+    ok('A1: tail page loaded first, older history not loaded yet (no button row in idle)', !before.hasOldest && !before.btnRow, JSON.stringify(before));
 
     // 不点按钮，仅滚到顶（派发 scroll）→ 自动加载更早消息
     await page.evaluate(() => {
@@ -151,14 +155,21 @@ async function runMockAutoLoad(browser) {
 
     const after = await page.evaluate(() => {
       const flow = document.querySelector('.fm-flow');
+      const loader = flow?.querySelector(':scope > .history-loader');
+      const end = flow?.querySelector('.history-end');
       return {
         hasOldest1: (flow?.textContent || '').includes('oldest-msg-1'),
         hasOldest3: (flow?.textContent || '').includes('oldest-msg-3'),
-        loadMoreStillPresent: !!flow?.querySelector('.fm-load-more-row'),
+        btnRow: !!flow?.querySelector('.fm-load-more-row, .fm-load-more'),
+        endVisible: !!loader && loader.dataset.nfHistoryState === 'end' && getComputedStyle(loader).visibility !== 'hidden',
+        endKind: end?.dataset?.nfHistoryEnd || null,
+        endText: end?.textContent?.trim() || '',
       };
     });
     ok('A2: scroll to top auto-loads older messages (no button click)', after.hasOldest1 && after.hasOldest3, JSON.stringify(after));
-    ok('A3: load-more row removed only after true start reached', !after.loadMoreStillPresent);
+    ok('A3: true start shows shared end hint with no button row',
+      !after.btnRow && after.endVisible && after.endKind === 'start' && after.endText === '— 没有更多消息 —',
+      JSON.stringify(after));
   } finally {
     await context.close();
   }
@@ -258,9 +269,9 @@ async function runFailureRetry(browser) {
       const flow = document.querySelector('.fm-flow');
       return !!flow && (flow.textContent || '').includes('recent-msg-200');
     }, null, { timeout: 15000 });
-    await page.waitForSelector('.fm-load-more', { state: 'visible', timeout: 10000 });
+    await sleep(200);
 
-    // 第一次滚顶：自动加载请求失败（500）→ 停自动 + 一次性提示 + 按钮回到「加载更早消息」
+    // 第一次滚顶：自动加载请求失败（500）→ 停自动 + 共享失败面（同族文字 + 行内重试）
     await page.evaluate(() => {
       const flow = document.querySelector('.fm-flow');
       flow.scrollTop = 0;
@@ -271,19 +282,26 @@ async function runFailureRetry(browser) {
     await sleep(400);
     const failedState = await page.evaluate(() => {
       const flow = document.querySelector('.fm-flow');
-      const btn = flow?.querySelector('.fm-load-more');
+      const loader = flow?.querySelector(':scope > .history-loader');
+      const failRow = loader?.querySelector('.history-end[role="button"]');
+      const retryEl = failRow?.querySelector('.history-retry');
       return {
-        hasBtn: !!btn,
-        disabled: !!btn && btn.disabled,
-        label: btn ? btn.textContent : '',
+        btnRow: !!flow?.querySelector('.fm-load-more-row, .fm-load-more'),
+        state: loader?.dataset?.nfHistoryState || '',
+        visible: !!loader && getComputedStyle(loader).visibility !== 'hidden',
+        hasFailRow: !!failRow,
+        label: failRow ? failRow.textContent : '',
+        retryText: retryEl ? retryEl.textContent : '',
         hasOlder: (flow?.textContent || '').includes('oldest-msg-1'),
       };
     });
-    ok('B1: auto-load failure keeps retry button enabled and does not fake older rows',
-      olderRequests.count === 1 && failedState.hasBtn && !failedState.disabled && !failedState.hasOlder,
+    ok('B1: auto-load failure shows shared failed row (same-family text + inline retry), no button row, no fake older rows',
+      olderRequests.count === 1 && !failedState.btnRow && failedState.visible && failedState.state === 'failed'
+      && failedState.hasFailRow && failedState.label.includes('加载失败') && failedState.retryText === '重试'
+      && !failedState.hasOlder,
       JSON.stringify({ olderRequests, failedState }));
 
-    // 再次滚顶：失败闸生效 —— 不得自动重发请求（按钮才是重试入口）
+    // 再次滚顶：失败闸生效 —— 不得自动重发请求（失败行内重试才是入口）
     await page.evaluate(() => {
       const flow = document.querySelector('.fm-flow');
       flow.scrollTop = 0;
@@ -293,22 +311,28 @@ async function runFailureRetry(browser) {
     ok('B2: after failure, scrolling to top does NOT auto-retry', olderRequests.count === 1,
       JSON.stringify(olderRequests));
 
-    // 点按钮重试 → 成功加载更早消息并移除按钮行
-    await page.click('.fm-load-more');
+    // 点失败行内「重试」→ 成功加载更早消息并显示共享到顶提示
+    await page.click('.fm-flow .history-retry');
     await page.waitForFunction(() => {
       const flow = document.querySelector('.fm-flow');
       return !!flow && (flow.textContent || '').includes('oldest-msg-1');
     }, null, { timeout: 10000 });
     const afterRetry = await page.evaluate(() => {
       const flow = document.querySelector('.fm-flow');
+      const loader = flow?.querySelector(':scope > .history-loader');
+      const end = flow?.querySelector('.history-end');
       return {
         hasOldest1: (flow?.textContent || '').includes('oldest-msg-1'),
         hasOldest3: (flow?.textContent || '').includes('oldest-msg-3'),
-        loadMoreStillPresent: !!flow?.querySelector('.fm-load-more-row'),
+        btnRow: !!flow?.querySelector('.fm-load-more-row, .fm-load-more'),
+        endVisible: !!loader && loader.dataset.nfHistoryState === 'end' && getComputedStyle(loader).visibility !== 'hidden',
+        endKind: end?.dataset?.nfHistoryEnd || null,
+        endText: end?.textContent?.trim() || '',
       };
     });
-    ok('B3: retry button loads older history and removes row at true start',
-      olderRequests.count === 2 && afterRetry.hasOldest1 && afterRetry.hasOldest3 && !afterRetry.loadMoreStillPresent,
+    ok('B3: inline retry loads older history and shows shared end hint at true start (no button row)',
+      olderRequests.count === 2 && afterRetry.hasOldest1 && afterRetry.hasOldest3 && !afterRetry.btnRow
+      && afterRetry.endVisible && afterRetry.endKind === 'start' && afterRetry.endText === '— 没有更多消息 —',
       JSON.stringify({ olderRequests, afterRetry }));
   } finally {
     await context.close();

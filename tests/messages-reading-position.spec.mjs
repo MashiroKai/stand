@@ -352,7 +352,12 @@ async function runViewport(tag, mobile) {
       const first = await snapshot(page);
       assert.ok(first.gap <= 2, `c-big first open lands at bottom (gap=${first.gap})`);
       assert.equal(first.firstId, '1120', `tail page starts at 1120 (firstId=${first.firstId})`);
-      await page.locator('.fm-load-more').click();
+      // #5519 批 1b：旧按钮行退役 ⇒ 滚到顶自动加载更早一页（共享指示 loading/end）
+      await page.evaluate(() => {
+        const flow = document.querySelector('.fm-flow');
+        flow.scrollTop = 0;
+        flow.dispatchEvent(new Event('scroll', { bubbles: true }));
+      });
       await page.waitForFunction(() => {
         const flow = document.querySelector('.fm-flow');
         return !!flow && flow.textContent.includes('big message 1:');
