@@ -47,9 +47,14 @@ test('原样副本：闸绿（exit 0）', () => {
 test('A 负控：新增不分页全量读 getUiMessages(sid, 0, 0) ⇒ 红', () => {
   const dir = makeMirror();
   try {
+    // 锚点重对（2026-12-20，#5496 ui-store filechanges offload × #5 archive B2 在
+    // SessionRoutes 的合并取舍后）：历史腿的分页读已从 `sessionStore.getUiMessages(
+    // sessionId, offset, limit)` 换成 `getHistoryRangeWithMeta` 形态，旧锚点文本
+    // 不复存在。锚定当前真实写法（SessionRoutes.scala 全文唯一），仍向其中注入一次
+    // 不分页全量读 `getUiMessages(sessionId, 0, 0)` —— 负控语义不变：闸必须红。
     edit(dir, 'src/main/scala/nebflow/gateway/SessionRoutes.scala',
-      'sessionStore.getUiMessages(sessionId, offset, limit)',
-      'sessionStore.getUiMessages(sessionId, offset, limit); sessionStore.getUiMessages(sessionId, 0, 0)');
+      'sessionStore.getHistoryRangeWithMeta(sessionId, offset, limit)',
+      'sessionStore.getHistoryRangeWithMeta(sessionId, offset, limit); sessionStore.getUiMessages(sessionId, 0, 0)');
     const r = runGate(dir);
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /不分页的全量读/);
