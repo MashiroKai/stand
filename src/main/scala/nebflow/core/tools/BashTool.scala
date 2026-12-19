@@ -879,6 +879,8 @@ Git safety:
             if command.isEmpty then IO.pure(Right("[Empty command]"))
             else
               val interactiveWarning = checkInteractive(command)
+              val recursiveGrepRejection =
+                if interactiveWarning.isEmpty then RecursiveGrepGuard.check(command) else None
               if interactiveWarning.isDefined then
                 IO.pure(
                   Left(
@@ -887,6 +889,8 @@ Git safety:
                     )
                   )
                 )
+              else if recursiveGrepRejection.isDefined then
+                IO.pure(Left(ToolError(recursiveGrepRejection.get)))
               else
                 // D12-b（delegate reset 零闸治理，作者裁定 2026-10-23）：reset 系命令
                 // 审计事件——auto-all 顶档下危险命令清单是死信（ToolReversibility
