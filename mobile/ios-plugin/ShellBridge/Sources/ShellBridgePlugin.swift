@@ -15,12 +15,22 @@ import Capacitor
  *                                               native POST <server>/api/update/client-check
  *                                               body {kind:"mobile-client", version, platform}
  *                                               (stage-1 ② contract; 403 = credential-required)
+ *
+ * 2026-12-20 02:5x 模拟器首编修复：原 `Result<Int, String>` 不合法（Swift 的 Failure 必须
+ * conform `Error`，`.success` 也只能带一个值）⇒ 换成自带的两态枚举 [[FetchOutcome]]；
+ * `call.resolve` 一律回主线程。
  */
 @objc(ShellBridgePlugin)
 public class ShellBridgePlugin: CAPPlugin {
 
     private static let kind = "mobile-client"
     private static let timeout: TimeInterval = 4
+
+    /// 原生请求结局：`(status, body)` 或可读错误串。
+    private enum FetchOutcome {
+        case success(status: Int, body: String)
+        case failure(String)
+    }
 
     @objc func info(_ call: CAPPluginCall) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
@@ -46,17 +56,20 @@ public class ShellBridgePlugin: CAPPlugin {
         var req = URLRequest(url: url, timeoutInterval: Self.timeout)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        Self.fetch(req) { result in
-            switch result {
-            case .failure(let err):
-                call.resolve(["ok": false, "error": err])
-            case .success(let status, let body):
-                if (200..<300).contains(status),
-                   let data = body.data(using: .utf8),
-                   let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                    call.resolve(["ok": true, "health": json])
-                } else {
-                    call.resolve(["ok": false, "error": "HTTP \(status)\(body.isEmpty ? "" : ": \(body.prefix(160))")"])
+        Self.fetch(req) { outcome in
+            DispatchQueue.main.async {
+                switch outcome {
+                case .failure(let err):
+                    call.resolve(["ok": false, "error": err])
+                case .success(let status, let body):
+                    if (200..<300).contains(status),
+                       let data = body.data(using: .utf8),
+                       let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                        call.resolve(["ok": true, "health": json])
+                    } else {
+                        let detail = body.isEmpty ? "" : ": \(body.prefix(160))"
+                        call.resolve(["ok": false, "error": "HTTP \(status)\(detail)"])
+                    }
                 }
             }
         }
@@ -80,19 +93,21 @@ public class ShellBridgePlugin: CAPPlugin {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload: [String: Any] = ["kind": Self.kind, "version": version, "platform": platform]
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-        Self.fetch(req) { result in
-            switch result {
-            case .failure(let err):
-                call.resolve(["status": 0, "error": err])
-            case .success(let status, let body):
-                var out: [String: Any] = ["status": status]
-                if let data = body.data(using: .utf8),
-                   let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                    out["json"] = json
-                } else {
-                    out["raw"] = String(body.prefix(160))
+        Self.fetch(req) { outcome in
+            DispatchQueue.main.async {
+                switch outcome {
+                case .failure(let err):
+                    call.resolve(["status": 0, "error": err])
+                case .success(let status, let body):
+                    var out: [String: Any] = ["status": status]
+                    if let data = body.data(using: .utf8),
+                       let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                        out["json"] = json
+                    } else {
+                        out["raw"] = String(body.prefix(160))
+                    }
+                    call.resolve(out)
                 }
-                call.resolve(out)
             }
         }
     }
@@ -103,16 +118,15 @@ public class ShellBridgePlugin: CAPPlugin {
         s.dropLast()
     }
 
-    private static func fetch(_ req: URLRequest, completion: @escaping (Result<Int, String>, String) -> Void) {
-        // (Result<Int,String>, String) = (status or error, body)
+    private static func fetch(_ req: URLRequest, completion: @escaping (FetchOutcome) -> Void) {
         let task = URLSession.shared.dataTask(with: req) { data, response, error in
             if let error = error {
-                completion(.failure(error.localizedDescription), "")
+                completion(.failure(error.localizedDescription))
                 return
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let body = String(data: data ?? Data(), encoding: .utf8) ?? ""
-            completion(.success(status), body)
+            completion(.success(status: status, body: body))
         }
         task.resume()
     }
