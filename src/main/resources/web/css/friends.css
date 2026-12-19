@@ -2263,24 +2263,9 @@ body.mobile-layer .fm-msg-check::after {
   #fm-chat-overlay { animation-duration: 0.01s !important; }
 }
 
-/* ── 0904 批次打磨：加载更早消息 / 搜索态 / 申请行时间 ── */
-
-/* 「加载更早消息」— pinned above the bubbles inside the chat flow */
-.fm-load-more-row {
-  display: flex;
-  justify-content: center;
-  padding: var(--ds-space-2) 0 var(--ds-space-1);
-}
-.fm-load-more {
-  font-size: var(--ds-fs-hint);
-  padding: var(--ds-space-1h) 14px;
-  /* 同族按钮圆角档（.fm-forward-btn 8px / .fm-search-input 8px /
-     .fm-req-decline 8px）——现状 0px 方角是全站按钮族（5/8/10px）之外的孤例。 */
-  border-radius: var(--ds-radius-input);
-  opacity: 0.85;
-}
-.fm-load-more:hover { opacity: 1; }
-.fm-load-more:disabled { opacity: 0.5; cursor: default; }
+/* ── 0904 批次打磨：搜索态 / 申请行时间 ── */
+/* 「加载更早消息」按钮行已随 #5519 批 1b 退役：好友/群聊会话改为共享主聊天
+   的 `.history-loader` 历史状态指示组件（css/chat.css 单源）。 */
 
 /* 未找到态的常识提示行（主文案下方的次要说明） */
 .fm-empty-hint {

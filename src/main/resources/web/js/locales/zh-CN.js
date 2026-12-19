@@ -497,11 +497,9 @@ export default {
   'send.uploadFailedRetry': '部分文件上传失败，请重试或移除失败文件后再发送',
   'messages.trusted': '已信任',
   'messages.trustedHint': '已开启信任：新消息将自动转发给 agent',
-  'messages.loadingOlder': '加载更早消息',
   'messages.loading': '加载中…',
   // ⑩ 消息流状态行（消息区永不为空）：冷路径回包为空 ⇒ 空态（不是永远转圈）。
   'messages.noMessages': '暂无消息',
-  'messages.loadOlderFailed': '更早消息加载失败，请重试',
   'messages.attachUnsupported': '好友窗暂无附件发送入口（附件可正常接收与下载）',
   // attachcl 批（2026-09-16）：**发送面**上传卡文案（与上面「接收面」的 attach* 文案
   // 同族但**不共用键**——接收态「上传中，暂不可下载」与本处「我方上传进度」是两件事）。
@@ -2156,6 +2154,7 @@ export default {
   'chat.noMoreMessages': '— 没有更多消息 —',
   'chat.historyRetentionTop': '— 已到保留窗顶端 · 更早的消息需要归档接口 —',
   'chat.loading': '加载中...',
+  'chat.historyLoadFailed': '加载失败',
   'chat.thinking.now': '思考中',
   'chat.thinkingLabel': '思考过程',
   'chat.thinkingInProgress': '思考中…',
@@ -2256,7 +2255,6 @@ export default {
   'bgagent.detail.worktree': '工作树',
   'bgagent.detail.plugins': '插件',
   'bgagent.detail.noWorktree': '就地（未分配工作树）',
-  'bgagent.historyLoadFailed': '加载失败 · 点击重试',
   // #4703（2026-12-12 作者裁定「运行中也允许改，下一轮生效」）：底栏思考/模型
   // 下拉的运行中副注 + 头部 ⤢ 展开钮的可读标签（此前两键缺位，标题直接回显键名）。
   'bgagent.appliesNextTurn': '下一轮生效',

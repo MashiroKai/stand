@@ -4,6 +4,11 @@ import { setHtmlTree } from './dom.js';
 // cfg-modal chat window (560px glass), forward-to-agent (one-way), agent-sent
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
+// #5519 批 1b（2026-12-19）：好友/群聊会话顶部的历史状态指示 = 与主聊天同一枚共享组件
+// （chat/historyStatus.js 单源；DOM/CSS 禁第二套）。
+import {
+  showHistoryLoadingIn, showHistoryFailedIn, showHistoryEndIn, removeHistoryStatusIn,
+} from './chat/historyStatus.js';
 import { openForwardPicker, registerForwardDataSource } from './forwardPicker.js';
 import { createMessageSelect } from './messageSelect.js';
 import { copyToClipboard } from './clipboard.js';
@@ -473,9 +478,16 @@ function chatMsgById(id) {
 let oldestLoadedId = 0;         // keyset anchor for load-more
 let hasMoreHistory = false;
 let loadingHistory = false;
-// #5519 批 1：滚动到顶自动加载更早消息；手动按钮保留为失败重试入口。
-// 失败后 historyLoadFailed=true 停自动加载，直到用户点按钮重试（或换会话复位）。
+// #5519 批 1：滚动到顶自动加载更早消息。
+// #5519 批 1b：顶部指示改用共享组件（chat/historyStatus.js）；失败后停自动加载，
+// 失败行内置行内「重试」作为唯一重试入口（加载/到顶时不再有按钮样式的行）。
 let historyLoadFailed = false;
+/** 已确认走到真最早一条（无更多更早消息）⇒ 顶部显示共享组件到顶提示（社交侧恒为 start；
+ *  保留窗顶端状态由共享组件按 total 判定，社交接口目前无 total 字段）。 */
+let olderHistoryEnd = false;
+/** 到顶时服务端响应里带回来的 total（若未来社交接口按同一契约回传）：供共享组件
+ *  `historyEndKind(total)` 判定「保留窗顶端」；缺席 = null ⇒ 恒按真到最早文案。 */
+let olderHistoryTotal = null;
 const AUTO_LOAD_TOP_PX = 160;
 
 // ── 进入会话回到上次查看位置（作者 2026-12-17 22:10）────────────────────────
@@ -3229,8 +3241,10 @@ export async function openConversation(conversationId, rowEl) {
   void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
   markConvRead(conv);
   if (modalEls) modalEls.input.focus({ preventScroll: true });
-  if (coldHasMore === true) {
-    insertLoadMoreRowAnchored();
+  if (coldHasMore === false && chatMsgs.length) {
+    // 尾窗已含全部历史（无更早页）⇒ 真到最早：显示共享组件到顶提示（#5519 批 1b）。
+    olderHistoryEnd = true;
+    syncOlderHistoryStatus();
   } else if (coldHasMore === null && chatMsgs.length && oldestLoadedId > 1) {
     probeOlderHistory(conversationId, oldestLoadedId);
   }
@@ -3870,6 +3884,8 @@ function renderChatModal(conv) {
   hasMoreHistory = false;
   loadingHistory = false;
   historyLoadFailed = false;
+  olderHistoryEnd = false;
+  olderHistoryTotal = null;
   // 进入会话回到上次查看位置（作者 2026-12-17 22:10）：有记录 ⇒ 锚点定位，无记录 ⇒ 落底。
   beginReadingRestore(conv);
 
@@ -6364,19 +6380,19 @@ function isUnknownSocialKind(m) {
  * 只增删差集、只移动错位节点 —— 不再 `innerHTML=''` 全量重建，因此刷新/增量补齐
  * 不会重建全部 DOM（无闪、无滚动跳动、命中动画不重放）。
  *
- * 不变量：`flow` 下 `.fm-load-more-row`（若有）恒为首个子节点，消息节点按
- * `msgs` 顺序排在其后，且每个 message id **至多一个**节点（M5 一致性门：
+ * 不变量：`flow` 下 `.history-loader`（若有，共享历史状态行）恒为首个子节点，
+ * 消息节点按 `msgs` 顺序排在其后，且每个 message id **至多一个**节点（M5 一致性门：
  * 渲染 id 序列无重复、严格升序）。
  * 日期行上移批（2026-11-06）补充：`.fm-day-sep` 行**参与排序但不参与消息身份**
  * （同 `.fm-flow-status` 的待遇）——由 `syncDayLines` 在 diff 后统一收敛，位置
  * 恒为「各自当天首条消息之前」。
  */
 function keyedDiff(flow, msgs, conv) {
-  const loadMore = flow.querySelector('.fm-load-more-row');
+  const historyRow = flow.querySelector(':scope > .history-loader');
   /** @type {Map<string, HTMLElement>} */
   const existing = new Map();
   for (const node of [...flow.children]) {
-    if (node === loadMore) continue;
+    if (node === historyRow) continue;
     if (node.classList && node.classList.contains('fm-flow-status')) continue; // ⑩ 状态行不参与消息身份
     const id = node.dataset && node.dataset.messageId;
     if (id !== undefined && id !== null && id !== '') existing.set(String(id), /** @type {HTMLElement} */ (node));
@@ -6385,8 +6401,8 @@ function keyedDiff(flow, msgs, conv) {
   for (const [k, node] of [...existing]) {
     if (!wanted.has(k)) { node.remove(); existing.delete(k); }
   }
-  // 光标起点：按钮行优先，其次 ⑩ 状态行（两者都不参与排序，消息一律排在它们之后）。
-  let cursor = loadMore || flow.querySelector('.fm-flow-status') || null;
+  // 光标起点：历史状态行优先，其次 ⑩ 状态行（两者都不参与排序，消息一律排在它们之后）。
+  let cursor = historyRow || flow.querySelector('.fm-flow-status') || null;
   for (const m of msgs) {
     // 批3（群内问题卡）：`ask_answer` 行**折叠**进同 requestId 的卡（聚合视图是唯一
     // 可见面，js/chat/groupAskCard.js）；卡行不在当前窗口（历史窗口外）⇒ 无卡可折，
@@ -6470,7 +6486,7 @@ function renderMessages(msgs, { stickBottom = true } = {}) {
   if (!conv) return;
   const flow = modalEls.flow;
   const apply = () => {
-    updateLoadMoreRow();
+    syncOlderHistoryStatus();
     renderFlowStatus(msgs.length > 0, false); // 内容到位 ⇒ 撤加载态；确为空 ⇒ 换空态
     keyedDiff(flow, msgs, conv);
     syncDayLines(flow); // 日期行上移批：diff 后统一收敛（位置 = 当天首条消息之前）
@@ -6583,51 +6599,63 @@ async function probeOlderHistory(convId, fromId) {
   const fetched = Array.isArray(res) ? res : (Array.isArray(res?.messages) ? res.messages : []);
   if (fetched.some(m => Number(m.id) < fromId)) {
     hasMoreHistory = true;
-    insertLoadMoreRowAnchored();
-    return;
+    olderHistoryEnd = false;
+  } else {
+    hasMoreHistory = false;
+    olderHistoryEnd = true;
   }
-  hasMoreHistory = false;
+  syncOlderHistoryStatus();
 }
 
-/** 插入按钮行并补偿滚动高度 —— 探针命中可能在用户阅读中途到达，按钮行会改变
- *  flow 上方高度；复用 prependMessages 的 scrollHeight 补偿思路，保证视口不跳。 */
-function insertLoadMoreRowAnchored() {
+/** #5519 批 1b：社交会话（好友/群）顶部历史状态行 —— 共享组件（chat/historyStatus.js）
+ *  的四种状态：loading > failed > end > idle。
+ *  · 好友/群接口只回 `{messages, hasMore}`（无 total）⇒ end 恒为 'start' 文案；
+ *    「保留窗顶端」的样式一致性由共享组件同一份 DOM/CSS 承担（本处自然路径不触达）。
+ *  · 设备会话不接历史分页（历史由 dropbox 回灌）⇒ 不出状态行。
+ *  · 任何状态切换后若状态行高度变化，按「贴底保持 / 视口锚点保持」补偿滚动位。 */
+function syncOlderHistoryStatus() {
   if (!modalEls) return;
   const flow = modalEls.flow;
-  if (flow.querySelector('.fm-load-more-row')) return; // 幂等
+  if (!flow) return;
+  const conv = currentConv();
+  const eligible = !!conv && conv.kind !== 'device';
+  const want = !eligible ? 'idle'
+    : loadingHistory ? 'loading'
+    : historyLoadFailed ? 'failed'
+    : olderHistoryEnd ? 'end'
+    : 'idle';
+  const cur = flow.querySelector(':scope > .history-loader');
+  const curState = cur ? (cur.dataset.nfHistoryState || '') : 'idle';
+  if (want === 'idle') {
+    if (!cur) return;
+  } else if (cur && curState === want && cur.style.visibility !== 'hidden') {
+    return;
+  }
+  const wasAtBottom = isAtBottom(flow);
   const prevHeight = flow.scrollHeight;
   const prevTop = flow.scrollTop;
-  updateLoadMoreRow();
-  flow.scrollTop = flow.scrollHeight - prevHeight + prevTop;
+  if (want === 'idle') {
+    removeHistoryStatusIn(flow);
+  } else if (want === 'loading') {
+    showHistoryLoadingIn(flow, { position: 'first' });
+  } else if (want === 'failed') {
+    showHistoryFailedIn(flow, () => {
+      // 行内「重试」= 失败重试入口：清失败闸后重跑（正常路径由滚顶自动加载）。
+      historyLoadFailed = false;
+      void loadOlderMessages();
+    });
+  } else if (want === 'end') {
+    // total 缺席（社交接口现契约）⇒ historyEndKind ⇒ 'start'（没有更多消息）；
+    // 若服务端带 total（>= 保留窗上限）则同一组件判定为 'retention' 文案。
+    showHistoryEndIn(flow, olderHistoryTotal == null ? undefined : olderHistoryTotal);
+  }
+  if (wasAtBottom) { flow.scrollTop = flow.scrollHeight; return; }
+  const delta = flow.scrollHeight - prevHeight;
+  if (delta !== 0 && prevTop > 0) flow.scrollTop = prevTop + delta;
 }
 
-function updateLoadMoreRow() {
-  if (!modalEls) return;
-  modalEls.flow.querySelector('.fm-load-more-row')?.remove();
-  if (!hasMoreHistory) return;
-  const row = el('div', 'fm-load-more-row');
-  const btn = el('button', 'glass-control fm-load-more', t('messages.loadingOlder'));
-  btn.addEventListener('click', () => {
-    // 手动按钮 = 失败重试入口：清失败闸后重跑（正常路径由滚顶自动加载）。
-    historyLoadFailed = false;
-    void loadOlderMessages();
-  });
-  row.appendChild(btn);
-  modalEls.flow.insertBefore(row, modalEls.flow.firstChild);
-}
-
-function setLoadMoreState(state) {
-  const btn = modalEls && modalEls.flow.querySelector('.fm-load-more');
-  if (!btn) return;
-  const loading = state === 'loading';
-  btn.disabled = loading;
-  if (loading) btn.setAttribute('aria-busy', 'true');
-  else btn.removeAttribute('aria-busy');
-  btn.textContent = loading ? t('messages.loading') : t('messages.loadingOlder');
-}
-
-/** #5519 批 1：滚到顶自动补更早一页（手动按钮退为失败重试入口）。
- *  只在有更早页、不在加载中、且上次未失败时触发；加载失败后由按钮重试。 */
+/** #5519 批 1：滚到顶自动补更早一页。
+ *  只在有更早页、不在加载中、且上次未失败时触发；加载失败后由失败行内「重试」入口。 */
 function fmMaybeAutoLoadOlderOnTop() {
   if (!modalEls || !hasMoreHistory || loadingHistory || historyLoadFailed) return;
   const flow = modalEls.flow;
@@ -6640,13 +6668,16 @@ async function loadOlderMessages() {
   const convId = openConvId;
   if (!convId) return;
   loadingHistory = true;
-  setLoadMoreState('loading');
+  historyLoadFailed = false;
+  olderHistoryTotal = null;
+  syncOlderHistoryStatus(); // 顶部共享状态行 → 加载中（细字分隔线样式）
   try {
     let fetched = [];
     let fresh = [];
     let cursor = oldestLoadedId;
     let rounds = 0;
     let serverHasMore = false;
+    let serverTotal = null;
     const existing = new Set(chatMsgs.map(x => String(x.id)));
     const pageKey = `before:${oldestLoadedId}`;
     let hitBEngine = false;
@@ -6664,6 +6695,8 @@ async function loadOlderMessages() {
       if (res && !Array.isArray(res) && Array.isArray(res.messages)) {
         fetched = res.messages;
         serverHasMore = !!res.hasMore;
+        serverTotal = (res.total !== undefined && res.total !== null && Number.isFinite(Number(res.total)))
+          ? Number(res.total) : null;
       } else {
         fetched = Array.isArray(res) ? res : [];
         serverHasMore = fetched.length >= HISTORY_WINDOW;
@@ -6694,11 +6727,13 @@ async function loadOlderMessages() {
       }
       chatMsgs = fresh.concat(chatMsgs);
       oldestLoadedId = Number(chatMsgs[0].id) || oldestLoadedId;
-      prependMessages(fresh);
+    }
+    let needProbe = false;
+    if (fresh.length) {
       if (hitBEngine) {
         if (oldestLoadedId > 1) {
           hasMoreHistory = true;
-          await probeOlderHistory(convId, oldestLoadedId);
+          needProbe = true;
         } else {
           hasMoreHistory = false;
         }
@@ -6710,17 +6745,22 @@ async function loadOlderMessages() {
       hasMoreHistory = false;
     }
     historyLoadFailed = false;
+    olderHistoryEnd = !hasMoreHistory && !needProbe;
+    olderHistoryTotal = olderHistoryEnd ? serverTotal : null;
+    loadingHistory = false;
+    // 状态行先收敛（loading → idle/end），再前插旧页：prependMessages 的锚点补偿把
+    // 状态行高度差与旧页高度合计一次补偿（视口不跳）。
+    syncOlderHistoryStatus();
+    if (fresh.length) prependMessages(fresh);
+    if (needProbe) await probeOlderHistory(convId, oldestLoadedId);
   } catch {
-    // ②-8：加载失败不得静默 —— 回 idle 文案 + 一次性可见反馈（可重试）。
-    // #5519：失败后停自动加载，按钮留作重试入口（下一次点击再清闸）。
+    if (openConvId !== convId || !modalEls) return;
+    // ②-8：加载失败不得静默 —— 共享失败面（同族文字 + 行内重试），停自动加载。
+    loadingHistory = false;
     historyLoadFailed = true;
-    setLoadMoreState('idle');
-    modalToast(t('messages.loadOlderFailed'));
-  }
-  loadingHistory = false;
-  if (modalEls) {
-    if (hasMoreHistory) setLoadMoreState('idle');
-    else updateLoadMoreRow(); // removes the row (history start reached)
+    olderHistoryEnd = false;
+    olderHistoryTotal = null;
+    syncOlderHistoryStatus();
   }
 }
 
@@ -6783,7 +6823,7 @@ function prependMessages(older) {
   const prevTop = flow.scrollTop;
   const frag = document.createDocumentFragment();
   for (const m of older) frag.appendChild(bubbleEl(m, conv));
-  const anchor = flow.querySelector('.fm-load-more-row');
+  const anchor = flow.querySelector(':scope > .history-loader');
   flow.insertBefore(frag, anchor ? anchor.nextSibling : flow.firstChild);
   // 日期行上移批：前插的更早消息可能跨天 ⇒ 与首帧/追加共用同一收敛点（滚动补偿
   // 之前跑，行高差一并计入补偿量）。

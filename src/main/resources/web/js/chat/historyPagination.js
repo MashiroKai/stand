@@ -4,23 +4,15 @@
 
 import { sendWs } from '../ws.js';
 import { matchHistoryResponseState } from './historyMatch.js';
+// #5519 批 1b（2026-12-19）：保留窗常量与 historyEndKind 单一源迁到共享组件
+// `chat/historyStatus.js`；这里只做 re-export 兼容（既有调用方/文档引用不变）。
+import { HISTORY_RETENTION_WINDOW, historyEndKind } from './historyStatus.js';
+export { HISTORY_RETENTION_WINDOW, historyEndKind };
 
 let _historyReqSeq = 0;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
 const DEFAULT_RETRY_DELAY_MS = 600;
 export const MAX_AUTO_RETRIES = 2;
-
-// #5519（2026-12-19）：主聊天保留窗上限的默认值（后端 SessionStore.MaxStoredUiMessages
-// 缺省 1600；服务端帧不带这个上限字段）。历史帧的 total 是当前回放档里存着的条数；
-// 当 offset===0 && !hasMore 且 total>=1600 时，说明回放档很可能已被前裁 ⇒ 不能用
-// 「没有更多消息」冒充「已到最早一条」，改为诚实提示「更早的消息需要归档接口」。
-// #5317 B2 落地后服务端会带 archivedCount/lostBefore，届时以服务端字段为准。
-export const HISTORY_RETENTION_WINDOW = 1600;
-
-/** 到底提示的种类：'retention' = 保留窗顶端（可能还有更早），'start' = 真到最早一条。 */
-export function historyEndKind(total) {
-  return Number(total) >= HISTORY_RETENTION_WINDOW ? 'retention' : 'start';
-}
 
 export function clearPaginationTimers(pag) {
   if (!pag) return;

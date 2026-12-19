@@ -476,12 +476,10 @@ export default {
   'send.uploadFailedRetry': 'Some files failed to upload — retry or remove failed files before sending',
   'messages.trusted': 'Trusted',
   'messages.trustedHint': 'Trust is on: new messages are auto-forwarded to your agent',
-  'messages.loadingOlder': 'Load earlier messages',
   'messages.loading': 'Loading…',
   // ⑩ message-flow status row (the area is never blank): a cold-path empty
   // response shows the empty state (not an endless spinner).
   'messages.noMessages': 'No messages',
-  'messages.loadOlderFailed': 'Could not load earlier messages — please retry',
   'messages.attachUnsupported': 'No attachment entry point in the friend window yet (attachments can be received and downloaded)',
   // attachcl batch (2026-09-16): SEND-face upload-card strings (same family as the
   // receive-face `attach*` keys above but deliberately NOT shared — "uploading, not
@@ -2206,6 +2204,7 @@ export default {
   'chat.noMoreMessages': '— No more messages —',
   'chat.historyRetentionTop': '— Retention window top · Earlier messages require the archive interface —',
   'chat.loading': 'Loading...',
+  'chat.historyLoadFailed': 'Load failed',
   'chat.thinking.now': 'Thinking',
   'chat.thinkingLabel': 'Thinking',
   'chat.thinkingInProgress': 'Thinking…',
@@ -2309,7 +2308,6 @@ export default {
   'bgagent.detail.worktree': 'Worktree',
   'bgagent.detail.plugins': 'Plugins',
   'bgagent.detail.noWorktree': 'In place (no worktree)',
-  'bgagent.historyLoadFailed': 'Load failed · Tap to retry',
   // #4703 (author ruling 2026-12-12 "changes while running are allowed, take
   // effect next turn"): running-session note in the bottom-bar menus + readable
   // labels for the ⤢ expand button (both keys were missing, so the tooltip
