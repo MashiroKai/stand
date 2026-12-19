@@ -80,7 +80,18 @@ case class DropboxMessage(
    * p2pReason / relayReason 等可选字段）。与 [[errorCode]] 同轴：码供判路、全文供回显。
    * 只在本机台账 + 本机前端帧里流动（**不上对端帧** —— 对端原因以 `file-complete` 帧为准）。
    */
-  errorDetail: String = ""
+  errorDetail: String = "",
+  // ===== 代发 Bot 身份（会话窗与回执卡 #5509，2026-12-19）=====
+  /**
+   * agent 经 `SendMessage to=device:` 代发该条设备消息的 Bot 身份（`senderBot.id` /
+   * `senderBot.name`；wire 形态 `{id, name?}` 与好友/群 `senderBot` 同源）。
+   *
+   * 空串 = 无记录（人发 / 旧台账 / 旧网关帧）⇒ 前端 footer 回落通用「Agent 代发」徽章。
+   * 只做 additive 持久化（optional key，旧 JSON 无该键照旧解码）；接收端按 wire
+   * `senderBot` 解码后同表落库，供历史消息现查补显 Bot 头像。
+   */
+  senderBotId: String = "",
+  senderBotName: String = ""
 )
 
 object DropboxMessage:
@@ -151,7 +162,9 @@ object DropboxMessage:
     "attachmentIndex",
     "attachmentCount",
     "errorCode",
-    "errorDetail"
+    "errorDetail",
+    "senderBotId",
+    "senderBotName"
   )
 
   given Encoder[DropboxMessage] = deriveEncoder
@@ -186,6 +199,8 @@ object DropboxMessage:
       attachmentCount <- c.get[Option[Int]]("attachmentCount").map(_.getOrElse(1))
       errorCode <- c.get[Option[String]]("errorCode").map(_.getOrElse(""))
       errorDetail <- c.get[Option[String]]("errorDetail").map(_.getOrElse(""))
+      senderBotId <- c.get[Option[String]]("senderBotId").map(_.getOrElse(""))
+      senderBotName <- c.get[Option[String]]("senderBotName").map(_.getOrElse(""))
     yield DropboxMessage(
       msgId = msgId,
       direction = direction,
@@ -205,7 +220,9 @@ object DropboxMessage:
       attachmentIndex = attachmentIndex,
       attachmentCount = attachmentCount,
       errorCode = errorCode,
-      errorDetail = errorDetail
+      errorDetail = errorDetail,
+      senderBotId = senderBotId,
+      senderBotName = senderBotName
     )
   }
 end DropboxMessage

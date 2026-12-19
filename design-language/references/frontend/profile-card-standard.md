@@ -19,6 +19,7 @@ status: active
 | `bot-create` | `src/main/resources/web/js/botMode.js` | `openBotFormModal` / `openCreateBotModal` | 创建 | 强门禁 |
 | `friend-profile` | `src/main/resources/web/js/profileFace.js` | `openFriendProfile` | 资料/编辑 | 强门禁 |
 | `group-profile` | `src/main/resources/web/js/profileFace.js` | `openGroupProfile` | 资料/管理 | 强门禁 |
+| `device-profile` | `src/main/resources/web/js/profileFace.js` | `openDeviceProfile` | 资料/编辑（设备说明） | 强门禁 |
 | `group-create` | `src/main/resources/web/js/friendGroups.js` | `openCreateGroupDialog` | 创建（成员多选） | 登记在册 |
 | `user-profile` | `src/main/resources/web/js/settingsIdentity.js` + `js/mobile/meFace.js` | `openProfileFace` / `buildMeFace` | 个人身份页 | 登记在册（`check-panel-uniform`） |
 | `project-create` | `src/main/resources/web/js/projectTab.js` | `openProjectCreateModal` | 创建（工作区） | 登记在册 |

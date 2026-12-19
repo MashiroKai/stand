@@ -2214,25 +2214,11 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   overflow-wrap: anywhere;
 }
 
-.nf-hr-avatar-fallback {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-weight: 700;
-  color: #fff;
-  flex-shrink: 0;
-  user-select: none;
-}
-.nf-hr-avatar-fallback.kind-friend {
-  background: linear-gradient(135deg, #10b981, #059669);
-}
-.nf-hr-avatar-fallback.kind-group {
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-}
-.nf-hr-avatar-fallback.kind-device {
-  background: linear-gradient(135deg, #6366f1, #4f46e5);
-}
+/* 回执卡目标头像槽：四类目标同尺寸同圆角（36px；真实头像由 entityAvatar.js 统一产出）。
+   旧的首字母渐变圆已退役 —— 群/设备不再回落首字母。 */
+.nf-hr-avatar-slot { flex-shrink: 0; }
+.nf-hr-avatar-slot.kind-group .fm-avgrid { border-color: var(--glass-etched-border); }
+.nf-hr-bot-pill .bot-identity-pill-av { flex-shrink: 0; }
 
 /* Receiver-side lightweight handoff mini-card */
 .bubble.injected.nf-handoff-mini-wrap {

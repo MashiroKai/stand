@@ -26,7 +26,7 @@ function ensureBotsLoaded() {
   return uiBridge.ensureBotsLoaded ? uiBridge.ensureBotsLoaded() : Promise.resolve([]);
 }
 
-function renderBotAvatarNode(botOrAvatar, size = 36) {
+export function renderBotAvatarNode(botOrAvatar, size = 36) {
   if (uiBridge.renderBotAvatarNode) return uiBridge.renderBotAvatarNode(botOrAvatar, size);
   const el = document.createElement('span');
   el.className = 'bot-avatar-fallback';

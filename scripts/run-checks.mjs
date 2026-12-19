@@ -725,6 +725,12 @@ export const CHECKS = [
   // 且 WS updateConfig 带 requestId；同时锁住「不得回到先等投影刷新才反馈」的老路。
   { name: 'provider-delete-feedback', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/provider-delete-feedback.spec.mjs'] },
+  // 会话窗四类实体对齐批（session-window-parity-20261219，承接 #4762）：真 web 树 +
+  // route/WS 桩（零后端/零端口/零生产数据）断言四窗（Bot/好友/群/设备）消息行·气泡·footer·
+  // 附件卡一致、四类真实头像 36px 槽、设备跳转键、头像点击资料面板、代发 footer 真实 Bot 头像；
+  // 静态钉子 = scripts/tests/session-window-parity.test.mjs（scripts/tests 目录自动收集）。
+  { name: 'session-window-parity', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/session-window-parity.spec.mjs'] },
   nodeCheck('sdd', 'check-sdd', ['static']),
   nodeCheck('sdd-changed', 'check-sdd', ['sdd-changed']),
 ];

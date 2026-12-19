@@ -6,9 +6,19 @@
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
 import * as api from './friendsApi.js';
-import { personLabel, conversationSnapshot, openChatWithFriend } from './messages.js';
+import {
+  personLabel,
+  conversationSnapshot,
+  openChatWithFriend,
+  deviceLabel,
+  deviceDescText,
+  openDeviceChat,
+  DEVICE_CONV_PREFIX,
+} from './messages.js';
 import { onMessage } from './ws.js';
 import { createAvatarElement } from './avatarRender.js';
+import { renderEntityAvatar } from './components/entityAvatar.js';
+import { platformDisplay } from './neblink.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { isMobileLayer } from './mobile/popSheet.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
@@ -31,7 +41,7 @@ export const BIO_MAX = 64;
 
 /** 当前打开的面（单例；同一时刻只有一面）。 @type {HTMLElement|null} */
 let overlay = null;
-/** @type {{kind: 'friend'|'group', id: string, conv: any}|null} */
+/** @type {{kind: 'friend'|'group'|'device', id: string, conv: any}|null} */
 let current = null;
 /** @type {{ id: string, close: () => void } | null} */
 let activeSubPage = null;
@@ -64,6 +74,7 @@ function subjectTitle() {
     const title = typeof current.conv?.title === 'string' ? current.conv.title.trim() : '';
     return title || t('messages.groupUntitled');
   }
+  if (current.kind === 'device') return deviceLabel(current.conv) || '';
   return personLabel(current.conv) || '';
 }
 
@@ -76,6 +87,10 @@ async function readFieldValue(field) {
     if (field === 'muted') return hit.muted === true ? 'true' : 'false';
     if (field === 'pinned') return hit.pinned === true ? 'true' : 'false';
     return field === 'bio' ? (hit.bio || '') : (hit.remark || '');
+  }
+  if (current.kind === 'device') {
+    if (field === 'userDescription') return String(current.conv?.userDescription || '');
+    return '';
   }
   if (field === 'pinned') return isConvPinnedLocal(convItemKey('conv', current.id)) ? 'true' : 'false';
   const env = await api.getGroups();
@@ -161,6 +176,9 @@ function createFieldCommitter(spec) {
         if (current.conv) current.conv.title = fresh || v;
         const heroName = overlay?.querySelector('.pf-hero-name');
         if (heroName) heroName.textContent = subjectTitle();
+      }
+      if (current && current.kind === 'device' && spec.field === 'userDescription') {
+        if (current.conv) current.conv.userDescription = fresh || v;
       }
       spec.onCommitted?.(spec.input.value);
       window.dispatchEvent(new CustomEvent(
@@ -278,7 +296,9 @@ function renderBody(onSaveAll) {
   backHandle = null;
 
   ov.dataset.pfKind = current?.kind || '';
-  const titleText = subjectTitle() || (current?.kind === 'group' ? t('profile.groupTitle') : t('profile.friendTitle'));
+  const titleText = subjectTitle() || (current?.kind === 'group'
+    ? t('profile.groupTitle')
+    : current?.kind === 'device' ? t('profile.deviceTitle') : t('profile.friendTitle'));
   ov.className = isMobile
     ? 'mobile-subpage profile-mobile-subpage'
     : 'bot-modal-backdrop pf-modal-backdrop';
@@ -292,7 +312,9 @@ function renderBody(onSaveAll) {
     ? 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell profile-card-ap-shell pf-modal'
     : 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell pf-modal');
   modal.dataset.pfKind = current?.kind || '';
-  modal.dataset.profileCard = current?.kind === 'group' ? 'group-profile' : 'friend-profile';
+  modal.dataset.profileCard = current?.kind === 'group'
+    ? 'group-profile'
+    : current?.kind === 'device' ? 'device-profile' : 'friend-profile';
 
   const modalTitle = el('h3', 'profile-modal-title', titleText);
   // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：每卡只留
@@ -327,6 +349,32 @@ function renderBody(onSaveAll) {
     hero.appendChild(nameRow);
     heroSubEl = el('div', 'pf-hero-sub profile-hero-sub', t('messages.memberCount', { n: Number(current.conv?.memberCount) || 0 }));
     hero.appendChild(heroSubEl);
+  } else if (current?.kind === 'device') {
+    // 设备资料：与好友/群同一外壳、同一版式（Hero 72px 头像 + 名字 + 类型胶囊 + 副行）。
+    // 头像走实体头像单点（自定义头像优先，否则设备类型平台图标，不回落首字母）。
+    const d = current.conv || {};
+    avatarWrap.appendChild(renderEntityAvatar('device', d, 72));
+    hero.appendChild(avatarWrap);
+    const nameRow = el('div', 'profile-hero-name-row');
+    nameRow.appendChild(el('div', 'pf-hero-name profile-hero-name', subjectTitle()));
+    nameRow.appendChild(el('span', 'profile-hero-pill', t('profile.deviceBadge')));
+    hero.appendChild(nameRow);
+    const plat = platformDisplay(d.platform).text || '';
+    const desc = deviceDescText(d);
+    heroSubEl = el('div', 'pf-hero-sub profile-hero-sub', [plat, desc].filter(Boolean).join(' · '));
+    hero.appendChild(heroSubEl);
+
+    const heroActions = el('div', 'profile-hero-actions');
+    const openBtn = el('button', 'profile-hero-action-btn is-primary', t('profile.sendMessage'));
+    openBtn.type = 'button';
+    openBtn.dataset.pfAction = 'open-device-chat';
+    openBtn.addEventListener('click', () => {
+      const targetDevice = current?.conv || d;
+      closeProfile();
+      if (targetDevice) openDeviceChat(targetDevice);
+    });
+    heroActions.appendChild(openBtn);
+    hero.appendChild(heroActions);
   } else {
     const f = current?.conv || {};
     avatarWrap.appendChild(avatarNode({ userId: f.userId, name: f.name, neblinkId: f.neblinkId, avatarUrl: f.avatarUrl }, 72));
@@ -436,6 +484,9 @@ function convScopeForCurrent() {
   if (!current) return null;
   if (current.kind === 'group') {
     return { convId: String(current.id), convName: subjectTitle() };
+  }
+  if (current.kind === 'device') {
+    return { convId: DEVICE_CONV_PREFIX + String(current.id), convName: subjectTitle() };
   }
   const uid = String(current.id);
   const hit = conversationSnapshot().find(
@@ -1118,6 +1169,135 @@ export async function openGroupProfile(conv) {
         },
   ]);
   body.appendChild(dangerCard.sec);
+
+  return afterMount(ov);
+}
+
+/**
+ * 打开设备 Profile（资料卡统一标准；与好友/群同一外壳、同一版式，内容换为设备资料）。
+ * 入口：设备会话窗头头像 / 设备名（同 Bot 会话窗「点头像/名称开资料面板」行为）。
+ * @param {any} device
+ * @returns {Promise<HTMLElement|null>}
+ */
+export async function openDeviceProfile(device) {
+  if (!device || !device.deviceId) return null;
+  current = { kind: 'device', id: String(device.deviceId), conv: device };
+
+  const committers = [];
+  const commitAll = async () => {
+    let anyCommitted = false;
+    for (const c of committers) {
+      if (c.dirty()) {
+        const ok = await c.commit();
+        if (!ok) return false;
+        anyCommitted = true;
+      }
+    }
+    if (anyCommitted) window.__showToast?.(t('profile.saved'), 'info');
+    return true;
+  };
+
+  const { ov, body, heroSubEl, openSubPage } = renderBody(commitAll);
+  const d = device;
+  const summarize = (v) => String(v || '').trim().replace(/\s+/g, ' ') || '未填写';
+
+  const descInput = document.createElement('textarea');
+  descInput.className = 'bot-input bot-textarea profile-subpage-textarea';
+  descInput.rows = 3;
+  descInput.maxLength = 200;
+  descInput.value = d.userDescription || '';
+  descInput.placeholder = t('profile.deviceDescPlaceholder');
+  descInput.dataset.pfInput = 'userDescription';
+  descInput.setAttribute('aria-label', t('profile.deviceDescLabel'));
+  bindImeGuard(descInput);
+
+  let descNavRow = null;
+  const descCtrl = createFieldCommitter({
+    field: 'userDescription',
+    input: descInput,
+    max: 200,
+    onSave: async (v) => {
+      const { saveDeviceDescription } = await import('./dropbox.js');
+      await saveDeviceDescription(current?.conv || d, v);
+    },
+    onCommitted: (fresh) => {
+      const val = String(fresh || '').trim();
+      const plat = platformDisplay((current?.conv || d).platform).text || '';
+      if (heroSubEl) heroSubEl.textContent = [plat, val].filter(Boolean).join(' · ');
+      if (descNavRow) {
+        const s = summarize(val);
+        descNavRow.valEl.textContent = s;
+        descNavRow.valEl.title = s;
+      }
+    },
+  });
+  committers.push(descCtrl);
+
+  const openDescSubPage = () => {
+    const card = createProfileSectionCard('pf-subpage-card');
+    const wrap = el('div', 'profile-subpage-field');
+    wrap.dataset.pfField = 'userDescription';
+    wrap.appendChild(descInput);
+    card.group.appendChild(wrap);
+    openSubPage({
+      id: 'device-desc',
+      title: t('profile.deviceDescLabel'),
+      mountBody: (container) => { container.appendChild(card.sec); },
+      onLeave: () => {
+        const s = summarize(descInput.value);
+        if (descNavRow) {
+          descNavRow.valEl.textContent = s;
+          descNavRow.valEl.title = s;
+        }
+      },
+    });
+  };
+
+  descNavRow = createProfileNavRow({
+    icon: 'file-text',
+    title: t('profile.deviceDescLabel'),
+    value: summarize(d.userDescription),
+    onClick: openDescSubPage,
+    dataset: { pfNav: 'device-desc' },
+  });
+
+  const primarySec = createProfileSectionCard();
+  primarySec.group.appendChild(createProfileSettingRow({
+    icon: 'monitor',
+    title: t('profile.deviceNameLabel'),
+    ctrlEl: el('span', 'profile-value-mono', subjectTitle()),
+    dataset: { pfReadonly: 'device-name' },
+  }).frag);
+  const platText = platformDisplay(d.platform).text || '—';
+  primarySec.group.appendChild(createProfileSettingRow({
+    icon: 'laptop',
+    title: t('profile.devicePlatformLabel'),
+    ctrlEl: el('span', 'profile-value-mono', platText),
+    dataset: { pfReadonly: 'device-platform' },
+  }).frag);
+  primarySec.group.appendChild(descNavRow.btn);
+  body.appendChild(primarySec.sec);
+
+  const chatSec = createProfileSectionCard();
+  if (canUseChatSearch()) {
+    chatSec.group.appendChild(createProfileNavRow({
+      icon: 'search',
+      title: t('profile.searchMessages'),
+      onClick: openSearchForCurrent,
+      dataset: { pfNav: 'search' },
+    }).btn);
+  }
+  chatSec.group.appendChild(createProfileNavRow({
+    icon: 'message-square',
+    title: t('profile.sendMessage'),
+    onClick: () => {
+      const targetDevice = current?.conv || d;
+      closeProfile();
+      if (targetDevice) openDeviceChat(targetDevice);
+    },
+    dataset: { pfNav: 'open-device-chat' },
+  }).btn);
+  body.appendChild(chatSec.sec);
 
   return afterMount(ov);
 }

@@ -238,6 +238,12 @@ export default {
   'profile.accountLabel': '账号',
   'profile.friendBadge': '好友',
   'profile.groupBadge': '群聊',
+  'profile.deviceBadge': '设备',
+  'profile.deviceTitle': '设备资料',
+  'profile.deviceNameLabel': '设备名称',
+  'profile.devicePlatformLabel': '平台',
+  'profile.deviceDescLabel': '设备说明',
+  'profile.deviceDescPlaceholder': '给这台设备写个说明（留空清除）',
   'profile.online': '在线',
   'profile.offline': '离线',
   // 三点入口批（2026-11-05，作者令「里面……还要有搜索聊天记录……然后就是消息

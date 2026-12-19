@@ -13,6 +13,7 @@ import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
+import { renderEntityAvatarNode, renderBotEntityPill } from './components/entityAvatar.js';
 // 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（Bot 会话行头像）。
 import { attachPetAvatar } from './petAvatar.js';
 // 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
@@ -3425,7 +3426,12 @@ function renderChatModal(conv) {
         void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {});
       });
     } else if (isDeviceHead) {
-      headAvatarSlot.appendChild(deviceAvatarEl(conv.device, 40));
+      // 设备页眉头像：与 Bot 窗/好友窗同款「可点开资料面板」行为（实体头像单点：
+      // 自定义头像优先，否则平台类型图标，不回落首字母）。
+      headAvatarSlot.appendChild(renderEntityAvatarNode('device', conv.device, 40));
+      bindClickableAvatar(headAvatarSlot, `${convTitleLabel(conv)} ${t('profile.open')}`, () => {
+        void import('./profileFace.js').then((m) => m.openDeviceProfile(conv.device)).catch(() => {});
+      });
     } else {
       headAvatarSlot.appendChild(avatarEl(conv.friend, 40));
       if (conv.friend) {
@@ -3438,18 +3444,22 @@ function renderChatModal(conv) {
   }
   const title = el('div', 'fm-modal-title');
   const nameEl = el('span', 'fm-modal-name', convTitleLabel(conv));
-  if (conv.friend && conv.kind !== 'group') {
-    const openFriend = () => {
-      void import('./profileFace.js').then((m) => m.openFriendProfile(conv.friend)).catch(() => {});
-    };
+  // 头像/名称点击行为对齐 Bot 会话窗：好友窗与设备窗的名称同样可点开资料面板
+  // （群窗名块保持既有群设置/群资料热区，见下方 group 分支）。
+  const openNameProfile = conv.kind === 'device'
+    ? () => { void import('./profileFace.js').then((m) => m.openDeviceProfile(conv.device)).catch(() => {}); }
+    : (conv.friend && conv.kind !== 'group')
+      ? () => { void import('./profileFace.js').then((m) => m.openFriendProfile(conv.friend)).catch(() => {}); }
+      : null;
+  if (openNameProfile) {
     nameEl.classList.add('fm-modal-title-btn');
     nameEl.setAttribute('role', 'button');
     nameEl.setAttribute('tabindex', '0');
     nameEl.title = `${convTitleLabel(conv)} ${t('profile.open')}`;
     nameEl.setAttribute('aria-label', `${convTitleLabel(conv)} ${t('profile.open')}`);
-    nameEl.addEventListener('click', openFriend);
+    nameEl.addEventListener('click', openNameProfile);
     nameEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFriend(); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openNameProfile(); }
     });
   }
   title.appendChild(nameEl);
@@ -3615,8 +3625,12 @@ function renderChatModal(conv) {
             onClick: () => { if (groupSettingsMounted) { modalRoot()?.querySelector('.fm-group-settings')?.remove(); groupSettingsMounted = false; } else mountDrawer?.(); },
           });
         } else if (conv.kind === 'device') {
-          // 设备无 Profile 面（有据偏离申报）：入口 = 既有设备描述编辑面板
-          // （`openDeviceDescPanel` 单点，开合态仍归窗头那枚 `.fm-device-desc-btn`）。
+          // 设备资料面（与好友/群同一资料面板组件；手机三点入口同款）。
+          items.push({
+            label: t('profile.open'),
+            onClick: () => { void import('./profileFace.js').then((m) => m.openDeviceProfile(conv.device)).catch(() => {}); },
+          });
+          // 既有设备描述编辑面板保留（`.fm-device-desc-btn` 同款入口，禁第二套编辑实现）。
           items.push({
             label: t('session.deviceDesc'),
             onClick: () => {
@@ -5984,9 +5998,9 @@ function fmFooterSpec(m, conv, timeMs, actions, bot) {
   // 群版文案 = 同一枚通用徽章（作者 2026-09-16 决策卡 F1），全站一个键。
   if (bot) {
     badges.push({
-      node: createBotIdentityPill({
-        botId: bot.id,
-        fallbackName: bot.name,
+      // 代发 Bot 身份件：经本批唯一 Bot 身份出口（renderBotEntityAvatar/renderBotEntityPill
+      // 同属 components/entityAvatar.js；待换统一解析器（静态模式））。
+      node: renderBotEntityPill({ id: bot.id, name: bot.name }, {
         size: 14,
         variant: 'compact',
         className: 'fm-msg-agent-bot',
@@ -9381,6 +9395,30 @@ function serverAttachmentAsCard(a) {
  *  节点身份键统一走 `messageId`（`bubbleEl` 已用 `dataset.messageId` ⇒ 与好友/群同键）。
  *  @param {any} m 服务端 MessageDto（`senderDeviceId` 在场）或 legacy DropboxMessage
  *  @returns {{id: string, body: string, createdAt: number, createdAtMs: number, origin: string, ours: boolean, attachments: any[]}} */
+/** 设备消息的发送方 Bot 身份（与好友/群同一 wire 形态 `{id, name?}`）：代发消息在
+ *  footer 显示实际代发 Bot 的真实头像（实时 bot store 解析），查不到才回落通用徽章。
+ *  legacy 台账/旧帧无该字段 ⇒ null（不造值）。 */
+export function deviceSenderBotOf(m) {
+  if (!m || typeof m !== 'object') return null;
+  const sb = m.senderBot;
+  if (sb && typeof sb === 'object') {
+    const id = String(sb.id || sb.botId || '').trim();
+    if (id) {
+      const name = String(sb.name || '').trim();
+      const out = { id };
+      if (name) out.name = name;
+      if (sb.owner && typeof sb.owner === 'object') out.owner = sb.owner;
+      return out;
+    }
+  }
+  const rawId = m.senderBotId !== undefined && m.senderBotId !== null ? String(m.senderBotId).trim() : '';
+  if (!rawId) return null;
+  const out = { id: rawId };
+  const name = m.senderBotName !== undefined && m.senderBotName !== null ? String(m.senderBotName).trim() : '';
+  if (name) out.name = name;
+  return out;
+}
+
 export function adaptDeviceMessage(m) {
   if (!m || typeof m !== 'object') {
     return { id: '', body: '', createdAt: 0, createdAtMs: 0, origin: 'user', ours: false, attachments: [] };
@@ -9416,6 +9454,8 @@ export function adaptDeviceMessage(m) {
     // 来源面（卡 P3）：收端**提示级**渲染（wire `origin` 未经服务端强制，不构成
     // 「agent 发」的判定依据 —— 徽标判据 `isAgentSent` 语义不变，仅提示）。
     origin: m.origin === 'agent' ? 'agent' : 'user',
+    // 代发 Bot 身份（设备链路补齐）：footer 身份件用 bot store 实时解析（历史消息同）。
+    senderBot: deviceSenderBotOf(m),
     ours,
     attachments: atts,
   };
@@ -10074,6 +10114,7 @@ function deviceEntryToWire(e) {
   return {
     id: e.id, senderDeviceId: e.senderDeviceId, body: e.body,
     createdAtMs: e.createdAtMs, kind: e.kind, attachments: e.attachments,
+    senderBot: e.senderBot || null,
   };
 }
 
