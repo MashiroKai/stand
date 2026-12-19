@@ -1,0 +1,14 @@
+
+> stand-desktop@0.1.0 tauri
+> tauri build
+
+        Info Looking up installed tauri packages to check mismatched versions...
+   Compiling stand-desktop v0.1.0 (D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\desktop\src-tauri)
+    Finished `release` profile [optimized] target(s) in 29.16s
+       Built application at: D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\desktop\src-tauri\target\release\stand-desktop.exe
+        Info Patching D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\desktop\src-tauri\target\release\stand-desktop.exe with bundle type information: nsis
+        Info Target: x64
+     Running makensis to produce D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\desktop\src-tauri\target\release\bundle\nsis\Stand Desktop_0.1.0_x64-setup.exe
+    Finished 1 bundle at:
+        D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\desktop\src-tauri\target\release\bundle\nsis\Stand Desktop_0.1.0_x64-setup.exe (179.16 MiB)
+

@@ -1,0 +1,11 @@
+[1797701270] shell starting: home=D:/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home-b2 port=6182
+[1797701270] engine binary: java=C:\Users\admin\AppData\Local\Stand Desktop\runtime\bin\java.exe jar=C:\Users\admin\AppData\Local\Stand Desktop\engine\stand-assembly-2026.12.18-beta.4.jar
+[1797701271] decision=Launch on port 6182
+[1797701271] engine spawned pid=8120; waiting for ready
+[1797701278] engine ready pid=8120 version=Some("2026.12.18-beta.4") device=None
+[1797701285] console url: http://127.0.0.1:6182?<redacted> auth=ticket
+[1797701285] open url prepared: http://127.0.0.1:6182?<redacted>
+[1797701286] window built: Stand Desktop
+[1797701286] tray icon built
+[1797701630] quit: stopping
+[1797701661] quit: engine child stopped (graceful exit, 30869ms; grace=60s)

@@ -1,0 +1,14 @@
+{
+  "name": "stand-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Stand desktop host shell (Tauri 2). Sibling of the root package.json; not wired into root scripts.",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

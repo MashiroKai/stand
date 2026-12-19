@@ -1,0 +1,22 @@
+=== staged runtime smoke (desktop bundle/runtime + bundle/engine jar) ===
+script: .stand/tmp/app-stage2-desktop-host-20261219/b2/smoke_runtime.py
+home: .stand/tmp/desktop-home-b2-smoke ; port: 6184 ; engine log: b2/smoke-engine.log
+run: 2026-12-20 ~01:16 +08:00 (before the final installer build, to prove the rebuilt jlink runtime + copied jar boot the engine)
+
+observed (console output of smoke_runtime.py):
+  ready_after_s=3.00 version=2026.12.18-beta.4 product=stand pid=44316
+  alive_after_25s=True (background sweeps ran 25s)
+  has_NoClassDefFoundError=False
+  has_gateway_listening=True
+  POST /api/shutdown -> 202
+  exited_after_shutdown_s=1.08 rc=0
+  pid_removed=True meta_removed=True
+
+engine log highlights (b2/smoke-engine.log):
+  01:17:03.617 stand.rest-api - shutdown door: drain/exit requested by authorized loopback owner (pid=44316)
+  01:17:03.618 stand.gateway.access - http request: method=POST path=/api/shutdown status=202 ms=128 (no UI client connected)
+  01:17:03.661 Running CoordinatedShutdown with reason [ActorSystemTerminateReason]
+  01:17:03.813 stand.gateway - shutting down...
+  01:17:03.823 stand.bridge - Bridge plugin 'neblink-group' stopped
+
+note: no console UI was connected in this smoke (ws=0/1024 in conn-guard snapshot), hence ~1s exit — contrast with the real UI-connected Quit in measure-shutdown.txt.

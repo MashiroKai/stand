@@ -1,0 +1,68 @@
+=== 2026-12-20T01:37:05+08:00 UNINSTALL + DATA RETENTION VERIFY ===
+--- uninstall result ---
+uninstall_exit=0 ; install dir gone ; Start Menu Stand Desktop.lnk gone ; HKCU Uninstall\Stand Desktop gone (see post-uninstall.txt)
+--- isolated home retained ---
+path=/d/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home-b2
+exists=True
+files=280
+bytes=3459860
+4.0M	/d/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home-b2
+--- top-level entries ---
+.plugin-presence.json
+.plugin-staging
+.seed-state.json
+.stand-plugins-protocol.json
+account-profile.json
+actor-watches.json
+auth.json
+backups
+bots
+card-design-prompt.md
+db
+delegate-index
+device-zone-reports.json
+device.json
+event-tasks
+gateway-owners.json
+gateway-sessions.json
+history
+instance-activity.json
+logs
+mailbox-reconcile.json
+mcp-cards
+memory-db
+pending-asks.json
+plugin-sources
+plugins
+projects
+role-gate-audit.jsonl
+secrets
+sessions
+shutdown-marker.json
+skills
+stand.json
+state
+tmp
+tools
+usage-log.jsonl
+--- key data files ---
+-rw-r--r-- 1 admin 197121    45 Dec 20 01:27 /d/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home-b2/auth.json
+-rw-r--r-- 1 admin 197121   364 Dec 20 01:28 /d/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home-b2/device.json
+-rw-r--r-- 1 admin 197121 85688 Dec 20 01:34 /d/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home-b2/logs/desktop-engine.log
+-rw-r--r-- 1 admin 197121   813 Dec 20 01:34 /d/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home-b2/logs/desktop-shell.log
+--- db dir ---
+total 13
+drwxr-xr-x 1 admin 197121   0 Dec 20 01:27 .
+drwxr-xr-x 1 admin 197121   0 Dec 20 01:34 ..
+-rw-r--r-- 1 admin 197121 115 Dec 20 01:27 INSTANCE.lock
+drwxr-xr-x 1 admin 197121   0 Dec 20 01:27 seq
+drwxr-xr-x 1 admin 197121   0 Dec 20 01:27 sessions
+--- default APPDATA app dir (should be untouched/absent or preserved per NSIS DeleteAppData flag) ---
+ls: cannot access '/c/Users/admin/AppData/Roaming/space.mystand.desktop': No such file or directory
+drwxr-xr-x 1 admin 197121 0 Dec 19 23:52 /c/Users/admin/AppData/Local/space.mystand.desktop
+--- procs/listeners after uninstall ---
+  TCP    0.0.0.0:6138           0.0.0.0:0              LISTENING       60916
+  TCP    [::]:6138              [::]:0                 LISTENING       60916
+6138_health_http=200
+--- ~/.stand symlink target unchanged ---
+lrwxrwxrwx 1 admin 197121 13 Nov 28 10:53 /c/Users/admin/.stand -> /d/stand-data

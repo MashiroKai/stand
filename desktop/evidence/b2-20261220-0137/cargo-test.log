@@ -1,0 +1,21 @@
+   Compiling stand-desktop v0.1.0 (D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\desktop\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.59s
+     Running unittests src\main.rs (target\debug\build\stand-desktop/6e6bd5fd1594d4b1\out\stand_desktop-6e6bd5fd1594d4b1.exe)
+
+running 13 tests
+test auth::tests::redact_strips_the_ticket ... ok
+test engine::tests::free_port_launches ... ok
+test auth::tests::ticket_url_appends_query_and_encodes ... ok
+test engine::tests::other_product_refuses_and_warming_refuses ... ok
+test config::tests::equals_form_args_are_accepted ... ok
+test config::tests::precedence_cli_over_env_over_default ... ok
+test config::tests::legacy_nebflow_home_is_fallback_and_tilde_expands ... ok
+test engine::tests::same_home_attaches ... ok
+test engine::tests::health_parse_reads_expected_keys ... ok
+test config::tests::default_root_is_user_home_dot_stand ... ok
+test engine::tests::other_home_refuses_and_never_kills ... ok
+test engine::tests::clear_stale_pid_only_removes_own_pid ... ok
+test auth::tests::token_read_requires_json_string ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

@@ -1,0 +1,16 @@
+﻿Cleanup verification after tray Quit Stand (isolated home, port 6181)
+time: 2026-12-20T00:49:59.0201490+08:00
+
+1) shell process stand-desktop (expected: none)
+  none
+2) engine child PID 36940 (expected: none)
+  none
+3) shell PID 65524 (expected: none)
+  none
+4) TCP listeners on 6181 / 6138
+  :::6138 pid=60916
+5) production instance PID 60916 (expected: intact)
+  60916 java start=2026-12-19T14:56:05.7727669+08:00
+6) shell log quit lines
+  [1797698852] quit: stopping
+  [1797698867] quit: engine child stopped
