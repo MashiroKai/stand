@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
 object AccountCloudSyncHooks:
 
   private val onSecretChangeRef = new AtomicReference[(os.Path, String) => Unit]((_, _) => ())
+  private val onSecretExplicitDeleteRef = new AtomicReference[(os.Path, String) => Unit]((_, _) => ())
   private val onConfigChangeRef = new AtomicReference[os.Path => Unit](_ => ())
   private val onFavoritesChangeRef = new AtomicReference[os.Path => Unit](_ => ())
   private val onSessionReadyRef = new AtomicReference[() => Unit](() => ())
@@ -25,9 +26,16 @@ object AccountCloudSyncHooks:
   def register(
     onSecretChange: (os.Path, String) => Unit,
     onConfigChange: os.Path => Unit,
-    onFavoritesChange: os.Path => Unit = _ => ()
+    onFavoritesChange: os.Path => Unit = _ => (),
+    /**
+     * 用户**显式删除**一个密钥（`SecretsStore.delete` 成功路径）的通知面。
+     * 账号云同步只在收到这条通知后才允许为 `secrets` 条目生成墓碑——同步推断
+     * （「本地文件不在」）绝不生成密钥墓碑（2026-12-19 事故修复 O3）。
+     */
+    onSecretExplicitDelete: (os.Path, String) => Unit = (_, _) => ()
   ): Unit =
     onSecretChangeRef.set(onSecretChange)
+    onSecretExplicitDeleteRef.set(onSecretExplicitDelete)
     onConfigChangeRef.set(onConfigChange)
     onFavoritesChangeRef.set(onFavoritesChange)
 
@@ -54,6 +62,12 @@ object AccountCloudSyncHooks:
   def notifySecretChanged(dataRoot: os.Path, name: String): Unit =
     if !isSuppressed then
       try onSecretChangeRef.get()(dataRoot, name)
+      catch case _: Throwable => ()
+
+  /** 用户显式删除密钥：记下「这条墓碑是用户本意」，供下一次同步上行。 */
+  def notifySecretExplicitlyDeleted(dataRoot: os.Path, name: String): Unit =
+    if !isSuppressed then
+      try onSecretExplicitDeleteRef.get()(dataRoot, name)
       catch case _: Throwable => ()
 
   def notifyConfigChanged(dataRoot: os.Path): Unit =
