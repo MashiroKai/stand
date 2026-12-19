@@ -2024,6 +2024,9 @@ export function saveInputDraft(sessionId, view) {
   view = view || activeView || chatViews.primary;
   if (!sessionId || !view?.dom?.input) return;
   const text = view.dom.input.value;
+  const prevAttCount = (state.sessionInputDrafts[sessionId]
+    && Array.isArray(state.sessionInputDrafts[sessionId].attachments))
+    ? state.sessionInputDrafts[sessionId].attachments.length : 0;
   setDraft(draftKeyForSession(sessionId), text);
   const attachments = view.pendingAttachments;
   const skillMode = view.skillMode ? {
@@ -2046,6 +2049,11 @@ export function saveInputDraft(sessionId, view) {
   }
   persistDrafts();
   updateSessionDraftDisplay(sessionId);
+  // 附件草稿（无文字）不走 draftStore setDraft 的 notify ⇒ 补一条纯前端信号让消息列表同步
+  // 临时会话行的在场/离场（文字草稿由 draftStore 订阅腿处理）。
+  if (text.trim() === '' && (prevAttCount > 0 || attachments.length > 0) && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nf-session-draft-attachments-changed', { detail: { sessionId } }));
+  }
   // 临时会话假壳（作者 2026-12-18）：「草稿也算」——假壳里出现草稿（文字/附件）才真正
   // 创建会话；空切换（离开假壳）不触发。
   if (typeof sessionId === 'string' && sessionId.startsWith('pending-temp-')
