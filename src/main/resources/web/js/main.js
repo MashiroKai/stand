@@ -4375,6 +4375,14 @@ onMessage('deviceMailInjectFailed', (msg) => {
   }));
 });
 
+// --- Account cloud sync notices (2026-12-19 删除事故修复 O2/O5/O6):
+// 后端经 wsHub 广播 {type:'accountSyncNotice', code, level, text}——
+// 批量删除拒绝 / 远端删除密钥已备份 / 登录过期暂停，三处均为中文文案，直接显示为持久横幅。
+onMessage('accountSyncNotice', (msg) => {
+  if (!msg || typeof msg.text !== 'string' || !msg.text) return;
+  addNotification('account-sync', msg.text, { dismissAfter: 0 });
+});
+
 // --- Bridge user message (e.g. from external platform) ---
 // 媒体统一适配批（2026-10-20）：帧上的 `attachments`（社交通道入站媒体指针登记
 // 行 [{name,type,path}]，控制台 attJson 同形）增加性透传 —— renderUserBubble 的
