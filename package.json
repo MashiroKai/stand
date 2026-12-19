@@ -12,7 +12,7 @@
     "check:wt": "python3 -B scripts/check-delivery.py --manifest-only",
     "check:static": "node scripts/run-checks.mjs --profile static",
     "check:tool-naming": "node scripts/check-tool-naming.mjs",
-    "check:frontend": "node scripts/check-provider-buttons.mjs && node scripts/run-checks.mjs --profile frontend && npm run check:panel-uniform",
+    "check:frontend": "python3 scripts/heavy-quota.py run --kind full --timeout 7200 --owner check-frontend --shell \"node scripts/check-provider-buttons.mjs && node scripts/run-checks.mjs --profile frontend && npm run check:panel-uniform\"",
     "check:panel-uniform": "node scripts/check-panel-uniform.mjs",
     "check:edge-padding": "node scripts/check-edge-padding.mjs",
     "check:secondary-composer": "node scripts/check-secondary-composer.mjs",
