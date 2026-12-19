@@ -293,6 +293,41 @@ function sanitizeForCache(entry) {
   return e;
 }
 
+// 裁决卡可答批（2026-12-14）：落盘 askPermission 行带 `decision`（HumanDecision 裁决
+// 载荷）⇒ 历史禁用孪生卡同脸还原——标题（问句位）+ 问句全文 + 详情（默认折叠高度，
+// 历史行不可交互不给展开键）+ 后端下发的选项（禁用）。旧行无 decision ⇒ 调用方走
+// 既有通用「允许 ?」面，逐字节不变。
+// @param {HTMLElement} box 卡盒（.permission-pending-box.option-box）
+// @param {{title: string, question?: string, detail?: string, options?: string[]}} d
+// @param {(key: string, params?: Record<string, string|number>) => string} t
+function appendDecisionHistoryFace(box, d, t) {
+  // 与 live 腿同一套文案（作者 2026-12-14 19:51「改用户口吻」）：delegate-life 的
+  // 标题/白话句走 locale 键（旧存量卡同现新文案——卡种不变，文案随当前口径）；
+  // 机制细节只进日志，历史脸同样不渲染 detail。
+  const isDelegateLife = d && d.kind === 'delegate-life';
+  const q = document.createElement('div');
+  q.className = 'option-q';
+  q.textContent = isDelegateLife ? t('chat.decisionTitle') : d.title;
+  box.appendChild(q);
+  const questionLine = isDelegateLife
+    ? t('chat.decisionStuck', { n: (d.retryCount || 2) })
+    : (typeof d.question === 'string' ? d.question : '');
+  if (questionLine && questionLine.trim()) {
+    const qLine = document.createElement('div');
+    qLine.className = 'perm-decision-question';
+    qLine.textContent = questionLine;
+    box.appendChild(qLine);
+  }
+  if (!isDelegateLife && typeof d.detail === 'string' && d.detail.trim()) {
+    const pre = document.createElement('pre');
+    pre.className = 'perm-cmd';
+    pre.textContent = d.detail;
+    pre.tabIndex = 0;
+    pre.setAttribute('aria-label', t('perm.detail.expand', { lines: d.detail.split('\n').length }));
+    box.appendChild(pre);
+  }
+}
+
 // ---------- Compaction card replay (shared by both restore paths) ----------
 // The backend persists the compaction lifecycle as System messages with an
 // i18nKey (chat.compacting / chat.compacted / chat.compactFailed) + params —
@@ -1043,17 +1078,28 @@ export function restoreFromStorage(opts = {}) {
       chat.appendChild(row);
       const box = document.createElement('div');
       box.className = 'permission-pending-box option-box';
+      // 裁决卡可答批（2026-12-14）：落盘行带 decision ⇒ 同脸还原（标题/问句/详情/选项）；
+      // 旧行（无 decision）⇒ 既有通用面逐字节不变。
+      const histDecision = m.decision && typeof m.decision.title === 'string' && m.decision.title.trim() ? m.decision : null;
       const q = document.createElement('div');
       q.className = 'option-q';
-      // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
-      // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
-      q.textContent = histWriteFace
-        ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
-        : t('chat.allowTool', { tool: m.toolName || '?' });
-      box.appendChild(q);
+      if (histDecision) {
+        appendDecisionHistoryFace(box, histDecision, t);
+        // decision 腿已把标题放进 option-q（appendDecisionHistoryFace 首件）——q 不再上卡。
+      } else {
+        // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
+        // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
+        q.textContent = histWriteFace
+          ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
+          : t('chat.allowTool', { tool: m.toolName || '?' });
+        box.appendChild(q);
+      }
       const optsDiv = document.createElement('div');
       optsDiv.className = 'option-opts';
-      [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }].forEach(opt => {
+      (histDecision && Array.isArray(histDecision.options) && histDecision.options.length
+        ? histDecision.options.map(label => ({ label: String(label) }))
+        : [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }]
+      ).forEach(opt => {
         const btn = document.createElement('button');
         btn.className = 'option-btn';
         btn.textContent = opt.label;
@@ -1073,7 +1119,9 @@ export function restoreFromStorage(opts = {}) {
         box.appendChild(closedNote);
       }
       bubble.appendChild(box);
-      renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
+      if (!histDecision) {
+        renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
+      }
     } else if (m.type === 'ask') {
       // Ask question (user side)
       const qRow = document.createElement('div');
@@ -1634,17 +1682,27 @@ function buildHistoryRowInner(m, i, ctx) {
       fragment.appendChild(row);
       const box = document.createElement('div');
       box.className = 'permission-pending-box option-box';
+      // 裁决卡可答批（2026-12-14）：落盘行带 decision ⇒ 同脸还原；旧行 ⇒ 既有通用面不变。
+      const histDecision = m.decision && typeof m.decision.title === 'string' && m.decision.title.trim() ? m.decision : null;
       const q = document.createElement('div');
       q.className = 'option-q';
-      // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
-      // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
-      q.textContent = histWriteFace
-        ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
-        : t('chat.allowTool', { tool: m.toolName || '?' });
-      box.appendChild(q);
+      if (histDecision) {
+        appendDecisionHistoryFace(box, histDecision, t);
+        // decision 腿已把标题放进 option-q（appendDecisionHistoryFace 首件）——q 不再上卡。
+      } else {
+        // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
+        // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
+        q.textContent = histWriteFace
+          ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
+          : t('chat.allowTool', { tool: m.toolName || '?' });
+        box.appendChild(q);
+      }
       const optsDiv = document.createElement('div');
       optsDiv.className = 'option-opts';
-      [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }].forEach(opt => {
+      (histDecision && Array.isArray(histDecision.options) && histDecision.options.length
+        ? histDecision.options.map(label => ({ label: String(label) }))
+        : [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }]
+      ).forEach(opt => {
         const btn = document.createElement('button');
         btn.className = 'option-btn';
         btn.textContent = opt.label;
@@ -1664,7 +1722,9 @@ function buildHistoryRowInner(m, i, ctx) {
         box.appendChild(closedNote);
       }
       bubble.appendChild(box);
-      renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
+      if (!histDecision) {
+        renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
+      }
     } else if (m.type === 'ask') {
       // Ask question (user side)
       const qRow = document.createElement('div');

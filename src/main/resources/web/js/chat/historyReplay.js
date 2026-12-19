@@ -311,7 +311,9 @@ export function replayHistoryPageInitialLoad(msg, view) {
     activeView.dom.chat.querySelectorAll('.row.ai').forEach(row => {
       if (row.querySelector('.permission-pending-box')) row.remove();
     });
-    renderPermissionPrompt(lastHistMsg.toolName, lastHistMsg.summary, lastHistMsg.input, sid, lastHistMsg.dangerLevel, lastHistMsg.sourceAgent, lastHistMsg.sourceSession, lastHistMsg.sourceTeam, lastHistMsg.requestId, lastHistMsg.safetyMode, undefined, lastHistMsg.permDetail);
+    // 裁决卡可答批（2026-12-14）：落盘行带 decision（裁决载荷）时随行还原——历史恢复
+    // 出的交互卡与 live 卡同一张脸（标题/问句/详情/选项），不再退化成通用「允许 ?」。
+    renderPermissionPrompt(lastHistMsg.toolName, lastHistMsg.summary, lastHistMsg.input, sid, lastHistMsg.dangerLevel, lastHistMsg.sourceAgent, lastHistMsg.sourceSession, lastHistMsg.sourceTeam, lastHistMsg.requestId, lastHistMsg.safetyMode, undefined, lastHistMsg.permDetail, lastHistMsg.decision || null);
   }
 
   // Final scroll-to-bottom: after all rendering (history + streaming bubbles + pending tools)

@@ -149,6 +149,55 @@ class BotIdentityResolverSpec extends FunSuite:
     assert(tempPrompt.contains("Markdown tables"))
     assert(tempPrompt.contains("plain, simple"))
     assert(tempPrompt.contains("说人话"))
+    // 归属 Bot 仓库改动闸（作者令 2026-12-14 18:43:38 + 18:48:34 补令；2026-12-19 10:56 改真闸）：
+    // 认仓判据取项目登记（引擎侧代码闸），不依赖根会话的 # Mounted Projects 提示词段。
+    assert(
+      tempPrompt.contains("Owned-Repo Modification Gate"),
+      "temp prompt must carry the owned-repo modification gate"
+    )
+    assert(
+      tempPrompt.contains("ownership is resolved by the engine from the project registry"),
+      "temp prompt must state the registry-based ownership criterion"
+    )
+    assert(
+      tempPrompt.contains("「授权我直接改」") && tempPrompt.contains("「转发给 <Bot名>」"),
+      "the gate must present exactly the two author-mandated options"
+    )
+    assert(
+      tempPrompt.contains("Never pick an option for the user by default"),
+      "the gate must forbid defaulting the option for the user"
+    )
+    assert(
+      tempPrompt.contains("END THIS TURN with NO modification of that repo") &&
+        tempPrompt.contains("ONLY that answer may unlock the repo"),
+      "the engine's non-blocking 'do not wait' receipt must be explicitly overridden by the gate"
+    )
+    assert(
+      tempPrompt.contains("your FIRST action after that answer is to read that project's own development norms"),
+      "the authorized branch must order the dev-norms read as the first action"
+    )
+    assert(
+      tempPrompt.contains("Read-only inspection") && tempPrompt.contains("needs no gate"),
+      "read-only inspection must be excluded from the gate"
+    )
+    assert(
+      tempPrompt.contains("AGENTS.md") && tempPrompt.contains("if those norms cannot be found, ASK the user"),
+      "the authorized branch must read project dev norms first and ask when absent"
+    )
+    assert(
+      tempPrompt.contains("a different repo or a larger scope requires asking again"),
+      "the authorized scope must be re-asked outside its boundary"
+    )
+    assert(
+      tempPrompt.contains("SendMessage(to=\"bot:<Bot名或botId>\"") && tempPrompt.contains(
+        "do NOT change that repo yourself"
+      ),
+      "the forward branch must route via SendMessage without touching the repo"
+    )
+    assert(
+      tempPrompt.contains("This gate is a USER decision, not a self-initiated handoff"),
+      "the gate must not reintroduce self-initiated handoff"
+    )
   }
 
   test("buildBotAllowedToolSet includes GenerateImage when imagegenEnabled=true and omits it when false") {

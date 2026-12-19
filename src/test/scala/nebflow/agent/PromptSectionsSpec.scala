@@ -1089,6 +1089,11 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(blocks.contains("Requiring a modification is **not by itself** a handoff trigger"), blocks)
       assert(blocks.contains("Default Self-Handling (Everything the User Did Not Ask to Hand Off)"), blocks)
       assert(blocks.contains("`#<project>` Is Scoping Only, Not a Handoff Trigger"), blocks)
+      // 归属 Bot 仓库改动闸（作者令 2026-12-14 18:43:38；2026-12-19 改真闸）：条件段只做口径
+      // 衔接，规则本体在基础提示词（BotIdentityResolver.buildTempSessionSystemPrompt）。
+      assert(blocks.contains("Owned-Repo Modification Gate"), blocks)
+      assert(blocks.contains("「授权我直接改」") && blocks.contains("「转发给 <Bot名>」"), blocks)
+      assert(blocks.contains("the user's answer, not the ownership marker alone, decides"), blocks)
       assert(blocks.contains("SendMessage"), blocks)
       assert(!blocks.contains("HandoffToBot"), blocks)
       assert(!blocks.contains("2. The task requires"), "the modification-based auto-handoff clause must be gone")

@@ -920,6 +920,15 @@ class AllowedToolSetSpec extends FunSuite:
       !rendered.contains("prioritize forwarding the task to that responsible Bot"),
       "temp session prompt must not instruct blind forwarding to project-responsible Bot"
     )
+    // 归属 Bot 仓库改动闸（作者令 2026-12-14 18:43:38）：条件段与基础提示词同口径。
+    assert(
+      rendered.contains("Owned-Repo Modification Gate"),
+      "temp session prompt must point at the owned-repo modification gate"
+    )
+    assert(
+      rendered.contains("「授权我直接改」") && rendered.contains("「转发给 <Bot名>」"),
+      "the gate pointer must carry both author-mandated options"
+    )
     assert(rendered.contains("SendMessage"), "temp session prompt must mention SendMessage")
     assert(!rendered.contains("HandoffToBot"), "temp session prompt must not expose retired HandoffToBot")
     assert(!rendered.contains("# Mounted Projects"), "temp session prompt must not include Mounted Projects")
