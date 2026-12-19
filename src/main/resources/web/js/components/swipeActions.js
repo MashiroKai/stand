@@ -230,7 +230,9 @@ function pushClasses(el, names) {
  *     label: string | ((ctx: object) => string),
  *     icon?: string,
  *     danger?: boolean,
- *     tone?: 'normal' | 'danger' | 'accent',
+ *     tone?: 'normal' | 'default' | 'neutral' | 'danger' | 'accent',
+ *     ariaLabel?: string,
+ *     title?: string,
  *     hidden?: boolean | ((ctx: object) => boolean),
  *     disabled?: boolean | ((ctx: object) => boolean),
  *     onClick?: (ctx: object) => (void | Promise<void>),
@@ -247,6 +249,8 @@ function pushClasses(el, names) {
  *     confirmLabel?: string,
  *     cancelClassName?: string,
  *     confirmClassName?: string,
+ *     cancelIcon?: string,
+ *     confirmIcon?: string,
  *     cancelKey?: string,
  *     confirmKey?: string,
  *     cancelWidth?: number,
@@ -262,9 +266,15 @@ function pushClasses(el, names) {
  *   meta?: object,
  *   edgeIgnorePx?: number,
  *   equalWidth?: boolean,
+ *   revealMode?: 'transform' | 'margin',
+ *   ignoreSelector?: string,
+ *   locked?: boolean | ((ctx: object) => boolean),
  *   onOpen?: (ctx: object) => void,
  *   onClose?: (ctx: object) => void,
  * }} [opts]
+ *
+ * `revealMode: 'margin'`（录音列表/桌面卡片用）：展开让出 `margin-right` 收窄内容列
+ * （不 translate 整行，左缘恒在内容内距上）；默认 `'transform'` 保留会话行既有行为。
  * @returns {HTMLElement}
  *
  * `ctx` = `{ row, meta, action, openSwipe, closeSwipe }`；`meta` 可用
@@ -284,9 +294,14 @@ export function enhanceSwipeRow(row, opts = {}) {
     meta: initialMeta = {},
     edgeIgnorePx = SWIPE_ROW_EDGE_IGNORE_PX,
     equalWidth = true,
+    revealMode = 'transform',
+    ignoreSelector = '',
+    locked = false,
     onOpen = null,
     onClose = null,
   } = opts || {};
+
+  const marginReveal = revealMode === 'margin';
 
   if (!row) return row;
   ensureDocDismissBound();
@@ -298,7 +313,7 @@ export function enhanceSwipeRow(row, opts = {}) {
     return out;
   };
 
-  pushClasses(row, [...classNames('swipe-item', 'item'), extraRowClass]);
+  pushClasses(row, [...classNames('swipe-item', 'item'), marginReveal ? 'swipe-item--margin' : '', extraRowClass]);
 
   const content = document.createElement('div');
   content.className = classNames('swipe-content', 'content').join(' ');
@@ -337,7 +352,11 @@ export function enhanceSwipeRow(row, opts = {}) {
     };
   }
 
-  function makeButton({ baseClasses, label, dataAction }) {
+  /**
+   * @param {{ baseClasses: string[], label: string, dataAction: string, icon?: string }} spec
+   * @returns {{ btn: HTMLButtonElement, labelEl: HTMLSpanElement }}
+   */
+  function makeButton({ baseClasses, label, dataAction, icon }) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = baseClasses.filter(Boolean).join(' ');
@@ -345,6 +364,13 @@ export function enhanceSwipeRow(row, opts = {}) {
     const labelEl = document.createElement('span');
     labelEl.className = 'swipe-btn-label';
     labelEl.textContent = label;
+    if (icon) {
+      const iconEl = document.createElement('span');
+      iconEl.className = 'swipe-btn-icon';
+      // Caller-provided trusted markup (same convention as setHtmlTree callers).
+      iconEl.innerHTML = String(icon);
+      btn.appendChild(iconEl);
+    }
     btn.appendChild(labelEl);
     return { btn, labelEl };
   }
@@ -374,6 +400,11 @@ export function enhanceSwipeRow(row, opts = {}) {
       label: '',
       dataAction: action.dataAction || action.key,
     });
+    if (action.ariaLabel || action.title) {
+      const label = String(action.ariaLabel || action.title);
+      btn.title = String(action.title || label);
+      btn.setAttribute('aria-label', label);
+    }
     let iconEl = null;
     if (action.icon) {
       iconEl = document.createElement('span');
@@ -408,6 +439,7 @@ export function enhanceSwipeRow(row, opts = {}) {
       ],
       label: inlineConfirm.cancelLabel || '取消',
       dataAction: cancelName,
+      icon: inlineConfirm.cancelIcon,
     });
     cancelBtn = cancelBuilt.btn;
     cancelBtn.hidden = true;
@@ -419,6 +451,7 @@ export function enhanceSwipeRow(row, opts = {}) {
       ],
       label: inlineConfirm.confirmLabel || '确认',
       dataAction: confirmName,
+      icon: inlineConfirm.confirmIcon,
     });
     confirmBtn = confirmBuilt.btn;
     confirmBtn.hidden = true;
@@ -485,10 +518,19 @@ export function enhanceSwipeRow(row, opts = {}) {
     syncEqualWidthCount();
   }
 
+  function setContentOffset(px) {
+    if (marginReveal) {
+      content.style.transform = '';
+      content.style.marginRight = px < 0 ? `${-px}px` : '';
+    } else {
+      content.style.transform = `translate3d(${px}px, 0, 0)`;
+    }
+  }
+
   function applyOffset(px, animate) {
     currentOffset = px;
     row.classList.toggle('is-animating', Boolean(animate));
-    content.style.transform = `translate3d(${px}px, 0, 0)`;
+    setContentOffset(px);
     const open = px < 0;
     row.classList.toggle('is-open', open);
     actionsEl.setAttribute('aria-hidden', open ? 'false' : 'true');
@@ -516,6 +558,7 @@ export function enhanceSwipeRow(row, opts = {}) {
   const rowAny = /** @type {any} */ (row);
   rowAny.__closeSwipe = closeSwipe;
   rowAny.__openSwipe = openSwipe;
+  rowAny.__enterSwipeConfirm = enterConfirmMode;
   rowAny.__updateSwipeMeta = (/** @type {any} */ next) => {
     if (!next || typeof next !== 'object') return;
     Object.assign(meta, next);
@@ -618,6 +661,8 @@ export function enhanceSwipeRow(row, opts = {}) {
     if (typeof e.clientX === 'number' && e.clientX <= edgeIgnorePx) return;
     const target = e.target;
     if (target instanceof Node && actionsEl.contains(target)) return;
+    if (ignoreSelector && target instanceof Element && target.closest(ignoreSelector)) return;
+    if (resolveBool(locked, makeCtx(null))) return;
     pointerId = e.pointerId;
     // 指针类型随手势记录（作者 2026-12-12 批 ⑤）：鼠标走 24px/2 倍判据旁路，
     // 6px 手抖不再把点击判成横滑并吞掉。
@@ -688,10 +733,15 @@ export function enhanceSwipeRow(row, opts = {}) {
       e.preventDefault();
       const maxW = measureActionsWidth();
       let next = baseOffset + dx;
-      if (next > 0) next = next * SWIPE_RUBBER_BAND;
-      if (next < -maxW) next = -maxW + (next + maxW) * SWIPE_RUBBER_BAND;
+      if (marginReveal) {
+        if (next > 0) next = 0;
+        if (next < -maxW) next = -maxW;
+      } else {
+        if (next > 0) next = next * SWIPE_RUBBER_BAND;
+        if (next < -maxW) next = -maxW + (next + maxW) * SWIPE_RUBBER_BAND;
+      }
       currentOffset = next;
-      content.style.transform = `translate3d(${next}px, 0, 0)`;
+      setContentOffset(next);
       actionsEl.setAttribute('aria-hidden', next < 0 ? 'false' : 'true');
     }
   });

@@ -16,7 +16,7 @@ import { t } from '../i18n.js';
 import { escapeHtml, statusIcon } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import {
-  listRecordings, uploadRecordingAudio, importRecording, retryRecording,
+  listRecordings, uploadRecordingAudio, importRecording, retryRecording, deleteRecording, renameRecording,
   subscribeRecordingUpdates, listRecordingEngines, setEngineRoles, testRecordingEngine,
   listProjectNames,
   createCapture, putCaptureChunk, finalizeCapture, discardCapture, listUnfinishedCaptures,
@@ -29,6 +29,12 @@ import { openRecordingTab, broadcastRecordingFrame } from './recordingTranscript
 import { createStandSelect } from '../components/standSelect.js';
 import { pcmCaptureSupported, startPcmCapture, titleStamp } from './recordingCapture.js';
 import { createDraftUploader, defaultChunkStore, resumePendingCaptures } from './recordingDraftQueue.js';
+import { enhanceSwipeRow, closeActiveSwipe } from '../components/swipeActions.js';
+import { showPopupMenu } from '../contextMenu.js';
+import {
+  canForwardRecording, forwardRecording, exportMarkdownForRecording,
+  confirmDeleteRecording, openRenameDialog, RECORDING_ICON,
+} from './recordingActions.js';
 
 const PANEL_ID = 'panel-recordings';
 const LIST_ID = 'recording-panel-list';
@@ -43,12 +49,13 @@ const PROJECT_KEY = 'nebflow_recording_project_v1';
 /** 引擎在线探测节流（真实 /test 探测，每引擎 60 秒最多一次）。 */
 const PROBE_TTL_MS = 60000;
 
-/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean, query: string, dragOver: boolean}} */
+/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, actionError: any, importing: boolean, query: string, dragOver: boolean}} */
 const state = {
   items: [],
   loaded: false,
   loading: false,
   error: null,
+  actionError: null,
   importing: false,
   query: '',
   dragOver: false,
@@ -191,12 +198,19 @@ function errorReasonOf(st) {
   return `${t(ev.titleKey)}${hint}`;
 }
 
-/** 一张录音卡片：标题 / 元信息 / 状态（/进度/失败原因）+ 右侧缩略块；失败行原地重试。 */
+function isBusyStatus(status) {
+  const s = String(status || '');
+  return s === 'running' || s === 'queued' || s === 'submitting';
+}
+
+/** 一张录音卡片：标题 / 元信息 / 状态（/进度/失败原因）+ 右侧缩略块（悬停换 ⋯ 钮）；
+ *  失败行原地重试。 */
 function rowHtml(summary) {
   const id = String(summary?.id || '');
   const title = String(summary?.title || id);
   const st = recordStatusView(summary);
   const pv = progressView(summary);
+  const busy = isBusyStatus(summary?.status) || pv.running;
   const statusText = st.usedBackup
     ? `${t(st.statusKey)} · ${t('recording.list.backupBadge')}`
     : t(st.statusKey);
@@ -209,22 +223,26 @@ function rowHtml(summary) {
           : t('recording.list.progressOnly', { pct: String(pv.pct) }),
       )}</div>`
     : '';
+  const note = busy
+    ? `<div class="recording-item-note">${statusIcon('info', 12)}<span>${escapeHtml(t('recording.list.runningNote'))}</span></div>`
+    : '';
   const reason = errorReasonOf(st);
   const err = reason ? `<div class="recording-item-error">${escapeHtml(reason)}</div>` : '';
   const thumbIcon = String(summary?.status || '') === 'completed' ? 'audio-lines' : 'mic';
   const retry = st.errorCode
     ? `<button type="button" class="recording-item-retry" data-rec-retry="${escapeHtml(id)}" title="${escapeHtml(t('recording.doc.retryBtn'))}" aria-label="${escapeHtml(t('recording.doc.retryBtn'))}">${statusIcon('rotate-ccw', 16)}</button>`
     : `<span class="recording-item-thumb" aria-hidden="true">${statusIcon(thumbIcon, 16)}</span>`;
-  return `<div class="recording-row recording-tone--${st.tone}" data-rec-row="${escapeHtml(id)}">`
+  return `<div class="recording-row recording-tone--${st.tone}${busy ? ' recording-row--running' : ''}" data-rec-row="${escapeHtml(id)}">`
     + `<button type="button" class="recording-item" data-recording-open="${escapeHtml(id)}">`
     + `<span class="recording-item-main">`
     + `<span class="recording-item-title">${escapeHtml(title)}</span>`
     + `<span class="recording-item-meta">${escapeHtml(metaLine(summary))}</span>`
     + `<span class="recording-item-status">${escapeHtml(statusText)}</span>`
-    + `${progress}${err}`
+    + `${progress}${err}${note}`
     + `</span>`
     + `</button>`
     + `${retry}`
+    + `<button type="button" class="row-more" data-rec-more="${escapeHtml(id)}" title="${escapeHtml(t('recording.action.more'))}" aria-label="${escapeHtml(t('recording.action.more'))}">${RECORDING_ICON.more(16)}</button>`
     + `</div>`;
 }
 
@@ -233,10 +251,15 @@ function visibleItems() {
   const list = q
     ? state.items.filter((r) => String(r?.title || '').toLowerCase().includes(q))
     : state.items;
-  return list.slice().sort((a, b) => Number(b?.createdAtMs || 0) - Number(a?.createdAtMs || 0));
+  return list.slice().sort((a, b) => {
+    const ar = isBusyStatus(a?.status) ? 1 : 0;
+    const br = isBusyStatus(b?.status) ? 1 : 0;
+    if (ar !== br) return br - ar;
+    return Number(b?.createdAtMs || 0) - Number(a?.createdAtMs || 0);
+  });
 }
 
-/** 重画列表体（空/载入/失败/正常四态）。 */
+/** 重画列表体（空/载入/失败/正常四态），并给每行挂横拖操作 + 悬停/右键菜单。 */
 function paintList() {
   const host = listHost();
   if (!host) return;
@@ -263,7 +286,183 @@ function paintList() {
     setHtmlTree(host, `<div class="recording-list-note">${escapeHtml(t('recording.mobile.noMatch'))}</div>`);
     return;
   }
-  setHtmlTree(host, items.map(rowHtml).join(''));
+  const actionErr = state.actionError
+    ? `<div class="recording-list-note recording-list-note--err" role="alert">${escapeHtml(state.actionError.code
+      ? t('recording.list.errorLine', { code: String(state.actionError.code) })
+      : String(state.actionError.message || ''))}${state.actionError.message && state.actionError.code ? ` · ${escapeHtml(String(state.actionError.message))}` : ''}</div>`
+    : '';
+  setHtmlTree(host, actionErr + items.map(rowHtml).join(''));
+  wireSidebarRows(host);
+}
+
+function captureLocked() {
+  return Boolean(capture.active || capture.busy);
+}
+
+function rowMenuItems(summary) {
+  const id = String(summary?.id || '');
+  const locked = captureLocked();
+  const busy = isBusyStatus(summary?.status) || locked;
+  const canForward = canForwardRecording(summary);
+  return [
+    {
+      label: t('recording.doc.renameBtn'),
+      icon: 'pencil',
+      disabled: locked,
+      onClick: () => { openRenameFor(summary); },
+    },
+    {
+      label: t('recording.doc.forwardBtn'),
+      icon: 'forward',
+      disabled: !canForward || locked,
+      onClick: () => { void forwardFromRow(summary); },
+    },
+    {
+      label: t('recording.doc.exportBtn'),
+      icon: 'download',
+      disabled: locked,
+      onClick: () => { void exportFromRow(summary); },
+    },
+    { divider: true },
+    {
+      label: t('recording.doc.deleteBtn'),
+      icon: 'trash',
+      danger: true,
+      disabled: busy,
+      onClick: () => { confirmDeleteFromRow(summary); },
+    },
+  ];
+}
+
+function wireSidebarRows(host) {
+  const rows = host.querySelectorAll('.recording-row[data-rec-row]');
+  for (const row of rows) {
+    const id = row.getAttribute('data-rec-row') || '';
+    const summary = state.items.find((r) => String(r?.id || '') === id) || null;
+    if (!summary) continue;
+    const busy = isBusyStatus(summary.status);
+    const canForward = canForwardRecording(summary);
+    enhanceSwipeRow(row, {
+      equalWidth: false,
+      revealMode: 'margin',
+      ignoreSelector: '.row-more',
+      locked: () => captureLocked() || isBusyStatus(summary.status),
+      bindContextMenu: true,
+      contextMenu: () => rowMenuItems(summary),
+      actions: [
+        {
+          key: 'more',
+          label: t('recording.action.more'),
+          ariaLabel: t('recording.action.more'),
+          icon: RECORDING_ICON.more(18),
+          tone: 'neutral',
+          className: 'recording-swipe-btn',
+          fallbackWidth: 36,
+          onClick: () => {
+            const r = row.getBoundingClientRect();
+            showPopupMenu(Math.round(r.right - 12), Math.round(r.top + 8), rowMenuItems(summary));
+          },
+        },
+        {
+          key: 'forward',
+          label: t('recording.doc.forwardBtn'),
+          ariaLabel: t('recording.doc.forwardBtn'),
+          icon: RECORDING_ICON.forward(18),
+          tone: 'neutral',
+          className: 'recording-swipe-btn',
+          fallbackWidth: 36,
+          disabled: () => !canForward || captureLocked(),
+          onClick: async () => { await forwardFromRow(summary); },
+        },
+        {
+          key: 'delete',
+          label: t('recording.doc.deleteBtn'),
+          ariaLabel: t('recording.doc.deleteBtn'),
+          icon: RECORDING_ICON.delete(18),
+          danger: true,
+          className: 'recording-swipe-btn',
+          fallbackWidth: 36,
+          disabled: () => busy || captureLocked(),
+          onClick: () => { confirmDeleteFromRow(summary); },
+        },
+      ],
+    });
+    // row-more 需相对行盒绝对定位（不能被 .swipe-content 的定位盒吞掉）。
+    const more = row.querySelector('.row-more');
+    if (more) row.appendChild(more);
+    row.addEventListener('pointerenter', () => row.classList.add('is-hover'));
+    row.addEventListener('pointerleave', () => row.classList.remove('is-hover'));
+  }
+}
+
+function openRenameFor(summary) {
+  if (!summary || captureLocked()) return;
+  const id = String(summary.id || '');
+  openRenameDialog({
+    value: String(summary.title || ''),
+    onSave: async (title) => {
+      const rec = await renameRecording(id, title);
+      const patch = rec && typeof rec === 'object' ? rec : { id, title };
+      state.items = state.items.map((r) => (String(r?.id || '') === id ? { ...r, ...patch } : r));
+      paintList();
+      broadcastRecordingFrame({ ...summary, ...patch });
+    },
+  });
+}
+
+async function forwardFromRow(summary) {
+  const id = String(summary?.id || '');
+  if (!id || captureLocked()) return;
+  state.actionError = null;
+  try {
+    await forwardRecording(id, summary);
+  } catch (err) {
+    const e = /** @type {any} */ (err);
+    state.actionError = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
+    paintList();
+  }
+}
+
+async function exportFromRow(summary) {
+  const id = String(summary?.id || '');
+  if (!id || captureLocked()) return;
+  state.actionError = null;
+  try {
+    await exportMarkdownForRecording(id, { title: String(summary?.title || ''), download: true });
+  } catch (err) {
+    const e = /** @type {any} */ (err);
+    state.actionError = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
+    paintList();
+  }
+}
+
+function confirmDeleteFromRow(summary) {
+  const id = String(summary?.id || '');
+  if (!id) return;
+  if (captureLocked() || isBusyStatus(summary?.status)) {
+    state.actionError = { code: 'ALREADY_RUNNING', message: t('recording.list.captureLockNote') };
+    paintList();
+    return;
+  }
+  void confirmDeleteRecording({
+    title: String(summary?.title || ''),
+    onConfirm: async () => {
+      try {
+        await deleteRecording(id);
+        state.actionError = null;
+        state.items = state.items.filter((r) => String(r?.id || '') !== id);
+        paintList();
+        paintBadge();
+        void import('./recordingTranscriptTab.js')
+          .then((m) => { if (typeof m.closeRecordingTab === 'function') m.closeRecordingTab(id); })
+          .catch(() => {});
+      } catch (err) {
+        const e = /** @type {any} */ (err);
+        state.actionError = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
+        paintList();
+      }
+    },
+  });
 }
 
 /** 读一次列表（打开面板 / 手动刷新 / 导入完成后）。 */
@@ -294,13 +493,6 @@ function applyFrame(rec) {
   const summary = { ...(rec || {}) };
   if (idx >= 0) state.items[idx] = { ...state.items[idx], ...summary, segments: state.items[idx].segments };
   else state.items = [summary, ...state.items];
-  if (summary.status === 'running' || summary.status === 'queued' || summary.status === 'submitting') {
-    const at = state.items.findIndex((r) => String(r?.id || '') === id);
-    if (at > 0) {
-      const [row] = state.items.splice(at, 1);
-      state.items.unshift(row);
-    }
-  }
   paintList();
   paintBadge();
   broadcastRecordingFrame(summary);
@@ -624,6 +816,7 @@ function captureBarHtml() {
 function paintCapture() {
   const host = document.getElementById(CAPTURE_HOST_ID);
   if (host) setHtmlTree(host, captureBarHtml());
+  if (capture.active || capture.busy) closeActiveSwipe();
   paintRecordBtn();
 }
 
@@ -1091,6 +1284,16 @@ function onPanelClick(ev) {
   const retryBtn = target.closest('[data-rec-retry]');
   if (retryBtn) {
     void retryFromRow(retryBtn.getAttribute('data-rec-retry') || '');
+    return;
+  }
+  const moreBtn = target.closest('[data-rec-more]');
+  if (moreBtn) {
+    const id = moreBtn.getAttribute('data-rec-more') || '';
+    const summary = state.items.find((r) => String(r?.id || '') === id);
+    if (summary) {
+      const rect = moreBtn.getBoundingClientRect();
+      showPopupMenu(Math.round(rect.left), Math.round(rect.bottom + 4), rowMenuItems(summary));
+    }
     return;
   }
   if (target.closest('#recording-import-btn')) {

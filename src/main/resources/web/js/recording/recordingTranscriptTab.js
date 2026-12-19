@@ -512,13 +512,7 @@ function pageHtml(id) {
     ? `<div class="recording-doc-player" role="group" data-rec-player>${playerInnerHtml(st)}</div>`
     : '';
   const chips = detail ? chipsHtml(detail) : '';
-  const retryRow = detail && !recordStatusView(detail).running
-    ? `<div class="ds-btn-row recording-doc-actions" role="group" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">`
-      + `<button type="button" class="ds-btn-row__item" data-recording-act="retry">${escapeHtml(t('recording.doc.retryBtn'))}</button>`
-      + `<button type="button" class="ds-btn-row__item" data-recording-act="delete">${escapeHtml(
-        armedDelete.has(id) ? t('recording.doc.deleteConfirmBtn') : t('recording.doc.deleteBtn'))}</button>`
-      + `</div>`
-    : '';
+  // 内联「重试 / 删除」已按默认项收进侧栏行的右键/悬停菜单与横拖栏（不进文稿正文行）。
   return `<div class="recording-pane">`
     + `<div ${span}>`
     + head
@@ -526,7 +520,6 @@ function pageHtml(id) {
     + chips
     + actionError + notice + exported
     + termsHtml(st)
-    + retryRow
     + `<div class="recording-doc-body">${bodyHtml(id, detail || {})}</div>`
     + `</div>`
     + `${fab}`

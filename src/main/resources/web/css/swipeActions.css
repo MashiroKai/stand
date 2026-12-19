@@ -67,6 +67,16 @@ body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-conte
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Margin-reveal mode (recording list / desktop card rows): content column keeps
+ * its left edge and narrows by margin-right; no full-row translate. */
+.swipe-item--margin > .swipe-content {
+  will-change: auto;
+  transition: none;
+}
+.swipe-item--margin.is-animating > .swipe-content {
+  transition: margin-right 0.2s ease;
+}
+
 .swipe-actions,
 .conv-swipe-actions {
   position: absolute;
@@ -164,7 +174,7 @@ body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-conte
 
 .swipe-btn--neutral {
   border-radius: var(--ds-radius-none);
-  background: var(--color-text-dim);
+  background: color-mix(in srgb, var(--ds-text-muted) 80%, black);
   box-shadow: var(--btn-shadow);
 }
 
@@ -172,6 +182,21 @@ body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-conte
   border-radius: var(--ds-radius-none);
   background: var(--color-danger);
   box-shadow: var(--btn-shadow);
+}
+
+html[data-theme="dark"] .swipe-btn--danger {
+  background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .swipe-btn--danger {
+    background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
+  }
+}
+
+.swipe-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
 }
 
 /* Legacy conversation-row button aliases. */
@@ -254,7 +279,8 @@ body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-conte
   margin: 0;
   font-size: var(--ds-fs-body);
   line-height: var(--ds-lh-body);
-  color: var(--ds-text-dim);
+  /* 确认卡正文按样机 11/03 口径用 muted（dim 在亮底仅 2.27:1，读不清也过不了 4.0 闸） */
+  color: var(--ds-text-muted);
 }
 
 .swipe-confirm-actions,
@@ -291,6 +317,17 @@ body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-conte
   color: var(--ds-ink-inverse);
   box-shadow: var(--btn-shadow);
 }
+/* 暗色危险确认键与 .swipe-btn--danger 同口径压暗（纯亮红 + 白字只有 2.96:1） */
+html[data-theme="dark"] .swipe-confirm-btn-danger,
+html[data-theme="dark"] .conv-delete-confirm-btn-danger {
+  background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .swipe-confirm-btn-danger,
+  html:not([data-theme="light"]) .conv-delete-confirm-btn-danger {
+    background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
+  }
+}
 
 .swipe-confirm-btn-primary {
   border-radius: var(--ds-radius-button);
@@ -301,7 +338,8 @@ body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-conte
 
 @media (prefers-reduced-motion: reduce) {
   .swipe-item.is-animating > .swipe-content,
-  .conv-swipe-item.is-animating > .conv-swipe-content {
+  .conv-swipe-item.is-animating > .conv-swipe-content,
+  .swipe-item--margin.is-animating > .swipe-content {
     transition: none;
   }
 

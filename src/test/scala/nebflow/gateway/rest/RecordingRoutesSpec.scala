@@ -768,12 +768,17 @@ class RecordingRoutesSpec extends CatsEffectSuite:
       (for
         (api, sessions, _) <- makeApi(tmp)
         acc <- sessions.create("acc-rename", GatewaySessionStore.OriginRelayMint, "test")
+        // 真实音频文件落盘：改名不得移动、改名或复制音频文件，audioPath 也必须保持原值。
+        audioDir = tmp.toNIO.resolve("uploads").resolve("recordings")
+        _ = Files.createDirectories(audioDir)
+        audioBytes = "RIFF-recording-audio-fixture".getBytes(StandardCharsets.UTF_8)
+        _ = Files.write(audioDir.resolve("keep-name.wav"), audioBytes)
         base = RecordingRecord.fresh(
           title = "旧标题",
-          audioPath = None,
+          audioPath = Some("recordings/keep-name.wav"),
           sourceUrl = None,
           mimeType = None,
-          sizeBytes = None,
+          sizeBytes = Some(audioBytes.length.toLong),
           hotwords = Nil,
           projectId = None,
           nowMs = System.currentTimeMillis() - 5000L
@@ -784,6 +789,20 @@ class RecordingRoutesSpec extends CatsEffectSuite:
           .createResource("recording", saved.id, Credential.ViaSession(acc))
         patched <- jsonReq(api, Method.PATCH, s"/recordings/${saved.id}", Json.obj("title" -> "  新标题  ".asJson), acc)
         _ = assertEquals(patched.hcursor.downField("recording").downField("title").as[String], Right("新标题"))
+        _ = assertEquals(
+          patched.hcursor.downField("recording").downField("audioPath").as[String],
+          Right("recordings/keep-name.wav")
+        )
+        _ = assert(
+          Files.exists(audioDir.resolve("keep-name.wav")),
+          "audio file must stay at its original path after rename"
+        )
+        _ = assert(
+          java.util.Arrays.equals(Files.readAllBytes(audioDir.resolve("keep-name.wav")), audioBytes),
+          "audio file bytes must be untouched after rename"
+        )
+        audioFilesAfterRename = Files.list(audioDir).iterator().asScala.map(_.getFileName.toString).toSet
+        _ = assertEquals(audioFilesAfterRename, Set("keep-name.wav"))
         _ = assert(
           patched
             .hcursor

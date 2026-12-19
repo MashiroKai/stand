@@ -206,7 +206,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 47 | 新建 Bot 次级页 (`bot-form`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮创建，通顶滚动无截断 |
 | 48 | 转发目标选择器 (`forward-picker`) | `popSheet` + 共享胶囊族 | `js/forwardPicker.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab`（挂 `nf-forward-cancel`，确认卡开着先关确认卡）+ 共享标题胶囊 `.mobile-panel-capsule.nf-glass`「选择聊天」，不建实底顶栏（`.nf-fwd-header` 仅桌面层/窄屏兜底）；弹窗体通顶滚动 `padding-top: calc(--mchrome-clear + safe)`，内容从玻璃胶囊下方穿过；桌面层 440px 居中实底模态 |
 | 49 | 消息多选动作条 (`message-select`) | 边界登记（**态**，非浮层/悬浮钮） | `js/messageSelect.js` | 手机层无悬浮胶囊/返回钮：动作条是窗内常驻条（社媒窗在输入条下方、主会话在 `#input-area` 上方），唯一出口 = 「退出」键 `nf-select-exit`；勾选圆视觉 22px 但触控命中区经 `.mobile-layer .fm-msg-check::after` 扩到 44×44（裁定 2 验收尺）。手机长按呼出消息菜单的触发腿 = `js/messageLongPress.js`（与本表无顶栏冲突） |
-| 50 | 工作台·录音 (`recordings`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingListFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊「录音」；右上 `.mobile-panel-actions` 内挂一枚玻璃胶囊 `.rm-act.nf-glass`（搜索 / 导入两颗 `.rm-act-btn`，槽宽随内容）；页体 = 引擎胶囊 → 搜索行（展开占第二行）→ 按日分组录音行 |
+| 50 | 工作台·录音 (`recordings`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingListFace`） | 录音面板批 2c + 改版 B 批：共享零高悬浮带 + 居中标题胶囊「录音」；右上 `.mobile-panel-actions` 内挂一枚玻璃胶囊 `.rm-act.nf-glass`（搜索 / 导入两颗 `.rm-act-btn`，槽宽随内容）；页体 = 引擎胶囊 → 搜索行（展开占第二行）→ 按日分组录音行（无卡片盒、16px 内距、单行省略）；底部居中悬浮主钮「开始录音」（`.rm-fab-primary.stand-fab--bc`，panel-spec §3.2 例外，避让 dock，直录期间隐藏换捕获条）；行左滑三钮（重命名 / 交给智能体 / 删除危险色，仅已转写完成可用，运行中不出）；行内删除确认（取消 68 + 确认删除 112，行高不变）；长按原位菜单（整行替换，见 §5.1）；运行中禁删并显示说明，直录期间列表锁定 |
 | 51 | 录音文稿 (`recording-detail`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingDetailFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊（`${title} · ${时长}`，走共享单行省略规则，窄档 `max-width: min(150px, calc(100% - 236px))`）；右上 `.rm-act.nf-glass` 胶囊（说话人与声纹 / 导出）；页内右下 `.rm-fab`（搜索圆钮 + 蓝宝石主钮「交给智能体」），挂 `--mobile-fab-layer` 让位 |
 | 52 | 声纹管理窗 (`recording-voiceprints`) | `popSheet` + 共享胶囊族 | `js/recording/recordingVoiceprints.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.recording-vp-head`（桌面层关闭钮 = 左上 `.ui-close-btn.nf-glass`） |
 | 53 | 会话现场选择层 (`session-live-watch-sheet`) | `popSheet` + 共享胶囊族 | `js/main/sessionLiveWatch.js` | 手机端多目标时经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊「本会话现场（N）」（`liveSessions.sheetTitle`）；`#session-live-watch-sheet` 为底部面板（`.session-live-watch-sheet-panel` 不透明底 + 顶角 `--ds-radius-shell`，`.live-watch-sheet-open` 时顶栏胶囊让位）；单目标直跳、不显层 |
@@ -237,3 +237,29 @@ node tests/mobile-top-chrome.spec.mjs                 # 三档视口 × 深浅�
 | S-2 通顶无截断 | 滚动容器必须通顶铺满（`top: 0; height: 100%; overflow-y: auto`），禁止在其上方放置实底横条或 `overflow: hidden` 裁剪容器；仅通过滚动容器内部 `padding-top`（`--mchrome-clear` 或 `--mchrome-clear-seg`）为悬浮控件留出首屏净空 | 收藏页 `.cfp-page-body`、自动任务 `.v2-auto-shell.is-mobile`、记忆页 `#memory-modal` 等不得用流内实底横条或 `overflow-y: hidden` 截断滚动区；向上滚动时内容必须从悬浮控件下方穿过 |
 | S-3 四角悬浮控件与多钮自动合胶囊 | 页面功能按钮统一通过 `mountCornerFabs`（`js/components/viewportFabs.js` 单源，`js/mobile/panelHeader.js` 同源重导出）挂载到四角（`--fab-corner-top/right/bottom/left`，手机 48px `--band-d`，20px 图标 `--band-icon`）：同角 1 枚 = `.g2-fab` 圆钮；同角 2–3 枚 = 自动合并为 `.stand-fab-group.is-pill.action-pill-group` 清透毛玻璃联合胶囊（与 `.bot-topbar-pill.bot-mobile-topbar-pill` 同源）；Canvas 底角同侧 `> 1` 颗按钮（含左下 `.canvas-bl-group` 与右下 `.stand-fab-group--br` 批注列表/Note/Ask）强制合胶囊（无内圆边），单侧上限 `<= 3` 颗并保持左右平衡 | 材质单源 `css/glass.css`（`var(--fab-glass-bg)` + `var(--nf-glass-input-filter)` + `var(--fab-glass-border)` + `var(--btn-shadow)`），胶囊最多 3 枚按钮；Canvas 底角左右胶囊与居中 `.mf-dots` 严格零碰撞、零重叠 |
 | S-4 二级分段切换悬浮毛玻璃胶囊 | 次级页内的二级分段切换（收藏 `.cfp-tabs`、自动任务 `.v2-seg-bar`、记忆 `.memory-tabs` 等）统一为居中悬浮的圆角清透毛玻璃胶囊（`.mobile-subpage-seg` / `.nf-glass`），置于顶部标题胶囊正下方，外围完全透明不占流 | `position: absolute` 居中悬浮于标题胶囊下方，圆角 `--ds-radius-pill`，材质走 `glass.css` 单源，滚动内容从其下方穿过透出 |
+
+---
+
+## 5. 手机端录音列表交互规格（2026-12-19 作者验收：长按原位菜单 / 底部卡动作栏统一）
+
+### 5.1 长按原位菜单（inline long-press menu）
+
+> 作者裁定（2026-12-19 15:26）：「保持整行替换，不带标题」。
+
+1. **原位替换行盒**：长按一条录音行后，菜单**整行替换**该行内容（`.rm-row.swipe-item.is-menu > .swipe-content` 隐藏，`.rm-inline-menu` 绝对定位于该行行盒内），占满原行盒、两侧各留 `--mpad-x`（16px）；**不改变行高**、不推动或压住邻行。
+2. **材质**：不透明表面（`background: var(--ds-surface)`，alpha = 1）+ 细描边（`var(--glass-border)`）+ 浮影（`var(--ds-shadow-float)`）+ `--ds-radius-xl` 圆角；**不带标题**。
+3. **按钮**：4 枚等宽横排（重命名 / 交给智能体 / 导出 Markdown / 删除危险色），图标 + 文字竖排；「交给智能体」仅在已转写完成时可用，运行中条目禁用删除与交给智能体（`disabled`）。
+4. **收起**：点菜单外空白（document `pointerdown` capture）或点击任一动作后收起；另一行滑开/长按互斥，先收起旧的。
+5. **机检**：`tests/recording-ui-redesign.spec.mjs` 断言菜单左右边距 ≥ 15px、背景 alpha = 1、与所有非该行 `.rm-row.swipe-item` / `.rm-vp-row` / `.rm-glabel` 零相交、按钮数为 4、无标题、行高与长按前一致。
+
+### 5.2 底部卡动作栏统一（recording sheet actions）
+
+> 作者裁定（2026-12-19 14:22）：转写引擎选择和说话人改名「保留底部卡」。
+
+1. **统一动作区**：手机端录音的引擎选择卡与说话人改名卡底部动作区统一使用 `.rm-sheet-actions`（右对齐横排，`gap: var(--ds-space-2)`），禁止各自另立私有按钮排。
+2. **两种按钮**：
+   - 次操作 = 文字钮 `.rm-sheet-act--secondary`（透明底、无边框、`--ds-text`，取消类）；
+   - 主操作 = sapphire 胶囊 `.rm-sheet-act--primary`（`rgb(var(--sapphire))` 底、`--ds-ink-inverse` 字、`72×40` 尺寸档，`--ds-radius-pill`）。
+3. **引擎卡（即选即生效）**：点选任一引擎立即生效并关闭卡片，动作区**只有「取消」，没有「完成」**。
+4. **说话人改名卡**：动作区 = 「取消」（次操作）+「保存」（主操作 72×40）。
+5. **机检**：`tests/recording-ui-redesign.spec.mjs` 断言两卡动作区类名为 `.rm-sheet-actions`、引擎卡动作按钮仅 1 枚无完成、主操作尺寸 72×40、文字无内部术语。
