@@ -47,6 +47,8 @@ flowchart LR
   AB[worktree remove 成功后] --> AC[cleanup_worktree_residue：cmd /c rmdir node_modules 联接壳（无 /S）+ 空目录]
   O --> AD{预演补闸：REGISTRY_BRANCH_DRIFT / emergency_until 未过期 / active binding·非终态 change·租约引用}
   AD -->|命中| AE[保留树与分支；漂移写 cleanup-manual.jsonl]
+  O --> AT{登记行 task_id 在数据根 tasks-v2.json 存在且非终态}
+  AT -->|命中| AU[保留树/分支/登记行；观察审计 protected_by=task-open；台账损坏 fail-closed]
   G --> AF{BRANCH_DRIFT_MISMATCH（树实际检出分支 != change sourceBranch）}
   AF -->|命中| J
   L --> AF

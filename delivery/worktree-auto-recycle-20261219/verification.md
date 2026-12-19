@@ -6,7 +6,7 @@
 
 - 工作树：`D:\stand\stand\.stand\worktrees\wt-auto-recycle-20261219`，分支 `feat/worktree-auto-recycle-20261219`
 - 基线 tip：`810f2c59291c56691fc8ed15c297cd83af516aac`
-- 提交（8 个代码提交，均带 `#5455`，不 amend / 不 push / 不合并 feat/base / VERSION 不动；另有交付文档提交 `7ac1b9ad0`、`1f737e4ea` 及本次更新，内容为本目录 5 个文件）：
+- 提交（9 个代码提交，均带 `#5455`，不 amend / 不 push / 不合并 feat/base / VERSION 不动；另有重合 feat/base 的 merge commit `97f56d30c`，交付文档提交 `7ac1b9ad0`、`1f737e4ea`、`29c32bfc9` 及本次更新，内容为本目录 5 个文件）：
 
 | 提交 | 说明 | 文件 | 增删 |
 | --- | --- | --- | --- |
@@ -18,6 +18,7 @@
 | `346a12188` | 已释放 binding 不再阻塞孤儿行核销 | `ChangeAcceptanceEngine.scala`、`WorktreeAutoRecycleSpec.scala` | +28/-2 |
 | `31b1df6eb` | 观察模式（Python）+ 预演三闸（漂移/emergency/引用）+ 测试 | `scripts/stand-wt.py`、`scripts/tests/test_stand_wt_governance.py` | +354/-5 |
 | `76d93bede` | 观察模式（Scala）+ `BRANCH_DRIFT_MISMATCH` 闸 + proof 7/8 | `ChangeAcceptanceEngine.scala`、`WorktreeAutoRecycleSpec.scala` | +285/-36 |
+| `cdbce510e` | `TASK_OPEN` 保护闸（数据根解析 tasks-v2.json）+ 4 个新用例 | `scripts/stand-wt.py`、`scripts/tests/test_stand_wt_governance.py` | +329/-17 |
 
 ## 2. 真实链路逐段核对（修复后）
 
@@ -72,8 +73,7 @@ nebflow.core.project.WorktreeAutoRecycleSpec:
 | --- | --- | --- |
 | `sbt -batch "testOnly nebflow.core.project.WorktreeAutoRecycleSpec"` | Passed 10/10（83s） | `evidence/scala-worktree-recycle-spec.log` |
 | `sbt -batch "testOnly nebflow.core.project.ChangeAcceptanceEngineSpec nebflow.core.project.ChangeQueueCloseoutSpec nebflow.core.project.DeliveryQueueDriverSpec nebflow.core.project.DeliveryMergeCoordinatorSpec nebflow.core.project.DispatchBindingAcceptanceSpec nebflow.core.project.WorktreeAutoRecycleSpec"` | Passed 58/58（99s） | `evidence/scala-related-specs.log` |
-| `python3 -B -m unittest scripts/tests/test_stand_wt_governance.py` | Ran 14 tests OK（98.6s） | `evidence/python-governance-tests.log` |
-| `python3 -B -m unittest scripts/tests/test_stand_wt.py` | Ran 5 tests OK；exit 0 | `evidence/python-stand-wt-tests.log` |
+| `python3 -B -m unittest scripts.tests.test_stand_wt_governance scripts.tests.test_stand_wt` | Ran 23 tests OK（125.9s；governance 18 + stand-wt 5） | `evidence/python-targeted-taskgate.log` |
 | `node --test scripts/tests/check-worktree-cleanup.test.mjs` | 9 pass / 0 fail（1.3s） | `evidence/node-worktree-cleanup-test.log` |
 | `sbt -batch scalafmtCheckAll` | 基线 46+21 文件未格式化；grep 确认本批两个 Scala 文件**不在失败名单** | `evidence/scalafmt-check.log` |
 | `sbt -batch "scalafix --check"` | 失败均为基线已有文件与规则；本批文件无命中 | `evidence/scalafix-check.log` |
@@ -86,6 +86,10 @@ Python 新增用例（`test_stand_wt_governance.py`）：
 - `test_land_cleans_windows_junction_residue`（仅 Windows）：`mklink /J node_modules` + exclude；`land` 输出 `LANDED wt-junc` + `removed worktree and branch`；树目录消失、分支不存在、外部 `marker.txt` 完好、无人工清单。
 - `test_auto_reclaim_gates_drift_reference_and_emergency_window`：5 棵树全建于 feat/base 并老化 48h；`t-drift`（registry 分支改成 `feat/other-drift-branch`）、`t-ref`（active binding）、`t-chg`（`needs_revision` change）、`t-em`（未来 `emergency_until`）均保留且分支存在，`cleanup-manual.jsonl` 仅记 `t-drift` 的 `REGISTRY_BRANCH_DRIFT`；`t-old` 被 `AUTO-RECLAIM` 删树删支。
 - `test_observe_mode_records_would_do_without_mutating`：`{"observe":true}` 下 `new` 不回收 `wt-obs`（树/分支仍在、registry `state=active` 无 `removed_at/reclaimed_by`）、`land` 仍执行显式 merge 但不删树/分支且 registry 字节不变、`gc --apply` 只列 `GC observe: would_remove_worktrees=` 不动任何对象；审计含三类 `would_*`；删配置后 `STAND_WT_OBSERVE=1` 同样生效。
+- `test_task_open_gate_protects_open_task_and_releases_terminal_task`：`task-9101` open ⇒ 树/分支/登记行保留且 `new` 跳过；`task-9102` completed ⇒ 不额外保护，`AUTO-RECLAIM` 正常删；`gc --apply` 对 open 任务树输出 `SKIP worktree t-open ... task-open (9101:open)` 并保留；`legacy-clean --apply` 对 task open 的遗留行 `KEEP` 不删。
+- `test_task_open_gate_observe_audit_carries_protected_by`：观察模式下 `new` 输出 `OBSERVE would keep ... protected_by=task-open`，审计行 `action=would_keep_worktree_and_branch`、`reason=TASK_OPEN`、`protected_by=task-open`、detail 含 task id，且不出现该树的 `would_reclaim`。
+- `test_corrupt_task_ledger_fails_closed_with_warn`：台账损坏时 `new` 与 `gc --apply` 均打 `WARN ... fail-closed`、无 `AUTO-RECLAIM`、树/分支/registry 全部保留。
+- `test_missing_task_ledger_keeps_current_reclaim_behavior`：数据根下无 `tasks-v2.json` ⇒ 行为与今日一致（`AUTO-RECLAIM` 正常删树）。
 
 `check:static` 的 4 项失败均与本次改动无关（环境/交付前预期）：
 

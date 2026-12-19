@@ -4,7 +4,7 @@
 
 ## What（改了什么）
 
-本批共 8 个代码提交 + 3 个交付文档提交（基线 `810f2c592`，分支 `feat/worktree-auto-recycle-20261219`；下表列 8 个代码提交，交付文档在 `delivery/worktree-auto-recycle-20261219/`，交付文档提交为 `7ac1b9ad0`、`1f737e4ea` 及本次更新）：
+本批共 9 个代码提交 + 4 个交付文档提交（基线 `810f2c592`，分支 `feat/worktree-auto-recycle-20261219`，另有重合 feat/base 的 merge commit `97f56d30c`；下表列 9 个代码提交，交付文档在 `delivery/worktree-auto-recycle-20261219/`，交付文档提交为 `7ac1b9ad0`、`1f737e4ea`、`29c32bfc9` 及本次更新）：
 
 | 提交 | 范围 | 内容 |
 | --- | --- | --- |
@@ -16,6 +16,7 @@
 | `346a12188` | Scala + spec | `reconcileRegistryRows` 只把**未 released 的 binding** 视为保护（已释放绑定不再永久卡住孤儿行） |
 | `31b1df6eb` | Python + 测试 | 观察模式（`STAND_WT_OBSERVE` / `.stand/wt-auto-recycle.json`）+ 预演补闸（registry 分支漂移 / emergency 窗口 / active binding·非终态 change·队列租约引用）；`new` 前回收、`land`、`gc --apply`、`legacy-clean --apply` 在观察模式下只写 would-do 审计；governance 14 用例 |
 | `76d93bede` | Scala + spec | 观察模式（`stand.wt.observe` sysprop > `STAND_WT_OBSERVE` env > 项目配置 > 默认 false）：`reconcileRegistryRows` / `reclaimNoChangeWorktree` / `executeCleanup` 只写 `.stand/registry/wt-auto-recycle-observe.jsonl`；收口回收加 `BRANCH_DRIFT_MISMATCH` 闸；proof 7、8 |
+| `cdbce510e` | Python + 测试 | `TASK_OPEN` 保护闸：只读解析 `<dataRoot>/tasks-v2.json`（引擎数据根链 `STAND_HOME` > `NEBFLOW_HOME` > `~/.stand` 遗留回退 + RootLadder 账号层）；task id 存在且状态非 `completed/closed` ⇒ 树/分支/登记行不核销不删除；台账缺失保持原行为；解析失败 fail-closed + 一行 WARN；观察审计带 `protected_by=task-open`；新增 4 用例 |
 
 ### 1. 落地成功后同流程删树删支（Scala）
 
@@ -119,7 +120,7 @@
 - 不会删除 / 不会误改：pinned、dirty、in-flight git 操作、未合入、被其他非终态 change / 活动租约 / 其他工作树引用的工作树与分支；登记核销不触碰任何分支或 git ref；跳过与保留项进 `.stand/registry/cleanup-manual.jsonl`（或保留在登记表并在审计/报告中列出）。
 - 不改：门检逻辑、mode A/B 策略语义、真实 `.stand/change-queue` 与 `.stand/registry` 存量数据（本批不手改线上 JSON）、现存工作树；不合并 `feat/base`、不 push/tag、VERSION 不动。
 - 上线后预期：下一次对账 tick 会核销线上 25 条孤儿行中的 19 条（见第 9 节表），另 6 条保留并在分支合入/任务终态后自动核销；每个核销写一行 `registry-reconcile-audit.jsonl`。
-- 测试覆盖：`WorktreeAutoRecycleSpec`（10 个端到端断言，真实 `DeliveryQueueDriver.runOnce` + 真实 `executeCleanup`/`reconcile*`，不 mock 落地函数）；`scripts/tests/test_stand_wt_governance.py`（14 个用例，含建树前回收 / emergency 记录 / land 删支 / `--detach` 登记计数 / Windows 联接残留 / 观察模式零变更 / 三闸保护）；既有 `ChangeAcceptanceEngineSpec` / `ChangeQueueCloseoutSpec` / `DeliveryQueueDriverSpec` / `DeliveryMergeCoordinatorSpec` / `DispatchBindingAcceptanceSpec` 全绿（合计 58/58）。
+- 测试覆盖：`WorktreeAutoRecycleSpec`（10 个端到端断言，真实 `DeliveryQueueDriver.runOnce` + 真实 `executeCleanup`/`reconcile*`，不 mock 落地函数）；`scripts/tests/test_stand_wt_governance.py`（18 个用例，含建树前回收 / emergency 记录 / land 删支 / `--detach` 登记计数 / Windows 联接残留 / 观察模式零变更 / 三闸保护 / task-open 保护·终态不保护·台账损坏 fail-closed·台账缺失不保护）；既有 `ChangeAcceptanceEngineSpec` / `ChangeQueueCloseoutSpec` / `DeliveryQueueDriverSpec` / `DeliveryMergeCoordinatorSpec` / `DispatchBindingAcceptanceSpec` 全绿（合计 58/58）。
 
 
 ### 10. 只读预演清单（对着线上登记表 + git 实况逐棵跑闸，不执行删除）
@@ -185,8 +186,9 @@
 - **新增安全闸**：
   - Python `auto_reclaim_merged`：`REGISTRY_BRANCH_DRIFT`（registry 分支与检出分支不一致→写 `cleanup-manual.jsonl` 并保留）、`emergency_window_active`（`emergency_until` 未过期→保留）、`active_reference_reason`（未 released binding / 非终态 change / 队列活动租约引用→保留）。
   - Scala `reclaimNoChangeWorktree`：`BRANCH_DRIFT_MISMATCH`（工作树实际检出分支与 change `sourceBranch` 不一致→保留并写 `cleanup-manual.jsonl`，`source=closeout`）。
+  - Python `TASK_OPEN` 保护闸（作者裁定补闸）：只读解析数据根 `tasks-v2.json`（`STAND_HOME` > `NEBFLOW_HOME` > `~/.stand`，含 `~/.nebflow` 遗留回退与 RootLadder 账号层；不写死路径、不改台账）；登记行 `task_id` 在台账存在且状态非终态（`completed/closed` 之外）⇒ 树/分支/登记行受保护，不核销不删除（`auto_reclaim_merged`、`gc --apply`、`legacy-clean --apply`、`land` 清理）；状态终态不额外保护；台账文件不存在 ⇒ 不加保护（保持原行为）；解析失败 ⇒ fail-closed 本轮不自动删除/核销并打一行 WARN；观察模式审计行新增 `protected_by: "task-open"` 字段。
   - 预演发现的两类漏闸：`media-viewer-index-20261218` / `pwa-home-screen-20261218` 的 registry 分支与检出分支不一致且 emergency 窗口未过期；`task-4811-229dfd8e` 被 active binding + `needs_revision` change 引用。三闸 + Scala 漂移闸补上后，这些树均不满足回收条件。
-- **测试**：Python `scripts/tests/test_stand_wt_governance.py` 14 个用例（新增 `test_auto_reclaim_gates_drift_reference_and_emergency_window`、`test_observe_mode_records_would_do_without_mutating`，后者断言观察模式下 `new`/`land`/`gc --apply` 后树、分支、registry 字节均不变且只出现 `would_*` 审计）；Scala `WorktreeAutoRecycleSpec` proof 7（观察模式零变更，含 sysprop 切换）与 proof 8（分支漂移保留 + 人工清单）。
+- **测试**：Python `scripts/tests/test_stand_wt_governance.py` 18 个用例（新增 `test_auto_reclaim_gates_drift_reference_and_emergency_window`、`test_observe_mode_records_would_do_without_mutating`，后者断言观察模式下 `new`/`land`/`gc --apply` 后树、分支、registry 字节均不变且只出现 `would_*` 审计；`TASK_OPEN` 4 用例覆盖 open 保护 / completed 不保护 / 台账损坏 fail-closed（`new` 与 `gc --apply`）/ 台账缺失保持原行为，并覆盖 `gc --apply`、`legacy-clean --apply` 不删 open 任务的树与登记行、观察审计 `protected_by=task-open`）；Scala `WorktreeAutoRecycleSpec` proof 7（观察模式零变更，含 sysprop 切换）与 proof 8（分支漂移保留 + 人工清单）。
 
 ### 12. 既有异常措辞修正（`release/2026.12.18-beta.3`）
 

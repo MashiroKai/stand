@@ -125,4 +125,6 @@ stateDiagram-v2
   kept_drift --> [*]: 保留树与分支；Py 写 cleanup-manual.jsonl，Scala 写 manual（source=closeout）
   kept_emergency --> [*]: 保留，等窗口过期后重新判定
   kept_reference --> [*]: 保留，等引用释放后重新判定
+  candidate --> kept_task_open: 登记行 task_id 在 tasks-v2.json 存在且非终态（completed/closed 之外）
+  kept_task_open --> [*]: 保留树/分支/登记行；观察审计 protected_by=task-open；台账解析失败 fail-closed 本轮不删
 ```
