@@ -85,23 +85,59 @@ object DelegateVisibility:
     PathUtil.dataRoot / "subagent-tasks" / s"$scope.json"
 
   /**
+   * Perf batch 2026-12-19: (mtime, size) stamp cache for the subagent-tasks file
+   * shared by [[liveChildrenOf]] and [[ownTaskStatusOf]].  Production /api/delegates
+   * still stat'd + re-parsed one child file per record on every poll; with this
+   * cache only files whose stamp changed are re-read.  A missing / vanished file
+   * is never cached (the stat is cheap and creation must be visible immediately).
+   */
+  private final case class ChildFileStamp(
+    mtime: Long,
+    size: Long,
+    present: Boolean,
+    rows: Option[List[SubAgentTask]]
+  )
+  private val childFileCache = new java.util.concurrent.ConcurrentHashMap[String, ChildFileStamp]()
+
+  private def readChildTaskFile(scope: String): ChildFileStamp =
+    val p = childTaskFile(scope)
+    try
+      if !os.exists(p) then ChildFileStamp(0L, 0L, present = false, rows = None)
+      else
+        val key = p.toString
+        val mtime = os.mtime(p)
+        val size = os.size(p)
+        val cached = Option(childFileCache.get(key))
+        cached match
+          case Some(c) if c.present && c.mtime == mtime && c.size == size => c
+          case _ =>
+            val parsed = io.circe.parser.decode[List[SubAgentTask]](os.read(p)).toOption
+            val fresh = ChildFileStamp(mtime, size, present = true, rows = parsed)
+            childFileCache.put(key, fresh)
+            fresh
+    catch case _: Throwable => ChildFileStamp(0L, 0L, present = false, rows = None)
+
+  /** Pure projection from already-loaded task rows (same criteria as [[liveChildrenOf]]). */
+  def liveChildrenOfRows(rows: List[SubAgentTask]): LiveChildren =
+    val live = rows.filter(isLiveChild)
+    LiveChildren(
+      count = live.size,
+      ids = live.map(_.taskId).sorted,
+      byStatus = live.groupBy(_.status).view.mapValues(_.size).toList.sortBy(_._1),
+      fileUnreadable = false
+    )
+
+  /**
    * 子项原始读（零 ActorSystem；档缺席 = 零子项；档在场不可解 = 保守记 1 条未知在飞子项，
    * 与阶段①判据② 逐字同判据——本单点是它的唯一实现，判据② 消费本函数）。
    */
   def liveChildrenOf(scope: String): LiveChildren =
-    val p = childTaskFile(scope)
-    if !os.exists(p) then LiveChildren(count = 0, ids = Nil, byStatus = Nil, fileUnreadable = false)
+    val state = readChildTaskFile(scope)
+    if !state.present then LiveChildren(count = 0, ids = Nil, byStatus = Nil, fileUnreadable = false)
     else
-      io.circe.parser.decode[List[SubAgentTask]](os.read(p)) match
-        case Right(rows) =>
-          val live = rows.filter(isLiveChild)
-          LiveChildren(
-            count = live.size,
-            ids = live.map(_.taskId).sorted,
-            byStatus = live.groupBy(_.status).view.mapValues(_.size).toList.sortBy(_._1),
-            fileUnreadable = false
-          )
-        case Left(_) =>
+      state.rows match
+        case Some(rows) => liveChildrenOfRows(rows)
+        case None =>
           LiveChildren(
             count = 1,
             ids = List(UnreadableChildId),
@@ -169,15 +205,8 @@ object DelegateVisibility:
    * 缺档 / 不可解 / 无该行 ⇒ `None`（保守：不触发任何豁免）。纯读，零写盘。
    */
   def ownTaskStatusOf(rec: DelegateRegistry.Record): Option[String] =
-    try
-      val p = childTaskFile(rec.parentSessionId)
-      if !os.exists(p) then None
-      else
-        io.circe.parser
-          .decode[List[SubAgentTask]](os.read(p))
-          .toOption
-          .flatMap(_.find(_.taskId == rec.id).map(_.status))
-    catch case _: Throwable => None
+    val state = readChildTaskFile(rec.parentSessionId)
+    state.rows.flatMap(_.find(_.taskId == rec.id).map(_.status))
 
   /**
    * 纯派生单点（全部输入现读给定；零盘面副作用——spec 可直驱）。

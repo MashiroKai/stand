@@ -152,26 +152,30 @@ object ChainsReadFace:
       // 4–5 次盘 → 重压磁盘时单拍 30–42s）。这里直接复用手上 record，并按
       // parentSessionId 记忆 subagent-tasks 档（同父只读一次）；判据与
       // DelegateVisibility.readOf 完全一致（rounds / children / ownTaskStatus 同源）。
-      val parentTaskRows = scala.collection.mutable.Map.empty[String, List[nebflow.shared.SubAgentTask]]
-      def ownTaskStatusFromFile(parent: String, id: String): Option[String] =
-        val rows = parentTaskRows.getOrElseUpdate(
-          parent,
-          try
-            val p = nebflow.core.delegate.DelegateVisibility.childTaskFile(parent)
-            if !os.exists(p) then Nil
-            else io.circe.parser.decode[List[nebflow.shared.SubAgentTask]](os.read(p)).getOrElse(Nil)
-          catch case _: Throwable => Nil
-        )
-        rows.find(_.taskId == id).map(_.status)
+      // Perf batch 2026-12-19 (N+1 收口): when the caller already loaded all task
+      // rows (findAllTasks on /api/chains and /api/delegates), derive children and
+      // ownTaskStatus from them instead of re-reading <parent>.json per record.
+      // Fall back to the stamped DelegateVisibility reader only for scopes absent
+      // from taskRows (callers/tests passing Nil, or a vanished/unreadable file).
+      val taskRowsByParent: Map[String, List[nebflow.shared.SubAgentTask]] =
+        if taskRows.isEmpty then Map.empty else taskRows.groupBy(_.parentSessionId)
+      def ownTaskStatusOf(r: DelegateRegistry.Record): Option[String] =
+        taskRowsByParent.get(r.parentSessionId) match
+          case Some(rows) => rows.find(_.taskId == r.id).map(_.status)
+          case None => nebflow.core.delegate.DelegateVisibility.ownTaskStatusOf(r)
+      def liveChildrenOf(id: String): nebflow.core.delegate.DelegateVisibility.LiveChildren =
+        taskRowsByParent.get(id) match
+          case Some(rows) => nebflow.core.delegate.DelegateVisibility.liveChildrenOfRows(rows)
+          case None => nebflow.core.delegate.DelegateVisibility.liveChildrenOf(id)
       val readings: Map[String, nebflow.core.delegate.DelegateVisibility.Reading] =
         records.map { r =>
           val rounds = nebflow.core.delegate.DelegateRoundLedger.currentRounds(r.id)
-          val children = nebflow.core.delegate.DelegateVisibility.liveChildrenOf(r.id)
+          val children = liveChildrenOf(r.id)
           r.id -> nebflow.core.delegate.DelegateVisibility.read(
             Some(r),
             rounds,
             children,
-            ownTaskStatusFromFile(r.parentSessionId, r.id)
+            ownTaskStatusOf(r)
           )
         }.toMap
       // 面板残行清理批（2026-12-05）：**已失效（重启前会话）**判定——现读、零写盘，

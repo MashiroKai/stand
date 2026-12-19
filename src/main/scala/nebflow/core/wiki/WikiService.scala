@@ -1,6 +1,7 @@
 package nebflow.core.wiki
 
 import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
@@ -52,11 +53,14 @@ import scala.collection.mutable.ListBuffer
  * `project="__user__"` is the C-batch user-history-graph reserved value and
  * returns an empty view placeholder until that batch lands.
  */
-class WikiService(neblinkService: Option[NeblinkServicePort] = None):
+class WikiService(
+  neblinkService: Option[NeblinkServicePort] = None,
+  private[wiki] val cacheTtlMs: Long = 30_000L
+):
 
   private val logger = NebflowLogger.forName("stand.wiki")
 
-  private val CacheTtlMs = 30_000L
+  private val CacheTtlMs: Long = cacheTtlMs
 
   /** Remote per-vault fetch caps — bounded work per graph build. */
   val MaxRemoteFiles = 300
@@ -121,6 +125,27 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
       val cache = cacheState.get()
       cache.get(key) match
         case Some((at, json)) if !force && now - at < CacheTtlMs => IO.pure(json)
+        case Some((_, stale)) if !force =>
+          // Stale-while-revalidate (perf batch 2026-12-19): serving the previous
+          // snapshot immediately and rebuilding in the background.  A full vault
+          // scan (all local + remote peer projects) takes tens of seconds in
+          // production; polling /api/wiki/graph had been blocking on every TTL
+          // expiry (measured p95 74.8s before this change).
+          val refresh =
+            if building.compareAndSet(false, true) then
+              build(project, vault)
+                .map { fresh =>
+                  cacheState.set(cacheState.get() + (key -> (System.currentTimeMillis(), fresh)))
+                  fresh
+                }
+                .handleErrorWith(e =>
+                  IO(logger.errorSync(s"wiki: graph background refresh failed (${key}): ${msgOf(e)}"))
+                )
+                .guarantee(IO(building.set(false)))
+                .start
+                .void
+            else IO.unit
+          refresh.as(stale)
         case _ if !building.compareAndSet(false, true) =>
           // Another build is in flight — serve the previous snapshot of THIS
           // view (or an empty shell on the very first race); the UI re-issues.
