@@ -34,6 +34,9 @@ export default {
   // 「任何取数/渲染路径必须有 loading 态与失败可见反馈，禁止静默无响应」）。
   'panel.diffRendering': 'diff 渲染中…',
   'panel.diffOpenFailed': '看板打开失败——点行重试。',
+  // 台账 #5496：按需回执 404 的用户可读降级（不暴露旁路/HTTP 等内部实现词）。
+  'panel.diffUnavailable': '差异详情暂不可用',
+  'panel.diffUnavailableHint': '文件差异内容目前不随会话同步到其他设备；如果这条消息就是在当前设备生成的，重新运行该任务即可。',
   // #27 Project 标签页 + Flow Map 标签页（方向调整：Canvas 标签页形态，参考 team 面板）
   'project.workspaceOpen': '开放',
   'project.workspaceReserved': '等待合并',
