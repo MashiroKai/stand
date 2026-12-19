@@ -246,9 +246,9 @@ object PluginCommand extends CliCommand:
                   s"    v$ver${if at.isEmpty then "" else s"  ($at)"}  minEngine=$me"
                 }
                 val head = List(
-                  s"$id  v$latest${if compatible then "" else "  [incompatible engine]"}${
+                  Some(s"$id  v$latest${if compatible then "" else "  [incompatible engine]"}${
                       if title.isEmpty then "" else s"  — $title"
-                    }",
+                    }"),
                   Option.when(summary.nonEmpty)(s"  $summary"),
                   Option.when(desc.nonEmpty && desc != summary)(s"  $desc"),
                   Some(s"  publisher: $pubName${if pubClass.isEmpty then "" else s" ($pubClass${if verified then ", verified" else ""})"}"),

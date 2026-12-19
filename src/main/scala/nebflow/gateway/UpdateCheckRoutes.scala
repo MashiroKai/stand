@@ -70,7 +70,9 @@ private[gateway] object UpdateCheckRoutes:
     if kind == "desktop-client" then m.desktopArtifacts.get(platform)
     else m.mobileArtifacts.get(platform)
 
-  private final case class Evaluation(verdict: String, json: Json)
+  // private[gateway]（列车合入适配）：evaluate 非私有且返回本类型，private 会触发
+  // 「非私有方法引用私有类」编译错；测试/网关域内可见即可。
+  private[gateway] final case class Evaluation(verdict: String, json: Json)
 
   private def targetJson(
     m: ReleaseManifest,
@@ -201,7 +203,8 @@ private[gateway] object UpdateCheckRoutes:
             val versionCmp = VersionCheck.compareVersions(curVersion, targetVersion)
             val fpMismatch =
               webFingerprint.exists(wf => u.webFingerprint.exists(mf => wf != mf))
-            val hasUpdate = versionCmp.exists(_ < 0) || fpMismatch
+            // #15 合入适配：compareVersions 现返回 Int（<0 = 有更新），非 Option。
+            val hasUpdate = versionCmp < 0 || fpMismatch
             val verdict = if hasUpdate then "update-available" else "up-to-date"
             Evaluation(verdict, common.deepMerge(Json.obj("verdict" -> verdict.asJson)))
 

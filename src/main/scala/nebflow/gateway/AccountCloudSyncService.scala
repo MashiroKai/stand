@@ -148,6 +148,22 @@ final class AccountCloudSyncService(
 
   /** 执行一次完整的双向静默同步（Pull + 设备作用域过滤 + LWW 合并 + Push 本地增量/墓碑）。 */
   def syncNow(): IO[Either[String, SyncStatus]] = IO.defer {
+    // #5401 ①（2026-12-19 批）设备身份冲突闸：复制身份 / 同机活实例冲突 ⇒ 零出站
+    // （不 pull、不 push），只记 lastError（诊断可见），**不**排重试（每次触发都重新判，
+    // 冲突解除即恢复）。默认根恒放行。
+    nebflow.neblink.identity.DeviceIdentityConflict.checkAuto("account-sync").flatMap {
+      case Some(reason) =>
+        IO.blocking {
+          lock.lock()
+          try writeState(readState().copy(lastError = Some(reason)))
+          finally lock.unlock()
+        } *> IO.pure(Left(reason))
+      case None => syncNowUnguarded()
+    }
+  }
+
+  /** 身份冲突闸放行后的同步主体（#5401-A 拆面，列车合入收编）；隔离实例拒绝（O4）在闸后再判。 */
+  private def syncNowUnguarded(): IO[Either[String, SyncStatus]] = IO.defer {
     isolationRefusal match
       case Some(refusal) => IO.pure(Left(refusal))
       case None =>

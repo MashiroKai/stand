@@ -311,7 +311,7 @@ class PluginHubM2Spec extends FunSuite:
 
       val byFace = PluginHub.list("", "canvas", "", 1).unsafeRunSync().toOption.get
       assertEquals(byFace.plugins.map(_.entry.id), List("canvas-pack"))
-      val byTag = PluginHub.list("", "", "search", "", 1).unsafeRunSync().toOption.get
+      val byTag = PluginHub.list("", "", "search", 1).unsafeRunSync().toOption.get // 多余的 "" 实参删除（list 现为 (q, face, tag, page, refresh) 五参）
       assertEquals(byTag.plugins.map(_.entry.id), List("agent-pack"))
       val byQ = PluginHub.list("画布", "", "", 1).unsafeRunSync().toOption.get
       assertEquals(byQ.plugins.map(_.entry.id), List("canvas-pack"))

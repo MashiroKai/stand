@@ -137,10 +137,10 @@ class PluginCommandHubSpec extends FunSuite:
 
   test("离线 / 缺参数：明确错误"):
     sub("search").run(ctx(client = None)).unsafeRunSync() match
-      case CliResult.Error(msg) => assert(msg.contains("Gateway not running"), msg)
+      case CliResult.Error(msg, _) => assert(msg.contains("Gateway not running"), msg) // exitCode 默认 1，解构忽略（列车合入适配）
       case other => fail(s"expected Error, got $other")
     sub("info").run(ctx(positional = Nil)).unsafeRunSync() match
-      case CliResult.Error(msg) => assert(msg.contains("Plugin id required"), msg)
+      case CliResult.Error(msg, _) => assert(msg.contains("Plugin id required"), msg)
       case other => fail(s"expected Error, got $other")
 
 end PluginCommandHubSpec

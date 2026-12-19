@@ -604,6 +604,14 @@ object GatewayMain extends IOApp:
     // 三层数据根批（b1-guards）：owner 闸先于一切 HTTP 面（T2 拒启 —— 占位注释
     // Main.scala:189-193 的落地，真实 boot 面就是这里）。
     ownerGate(RootLadder.current, OwnerIdentity.localAnchor) *>
+      // #5401 ①（2026-12-19 批）设备身份声明发布（best-effort）：默认根下
+      // `device-claims/<deviceId>-<hash>.json`（只含 deviceId/home/pid/startedAtMs，无凭据）。
+      // 目录不可写 ⇒ 判据内打一行 WARN 后降级为静态比对，绝不阻断启动。
+      IO.blocking(
+        nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly.foreach(id =>
+          DeviceIdentityConflict.publishCurrentClaim(id)
+        )
+      ) *>
       IO.blocking(nebflow.shared.EvidenceTemp.sweep()).flatMap { removed =>
         if removed > 0 then logger.info(s"[evidence-temp] swept $removed expired evidence batches") else IO.unit
       } *>

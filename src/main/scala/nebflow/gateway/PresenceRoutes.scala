@@ -2720,7 +2720,7 @@ private[gateway] object PresenceRoutes:
           nebflow.core.plugin.PluginHub.list(q, face, tag, page, refresh).flatMap {
             case Left(err) => hubFailure(err)
             case Right(res) =>
-              nebflow.core.plugin.PluginRegistry.scan().map { installed =>
+              nebflow.core.plugin.PluginRegistry.scan().flatMap { installed =>
                 val byName = installed.map(p => p.name -> p).toMap
                 val entries = res.plugins.map(lp =>
                   nebflow.core.plugin.PluginHub.listedPluginJson(lp.entry, lp.listing, byName.get(lp.entry.id))
@@ -2750,7 +2750,7 @@ private[gateway] object PresenceRoutes:
           nebflow.core.plugin.PluginHub.detail(id, refresh).flatMap {
             case Left(err) => hubFailure(err)
             case Right(d) =>
-              nebflow.core.plugin.PluginRegistry.scan().map { installed =>
+              nebflow.core.plugin.PluginRegistry.scan().flatMap { installed =>
                 val inst = installed.find(_.name == d.id)
                 val versions = d.manifest.map(_.versions).getOrElse(Nil)
                 val versionsJson = versions.map { v =>

@@ -7,7 +7,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.core.plugin.{FixtureHttp, PluginHub, PluginRegistry}
-import nebflow.llm.ServiceLlmConfig
+import nebflow.shared.ServiceLlmConfig // 列车合入适配：ServiceLlmConfig 已迁 nebflow.shared
 import nebflow.shared.{NebflowServiceConfig, PathUtil}
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.Authorization

@@ -580,14 +580,53 @@ final class NeblinkRelayTunnel(
       // 写 `enabled = true`）后本闸立刻张开；`ensureRelayTunnel` 的 `signalWake()`
       // 还会掐断这一段空转 ⇒ 无需重启。空转形态 = **不拨号**（零升级尝试、零注册
       // 流量），与既有「未配置 server URL」分支同族的安静梯子。
-      neblinkService.activityEnabled.flatMap {
-        case false => idleWhileDisabled(attempt)
-        case true =>
-          bindingTerminal.flatMap {
-            case true => probeWhileTerminal(attempt)
-            case false => connectConfigured(attempt, skipBackoffOnce)
+      // 设备身份冲突闸（#5401 ①，2026-12-19 批）：relay 建连前的最后一道自动外发腿闸。
+      // 复制来的生产身份 / 同机另一活实例持有同一 deviceId ⇒ 不拨号（零升级尝试、零注册
+      // 流量），与「未启用 / 未配置」同族的安静梯子；默认根恒放行。
+      identityConflictGate().flatMap {
+        case Some(reason) => idleWhileIdentityConflict(attempt, reason)
+        case None =>
+          neblinkService.activityEnabled.flatMap {
+            case false => idleWhileDisabled(attempt)
+            case true =>
+              bindingTerminal.flatMap {
+                case true => probeWhileTerminal(attempt)
+                case false => connectConfigured(attempt, skipBackoffOnce)
+              }
           }
       }
+
+  /** 本隧道最近一次已记日志的冲突文本（同一冲突只打一行 WARN，冲突解除即清零）。 */
+  @volatile private var lastIdentityConflict: Option[String] = None
+
+  /**
+   * 设备身份冲突判据（#5401 ①）：`Some(reason)` = 拒绝拨号；`None` = 放行。
+   * 同一冲突文本只在首次出现时打 WARN（行级防刷屏），解除后下次再犯重新记。
+   */
+  private def identityConflictGate(): IO[Option[String]] =
+    neblinkService.identity.flatMap { id =>
+      IO.blocking(DeviceIdentityConflict.currentRefusal(id.deviceId)).flatMap {
+        case Some(c) =>
+          val reason = DeviceIdentityConflict.message(c)
+          if lastIdentityConflict.contains(reason) then IO.pure(Some(reason))
+          else
+            IO { lastIdentityConflict = Some(reason) } *>
+              DeviceIdentityConflict.logConflict("relay-connect", c).as(Some(reason))
+        case None =>
+          if lastIdentityConflict.isDefined then IO { lastIdentityConflict = None } else IO.unit
+          IO.pure(None)
+      }
+    }
+
+  /** 身份冲突空转腿（与 [[idleWhileDisabled]] 同族）：不拨号，可被 `ensure()`/`stop()` 掐断。 */
+  private def idleWhileIdentityConflict(attempt: Int, reason: String): IO[Unit] =
+    val wait = math.min(60L, 10L * (1L << math.min(attempt, 3))).seconds
+    logger
+      .debug(
+        s"Relay tunnel: suppressed by device identity conflict — no dial, retrying the gate in " +
+          s"${wait.toSeconds}s ($reason)"
+      )
+      .flatMap(_ => nap(wait) *> connectLoop(attempt + 1))
 
   /**
    * 「未启用」空转腿（腿 A 闸的 false 分支）。与 `currentServerUrl = None` 分支

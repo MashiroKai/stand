@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.Version as EngineVersion
-import nebflow.core.hotupdate.{FleetUpdate, ReleaseManifest, VersionCheck}
+import nebflow.core.hotupdate.{ReleaseManifest, UpdateCapability, VersionCheck}
 import org.http4s.*
 import org.typelevel.ci.CIString
 
@@ -88,7 +88,7 @@ object ClientVersionHandshake:
     val floor = derivedFloor
     CompatWindow(
       minClientVersion = floor,
-      protocolVersion = FleetUpdate.Protocol,
+      protocolVersion = UpdateCapability.Protocol,
       minCompatibleEngine = EngineVersion.string,
       minorVersions = minorSpan(floor, EngineVersion.string)
     )
@@ -105,7 +105,7 @@ object ClientVersionHandshake:
     val minV = m.flatMap(_.minClientVersion).getOrElse(derivedFloor)
     CompatWindow(
       minClientVersion = minV,
-      protocolVersion = m.map(_.protocolVersion).getOrElse(FleetUpdate.Protocol),
+      protocolVersion = m.map(_.protocolVersion).getOrElse(UpdateCapability.Protocol),
       minCompatibleEngine = m.flatMap(_.minCompatibleEngine).getOrElse(EngineVersion.string),
       minorVersions = minorSpan(minV, EngineVersion.string)
     )
@@ -179,8 +179,9 @@ object ClientVersionHandshake:
   private def refreshInBackground(url: String): IO[Unit] =
     if !refreshInFlight.compareAndSet(false, true) then IO.unit
     else
-      IO(VersionCheck.fetchRaw(url))
-        .flatMap(raw => IO(raw.flatMap(ReleaseManifest.parse)))
+      // #15 合入适配：fetchRaw 已是 IO[Option[String]]（失败观测内建），去双重包装。
+      VersionCheck.fetchRaw(url)
+        .map(raw => raw.flatMap(ReleaseManifest.parse))
         .flatMap { maybe =>
           val w = windowFromManifest(maybe)
           cacheRef.set(Some(CacheEntry(url, System.currentTimeMillis(), w)))

@@ -60,7 +60,7 @@ class PluginHubContractSpec extends FunSuite:
   // ── 1. 12 个官方 listing 初稿 ─────────────────────────────────
 
   test("12 official listing drafts validate and cover the 12 expected package ids"):
-    val files = os.list(listingsDir).filter(_.ext == "json").map(_.last).sorted
+    val files = os.list(listingsDir).filter(_.ext == "json").map(_.last).toList.sorted
     val expectedFiles = PluginHubContract.ExpectedOfficialIds.sorted.map(_ + ".json")
     assertEquals(files, expectedFiles, "listings/ must contain exactly the 12 official package drafts")
     expectedFiles.foreach { fn =>
@@ -191,7 +191,7 @@ class PluginHubContractSpec extends FunSuite:
   test("office-viewers normalized viewers fixture matches real org.nebflow/viewers.json"):
     val expected = readJson(fixturesDir / "office-viewers" / "expected.json").hcursor
     val viewers = expected.downField("viewers").as[List[Json]].getOrElse(fail("missing normalized viewers"))
-    assertEquals(viewers.map(_.hcursor.downField("id").as[String].toOption.flatten).sorted, List("docx", "pptx", "xlsx"))
+    assertEquals(viewers.map(_.hcursor.downField("id").as[String].toOption).flatten.sorted, List("docx", "pptx", "xlsx"))
     val real = readJson(examplesDir / "office-viewers" / "org.nebflow" / "viewers.json").hcursor
     val declared = real.downField("viewers").as[List[Json]].getOrElse(fail("declared viewers missing"))
     declared.foreach { dv =>
@@ -243,7 +243,9 @@ class PluginHubContractSpec extends FunSuite:
       case Some(obj) => Json.fromJsonObject(obj.remove(path))
       case None => json
 
-  private def mapFirstVersion(base: Json, f: VersionJson => VersionJson): Json =
+  // f: Json => Json（列车合入适配）：全部调用点（removed/updated/.json/mapFirstArtifact）
+  // 均按 Json 进出书写，原签名 VersionJson => VersionJson 与之不符、任何分支都编译不过。
+  private def mapFirstVersion(base: Json, f: Json => Json): Json =
     val versions = base.hcursor.downField("versions").as[List[Json]].toOption.getOrElse(Nil)
     val mutated = versions.headOption.map(f).toList ++ versions.drop(1)
     withField(base, List("versions"), Json.arr(mutated*))
