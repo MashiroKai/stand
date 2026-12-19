@@ -88,9 +88,13 @@ degradeMinAlpha=0.9
 **平色背板豁免**：背板是平色时，模糊一个常量色仍得常量色 —— 那不是缺陷。R1 把该
 面自己藏起来再拍一枪，量它背后背板的边缘能量；低于阈值记 `n/a`，不判红。
 
-**具名例外**：少数真缺陷面的修复需重排另一片 UI 的材质层（超出批次范围），以
-具名例外登记在脚本 `NAMED_EXCEPTIONS`，带理由与证据，并计入「例外命中」行（例外
-不命中 = 陈旧例外，会告警）。**禁止静默放宽**：任何未登记的 R1/R2/R3 红都会让闸
-FAIL。当前登记：`desktop-canvas` 的 `.canvas-header` 坐在玻璃面 `#canvas-panel` 的
-backdrop 子树里，实测其 blur 完全未采样（`blur(0px) ≡ blur(24px) ≡ blur(60px)`）——
-修复需重排桌面面板/表头材质层，属独立批次。
+**具名例外**：少数真缺陷面或作者裁定为设计现状的面，以具名例外登记在
+`scripts/glass-runtime-exceptions.mjs` 的 `NAMED_EXCEPTIONS`（`scripts/check-glass-runtime.mjs`
+直接引用该单源），带规则/场景/选择器/祖先根因/理由，并计入「例外命中」行（例外不命中 =
+陈旧例外，会告警）。**禁止静默放宽**：任何未登记的 R1/R2/R3 红都会让闸 FAIL。
+当前登记（1 条）：`header-actions-pill-under-header-backdrop-root`（R2，`desktop-canvas`）——
+作者裁定 2026-12-19 10:58 逐字「右侧按钮可以是毛玻璃底没问题 不是整个顶栏都毛玻璃底啊
+我们现状不是挺好的吗」，顶栏保持现状（#5422 已回滚），`div#header-actions-pill.header-actions-pill`
+坐在 `div#header` 的 `backdrop-filter: blur(24px) saturate(1.15)` 上属设计现状，仅豁免该
+选择器 × 该场景 × 该祖先根因；阈值不放宽、R2 不关闸，负控见
+`scripts/tests/check-glass-runtime-exceptions.test.mjs`。

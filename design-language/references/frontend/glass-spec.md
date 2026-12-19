@@ -388,8 +388,18 @@ G1–G8 判的是**源码里的配方**（单一源 / α / 配方逐值）。它
 **律四（玻璃上的玻璃 = 反模式）**：任何「玻璃面上浮一枚玻璃子件」的结构都落在律一下
 （子件永远采不到宿主同级的内容）。新面一律按律二落材质层；`check-glass-runtime.mjs`
 R2 会在祖先链上指名那一层，R1 会拿真像素复核。
+**现状口径（作者裁定 2026-12-19 10:58）**：桌面主会话顶栏 `#header` 保持现状（其上
+模糊与 `#header-actions-pill` 胶囊同在，按设计现状豁免 R2，见 §9.2），但这不改变律四
+对其他面的适用 —— 其余「玻璃上浮玻璃」的新结构仍按 R2 判红。
 
-### 9.2 具名例外（当前：无）
+### 9.2 具名例外（当前：1 条）
+
+- `header-actions-pill-under-header-backdrop-root`（R2，`desktop-canvas` dark/light）：
+  作者裁定 2026-12-19 10:58 逐字「右侧按钮可以是毛玻璃底没问题 不是整个顶栏都毛玻璃底啊
+  我们现状不是挺好的吗」—— 顶栏保持现状（#5422 已回滚），`div#header-actions-pill.header-actions-pill`
+  坐在 `div#header` 的 `backdrop-filter` 上属于设计现状，仅该选择器 × 该场景 × 该祖先根因
+  登记豁免（单源 `scripts/glass-runtime-exceptions.mjs`）。阈值不放宽、R2 不关闸，换选择器
+  或换祖先仍判红（负控见 `scripts/tests/check-glass-runtime-exceptions.test.mjs`）。
 
 `desktop-canvas` 的 `.canvas-header`（原登记
 `desktop-canvas-header-under-panel-backdrop-root`，R1+R2）**已随本批修复并撤除登记** ——
