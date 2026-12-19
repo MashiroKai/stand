@@ -1138,8 +1138,8 @@ object TaskStuckWatcher:
           broadcastStuck(wsHub, rec, idleSecs = 0L, action = "failed", reason = detail)
     }
 
-  /** 升级落点：投最终责任方（root 活投 / 持久收件箱补投）。 */
-  private def escalateDockDeath(resources: AgentRuntimePort, rec: AgentRecord, detail: String): IO[Unit] =
+  /** 升级落点：投最终责任方（root 活投 / 持久收件箱补投）。验收面：TaskStuckWatcherDockDeathEscalationSpec。 */
+  private[processor] def escalateDockDeath(resources: AgentRuntimePort, rec: AgentRecord, detail: String): IO[Unit] =
     val fallback = if rec.parentSessionId.trim.nonEmpty then rec.parentSessionId else rec.rootSessionId
     nebflow.core.tools.BgNotifyDelivery
       .resolveRootSessionId(Some(resources.agentRegistry), rec.sessionId, fallback)
