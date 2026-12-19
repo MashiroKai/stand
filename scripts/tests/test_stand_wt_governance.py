@@ -17,6 +17,8 @@ REQUIRED = ('--owner', 'test-owner', '--session', 'test-session')
 def make_runner(case, repo):
     def run(*cmd, cwd=repo, expect=0, env=None):
         merged_env = os.environ.copy()
+        # Hermetic default data root: no task ledger unless a test writes one under it.
+        merged_env.setdefault('STAND_HOME', str(repo / '.stand' / 'test-data-root'))
         if env:
             merged_env.update(env)
         p = subprocess.run(
@@ -646,6 +648,16 @@ class BranchGovernanceTests(unittest.TestCase):
             return []
         return [json.loads(line) for line in f.read_text(encoding='utf-8').splitlines() if line.strip()]
 
+    def _write_task_ledger(self, repo, payload):
+        data_root = repo / '.stand' / 'engine-data-root'
+        data_root.mkdir(parents=True, exist_ok=True)
+        path = data_root / 'tasks-v2.json'
+        if isinstance(payload, str):
+            path.write_text(payload, encoding='utf-8')
+        else:
+            path.write_text(json.dumps(payload), encoding='utf-8')
+        return {'STAND_HOME': str(data_root)}
+
     def test_auto_reclaim_gates_drift_reference_and_emergency_window(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
@@ -760,6 +772,116 @@ class BranchGovernanceTests(unittest.TestCase):
             out = run('python3', TOOL, '--root', str(repo), 'new', 'wt-env2', '--purpose', 'env observe 2', '--task', 'task-env2', *REQUIRED, env={'STAND_WT_OBSERVE': '1'})
             self.assertIn('OBSERVE would reclaim merged worktree wt-env', out)
             self.assertTrue((repo / '.stand' / 'worktrees' / 'wt-env').exists())
+
+    def test_task_open_gate_protects_open_task_and_releases_terminal_task(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            env = self._write_task_ledger(repo, {
+                'version': 2,
+                'tasks': [
+                    {'id': '9101', 'status': 'open'},
+                    {'id': '9102', 'status': 'completed'},
+                ],
+            })
+            run('python3', TOOL, '--root', str(repo), 'new', 't-open', '--purpose', 'open task', '--task', 'task-9101', *REQUIRED, env=env)
+            run('python3', TOOL, '--root', str(repo), 'new', 't-done', '--purpose', 'done task', '--task', 'task-9102', *REQUIRED, env=env)
+            self._age_registry(repo, 't-open')
+            self._age_registry(repo, 't-done')
+
+            out = run('python3', TOOL, '--root', str(repo), 'new', 't-after', '--purpose', 'after', '--task', 'task-9103', *REQUIRED, env=env)
+            self.assertIn('AUTO-RECLAIM merged worktree t-done', out)
+            self.assertNotIn('AUTO-RECLAIM merged worktree t-open', out)
+            self.assertIn('Pre-create reclaim: 1 merged idle worktree(s) reclaimed: t-done', out)
+            self.assertTrue((repo / '.stand' / 'worktrees' / 't-open').exists())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/t-open', expect=0)
+            reg = json.loads((repo / '.stand' / 'registry' / 't-open.json').read_text(encoding='utf-8'))
+            self.assertEqual(reg['state'], 'active')
+            self.assertNotIn('removed_at', reg)
+            self.assertFalse((repo / '.stand' / 'worktrees' / 't-done').exists())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/t-done', expect=1)
+
+            # gc --apply must not remove the open-task tree/branch either
+            out = run('python3', TOOL, '--root', str(repo), 'gc', '--apply', env=env)
+            self.assertIn('SKIP worktree t-open (feat/t-open): task-open (9101:open)', out)
+            self.assertTrue((repo / '.stand' / 'worktrees' / 't-open').exists())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/t-open', expect=0)
+
+            # legacy-clean --apply must keep a legacy row whose task is still open
+            legacy = repo / '.stand' / 'registry' / 'legacy-open.json'
+            legacy.write_text(json.dumps({'wt': 'legacy-open', 'branch': 'feat/gone', 'task_id': 'task-9101', 'state': 'active'}), encoding='utf-8')
+            out = run('python3', TOOL, '--root', str(repo), 'legacy-clean', '--apply', env=env)
+            self.assertIn('KEEP legacy-open.json: task-open', out)
+            self.assertTrue(legacy.is_file())
+
+    def test_task_open_gate_observe_audit_carries_protected_by(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            (repo / '.stand').mkdir(parents=True, exist_ok=True)
+            (repo / '.stand' / 'wt-auto-recycle.json').write_text(json.dumps({'observe': True}), encoding='utf-8')
+            env = self._write_task_ledger(repo, {'version': 2, 'tasks': [{'id': '9201', 'status': 'in_progress'}]})
+            run('python3', TOOL, '--root', str(repo), 'new', 't-obs-open', '--purpose', 'open task observe', '--task', 'task-9201', *REQUIRED, env=env)
+            self._age_registry(repo, 't-obs-open')
+
+            out = run('python3', TOOL, '--root', str(repo), 'new', 't-obs-next', '--purpose', 'next', '--task', 'task-9202', *REQUIRED, env=env)
+            self.assertIn('OBSERVE would keep merged worktree t-obs-open', out)
+            self.assertIn('protected_by=task-open', out)
+            self.assertTrue((repo / '.stand' / 'worktrees' / 't-obs-open').exists())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/t-obs-open', expect=0)
+
+            entries = self._observe_entries(repo)
+            keep = [
+                e for e in entries
+                if e.get('wt') == 't-obs-open' and e.get('action') == 'would_keep_worktree_and_branch'
+            ]
+            self.assertTrue(keep, entries)
+            self.assertEqual(keep[0].get('protected_by'), 'task-open')
+            self.assertEqual(keep[0].get('reason'), 'TASK_OPEN')
+            self.assertIn('9201', keep[0].get('detail', ''))
+            self.assertFalse(any(e.get('wt') == 't-obs-open' and e.get('action') == 'would_reclaim_worktree_and_branch' for e in entries))
+
+    def test_corrupt_task_ledger_fails_closed_with_warn(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            env = self._write_task_ledger(repo, '{not valid json')
+            run('python3', TOOL, '--root', str(repo), 'new', 't-fc1', '--purpose', 'fail closed 1', '--task', 'task-9301', *REQUIRED, env=env)
+            run('python3', TOOL, '--root', str(repo), 'new', 't-fc2', '--purpose', 'fail closed 2', '--task', 'task-9302', *REQUIRED, env=env)
+            self._age_registry(repo, 't-fc1')
+            self._age_registry(repo, 't-fc2')
+
+            out = run('python3', TOOL, '--root', str(repo), 'new', 't-fc3', '--purpose', 'fail closed 3', '--task', 'task-9303', *REQUIRED, env=env)
+            self.assertIn('WARN', out)
+            self.assertIn('fail-closed', out)
+            self.assertNotIn('AUTO-RECLAIM', out)
+            for wt in ('t-fc1', 't-fc2'):
+                self.assertTrue((repo / '.stand' / 'worktrees' / wt).exists(), f'{wt} must be kept on corrupt ledger')
+                run('git', 'show-ref', '--verify', '--quiet', f'refs/heads/feat/{wt}', expect=0)
+                reg = json.loads((repo / '.stand' / 'registry' / f'{wt}.json').read_text(encoding='utf-8'))
+                self.assertEqual(reg['state'], 'active')
+
+            out = run('python3', TOOL, '--root', str(repo), 'gc', '--apply', env=env)
+            self.assertIn('WARN', out)
+            self.assertIn('fail-closed', out)
+            for wt in ('t-fc1', 't-fc2'):
+                self.assertTrue((repo / '.stand' / 'worktrees' / wt).exists())
+                run('git', 'show-ref', '--verify', '--quiet', f'refs/heads/feat/{wt}', expect=0)
+
+    def test_missing_task_ledger_keeps_current_reclaim_behavior(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            env = {'STAND_HOME': str(repo / '.stand' / 'no-such-data-root')}
+            run('python3', TOOL, '--root', str(repo), 'new', 't-miss', '--purpose', 'missing ledger', '--task', 'task-9401', *REQUIRED, env=env)
+            self._age_registry(repo, 't-miss')
+            out = run('python3', TOOL, '--root', str(repo), 'new', 't-miss2', '--purpose', 'after', '--task', 'task-9402', *REQUIRED, env=env)
+            self.assertIn('AUTO-RECLAIM merged worktree t-miss', out)
+            self.assertFalse((repo / '.stand' / 'worktrees' / 't-miss').exists())
 
 
 if __name__ == '__main__':

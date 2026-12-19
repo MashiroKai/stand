@@ -101,6 +101,106 @@ def load_all_registries(project):
     return result
 
 
+TASK_TERMINAL_STATUSES = frozenset({'completed', 'closed'})
+
+
+def data_root():
+    """Resolve the engine data root (read-only): STAND_HOME > NEBFLOW_HOME > ~/.stand
+    (legacy ~/.nebflow fallback), then the RootLadder account-layer ladder."""
+    env = os.environ
+    machine = None
+    for var in ('STAND_HOME', 'NEBFLOW_HOME'):
+        raw = env.get(var)
+        if raw and raw.strip():
+            machine = Path(raw.strip()).expanduser()
+            break
+    if machine is None:
+        home = Path.home()
+        new_dir = home / '.stand'
+        legacy_dir = home / '.nebflow'
+        machine = new_dir if (new_dir.exists() or not legacy_dir.exists()) else legacy_dir
+    # RootLadder.resolve: profile.json -> account root itself; active-account pointer ->
+    # accounts/<dir>; layout.json without pointer -> unauthenticated; else flat root.
+    if (machine / 'profile.json').is_file():
+        return machine
+    pointer = machine / 'active-account'
+    if pointer.is_file():
+        try:
+            ptr = json.loads(pointer.read_text(encoding='utf-8'))
+            sub = str(ptr.get('accountSub') or '') if isinstance(ptr, dict) else ''
+        except (OSError, ValueError):
+            sub = ''
+        if sub:
+            if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', sub) and '..' not in sub:
+                dirname = sub
+            else:
+                dirname = 'x-' + hashlib.sha256(sub.encode('utf-8')).hexdigest()[:24]
+            acct = machine / 'accounts' / dirname
+            if acct.is_dir():
+                return acct
+    if (machine / 'layout.json').is_file() and not pointer.exists():
+        return machine / 'unauthenticated'
+    return machine
+
+
+def _normalize_task_id(value):
+    text = str(value or '').strip()
+    if text.startswith('#'):
+        text = text[1:]
+    elif text.lower().startswith('task-'):
+        text = text[5:]
+    return text.strip()
+
+
+def load_task_ledger_state():
+    """Read-only snapshot of `<dataRoot>/tasks-v2.json` task id -> status.
+
+    Returns (present, statuses, error). File absent -> (False, {}, None): no extra
+    protection (keeps prior behavior). Present but unparseable -> error string:
+    callers fail closed (no automatic delete/reconcile this round).
+    """
+    path = data_root() / 'tasks-v2.json'
+    if not path.is_file():
+        return False, {}, None
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+        tasks = raw.get('tasks') if isinstance(raw, dict) else raw
+        if isinstance(tasks, dict):
+            entries = list(tasks.items())
+        elif isinstance(tasks, list):
+            entries = [((t.get('id') if isinstance(t, dict) else None), t) for t in tasks]
+        else:
+            raise ValueError('missing tasks array')
+        statuses = {}
+        for key, task in entries:
+            if not isinstance(task, dict):
+                raise ValueError('task entry is not an object')
+            tid = _normalize_task_id(task.get('id', key))
+            if tid:
+                statuses[tid] = str(task.get('status') or '').strip().lower()
+        return True, statuses, None
+    except Exception as exc:  # noqa: BLE001 - any parse failure must fail closed
+        return True, {}, f'{type(exc).__name__}: {exc}'
+
+
+def task_open_hit(reg, ledger_state):
+    """Return 'taskId:status' when the registry row's task exists and is non-terminal."""
+    present, statuses, error = ledger_state
+    if not present or error is not None:
+        return ''
+    tid = _normalize_task_id((reg or {}).get('task_id'))
+    if not tid or tid not in statuses:
+        return ''
+    status = statuses[tid]
+    if status not in TASK_TERMINAL_STATUSES:
+        return f'{tid}:{status or "unknown"}'
+    return ''
+
+
+def warn_ledger_fail_closed(source, error):
+    print(f'WARN {source}: task ledger unreadable ({error}); fail-closed: no automatic delete/reconcile this round')
+
+
 def cow_backend():
     """Load `scripts/stand-wt-cow.py` (dash in the name ⇒ not importable by module path)."""
     if not hasattr(cow_backend, 'module'):
@@ -298,6 +398,10 @@ def cmd_legacy_clean(project, apply=False):
     追加 .stand/registry/legacy-clean-audit.jsonl，再删除文件。"""
     rdir = registry_dir(project)
     bind_dir = project / '.stand' / 'change-queue' / 'bindings'
+    ledger_state = load_task_ledger_state()
+    if ledger_state[2] is not None:
+        warn_ledger_fail_closed('stand-wt legacy-clean', ledger_state[2])
+        return 0
     bound_wtids = set()
     if bind_dir.is_dir() and not bind_dir.is_symlink():
         for p in sorted(bind_dir.glob('*.json')):
@@ -321,6 +425,16 @@ def cmd_legacy_clean(project, apply=False):
             if not isinstance(d, dict):
                 continue
             wtid = str(d.get('wt', '') or p.stem)
+            task_hit = task_open_hit(d, ledger_state)
+            if task_hit:
+                print(f'KEEP {p.name}: task-open ({task_hit})')
+                if apply and observe_mode(project):
+                    observe_audit(
+                        project, 'stand-wt legacy-clean', 'would_keep_registry_row',
+                        wtid, str(d.get('path', '')), str(d.get('branch', '')), 'TASK_OPEN',
+                        f'task {task_hit} is not terminal; protected', protected_by='task-open',
+                    )
+                continue
             if wtid in bound_wtids:
                 print(f'KEEP {p.name}: a binding references worktreeId={wtid}')
                 continue
@@ -558,7 +672,7 @@ def observe_mode(project):
     return False
 
 
-def observe_audit(project, source, action, wt='', path='', branch='', reason='', detail=''):
+def observe_audit(project, source, action, wt='', path='', branch='', reason='', detail='', protected_by=''):
     """Append one `would do` record for observe mode to `.stand/registry/wt-auto-recycle-observe.jsonl`."""
     rdir = registry_dir(project)
     rdir.mkdir(parents=True, exist_ok=True)
@@ -572,6 +686,7 @@ def observe_audit(project, source, action, wt='', path='', branch='', reason='',
         'branch': str(branch or ''),
         'reason': str(reason or ''),
         'detail': str(detail or ''),
+        'protected_by': str(protected_by or ''),
     }
     with (rdir / 'wt-auto-recycle-observe.jsonl').open('a', encoding='utf-8', newline='\n') as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + '\n')
@@ -747,6 +862,10 @@ def auto_reclaim_merged(project, base_ref='feat/base', idle_hours=24.0, now_ts=N
     registries = load_all_registries(project)
     reclaimed = []
     observe = observe_mode(project)
+    ledger_state = load_task_ledger_state()
+    if ledger_state[2] is not None:
+        warn_ledger_fail_closed('auto-reclaim-before-new', ledger_state[2])
+        return []
     idle_limit = idle_hours * 3600.0
     for entry in list_worktrees(project):
         if entry['is_main'] or entry['locked'] or entry['prunable']:
@@ -785,6 +904,16 @@ def auto_reclaim_merged(project, base_ref='feat/base', idle_hours=24.0, now_ts=N
             continue
         in_use, _ = is_path_in_use_by_process(entry['path'])
         if in_use:
+            continue
+        task_hit = task_open_hit(reg, ledger_state)
+        if task_hit:
+            if observe:
+                observe_audit(
+                    project, 'auto-reclaim-before-new', 'would_keep_worktree_and_branch',
+                    wt, entry['path'], branch, 'TASK_OPEN',
+                    f'task {task_hit} is not terminal; protected', protected_by='task-open',
+                )
+                print(f'OBSERVE would keep merged worktree {wt}: task {task_hit} not terminal (protected_by=task-open)')
             continue
         idle_h = (now - last) / 3600.0
         if observe:
@@ -993,6 +1122,11 @@ def cmd_status(project, base_ref='feat/base', stale_days=DEFAULT_STALE_DAYS, dri
 
 def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, ttl_days=TTL_DAYS, registry_ttl_days=TTL_DAYS):
     now_ts = time.time()
+    ledger_state = load_task_ledger_state()
+    if ledger_state[2] is not None:
+        warn_ledger_fail_closed('stand-wt gc', ledger_state[2])
+        return 0
+    observe = observe_mode(project) and apply
     registries = load_all_registries(project)
     base_sha = git('rev-parse', '--verify', f'refs/heads/{base_ref}^{{commit}}', cwd=project)
     worktrees = list_worktrees(project)
@@ -1008,6 +1142,18 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
         wt = entry['wt']
         branch = entry['branch']
         if is_fixed_branch(branch):
+            continue
+
+        reg = registries.get(wt) or {}
+        task_hit = task_open_hit(reg, ledger_state)
+        if task_hit:
+            skipped.append(('worktree', f'{wt} ({branch or "detached"})', f'task-open ({task_hit})'))
+            if observe:
+                observe_audit(
+                    project, 'stand-wt gc', 'would_keep_worktree_and_branch',
+                    wt, entry['path'], branch or '', 'TASK_OPEN',
+                    f'task {task_hit} is not terminal; protected', protected_by='task-open',
+                )
             continue
 
         pinned, pin_reason = is_pinned(registries, wt=wt, branch=branch)
@@ -1082,6 +1228,17 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
             continue
         if not is_ancestor(project, bname, base_sha):
             continue
+        wt_name, reg = find_registry_for_branch(registries, bname)
+        task_hit = task_open_hit(reg, ledger_state)
+        if task_hit:
+            skipped.append(('branch', bname, f'task-open ({task_hit})'))
+            if observe:
+                observe_audit(
+                    project, 'stand-wt gc', 'would_keep_branch',
+                    wt_name or '', '', bname, 'TASK_OPEN',
+                    f'task {task_hit} is not terminal; protected', protected_by='task-open',
+                )
+            continue
         pinned, pin_reason = is_pinned(registries, branch=bname)
         if pinned:
             skipped.append(('branch', bname, f'pinned ({pin_reason})'))
@@ -1091,7 +1248,6 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
     for kind, target_name, reason in skipped:
         print(f'SKIP {kind} {target_name}: {reason}')
 
-    observe = observe_mode(project) and apply
     mode = 'OBSERVE' if observe else ('DELETE' if apply else 'DRY-RUN')
     removed_wts = 0
     removed_branches = 0
@@ -1169,6 +1325,15 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, t
                 reg = json.loads(p.read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 continue
+            task_hit = task_open_hit(reg, ledger_state)
+            if task_hit:
+                if observe:
+                    observe_audit(
+                        project, 'stand-wt gc', 'would_keep_registry_row',
+                        p.stem, '', str(reg.get('branch') or ''), 'TASK_OPEN',
+                        f'task {task_hit} is not terminal; protected', protected_by='task-open',
+                    )
+                continue
             if reg.get('state') not in ('merged', 'closed_no_change') or reg.get('pin'):
                 continue
             wt_exists = (project / '.stand' / 'worktrees' / p.stem).exists()
@@ -1214,6 +1379,11 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         raise ValueError(f'cannot land fixed branch: {branch}')
 
     reg = read_registry(project, wt)
+    ledger_state = load_task_ledger_state()
+    ledger_error = ledger_state[2]
+    if ledger_error is not None:
+        warn_ledger_fail_closed('stand-wt land', ledger_error)
+    task_hit = task_open_hit(reg, ledger_state) if ledger_error is None else ''
     target_branch = target or (reg.get('base_ref') if reg and reg.get('base_ref') else 'feat/base')
     if target_branch not in ('feat/base', 'main'):
         raise ValueError(f'invalid land target: {target_branch}')
@@ -1246,7 +1416,14 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         )
         if mt.returncode == 1:
             raise ValueError(f'dry-run merge conflict between {branch} and {target_branch}')
-        action = f'keep worktree and branch (pinned: {pin_reason})' if pinned else 'remove worktree and branch'
+        if pinned:
+            action = f'keep worktree and branch (pinned: {pin_reason})'
+        elif task_hit:
+            action = f'keep worktree and branch (task-open: {task_hit})'
+        elif ledger_error is not None:
+            action = 'keep worktree and branch (task ledger unreadable; fail-closed)'
+        else:
+            action = 'remove worktree and branch'
         gate_note = f' gate={gate_cmd!r}' if gate_cmd else ''
         print(f'DRY-RUN land {wt}: {branch} -> {target_branch} (--no-ff){gate_note}; cleanup: {action}')
         return 0
@@ -1292,8 +1469,13 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         # mutation is recorded only; tree, branch and registry stay exactly as they were.
         skip_code = None
         skip_detail = ''
+        protected_by = ''
         if pinned:
             skip_code, skip_detail = 'PINNED_WORKTREE', f'pinned: {pin_reason}'
+        elif task_hit:
+            skip_code, skip_detail, protected_by = 'TASK_OPEN', f'task {task_hit} is not terminal; protected', 'task-open'
+        elif ledger_error is not None:
+            skip_code, skip_detail, protected_by = 'TASK_LEDGER_UNREADABLE', f'task ledger unreadable: {ledger_error}', 'task-ledger-unreadable'
         else:
             d = is_worktree_dirty(target_wt)
             if d is True or d == 'unknown':
@@ -1307,7 +1489,7 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
                     if inu:
                         skip_code, skip_detail = 'IN_USE_BY_PROCESS', ur
         if skip_code:
-            observe_audit(project, 'stand-wt land', 'would_keep_worktree_and_branch', wt, target_wt, branch, skip_code, skip_detail)
+            observe_audit(project, 'stand-wt land', 'would_keep_worktree_and_branch', wt, target_wt, branch, skip_code, skip_detail, protected_by=protected_by)
             print(f'LANDED {wt} ({branch} -> {target_branch}); OBSERVE would keep worktree and branch: {skip_detail}')
         else:
             observe_audit(
@@ -1333,23 +1515,31 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         print(f'LANDED {wt} ({branch} -> {target_branch}); kept worktree and branch (pinned: {pin_reason})')
         return 0
 
-    # Three preconditions before reclaiming worktree & branch.
+    # Preconditions before reclaiming worktree & branch. Task-open rows are protected,
+    # and an unreadable task ledger fails closed (keep tree + branch).
     skip_reason = None
     skip_code = None
-    d = is_worktree_dirty(target_wt)
-    if d is True or d == 'unknown':
-        skip_reason = f'dirty={d}'
-        skip_code = 'DIRTY_WORKTREE'
+    if task_hit:
+        skip_reason = f'task {task_hit} is not terminal; protected'
+        skip_code = 'TASK_OPEN'
+    elif ledger_error is not None:
+        skip_reason = f'task ledger unreadable: {ledger_error}'
+        skip_code = 'TASK_LEDGER_UNREADABLE'
     else:
-        inf, r = has_in_flight_git_op(target_wt)
-        if inf:
-            skip_reason = r
-            skip_code = 'IN_FLIGHT_GIT_OP'
+        d = is_worktree_dirty(target_wt)
+        if d is True or d == 'unknown':
+            skip_reason = f'dirty={d}'
+            skip_code = 'DIRTY_WORKTREE'
         else:
-            inu, ur = is_path_in_use_by_process(target_wt)
-            if inu:
-                skip_reason = ur
-                skip_code = 'IN_USE_BY_PROCESS'
+            inf, r = has_in_flight_git_op(target_wt)
+            if inf:
+                skip_reason = r
+                skip_code = 'IN_FLIGHT_GIT_OP'
+            else:
+                inu, ur = is_path_in_use_by_process(target_wt)
+                if inu:
+                    skip_reason = ur
+                    skip_code = 'IN_USE_BY_PROCESS'
 
     if skip_reason:
         if reg is not None:
