@@ -247,3 +247,8 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 ## Evidence
 - `../../tmp/task-4670-b380bace/evidence/`（门禁 19 项、负控 12/12、三批测试实数）、
   `../../tmp/task-4670-b380bace/delivery/P2 回报__*.md`。
+
+## 追加批：图标方案A落地（作者 2026-12-20 01:22 选定「A 官网原版书法 S」）
+
+- `mobile/icons/`：官网官方墨牌 1024 + 纸牌备选 + 白/墨 glyph SVG + 墨牌 SVG（只读源复制入库，Source of Record）。
+- 渲染：Playwright（`scripts/render-glyph.cjs`，透明底白 S）+ PIL（`scripts/gen-icons.py` v2 重写）→ Android mipmap 五密度（launcher/round/foreground）+ 背景色 #000000、iOS AppIcon 1024 无 alpha、www favicon/apple-touch-icon；`index.html` 已接图标位。证据 `mobile/evidence/m0-20261220-015800/icons-plan-a.txt`；npm test 仍 12/12。
