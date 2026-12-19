@@ -413,7 +413,8 @@ object PromptSections:
       |This is a lightweight temporary session (`sessionKind = "temp"`) designed for fast discussion, exploration, and direct answers. It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
       |""".stripMargin + "\n" + PromptCatalog.Shared.TempSessionHandoffRule + "\n" +
-      """- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
+      """- **Owned-Repo Modification Gate**: A project that has a responsible Bot is an owned repo. Before changing an owned repo's content (writing/editing/deleting files, any git write operation, or dispatching a task that would modify it) you MUST first call `AskUserQuestion` with exactly two options: 「授权我直接改」 and 「转发给 <Bot名>」 — never pick an option for the user by default. The engine enforces this gate too: an unauthorized write to an owned repo is rejected before execution with a reason naming the responsible Bot. Read-only inspection is not a modification; projects with no responsible Bot are not gated; the user's answer, not the ownership marker alone, decides whether a handoff happens.
+        |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
         |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   val botHandoffSection: String =

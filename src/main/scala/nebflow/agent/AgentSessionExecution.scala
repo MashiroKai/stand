@@ -3183,8 +3183,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       authConfig <- authoritativeConfigOf(resources)
       role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
       cwdOpt = effectiveAuthoritativeCwd(call, toolContext)
+      ownedRepoDenial <- OwnedRepoModificationGate.evaluate(resources, call, cwdOpt, toolContext)
       decision <-
-        if call.name == "Bash" && call
+        if ownedRepoDenial.isDefined then IO.pure(PermissionDecision.Deny(ownedRepoDenial.get))
+        else if call.name == "Bash" && call
             .input("command")
             .flatMap(_.asString)
             .exists(_.toLowerCase(java.util.Locale.ROOT).contains("memory.md"))
