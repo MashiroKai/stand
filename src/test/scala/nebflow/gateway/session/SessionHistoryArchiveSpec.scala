@@ -563,8 +563,10 @@ class SessionHistoryArchiveSpec extends CatsEffectSuite:
   // ── 9. end-to-end ≥4000 messages, 50/page down to ordinal 0 ───────────────
 
   test("E2E: >=4000-message session page-walks from latest to ordinal 0 without loss, duplicates, or reordering"):
-    val e2eDirOpt = sys.env.get("SESSION_ARCHIVE_E2E_DIR").map(os.Path(_))
-    val evidenceDirOpt = sys.env.get("SESSION_ARCHIVE_EVIDENCE_DIR").map(os.Path(_))
+    // 证据跑覆盖口：JVM 系统属性显式注入（默认不设 = 一次性临时目录，密闭）。
+    // 曾用环境变量，按 test-hermetic 纪律改为属性（无外部调用方依赖旧变量名，全库仅此处引用）。
+    val e2eDirOpt = sys.props.get("session.archive.e2e.dir").map(os.Path(_))
+    val evidenceDirOpt = sys.props.get("session.archive.evidence.dir").map(os.Path(_))
     val base = e2eDirOpt.getOrElse(os.Path(Files.createTempDirectory("session-archive-e2e")))
     val sessionsDir = base / "sessions"
     val tasksDir = base / "tasks"

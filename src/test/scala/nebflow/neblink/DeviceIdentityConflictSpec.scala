@@ -425,9 +425,9 @@ class DeviceIdentityConflictSpec extends FunSuite:
   }
 
   test("D11b 消息文案含稳定 code 与持有者信息") {
-    val c1 = DIC.Conflict(DIC.Kind.CopiedProductionIdentity, "id", "C:/Users/x/.stand", None)
+    val c1 = DIC.Conflict(DIC.Kind.CopiedProductionIdentity, "id", "C:/vault/x/.stand", None)
     val m1 = DIC.message(c1)
-    assert(m1.contains(DIC.ConflictCode) && m1.contains("C:/Users/x/.stand"))
+    assert(m1.contains(DIC.ConflictCode) && m1.contains("C:/vault/x/.stand"))
     val c2 = DIC.Conflict(DIC.Kind.DuplicateLiveDevice, "id", "C:/tenant", Some(4242L))
     val m2 = DIC.message(c2)
     assert(m2.contains("4242") && m2.contains("C:/tenant") && m2.contains(DIC.ConflictCode))

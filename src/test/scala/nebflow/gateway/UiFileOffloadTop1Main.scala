@@ -51,8 +51,15 @@ object UiFileOffloadTop1Main:
 
   private def liveHeapMB(): Double =
     System.gc()
-    Thread.sleep(150)
-    usedHeapMB()
+    // GC 落定等待：轮询堆读数至连续两次一致或 2s 截止（信号 + 截止，替代盲睡）
+    val deadline = System.nanoTime() + 2_000_000_000L
+    var prev = usedHeapMB()
+    var cur = usedHeapMB()
+    while cur != prev && System.nanoTime() < deadline do
+      java.util.concurrent.locks.LockSupport.parkNanos(25_000_000L)
+      prev = cur
+      cur = usedHeapMB()
+    cur
 
   private def maxHeapMB(): Double = Runtime.getRuntime.maxMemory() / (1024.0 * 1024.0)
 
@@ -123,8 +130,8 @@ object UiFileOffloadTop1Main:
       while sampling.get() do
         val cur = (usedHeapMB() * 100).toLong
         peakCentiMB.updateAndGet(p => math.max(p, cur))
-        try Thread.sleep(25)
-        catch case _: InterruptedException => ()
+        // 采样节流：parkNanos 可中断停等（sampling 标志 / interrupt = 真实信号），替代盲睡
+        java.util.concurrent.locks.LockSupport.parkNanos(25_000_000L)
     )
     sampler.setDaemon(true)
     sampler.start()

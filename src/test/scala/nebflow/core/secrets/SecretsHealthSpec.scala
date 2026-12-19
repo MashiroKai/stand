@@ -15,7 +15,7 @@ import scala.jdk.CollectionConverters.*
  * 全部用例跑在一次性数据根上（`<tmp>/data/`），配置里的引用用**假 hex**
  * （固定测试形状，绝不使用任何真实密钥值；目录里也只写假值文件）。
  * Pins:
- *   - 引用扫描：stand.json 全树（llm.providers / search / 任意嵌套）的
+ *   - 引用扫描：配置 JSON 全树（configJsonWritePath；llm.providers / search / 任意嵌套）的
  *     `secret:config-<32hex>` 形状都被收集；非托管形状（明文、其他前缀）不收；
  *   - 缺失判定：只做存在性检查；secrets 目录整体缺席 = 全部引用缺失；
  *   - 巡检状态迁移：齐→缺（新缺）响亮 + 取证件文件落地（载荷只含

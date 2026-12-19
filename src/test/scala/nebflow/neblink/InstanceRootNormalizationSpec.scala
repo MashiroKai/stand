@@ -23,7 +23,7 @@ import java.nio.file.Files
  *   N5 测试面换根搬手：`setDataRoot` / `setMachineRoot` 清掉账号根钉定。
  *
  * 隔离纪律：样本根一律 `Files.createTempDirectory("p0-rootnorm-")`；用完即删；
- * 绝不读写生产根 `~/.stand`（N2 的默认宿主根用例只用 `setMachineRootAndAccount` 钉路径，
+ * 绝不读写生产根（用户主目录下的默认根；N2 的默认宿主根用例只用 `setMachineRootAndAccount` 钉路径，
  * 零盘 I/O）。
  */
 class InstanceRootNormalizationSpec extends FunSuite:
@@ -122,7 +122,7 @@ class InstanceRootNormalizationSpec extends FunSuite:
     }
   }
 
-  test("N2: 默认宿主根 ~/.stand 下 --home accounts/<sub> ⇒ 作用域精确 acct|<sub>（无 iso 后缀，零盘 I/O）") {
+  test("N2: 默认宿主根（用户主目录）下 --home accounts/<sub> ⇒ 作用域精确 acct|<sub>（无 iso 后缀，零盘 I/O）") {
     val prevMachine = PathUtil.machineRoot
     val defaultHost = os.home / Branding.homeDirName
     val acct = defaultHost / "accounts" / "acct-a"

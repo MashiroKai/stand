@@ -19,7 +19,7 @@ import java.nio.charset.StandardCharsets
  *   L1 `Main.logRootSystemProps(machineRoot, effectiveRoot)` 给出 `NEBFLOW_HOME` = machineRoot、
  *      `STAND_LOG_ROOT` = effectiveRoot（P0 根归一化：运行日志跟有效根走，平铺档两者相等）
  *   L2 classpath `logback.xml` 的 `<file>` 与 `<fileNamePattern>` 都以 `STAND_LOG_ROOT` 打头
- *   L3 substitutions 顺序：STAND_LOG_ROOT → STAND_HOME → NEBFLOW_HOME → ~/.stand
+ *   L3 substitutions 顺序：STAND_LOG_ROOT → STAND_HOME → NEBFLOW_HOME → 用户主目录默认根
  *   L4 logback.xml 是合法 XML
  *   L5 P0 两段桥接：账号档 `STAND_LOG_ROOT` 最终值 = 有效根（账号根）、`NEBFLOW_HOME` 仍 = 机器根
  */
@@ -81,7 +81,7 @@ class LogRootIsolationSpec extends FunSuite:
         .get("STAND_LOG_ROOT")
         .orElse(Some(inheritedStandHome))
         .orElse(props.get("NEBFLOW_HOME"))
-        .getOrElse("/home/.stand")
+        .getOrElse("${user.home}/.stand")
     assertEquals(resolved, machineRoot, "有 STAND_LOG_ROOT ⇒ 继承的 STAND_HOME 不得胜出")
     assert(logbackXml.contains("${STAND_LOG_ROOT:-${STAND_HOME:"), "链序 = STAND_LOG_ROOT 先于 STAND_HOME")
   }
