@@ -53,10 +53,11 @@ object PidMeta:
   val ModeForeground: String = "foreground"
 
   /**
-   * 与 `.pid` 同层的**设备层**文件（账号数据隔离批 P5）：归属元数据必须和它描述的台账
-   * 同根，否则切账号后「这 pid 是谁起的」与「这 pid 是谁」两处口径分叉。
+   * 与 `.pid` 同层的**有效根**文件（P0 根归一化，2026-12-19）：归属元数据必须和它描述的
+   * 台账同根（账号档 = 账号根、平铺档 = 机器根），否则「这 pid 是谁起的」与「这 pid 是谁」
+   * 两处口径分叉。
    */
-  def metaFile: os.Path = nebflow.core.root.DeviceLedger.metaPath(PathUtil.machineRoot)
+  def metaFile: os.Path = nebflow.core.root.DeviceLedger.metaPath(PathUtil.dataRoot)
 
   final case class Meta(
     startedBy: String,

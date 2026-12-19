@@ -42,13 +42,15 @@ object InstanceRegistration:
 
   // ── registration file readers (single source for cli + core) ─────────────
 
-  def readPidFile(machineRoot: os.Path): Option[Long] =
-    val p = machineRoot / ".pid"
+  /** `<root>/.pid`（P0 根归一化：调用方按**有效根**传参——账号档 = 账号根、平铺档 = 机器根）。 */
+  def readPidFile(root: os.Path): Option[Long] =
+    val p = root / ".pid"
     try if os.exists(p) then os.read(p).trim.toLongOption else None
     catch case _: Exception => None
 
-  def readMetaPidFile(machineRoot: os.Path): Option[Long] =
-    val p = machineRoot / ".pid.meta"
+  /** `<root>/.pid.meta`（同 `.pid`：按有效根读）。 */
+  def readMetaPidFile(root: os.Path): Option[Long] =
+    val p = root / ".pid.meta"
     try
       if !os.exists(p) then None
       else
@@ -135,6 +137,11 @@ object InstanceRegistration:
    * Resolve the target instance identity for `dataRoot`.
    *
    * pid priority: `.pid` > `.pid.meta` > `db/INSTANCE.lock` (first live entry wins).
+   * `.pid` / `.pid.meta` are read from the **effective root** (`dataRoot`) — the same
+   * per-root ledger `DeviceLedger` / `ProcessManager` / `PidMeta` write since P0
+   * (2026-12-19); flat roots have `dataRoot == machineRoot` (byte-unchanged), account
+   * roots keep their own ledger at the account root. `machineRoot` is carried only for
+   * the ownership report — this function's decision rules are unchanged.
    * port priority:
    *   1. `--port` in the registered live pid's command line (only when that pid is a
    *      stand engine whose home proof is Same for this data root — an Other-home
@@ -150,12 +157,12 @@ object InstanceRegistration:
     probe: Probe
   ): Either[String, Resolved] =
     val candidates = List(
-      probe.readPid(machineRoot).map(_ -> ".pid"),
-      probe.readMetaPid(machineRoot).map(_ -> ".pid.meta"),
+      probe.readPid(dataRoot).map(_ -> ".pid"),
+      probe.readMetaPid(dataRoot).map(_ -> ".pid.meta"),
       probe.readLockPid(dataRoot).map(_ -> "db/INSTANCE.lock")
     ).flatten.distinctBy(_._1)
     val live = candidates.find { case (p, _) => probe.isAlive(p) }
-    val ownPidFile = probe.readPid(machineRoot)
+    val ownPidFile = probe.readPid(dataRoot)
 
     val fromPid: Option[(Int, String)] = live.flatMap { case (pid, src) =>
       val engineCmd = probe.cmdLine(pid).filter(probe.isStandEngine)

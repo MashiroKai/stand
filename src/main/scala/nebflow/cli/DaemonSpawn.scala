@@ -277,6 +277,8 @@ object DaemonSpawn:
     // same values when it boots). At this point the old `.pid` is absent
     // or dead (the pid fast path focused-and-exited otherwise), so the
     // writeFresh rule always allows this write.
+    // P0 根归一化（2026-12-19）：`PidMeta.metaFile` 按有效根落盘（账号档 = 账号根、
+    // 平铺档 = 机器根），与子进程 boot 写入的 `.pid` 台账同根。
     PidMeta.writeFreshFor(PidMeta.StartedByLauncher, PidMeta.ModeDaemon, child.pid())
 
     awaitReadyCore(
