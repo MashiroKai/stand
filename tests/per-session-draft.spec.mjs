@@ -96,6 +96,17 @@ async function readConvRowSummary(page, selector) {
   }, selector);
 }
 
+
+/** 手机层导航到消息列表：popToRoot 与 navigateTo 拆成两次 evaluate，中间让
+ *  deviceScope 的 history.replaceState（?device=）落地 —— 同一 evaluate 内连做
+ *  会与 replaceState 赛跑，Playwright 报 "Execution context was destroyed"。 */
+async function gotoMessages(page) {
+  await page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); });
+  await settle(page, 150);
+  await page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.navigateTo('messages'); });
+  await settle(page, 150);
+}
+
 const loaded = loadPlaywright();
 const { browser } = await launchBrowser(loaded.mod.playwright || loaded.mod);
 const SHOTS_DIR = process.env.DRAFT_SHOTS_DIR ? resolve(process.env.DRAFT_SHOTS_DIR) : null;
@@ -194,7 +205,7 @@ try {
   await mobile.frame({ type: 'sessionList', sessionId: 'main-1', activeId: 'main-1', folders: [], sessions: SESSIONS });
   await settle(mobile.page, 300);
 
-  await mobile.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobile.page);
   await mobile.page.waitForFunction(() => document.querySelectorAll('#fm-conversations .fm-conv-row').length >= 3, null, { timeout: 15000 });
   await settle(mobile.page, 250);
 
@@ -205,11 +216,7 @@ try {
   await settle(mobile.page, 150);
 
   // Back to messages list, open Friend C -> must be empty, type draft
-  await mobile.page.evaluate(async () => {
-    const nav = await import('/js/mobile/navController.js');
-    nav.popToRoot();
-    nav.navigateTo('messages');
-  });
+  await gotoMessages(mobile.page);
   await settle(mobile.page, 250);
   await mobile.page.click('.fm-conv-row[data-conversation-id="c1"]');
   await mobile.page.waitForSelector('.fm-input-bar textarea', { timeout: 10000 });
@@ -219,7 +226,7 @@ try {
   await settle(mobile.page, 150);
 
   // Back to messages list
-  await mobile.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobile.page);
   await settle(mobile.page, 350);
 
   const mBot = await readConvRowSummary(mobile.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
@@ -240,12 +247,14 @@ try {
   // Clear Friend C draft on mobile -> [草稿] disappears
   await mobile.page.fill('.fm-input-bar textarea', '');
   await settle(mobile.page, 150);
-  await mobile.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobile.page);
   await settle(mobile.page, 250);
   const mFriendCleared = await readConvRowSummary(mobile.page, '.fm-conv-row[data-conversation-id="c1"]');
   ok('Mobile: clearing Friend C draft removes [草稿]', !mFriendCleared?.hasTag && mFriendCleared.text.includes('好友原消息摘要'), JSON.stringify(mFriendCleared));
 
-  ok('Mobile light zero JS errors', mobile.errors.length === 0, mobile.errors.join('; '));
+  // ResizeObserver loop 是浏览器布局循环告警（仓内多处 spec 同口径过滤，非产品 JS 异常）。
+  const mobileErrs = mobile.errors.filter((e) => !/ResizeObserver loop/i.test(e));
+  ok('Mobile light zero JS errors', mobileErrs.length === 0, mobileErrs.join('; '));
   await mobile.close();
 
   // ── 3. Mobile 390×844 (Dark Screenshot) ──────────────────────────────────
@@ -254,7 +263,7 @@ try {
   await mobileDark.frame({ type: 'sessionList', sessionId: 'main-1', activeId: 'main-1', folders: [], sessions: SESSIONS });
   await settle(mobileDark.page, 300);
 
-  await mobileDark.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobileDark.page);
   await mobileDark.page.waitForFunction(() => document.querySelectorAll('#fm-conversations .fm-conv-row').length >= 3, null, { timeout: 15000 });
   await settle(mobileDark.page, 250);
 
@@ -263,7 +272,7 @@ try {
   await mobileDark.page.fill('#input', '帮我把明天的周报发给项目组');
   await settle(mobileDark.page, 150);
 
-  await mobileDark.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobileDark.page);
   await settle(mobileDark.page, 250);
   await mobileDark.page.click('.fm-conv-row[data-conversation-id="c1"]');
   await mobileDark.page.waitForSelector('.fm-input-bar textarea', { timeout: 10000 });
@@ -271,7 +280,7 @@ try {
   await mobileDark.page.fill('.fm-input-bar textarea', '晚上七点老地方见，别忘了带文件');
   await settle(mobileDark.page, 150);
 
-  await mobileDark.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobileDark.page);
   await settle(mobileDark.page, 350);
 
   const mdBot = await readConvRowSummary(mobileDark.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
@@ -280,7 +289,8 @@ try {
   if (SHOTS_DIR) {
     await mobileDark.page.screenshot({ path: `${SHOTS_DIR}/mobile-dark-draft-list.png`, fullPage: false, animations: 'disabled' });
   }
-  ok('Mobile dark zero JS errors', mobileDark.errors.length === 0, mobileDark.errors.join('; '));
+  const mobileDarkErrs = mobileDark.errors.filter((e) => !/ResizeObserver loop/i.test(e));
+  ok('Mobile dark zero JS errors', mobileDarkErrs.length === 0, mobileDarkErrs.join('; '));
   await mobileDark.close();
 
   console.log(`\nALL CHECKS PASSED (${checks} assertions)`);
