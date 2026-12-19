@@ -232,6 +232,37 @@ class StartupLadderSpec extends munit.FunSuite:
     }
 
   // ───────────────────────────────────────────────────────────────────────
+  // (d) P0 根归一化（2026-12-19）：--home 账号根入口的机器根归一化
+  // ───────────────────────────────────────────────────────────────────────
+
+  test("(d) --home accounts/<sub> 归一化：machineRoot=宿主根、有效根=账号根、层=Account；普通目录仍 Flat"):
+    withPinnedMachineRoot { root =>
+      AccountRoot.writeLayoutMarker(root)
+      val dirA = AccountRoot.ensureAccountDir(root, "acct-a")
+      AccountRoot.writeProfile(dirA, AccountProfile("acct-a", "a@example.com", Ts, None))
+      val dirB = AccountRoot.ensureAccountDir(root, "acct-b")
+      AccountRoot.writeProfile(dirB, AccountProfile("acct-b", "b@example.com", Ts, None))
+      AccountRoot.writePointer(root, ActiveAccount("acct-b", "b@example.com", Ts))
+
+      val normalized = nebflow.Main.pinHomeRoot(dirA)
+      assertEquals(normalized, root, "账号根入口 ⇒ 机器层根上提宿主根（accounts/<dir> 的 parents(2)）")
+      assertEquals(PathUtil.machineRoot, root)
+      assertEquals(PathUtil.dataRoot, dirA, "有效根 = 入口账号根（阶梯第 0 档优先于宿主指针 B）")
+      assertEquals(RootLadder.current, RootLayer.Account(root, "acct-a", dirA))
+      assert(PathUtil.dataRoot != dirB, "显式账号根入口不得被宿主的 active-account 指针带偏")
+
+      // 平铺档回归：--home 普通目录（无 profile.json）行为逐字不变
+      val flat = tempRoot()
+      try
+        val n2 = nebflow.Main.pinHomeRoot(flat)
+        assertEquals(n2, flat, "普通目录不触发账号根归一化")
+        assertEquals(PathUtil.machineRoot, flat)
+        assertEquals(PathUtil.dataRoot, flat)
+        assertEquals(RootLadder.current, RootLayer.Flat(flat, flat))
+      finally os.remove.all(flat)
+    }
+
+  // ───────────────────────────────────────────────────────────────────────
   // (c) --home 显式换根仍平铺档（新增 spec 无红态：既有钉死语义的回归钉）
   // ───────────────────────────────────────────────────────────────────────
 

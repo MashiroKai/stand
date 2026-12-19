@@ -16,9 +16,12 @@ import java.nio.charset.StandardCharsets
  * 非 Main JVM（测试）仍走旧兜底链，零行为漂移。
  *
  * 判据：
- *   L1 `Main.logRootSystemProps(root)` 同时给出 `STAND_LOG_ROOT` 与 `NEBFLOW_HOME`，均 = root
+ *   L1 `Main.logRootSystemProps(machineRoot, effectiveRoot)` 给出 `NEBFLOW_HOME` = machineRoot、
+ *      `STAND_LOG_ROOT` = effectiveRoot（P0 根归一化：运行日志跟有效根走，平铺档两者相等）
  *   L2 classpath `logback.xml` 的 `<file>` 与 `<fileNamePattern>` 都以 `STAND_LOG_ROOT` 打头
  *   L3 substitutions 顺序：STAND_LOG_ROOT → STAND_HOME → NEBFLOW_HOME → ~/.stand
+ *   L4 logback.xml 是合法 XML
+ *   L5 P0 两段桥接：账号档 `STAND_LOG_ROOT` 最终值 = 有效根（账号根）、`NEBFLOW_HOME` 仍 = 机器根
  */
 class LogRootIsolationSpec extends FunSuite:
 
@@ -28,10 +31,10 @@ class LogRootIsolationSpec extends FunSuite:
     try new String(in.readAllBytes(), StandardCharsets.UTF_8)
     finally in.close()
 
-  test("L1 logRootSystemProps：STAND_LOG_ROOT 与 NEBFLOW_HOME 都指向本次 machineRoot") {
+  test("L1 logRootSystemProps：平铺档 STAND_LOG_ROOT 与 NEBFLOW_HOME 都指向 machineRoot") {
     val root = os.temp.dir(prefix = "nb-logroot-l1-")
     try
-      val props = Main.logRootSystemProps(root).toMap
+      val props = Main.logRootSystemProps(root, root).toMap
       assertEquals(props.get("STAND_LOG_ROOT"), Some(root.toString))
       assertEquals(props.get("NEBFLOW_HOME"), Some(root.toString))
       // STAND_LOG_ROOT 必须存在（logback 第一优先级变量）
@@ -72,7 +75,7 @@ class LogRootIsolationSpec extends FunSuite:
     // 模拟父 shell 继承 STAND_HOME=<prod>，而本进程 Main 写了 STAND_LOG_ROOT=<X>。
     val inheritedStandHome = "/prod-root"
     val machineRoot = os.Path("/canary-home").toString
-    val props = Main.logRootSystemProps(os.Path("/canary-home")).toMap
+    val props = Main.logRootSystemProps(os.Path("/canary-home"), os.Path("/canary-home")).toMap
     val resolved =
       props
         .get("STAND_LOG_ROOT")
@@ -81,6 +84,14 @@ class LogRootIsolationSpec extends FunSuite:
         .getOrElse("/home/.stand")
     assertEquals(resolved, machineRoot, "有 STAND_LOG_ROOT ⇒ 继承的 STAND_HOME 不得胜出")
     assert(logbackXml.contains("${STAND_LOG_ROOT:-${STAND_HOME:"), "链序 = STAND_LOG_ROOT 先于 STAND_HOME")
+  }
+
+  test("L5 P0 根归一化：账号档 STAND_LOG_ROOT = 有效根（账号根），NEBFLOW_HOME 仍 = 机器根") {
+    val machineRoot = os.Path("/host/.stand")
+    val accountRoot = os.Path("/host/.stand/accounts/acct-a")
+    val props = Main.logRootSystemProps(machineRoot, accountRoot).toMap
+    assertEquals(props.get("STAND_LOG_ROOT"), Some(accountRoot.toString), "运行日志落各自有效根（账号根 logs/）")
+    assertEquals(props.get("NEBFLOW_HOME"), Some(machineRoot.toString), "NEBFLOW_HOME 仍 = 机器层根（不变）")
   }
 
 end LogRootIsolationSpec
