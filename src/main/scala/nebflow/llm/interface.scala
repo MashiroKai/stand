@@ -1034,8 +1034,57 @@ object LlmInterface extends LlmRuntime:
                     result.data.usage,
                     requestId = req.requestId
                   )
+                  // B 项（辅腿统一入账，2026-12-19）：凡 `CacheStats.record` 的路径必有一条
+                  // usage 记录 —— 非流 `LlmHandle.send` 在同点位补 `UsageSink.emit`。
+                  // 有 usage 用实测（provider）；无 usage 但拿到回文用 Stand 侧估算
+                  // （estimated，计入 total）。usageClass/siteId 取调用方在 LlmRequest
+                  // 上声明的站点（缺省 None = 聚合侧按既有 agent/session 推断）。
+                  val usedProvider = result.usedCandidate.providerId
+                  val usedModel = result.usedCandidate.model
+                  val (inTok, outTok, crTok, cwTok, rzTok, usageSrc) = result.data.usage match
+                    case Some(u) =>
+                      (
+                        u.inputTokens,
+                        u.outputTokens,
+                        u.cacheReadTokens.getOrElse(0),
+                        u.cacheWriteTokens.map(_.toLong),
+                        u.reasoningTokens.map(_.toLong),
+                        nebflow.core.LlmUsageRecord.UsageSourceProvider
+                      )
+                    case None =>
+                      (
+                        nebflow.core.UsageEstimator.estimateInputTokens(usedProvider, req.messages),
+                        nebflow.core.UsageEstimator.estimateOutputTokens(usedProvider, result.data.reply, toolCalls = result.data.toolCalls),
+                        0,
+                        None,
+                        None,
+                        nebflow.core.LlmUsageRecord.UsageSourceEstimated
+                      )
+                  val emitUsageIO: IO[Unit] =
+                    LlmKernel.UsageBotResolver.resolve(Some(req.sessionId)).flatMap { botId =>
+                      LlmKernel.UsageSink.emit(
+                        nebflow.core.LlmUsageRecord(
+                          timestamp = System.currentTimeMillis(),
+                          provider = usedProvider,
+                          model = usedModel,
+                          agent = req.agentId,
+                          sessionId = Some(req.sessionId),
+                          inputTokens = inTok,
+                          outputTokens = outTok,
+                          cacheReadTokens = crTok,
+                          cacheWriteTokens = cwTok,
+                          reasoningTokens = rzTok,
+                          usageSource = usageSrc,
+                          status = nebflow.core.LlmUsageRecord.StatusOk,
+                          requestId = req.requestId,
+                          usageClass = req.usageClass,
+                          siteId = req.usageSiteId,
+                          botId = botId
+                        )
+                      )
+                    }
 
-                  IO.pure(
+                  emitUsageIO.as(
                     LlmResponse(
                       reply = result.data.reply,
                       toolCalls = result.data.toolCalls,
@@ -1395,12 +1444,51 @@ object LlmInterface extends LlmRuntime:
                                         // UTF-8 实长，非文本块（图片等）按 4KiB 保守常数计——日志口径
                                         // 是「量级判断」，不是 wire 精确值（wire 由 LlmKernel.assemble 定）。
                                         val attemptStartRef = new java.util.concurrent.atomic.AtomicLong(0L)
+                                        val outCharsRef = new java.util.concurrent.atomic.AtomicLong(0L)
                                         def approxReqBytes: Int =
                                           req.messages.foldLeft(0) { (acc, m) =>
                                             acc + (m.content match
                                               case Left(s) => s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
                                               case Right(blocks) => 4096 * math.max(1, blocks.size))
                                           }
+                                        // C 项（2026-12-19 作者裁定 4）：已到达上游的失败尝试
+                                        // （EmptyStream / Timeout）写一条 status=failed 的估算记录
+                                        // ——默认不计入 total、面板单列「失败尝试消耗（估算）」；
+                                        // 连不上上游的（NetworkUnreachable / RateLimit / Format /
+                                        // Auth 等）不记。output 按已收到的 delta 字符估算（无 delta=0）。
+                                        def emitFailedAttempt(reasonOpt: Option[FailoverReason]): IO[Unit] =
+                                          val counts = reasonOpt.exists(r =>
+                                            r == FailoverReason.EmptyStream || r == FailoverReason.Timeout
+                                          )
+                                          if !counts then IO.unit
+                                          else
+                                            val p = candidate.providerId
+                                            val m = candidate.model
+                                            val inTok =
+                                              nebflow.core.UsageEstimator.estimateInputTokens(p, req.messages)
+                                            val outTok = nebflow.core.UsageEstimator
+                                              .estimateOutputTokensFromChars(p, outCharsRef.get())
+                                            LlmKernel.UsageBotResolver.resolve(Some(req.sessionId)).flatMap { botId =>
+                                              LlmKernel.UsageSink.emit(
+                                                nebflow.core.LlmUsageRecord(
+                                                  timestamp = System.currentTimeMillis(),
+                                                  provider = p,
+                                                  model = m,
+                                                  agent = req.agentId,
+                                                  sessionId = Some(req.sessionId),
+                                                  inputTokens = inTok,
+                                                  outputTokens = outTok,
+                                                  cacheReadTokens = 0,
+                                                  cacheWriteTokens = None,
+                                                  reasoningTokens = None,
+                                                  usageSource = nebflow.core.LlmUsageRecord.UsageSourceEstimated,
+                                                  status = nebflow.core.LlmUsageRecord.StatusFailed,
+                                                  requestId = req.requestId,
+                                                  siteId = Some(KernelCallSites.MainAgent.id),
+                                                  botId = botId
+                                                )
+                                              )
+                                            }
                                         // Hard-recovery P1/P6 (2026-09-07): per-attempt transport
                                         // (per-request HttpClient, 设计 D-1 方案 A) + deterministic
                                         // RecoverableAbort mapping. abortedRef flips BEFORE the client
@@ -1519,7 +1607,15 @@ object LlmInterface extends LlmRuntime:
                                                       // (变异验红 CallSuccessRecoverySpec T1：去掉本 markUp → T1 红。)
                                                       lockedRef.set(true) *> winnerRef
                                                         .set(Some(candidate)) *> healthMonitor
-                                                        .markUp(candidate.providerId, candidate.model)
+                                                        .markUp(candidate.providerId, candidate.model) *>
+                                                        (chunk match
+                                                          case StreamChunk.TextDelta(d) =>
+                                                            IO(outCharsRef.addAndGet(d.length.toLong)).void
+                                                          case StreamChunk.ThinkingDelta(d) =>
+                                                            IO(outCharsRef.addAndGet(d.length.toLong)).void
+                                                          case _ => IO.unit)
+                                                    case StreamChunk.ToolArgDelta(_, d) =>
+                                                      IO(outCharsRef.addAndGet(d.length.toLong)).void
                                                     case _ => IO.unit
                                                 }
                                                 .evalMap {
@@ -1573,6 +1669,14 @@ object LlmInterface extends LlmRuntime:
                                               candidate.model,
                                               req.requestId
                                             )
+                                            // C 项：用户取消 / 中途 abort（Canceled）——已起跑
+                                            // 的尝试按失败尝试估算入账（status=failed）。
+                                            .onFinalizeCase {
+                                              case cats.effect.kernel.Resource.ExitCase.Canceled
+                                                  if attemptStartRef.get() > 0L =>
+                                                emitFailedAttempt(Some(FailoverReason.Timeout))
+                                              case _ => IO.unit
+                                            }
                                             // visionfix (甲): the former PostEmptyRecovery branch lived
                                             // here. It detected "empty completion with an image on a model
                                             // believed non-vision" and answered by stripping the image and
@@ -1623,6 +1727,7 @@ object LlmInterface extends LlmRuntime:
                                                       )
                                                     else IO.unit
                                                   fs2.Stream.eval(seamWarn) *> fs2.Stream
+                                                    .eval(emitFailedAttempt(Some(classification.reason))) *> fs2.Stream
                                                     .eval(IO.raiseError(err))
                                                 else
                                                   val attempt = FallbackAttempt(
@@ -1765,7 +1870,7 @@ object LlmInterface extends LlmRuntime:
                                                             downReason
                                                           )
                                                       fs2.Stream.eval(
-                                                        logger.warn(
+                                                        emitFailedAttempt(Some(classification.reason)) *> logger.warn(
                                                           s"Stream: ${candidate.providerId}/${candidate.model} permanent error (${classification.reason})" +
                                                             s" [session=${req.sessionId}, attemptMs=$attemptMs, reqBytes=$approxReqBytes]"
                                                             // 案① A3：补回被丢弃的 provider 响应体（原 warn 只报
@@ -1827,7 +1932,7 @@ object LlmInterface extends LlmRuntime:
                                                           jitter
                                                         )
                                                         fs2.Stream.eval(
-                                                          notify *> logger.warn(
+                                                          emitFailedAttempt(Some(classification.reason)) *> notify *> logger.warn(
                                                             // irical-stability 批（2026-12-01）：补 sessionId / 本次
                                                             // attempt 耗时 / 请求体近似字节数——现场判定
                                                             // 「重试烧在哪一档」需要这三面，旧日志只有 reason+delay。
@@ -1899,7 +2004,7 @@ object LlmInterface extends LlmRuntime:
                                                               downReason
                                                             )
                                                         fs2.Stream.eval(
-                                                          logger.warn(
+                                                          emitFailedAttempt(Some(classification.reason)) *> logger.warn(
                                                             s"Stream fallback: ${candidate.providerId}/${candidate.model} $skipMsg" +
                                                               s" [session=${req.sessionId}, attemptMs=$attemptMs, reqBytes=$approxReqBytes]"
                                                           )

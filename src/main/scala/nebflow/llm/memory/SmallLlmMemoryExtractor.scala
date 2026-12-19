@@ -30,7 +30,20 @@ object SmallLlmMemoryExtractor:
   private val logger = NebflowLogger.forName("stand.llm.memory.extractor")
   val MaxLookupRounds: Int = 3
   val MaxCommitRetries: Int = 1
-  val DefaultTimeout: FiniteDuration = 30.seconds
+  /**
+   * 整条提炼循环的总时限（C 项 2026-12-19 修复）：旧值 30s 会让「大窗口 + 多轮
+   * 工具循环」必然超时——`extractEnvelopes` 把整个 `runLoop` 包在同一个
+   * `timeoutTo` 里，而一次 runLoop 最多串行 1 次首答 + 3 轮 MemoryLookup 回灌 +
+   * 1 次 MemoryCommit（Gate ① 失败再重试 1 次），且近似每次都是整段窗口 JSON
+   * （最多 40 条信封）的 prompt。生产证据（2026-12-19）：`daemon.out` 23 次 +
+   * `daemon.out.old` 38 次 30s 超时告警，`extraction-failures.jsonl` 共 87 条
+   * stage=timeout（12 条 llm_error）；超时告警之间相隔恰好 ~30s（一个接一个窗口
+   * 串行烧完 30s），期间主会话压缩被拖住而提炼结果全部丢弃。120s 覆盖多轮循环
+   * 的常见完成时间；超时被取消时，在飞的那一轮流式调用经 `LlmKernel.meterStream`
+   * 的 Canceled 终结器写一条 status=failed 的估算记录（失败尝试单列，不计入
+   * total），已完成轮次各自已正常入账。
+   */
+  val DefaultTimeout: FiniteDuration = 120.seconds
 
   final case class SmallLlmTurnResult(text: String, toolCalls: List[ToolCall])
   type SmallLlmTurn = (List[Message], List[ToolDefinition]) => IO[SmallLlmTurnResult]

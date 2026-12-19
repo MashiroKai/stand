@@ -118,57 +118,107 @@ private[agent] object AgentProcessing:
           // `AgentRecord.ownerBotId` 父链继承；解析失败只降级为 None（面板显示
           // 「未归属」），绝不丢行、绝不阻断轮次。
           val usageRecordIO: IO[Unit] =
-            (result.usage, result.model) match
-              case (Some(u), Some(modelRef)) =>
-                val idx = modelRef.indexOf('/')
-                val (provider, model) =
+            // token 记账完整性批（2026-12-19 作者裁定）：
+            //   · 上游返回 usage ⇒ 实测入账（usageSource=provider，status=ok）；
+            //   · 上游不返回 usage（QoderCN 等）但流正常完结 ⇒ Stand 侧估算入账
+            //     （usageSource=estimated，计入 total，面板可辨「其中估算」）：
+            //     input 用请求体（state.messages 的 message-bytes 口径）估算，
+            //     output 用已生成 delta 文本（text/thinking/toolCalls）估算；
+            //     系数用本机实测校准（见 [[nebflow.core.UsageEstimator]]）。
+            //   · cacheWrite / reasoning 未上报 ⇒ None（不写 0）。
+            val parsedModelRef = result.model.orElse(state.lastModel)
+            val (provider, model) =
+              parsedModelRef match
+                case Some(modelRef) =>
+                  val idx = modelRef.indexOf('/')
                   if idx > 0 then (modelRef.take(idx), modelRef.drop(idx + 1)) else ("unknown", modelRef)
-                val isTempSession = state.sessionId.exists(sid =>
-                  val trimmed = sid.trim
-                  trimmed.startsWith("temp-") || nebflow.core.ask.AskSessions.isAskSession(trimmed)
-                )
-                val usageClass =
-                  if isSubagent then Some(nebflow.core.ModelRoles.SubagentWire)
-                  else if isTempSession then Some(nebflow.core.UsageAggCache.CategoryTemp)
-                  else Some(nebflow.core.UsageAggCache.CategoryDefault)
-                val botIdIO: IO[Option[String]] =
-                  resources.agentRegistry.get
-                    .flatMap { reg =>
-                      BotIdentityResolver.resolveBotIdForUsageRecord(
-                        state.sessionId,
-                        reg,
-                        resources.sessionStore
-                      )
-                    }
-                    .handleErrorWith(_ => IO.pure(None))
-                botIdIO
-                  .flatMap { botId =>
-                    resources.usageRecordStore
-                      .record(
-                        nebflow.core.LlmUsageRecord(
-                          timestamp = System.currentTimeMillis(),
-                          provider = provider,
-                          model = model,
-                          agent = agentDef.name,
-                          sessionId = state.sessionId,
-                          inputTokens = u.inputTokens,
-                          outputTokens = u.outputTokens,
-                          cacheReadTokens = u.cacheReadTokens.getOrElse(0),
-                          cacheWriteTokens = u.cacheWriteTokens.getOrElse(0),
-                          requestId = result.requestId,
-                          usageClass = usageClass,
-                          siteId = Some(nebflow.llm.kernel.KernelCallSites.MainAgent.id),
-                          botId = botId
-                        )
-                      )
-                  }
-                  .handleErrorWith(e =>
-                    // 2026-09-10 死日志修复：warn 已返回 IO[Unit]，再包 IO(...) 得 IO[IO[Unit]]（静默）。
-                    NebflowLogger
-                      .forName("stand.agent")
-                      .warn(s"usage record failed: ${e.getMessage}")
+                case None => ("unknown", "unknown")
+            val isTempSession = state.sessionId.exists(sid =>
+              val trimmed = sid.trim
+              trimmed.startsWith("temp-") || nebflow.core.ask.AskSessions.isAskSession(trimmed)
+            )
+            val usageClass =
+              if isSubagent then Some(nebflow.core.ModelRoles.SubagentWire)
+              else if isTempSession then Some(nebflow.core.UsageAggCache.CategoryTemp)
+              else Some(nebflow.core.UsageAggCache.CategoryDefault)
+            val botIdIO: IO[Option[String]] =
+              resources.agentRegistry.get
+                .flatMap { reg =>
+                  BotIdentityResolver.resolveBotIdForUsageRecord(
+                    state.sessionId,
+                    reg,
+                    resources.sessionStore
                   )
-              case _ => IO.unit
+                }
+                .handleErrorWith(_ => IO.pure(None))
+            val (inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, usageSource) =
+              result.usage match
+                case Some(u) =>
+                  (
+                    u.inputTokens,
+                    u.outputTokens,
+                    u.cacheReadTokens.getOrElse(0),
+                    u.cacheWriteTokens.map(_.toLong),
+                    u.reasoningTokens.map(_.toLong),
+                    nebflow.core.LlmUsageRecord.UsageSourceProvider
+                  )
+                case None =>
+                  val estIn = nebflow.core.UsageEstimator.estimateInputTokens(provider, updatedState.messages)
+                  val estOut = nebflow.core.UsageEstimator.estimateOutputTokens(
+                    provider,
+                    result.text,
+                    result.thinking,
+                    result.toolCalls
+                  )
+                  (
+                    estIn,
+                    estOut,
+                    0,
+                    None,
+                    None,
+                    nebflow.core.LlmUsageRecord.UsageSourceEstimated
+                  )
+            val shouldRecord =
+              result.usage.isDefined || inputTokens > 0 || outputTokens > 0
+            if shouldRecord then
+              // debug 级 reqBytes 校准记录点（后续校准用；默认日志级别 INFO 不落盘）：
+              // reqBytes = 本轮 prompt 的 message-bytes（与 UsageEstimator 同口径）。
+              val calibDebugIO = NebflowLogger
+                .forName("stand.usage-record")
+                .debug(
+                  s"usage-calib provider=$provider model=$model reqBytes=${nebflow.core.UsageEstimator.requestBytes(updatedState.messages)} inputTokens=$inputTokens outputTokens=$outputTokens usageSource=$usageSource"
+                )
+              calibDebugIO *> botIdIO
+                .flatMap { botId =>
+                  resources.usageRecordStore
+                    .record(
+                      nebflow.core.LlmUsageRecord(
+                        timestamp = System.currentTimeMillis(),
+                        provider = provider,
+                        model = model,
+                        agent = agentDef.name,
+                        sessionId = state.sessionId,
+                        inputTokens = inputTokens,
+                        outputTokens = outputTokens,
+                        cacheReadTokens = cacheReadTokens,
+                        cacheWriteTokens = cacheWriteTokens,
+                        reasoningTokens = reasoningTokens,
+                        usageSource = usageSource,
+                        status = nebflow.core.LlmUsageRecord.StatusOk,
+                        requestId = result.requestId,
+                        usageClass = usageClass,
+                        siteId = Some(nebflow.llm.kernel.KernelCallSites.MainAgent.id),
+                        botId = botId
+                      )
+                    )
+                }
+                .handleErrorWith(e =>
+                  // 2026-09-10 死日志修复：warn 已返回 IO[Unit]，再包 IO(...) 得 IO[IO[Unit]]（静默）。
+                  NebflowLogger
+                    .forName("stand.agent")
+                    .warn(s"usage record failed: ${e.getMessage}")
+                )
+            else IO.unit
           val liveTokenStatsIO: IO[Unit] =
             if !isSubagent then IO.unit
             else
