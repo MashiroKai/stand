@@ -58,9 +58,11 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
+/* 列表选中态（panel-spec §10）：比列表底色深一档的灰 = 行激活洗选令牌
+   --ds-row-active（= --color-frame-active，亮 #d8d9dd / 暗 #2a2d36）；
+   无边框、无加粗、无内阴影装饰；与 :hover（--glass-control-bg-hover）各自成立。 */
 .fm-row[aria-selected="true"] {
-  background: var(--color-frame-active);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+  background: var(--ds-row-active);
 }
 
 .fm-avatar {
@@ -740,7 +742,7 @@ button.fm-req-decline:focus-visible {
 }
 
 .fm-conv-row.is-pinned[aria-selected="true"] {
-  background: var(--color-frame-active);
+  background: var(--ds-row-active);
 }
 
 .fm-pin-indicator {

@@ -572,6 +572,19 @@ function sessionRowDraftText(s, titleInfo) {
   return visibleDraftForKey(draftKeyForSession(s.id));
 }
 
+/** 消息列表选中态单点判据（任务二）：会话窗开着（openConvId）⇒ 仅对应会话行选中；
+ *  否则仅当前 activeSessionId 的 Bot/临时会话行选中 —— 两族互斥，杜绝双选中。 */
+function isSessionRowSelected(s, isDeleted) {
+  if (!s || isDeleted) return false;
+  if (openConvId) return false;
+  return s.id === state.activeSessionId;
+}
+
+function isConvRowSelected(conv) {
+  if (!conv || !openConvId) return false;
+  return conv.conversationId === openConvId;
+}
+
 function getActiveDraftKey() {
   if (modalEls && modalEls.conv) return convDraftKey(modalEls.conv);
   if (!isMobileLayer() && state.currentSession) return draftKeyForSession(state.currentSession);
@@ -1285,6 +1298,8 @@ function rosterSignature(list) {
   }
   parts.push(`swipe:${swipeStateSignature()}`);
   parts.push(`open:${openConvId || ''}`);
+  // 任务二：Bot/临时会话行选中态取决于 activeSessionId（与 openConvId 互斥）⇒ 入签名。
+  parts.push(`active:${state.activeSessionId || ''}`);
   parts.push(`activeDraft:${getActiveDraftKey()}`);
   parts.push(`err:${convListError || ''}`);
   // #5156：加载态是渲染输入（切换/冷启动加载中 ⇄ 列表/空态/错误态翻转必须重建 DOM）。
@@ -1850,7 +1865,7 @@ function sessionRow(s, opts = {}) {
   const row = el('div', `fm-row fm-conv-row bot-conv-row${isDeleted ? ' fm-deleted-row' : ''}${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
-  row.setAttribute('aria-selected', String(!isDeleted && s.id === state.activeSessionId));
+  row.setAttribute('aria-selected', String(isSessionRowSelected(s, isDeleted)));
   row.dataset.sessionId = s.id;
   row.dataset.sessionKind = s.sessionKind || 'temp';
   row.dataset.focusKey = isDeleted ? `deleted:${s.id}` : `sess:${s.id}`;
@@ -1932,8 +1947,10 @@ function sessionRow(s, opts = {}) {
   // the row enhancer turns Enter/Space into the restore action panel instead).
   const open = () => openSessionInMainWindow(row.__session || s);
   if (!isDeleted) {
+    row.__openRow = open;
     row.addEventListener('click', open);
     row.addEventListener('keydown', (e) => {
+      if (handleListRowArrowNav(e, row)) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         open();
@@ -2115,7 +2132,7 @@ function updateBotSessionRowInPlace(row, s) {
   row.__session = s;
   const isPinned = sessionPinned(s);
   row.classList.toggle('is-pinned', isPinned);
-  row.setAttribute('aria-selected', String(s.id === state.activeSessionId));
+  row.setAttribute('aria-selected', String(isSessionRowSelected(s, row.dataset.category === 'deleted')));
   row.dataset.sessionKind = s.sessionKind || 'temp';
   if (isPinned) row.dataset.pinned = '1';
   else delete row.dataset.pinned;
@@ -2192,7 +2209,7 @@ function updateConvRowInPlace(row, conv) {
   const isDevice = conv.kind === 'device';
   const isPinned = convPinned(conv);
   row.classList.toggle('is-pinned', isPinned);
-  row.setAttribute('aria-selected', String(conv.conversationId === openConvId));
+  row.setAttribute('aria-selected', String(isConvRowSelected(conv)));
   if (isPinned) row.dataset.pinned = '1';
   else delete row.dataset.pinned;
 
@@ -2444,7 +2461,7 @@ function convRow(conv) {
   const row = el('div', `fm-row fm-conv-row${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
-  row.setAttribute('aria-selected', String(conv.conversationId === openConvId));
+  row.setAttribute('aria-selected', String(isConvRowSelected(conv)));
   row.dataset.conversationId = conv.conversationId;
   row.__conv = conv;
   if (isPinned) row.dataset.pinned = '1';
@@ -2512,17 +2529,11 @@ function convRow(conv) {
   row.appendChild(meta);
 
   const open = () => openConversation(conv.conversationId, row);
+  row.__openRow = open;
   row.addEventListener('click', open);
   row.addEventListener('keydown', (e) => {
+    if (handleListRowArrowNav(e, row)) return;
     if (e.key === 'Enter') { e.preventDefault(); open(); }
-    // R5 listbox nav
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const rows = [...box_rows()];
-      const i = rows.indexOf(row);
-      const next = rows[i + (e.key === 'ArrowDown' ? 1 : -1)];
-      if (next) /** @type {HTMLElement} */ (next).focus();
-    }
   });
   if (conv.conversationId) {
     const convKey = convItemKey('conv', conv.conversationId);
@@ -2598,6 +2609,40 @@ function convRow(conv) {
 
 function box_rows() {
   return document.querySelectorAll('#fm-conversations .fm-conv-row');
+}
+
+/** 消息列表键盘上下导航（任务二：selection follows focus）：移动焦点并打开/切换该行会话，
+ *  选中态随 activeSessionId / openConvId 由统一判据 + 签名闸同步。跳过已删除行。 */
+function handleListRowArrowNav(e, row) {
+  const key = e && e.key;
+  if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return false;
+  const rows = [...box_rows()].filter((r) => !r.classList.contains('fm-deleted-row'));
+  const i = rows.indexOf(row);
+  if (i < 0 || rows.length === 0) return false;
+  e.preventDefault();
+  let nextIdx = i;
+  if (key === 'Home') nextIdx = 0;
+  else if (key === 'End') nextIdx = rows.length - 1;
+  else nextIdx = i + (key === 'ArrowDown' ? 1 : -1);
+  if (nextIdx < 0 || nextIdx >= rows.length || nextIdx === i) return true;
+  const next = /** @type {any} */ (rows[nextIdx]);
+  next.focus();
+  if (typeof next.__openRow === 'function') next.__openRow();
+  // 打开动作会按既有行为把焦点移到输入框（resetChatForActiveSession/会话窗输入框）——
+  // 键盘列表导航要能连续上下切换，这里把焦点收回到目标行（行节点可能已随重渲换新，
+  // 按 data-focus-key 重新定位）。
+  const focusKey = next.dataset.focusKey;
+  if (focusKey) {
+    const refocusRow = () => {
+      const rowEl = document.querySelector(
+        `#fm-conversations .fm-conv-row[data-focus-key="${CSS.escape(focusKey)}"]`
+      );
+      if (rowEl instanceof HTMLElement && document.activeElement !== rowEl) rowEl.focus();
+    };
+    refocusRow();
+    for (const ms of [0, 40, 160]) setTimeout(refocusRow, ms);
+  }
+  return true;
 }
 
 // ── 「N 条未读 · 一键跳到最早未读」跨会话入口（unreadjump 批 2026-12-05）──────

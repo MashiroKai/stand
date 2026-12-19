@@ -297,6 +297,12 @@ export const CHECKS = [
   // 不登记 = 这条防线在 run-checks 里等于不存在。
   { name: 'conv-list-missing-preview', profiles: ['frontend'], timeoutMs: 180_000,
     argv: [process.execPath, 'tests/conv-list-missing-preview.spec.mjs'] },
+  // 临时会话草稿入消息列表（作者令 2026-12-19 16:27）+ 消息列表选中态（同日 16:29）：
+  // 草稿即出列表（不依赖 POST 响应）/ 清空隐藏 / 发首条消息常驻 / 刷新一致；选中态
+  // 三态底色互异（= --ds-row-active，无装饰，亮暗 × 桌面/手机）与点击/键盘/跳转同步。
+  // 不登记 = 这两条防线在 run-checks 里等于不存在。
+  { name: 'temp-draft-list-state', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/temp-draft-list-state.spec.mjs'] },
   // 远程档导航条入口可点闸（作者报障 2026-12-05 13:29 逐字：「怎么我从其他电脑设备上
   // 访问控制台，这几个按钮都点不开了」）：远程轻量档（非本机来源、LNA 未授权）下消息/
   // 联系人/手机接入/收藏四枚入口必须可点 **且点开看得见**（侧栏按需展开 + 目标面板
