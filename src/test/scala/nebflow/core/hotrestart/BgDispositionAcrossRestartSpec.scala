@@ -611,7 +611,8 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
     // wireGroupBotInject *> wireGroupAskForward *> bgRestartDisposition *> wireRootResume
     // （GatewayMain.scala:3631-3632；不变量本身未破——bgRestartDisposition 仍远在
     // RemoteExecutor.initialize（:2492）之后、RestartRecoveryNotice（:3696/3710）之前）。
-    val liveDisposition = flat.indexOf("wireGroupBotInject *> wireGroupAskForward *> bgRestartDisposition *> wireRootResume")
+    val liveDisposition =
+      flat.indexOf("wireGroupBotInject *> wireGroupAskForward *> bgRestartDisposition *> wireRootResume")
     val notice = flat.indexOf("RestartRecoveryNotice .notifyOnStartup")
     assertEquals(
       earlyDisposition,
