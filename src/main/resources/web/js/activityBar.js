@@ -628,12 +628,11 @@ function openAccountMenu(anchorEl) {
   const r = anchor ? anchor.getBoundingClientRect() : null;
   const x = r ? Math.round(r.right + 8) : Math.round(window.innerWidth / 2);
   const y = r ? Math.round(r.top) : Math.round(window.innerHeight / 2);
-  const { current, peers } = getDeviceList();
-  const all = [...(current ? [current] : []), ...peers];
-  const grouped = groupDevices(all);
+  const { current, peers, clients } = getDeviceList();
+  const engineGrouped = groupDevices([...(current ? [current] : []), ...peers]);
   // 裁定②（作者 2026-12-12 16:25 拍板）：引擎清单只显示 **本机 + 在线对端**——离线与
   // 未知对端整行不渲染（不置灰、不出状态词）。只剩本机时照常出本机行，零空态文案。
-  const engineDevices = grouped[DEVICE_KIND.ENGINE].filter((d) => d.current || d.online === true);
+  const engineDevices = engineGrouped[DEVICE_KIND.ENGINE].filter((d) => d.current || d.online === true);
   const deviceItems = engineDevices.map((dev) => {
     const switchable = !dev.current;
     return {
@@ -655,8 +654,10 @@ function openAccountMenu(anchorEl) {
       onClick: switchable ? () => switchToDevice(dev.id) : undefined,
     };
   });
-  const desktopClients = grouped[DEVICE_KIND.DESKTOP];
-  const mobileClients = grouped[DEVICE_KIND.MOBILE];
+  // #5540：桌面/手机客户端分组改读 status.clients 快照（引擎行仍读 peers）。
+  const clientGrouped = groupDevices(clients);
+  const desktopClients = clientGrouped[DEVICE_KIND.DESKTOP];
+  const mobileClients = clientGrouped[DEVICE_KIND.MOBILE];
   const total = engineDevices.length + desktopClients.length + mobileClients.length;
   const engineSection = total === 0
     ? [{ header: true, label: t('profile.deviceConsole') }, { label: t('profile.deviceNone'), disabled: true }]

@@ -32,8 +32,11 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
  *     未来换形态）⇒ 不提示（`upgrade=false`）。假阳（把正常客户端报成老版本）比漏报更糟。
  *  4. **窗口由发布清单声明、不在客户端硬编码**：窗口下界 = 统一发布清单的
  *     `minClientVersion`（与 `minCompatibleEngine` / `protocolVersion` 同一份）；
- *     引擎从既有清单读取路径（[[VersionCheck.fetchManifest]]）取，**读不到时缺省 =
- *     引擎自身版本**并只记一行 INFO。客户端只读握手回包，不写死窗口常量。
+ *     引擎从既有清单读取路径（[[VersionCheck.fetchManifest]]）取，**读不到或缺字段时
+ *     按同一兼容政策从引擎自身版本推导下界**（「最近 2 个次版本」：保留当前次版本与
+ *     上一个次版本，下界 = 上一个次版本的 `.0`，[[policyFloor]]）并只记一行 INFO ——
+ *     绝不退回「下界 = 引擎版本」（那会把政策内的客户端推成只读）。客户端只读握手
+ *     回包，不写死窗口常量。清单通道按引擎自报通道（[[Version.channel]]）选择 stable/beta。
  *
  * 缓存：`/api/health` 是高频读点，清单网络读不得每拍一次。[[fetchWindow]] 是唯一
  * 网络刷新点（GatewayMain 启动 prewarm + 缓存过期后台刷新），[[currentWindow]] 只读
@@ -55,25 +58,51 @@ object ClientVersionHandshake:
     minorVersions: Option[Int]
   )
 
-  /** 缺省窗口：读不到发布清单（或清单缺字段）时的兜底 = 引擎自身版本（旧行为）。 */
+  /**
+   * 兼容政策推导下界（作者 2026-12-18 裁定⑤「最近 2 个次版本」）：
+   * 引擎版本 `major.minor[.patch][-pre]` ⇒ 下界 = `major.(minor-1).0`
+   * （保留当前次版本与上一个次版本，下界 = 上一个次版本的 `.0`）。
+   * 例：引擎 `2026.12.15-beta.1` ⇒ `2026.11.0`。
+   * 不可解析或 minor ≤ 0 ⇒ None（调用方回退引擎版本；不猜测跨年滚动语义）。
+   */
+  private[gateway] def policyFloor(engineVersion: String = EngineVersion.string): Option[String] =
+    val core = engineVersion.trim.stripPrefix("v").takeWhile(_ != '-')
+    val parts = core.split('.')
+    if parts.length < 2 then None
+    else
+      (parts(0).toIntOption, parts(1).toIntOption) match
+        case (Some(major), Some(minor)) if minor > 0 => Some(s"$major.${minor - 1}.0")
+        case _ => None
+
+  /** 政策兜底下界（清单读不到 / 缺 `minClientVersion` 时使用）。 */
+  private[gateway] def derivedFloor: String = policyFloor().getOrElse(EngineVersion.string)
+
+  /** 清单通道选择：引擎自报 beta 通道 ⇒ 读 manifest-beta.json（与心跳 channel 同源）。 */
+  private[gateway] def usesBetaManifest: Boolean = EngineVersion.channel == "beta"
+
+  /**
+   * 缺省窗口：读不到发布清单（或清单缺字段）时的兜底 = 按同一兼容政策从引擎自身
+   * 版本推导的下界（不是引擎版本本身——那会把政策内的客户端推成只读）。
+   */
   def fallbackWindow: CompatWindow =
+    val floor = derivedFloor
     CompatWindow(
-      minClientVersion = EngineVersion.string,
+      minClientVersion = floor,
       protocolVersion = FleetUpdate.Protocol,
       minCompatibleEngine = EngineVersion.string,
-      minorVersions = None
+      minorVersions = minorSpan(floor, EngineVersion.string)
     )
 
   /**
    * 从发布清单解析窗口（纯函数）。清单缺字段逐项落回缺省：
-   *  - `minClientVersion` 缺 ⇒ 引擎自身版本；
+   *  - `minClientVersion` 缺 ⇒ 按兼容政策从引擎版本推导的下界（[[derivedFloor]]）；
    *  - `protocolVersion` 缺 ⇒ `FleetUpdate.Protocol`（基线 1）；
    *  - `minCompatibleEngine` 缺 ⇒ 引擎自身版本；
    *  - `minorVersions` = 清单下界与当前引擎版本间跨过的次版本数（可解析才给值，
    *    体现「最近 2 个次版本」政策，不在代码里写死 2）。
    */
   def windowFromManifest(m: Option[ReleaseManifest]): CompatWindow =
-    val minV = m.flatMap(_.minClientVersion).getOrElse(EngineVersion.string)
+    val minV = m.flatMap(_.minClientVersion).getOrElse(derivedFloor)
     CompatWindow(
       minClientVersion = minV,
       protocolVersion = m.map(_.protocolVersion).getOrElse(FleetUpdate.Protocol),
@@ -117,14 +146,15 @@ object ClientVersionHandshake:
 
   /**
    * 同步刷新窗口（唯一网络读点）：读统一发布清单 → 解析 → 写缓存。
-   * 读不到（不可达 / schema 不认识 / 无 `minClientVersion`）⇒ 缺省窗口 + 只记一行 INFO
-   * （同一 URL 只记一次，避免每次刷新都刷一行）。
+   * 读不到（不可达 / schema 不认识 / 无 `minClientVersion`）⇒ 政策兜底窗口 + 只记一行 INFO
+   * （同一 URL 只记一次，避免每次刷新都刷一行）。始终不硬拦。
    */
   def fetchWindow(beta: Boolean = false): IO[CompatWindow] =
     IO(VersionCheck.manifestUrl(beta)).flatMap { url =>
       VersionCheck.fetchManifest(beta).flatMap { maybe =>
         val fellBack = maybe.isEmpty || maybe.exists(_.minClientVersion.isEmpty)
         val w = windowFromManifest(maybe)
+        val spanText = w.minorVersions.fold("n/a")(_.toString)
         val logFallback: IO[Unit] =
           if fellBack then
             val key = stripQuery(url)
@@ -132,7 +162,8 @@ object ClientVersionHandshake:
               if prev != key then
                 log.info(
                   s"client compat window: release manifest unavailable/minClientVersion absent at $key — " +
-                    s"falling back to engine version ${EngineVersion.string}"
+                    s"falling back to compatibility policy lower bound ${w.minClientVersion} " +
+                    s"(engine ${EngineVersion.string}, minorSpan=$spanText)"
                 )
               else IO.unit
             }
@@ -156,11 +187,13 @@ object ClientVersionHandshake:
           val fellBack = maybe.isEmpty || maybe.exists(_.minClientVersion.isEmpty)
           if fellBack then
             val key = stripQuery(url)
+            val spanText = w.minorVersions.fold("n/a")(_.toString)
             IO(loggedFallbackFor.getAndSet(key)).flatMap { prev =>
               if prev != key then
                 log.info(
                   s"client compat window: release manifest unavailable/minClientVersion absent at $key — " +
-                    s"falling back to engine version ${EngineVersion.string}"
+                    s"falling back to compatibility policy lower bound ${w.minClientVersion} " +
+                    s"(engine ${EngineVersion.string}, minorSpan=$spanText)"
                 )
               else IO.unit
             }
@@ -172,7 +205,7 @@ object ClientVersionHandshake:
 
   /** 当前窗口快照（只读内存；未命中或过期 ⇒ 缺省窗口 + 过期触发后台刷新）。 */
   def currentWindow: IO[CompatWindow] =
-    IO(VersionCheck.manifestUrl(false)).flatMap { url =>
+    IO(VersionCheck.manifestUrl(usesBetaManifest)).flatMap { url =>
       val now = System.currentTimeMillis()
       cacheRef.get() match
         case Some(e) if e.url == url && now - e.atMs < CacheTtlMs => IO.pure(e.window)
@@ -181,8 +214,8 @@ object ClientVersionHandshake:
         case _ => IO.pure(fallbackWindow)
     }
 
-  /** 启动预热（GatewayMain 调用；非阻塞，失败沿用缺省窗口）。 */
-  def prewarm: IO[Unit] = fetchWindow(false).void.attempt.void
+  /** 启动预热（GatewayMain 调用；按引擎自报通道选清单，非阻塞，失败沿用政策兜底窗口）。 */
+  def prewarm: IO[Unit] = fetchWindow(usesBetaManifest).void.attempt.void
 
   /** 请求头读数（缺头 / 空白 / 超长 ⇒ None = 老客户端腿）。 */
   def reported(req: Request[IO]): Option[String] =
@@ -228,9 +261,11 @@ object ClientVersionHandshake:
   /** 一行记录（INFO 级：老客户端是正常形态，不硬拦）。请求头已由 [[reported]] 裁剪。 */
   def record(reported: String, req: Request[IO], window: CompatWindow = fallbackWindow): IO[Unit] =
     val verdict = if isOutdated(reported, window) then "upgrade" else "ok"
+    val spanText = window.minorVersions.fold("n/a")(_.toString)
     log.info(
       s"client version handshake: reported=$reported min=${window.minClientVersion} " +
-        s"protocol=${window.protocolVersion} verdict=$verdict path=${req.uri.path.renderString}"
+        s"protocol=${window.protocolVersion} minorSpan=$spanText verdict=$verdict " +
+        s"path=${req.uri.path.renderString}"
     )
 
   /**

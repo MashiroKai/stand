@@ -70,6 +70,14 @@ class NeblinkModelSpec extends CatsEffectSuite:
     )
   }
 
+  test("PeerInfo kind: 缺省/未知 ⇒ engine，desktop-client/mobile-client 保留（#5540）") {
+    val base = """"deviceId":"d","deviceName":"n","platform":"p","address":"a""""
+    assertEquals(decode[PeerInfo](s"{$base}").map(_.kind), Right("engine"))
+    assertEquals(decode[PeerInfo](s"{$base,\"kind\":\"weird\"}").map(_.kind), Right("engine"))
+    assertEquals(decode[PeerInfo](s"{$base,\"kind\":\" Desktop-Client \"}").map(_.kind), Right("desktop-client"))
+    assertEquals(decode[PeerInfo](s"{$base,\"kind\":\"mobile-client\"}").map(_.kind), Right("mobile-client"))
+  }
+
   test("PeerInfo default deviceSecret is empty string") {
     val peer = PeerInfo("d", "n", "p", "a")
     assertEquals(peer.deviceSecret, "", "Default deviceSecret should be empty")

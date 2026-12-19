@@ -207,6 +207,9 @@ private[gateway] object NeblinkRoutes:
           for
             id <- ms.identity
             peersList <- ms.peers
+            // #5540: registered client-device snapshot (desktop/mobile apps), same
+            // message that carried peers; empty when the server has not sent one yet.
+            clientsList <- ms.clients
             // 🔴 缺陷 A（上游 §8.2 第 4 项 / 判据 G4②）：本读点**永不抛** —— 坏凭据
             // （读不开/解码坏）由 `DeviceCredentialStore.loadDiagnosed` 自愈（改名留档 +
             // 当作无凭据），本端点因此稳定回答 200 + `loggedIn=false`，而不是 500
@@ -339,6 +342,7 @@ private[gateway] object NeblinkRoutes:
                   "id" -> id.deviceId.asJson,
                   "name" -> id.deviceName.asJson,
                   "platform" -> id.platform.asJson,
+                  "kind" -> nebflow.shared.DeviceKind.Engine.asJson,
                   "capabilities" -> id.capabilities.asJson,
                   "userDescription" -> id.userDescription.asJson,
                   "avatarUrl" -> resolvedAvatarUrl.asJson,
@@ -353,6 +357,8 @@ private[gateway] object NeblinkRoutes:
                       "deviceId" -> p.deviceId.asJson,
                       "deviceName" -> p.deviceName.asJson,
                       "platform" -> p.platform.asJson,
+                      // #5540: optional device kind (engine / desktop-client / mobile-client).
+                      "kind" -> p.kind.asJson,
                       "address" -> p.address.asJson,
                       "capabilities" -> p.capabilities.asJson,
                       "userDescription" -> p.userDescription.asJson,
@@ -369,6 +375,23 @@ private[gateway] object NeblinkRoutes:
                         .map(_.endpoint)
                         .asJson, // C1: candidate actually dialed / won
                       "relayAvailable" -> relayAvailable.asJson // our relay tunnel is up
+                    )
+                  )
+                  .asJson,
+                // #5540（三车道契约）：已登记客户端设备全量快照，与 peers 并列；每项
+                // `{deviceId, deviceName, kind, platform, version, channel, online, lastSeen}`。
+                // 未收到服务端快照 ⇒ 空数组（旧网关无此键、旧前端忽略）。
+                "clients" -> clientsList
+                  .map(c =>
+                    Json.obj(
+                      "deviceId" -> c.deviceId.asJson,
+                      "deviceName" -> c.deviceName.asJson,
+                      "kind" -> c.kind.asJson,
+                      "platform" -> c.platform.asJson,
+                      "version" -> c.version.asJson,
+                      "channel" -> c.channel.asJson,
+                      "online" -> c.online.asJson,
+                      "lastSeen" -> c.lastSeen.asJson
                     )
                   )
                   .asJson

@@ -57,13 +57,27 @@ private[neblink] case class NeblinkPeerInfo(
   deviceName: String,
   platform: String,
   endpoints: List[NeblinkEndpoint],
-  online: Boolean
+  online: Boolean,
+  /** #5540: optional device kind; absent/unknown ⇒ `engine` (see DeviceKind). Last + defaulted. */
+  kind: String = "engine"
 )
 
-private case class LoginResponse(token: String, networkId: String, deviceId: String, peers: List[NeblinkPeerInfo])
+private[neblink] case class LoginResponse(
+  token: String,
+  networkId: String,
+  deviceId: String,
+  peers: List[NeblinkPeerInfo],
+  /** #5540: optional registered-client snapshot next to `peers`; absent ⇒ Nil. */
+  clients: List[nebflow.shared.ClientDeviceInfo] = Nil
+)
 // private[neblink]（M3 ③）：线解码对齐 spec 直接消费该 wire 类型（防字段漂移的
 // 验收面）——包内可见，包外仍不可见。
-private[neblink] case class HeartbeatResponse(peers: List[NeblinkPeerInfo], update: Option[NeblinkUpdateTarget])
+private[neblink] case class HeartbeatResponse(
+  peers: List[NeblinkPeerInfo],
+  update: Option[NeblinkUpdateTarget],
+  /** #5540: optional registered-client snapshot next to `peers`; absent ⇒ Nil. */
+  clients: List[nebflow.shared.ClientDeviceInfo] = Nil
+)
 
 /**
  * 心跳响应里的更新挂账提示（统一更新系统 M3 ③，DESIGN §7 pull-on-online）：
@@ -82,7 +96,12 @@ final case class NeblinkUpdateTarget(
 )
 
 /** 心跳结果：对端列表 + 可选更新挂账（M3 ③收敛闭环的入口载荷）。 */
-final case class HeartbeatOutcome(peers: List[NeblinkPeerInfo], updateTarget: Option[NeblinkUpdateTarget])
+final case class HeartbeatOutcome(
+  peers: List[NeblinkPeerInfo],
+  updateTarget: Option[NeblinkUpdateTarget],
+  /** #5540: optional registered-client snapshot next to `peers`; absent ⇒ Nil. */
+  clients: List[nebflow.shared.ClientDeviceInfo] = Nil
+)
 
 // ===== Circe Decoders =====
 
@@ -104,7 +123,8 @@ object NeblinkCodecs:
       platform <- c.downField("platform").as[String]
       endpoints <- c.downField("endpoints").as[Option[List[NeblinkEndpoint]]].map(_.getOrElse(Nil))
       online <- c.downField("online").as[Option[Boolean]].map(_.getOrElse(true))
-    yield NeblinkPeerInfo(deviceId, deviceName, platform, endpoints, online)
+      kind <- c.downField("kind").as[Option[String]]
+    yield NeblinkPeerInfo(deviceId, deviceName, platform, endpoints, online, nebflow.shared.DeviceKind.normalize(kind))
   }
 
   given Decoder[LoginResponse] = Decoder.instance { c =>
@@ -113,7 +133,8 @@ object NeblinkCodecs:
       networkId <- c.downField("networkId").as[String]
       deviceId <- c.downField("deviceId").as[String]
       peers <- c.downField("peers").as[Option[List[NeblinkPeerInfo]]].map(_.getOrElse(Nil))
-    yield LoginResponse(token, networkId, deviceId, peers)
+      clients = nebflow.shared.ClientDeviceInfo.decodeSnapshot(c)
+    yield LoginResponse(token, networkId, deviceId, peers, clients)
   }
 
   given Decoder[NeblinkUpdateTarget] = Decoder.instance { c =>
@@ -132,7 +153,9 @@ object NeblinkCodecs:
       // 旧 server 无此键 ⇒ None）。宽容解码：**挂账畸形（如 version 缺失）⇒ 折
       // None，绝不拖垮整条心跳**（收账失败 ≠ 心跳失败——名册同步是主业务）。
       val update = c.downField("update").downField("target").as[NeblinkUpdateTarget].toOption
-      HeartbeatResponse(peers, update)
+      // #5540: `clients` 快照与 peers 并列，全可选——缺键/畸形 ⇒ Nil，绝不失败。
+      val clients = nebflow.shared.ClientDeviceInfo.decodeSnapshot(c)
+      HeartbeatResponse(peers, update, clients)
     }
   }
 end NeblinkCodecs
@@ -322,6 +345,18 @@ class NeblinkClient(
   )
 
   @volatile private var sessionToken: Option[String] = sessionTokenOverride
+
+  /**
+   * #5540: most recent registered-client snapshot from the same login /
+   * heartbeat response that carried `peers`. Absent key ⇒ Nil. Kept as a
+   * side-channel so the public return types of login/discover stay unchanged;
+   * NeblinkDiscovery forwards it to NeblinkService.setClients on every
+   * successful cycle.
+   */
+  @volatile private var lastClientsSnapshot: List[nebflow.shared.ClientDeviceInfo] = Nil
+
+  /** #5540: latest clients snapshot observed from the server (empty until a login/heartbeat lands). */
+  def clientsSnapshot: List[nebflow.shared.ClientDeviceInfo] = lastClientsSnapshot
 
   /**
    * 统一传输幂等续传（§3.3 #2）：本进程内「亲眼见过」该服务端的
@@ -547,7 +582,10 @@ class NeblinkClient(
         case Right(respBody) =>
           decode[LoginResponse](respBody) match
             case Right(login) =>
-              IO { sessionToken = Some(login.token) } *>
+              IO {
+                sessionToken = Some(login.token)
+                lastClientsSnapshot = login.clients
+              } *>
                 logger.info(s"Logged into NebLink Server: ${login.peers.size} peer(s)") *>
                 // 🔴 relay-honest 批（2026-10-20）A 修 —— 会话铸造后的**唯一收口点**：
                 // 每次成功的设备登录/会话交换（本分支是全类唯一的 sessionToken 写点）
@@ -654,7 +692,10 @@ class NeblinkClient(
           sendRequest("POST", s"${config.url}/api/device/heartbeat", body, Some(token)).flatMap {
             case Right(respBody) =>
               decode[HeartbeatResponse](respBody) match
-                case Right(hb) => IO.pure(Right(HeartbeatOutcome(hb.peers, hb.update)))
+                case Right(hb) =>
+                  IO {
+                    lastClientsSnapshot = hb.clients
+                  }.as(Right(HeartbeatOutcome(hb.peers, hb.update, hb.clients)))
                 case Left(err) => IO.pure(Left(s"Decode error: ${err.getMessage}"))
             case Left(err) => IO.pure(Left(err))
           }
@@ -1789,7 +1830,8 @@ class NeblinkClient(
           platform = p.platform,
           address = urls.head,
           lastSeen = if p.online then System.currentTimeMillis() else 0L,
-          endpoints = urls
+          endpoints = urls,
+          kind = nebflow.shared.DeviceKind.normalize(Some(p.kind))
         )
       }
 

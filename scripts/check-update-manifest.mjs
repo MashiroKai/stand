@@ -17,7 +17,11 @@
 //      （64 位小写十六进制；缺/null/空 ⇒ `new-artifact-sha-required`；格式非法 ⇒
 //      `new-artifact-sha-format`）——旧账 installSh/installPs1 的 null 不受此条约束；
 //   ④ 引用完整性：ui.manifestUrl / 制品 url 必须是非空且格式合法的 https URL；
-//      ui.webFingerprint 非空；ui.sha256 必须是 64 位小写十六进制。
+//      ui.webFingerprint 非空（与官网同口径，无长度上限）；ui.sha256 必须是 64 位小写十六进制。
+//   ⑤ 与官网 schema 同判定的必填规则（#5540 对齐）：desktop win/mac 的 sizeBytes 与
+//      channel∈{stable,beta}；ios 的 buildNumber（非空 string 或非负整数；ios.sizeBytes
+//      不校验）；android 的 sizeBytes；desktop/mobile 组声明则至少一个平台；
+//      mirror.pointerTxt 为 https 且以 .txt 结尾；未知键忽略。
 //
 // 用法：
 //   node scripts/check-update-manifest.mjs                 # CI 静态档：跑 fixtures 正反例套件
@@ -105,10 +109,12 @@ function checkLegacyArtifact(errors, path, key, value) {
 }
 
 /**
- * 新增制品条目（desktop/mobile）：sha256 必须非空且合法（旧账 null 不算），url 为合法
- * https，sizeBytes 在场时必须为正整数。
+ * 新增制品条目的共用三项（对齐官网 `checkArtifact`）：
+ *   · url 为非空合法 https；
+ *   · sha256 必须非空且 64 位小写十六进制（旧账 null 不算）；
+ *   · sizeBytes 必须为正整数（desktop/android 必填；ios 官网不校验）。
  */
-function checkNewArtifact(errors, path, value) {
+function checkNewArtifactBase(errors, path, value, { requireSizeBytes }) {
   if (!isPlainObject(value)) {
     errors.push({ rule: 'artifact-shape', path, message: 'new artifact entry must be an object' });
     return;
@@ -120,15 +126,67 @@ function checkNewArtifact(errors, path, value) {
   } else if (typeof sha !== 'string' || !SHA256_RE.test(sha)) {
     errors.push({ rule: 'new-artifact-sha-format', path: `${path}.sha256`, message: 'sha256 must be 64 lowercase hex chars' });
   }
-  if (value.sizeBytes !== undefined) {
+  if (requireSizeBytes) {
     if (!Number.isInteger(value.sizeBytes) || value.sizeBytes <= 0 || value.sizeBytes >= Number.MAX_SAFE_INTEGER) {
-      errors.push({ rule: 'artifact-size', path: `${path}.sizeBytes`, message: 'sizeBytes must be a positive integer' });
+      errors.push({ rule: 'artifact-size', path: `${path}.sizeBytes`, message: 'sizeBytes is required and must be a positive integer' });
     }
   }
-  for (const field of ['version', 'channel', 'buildNumber']) {
-    if (value[field] !== undefined && (typeof value[field] !== 'string' || value[field].trim() === '')) {
-      errors.push({ rule: 'artifact-field', path: `${path}.${field}`, message: 'must be a non-empty string when present' });
+}
+
+/**
+ * desktop 组（对齐官网 `checkDesktopArtifact`）：
+ *   win/mac 在场项 = url + 必填 sha256 + 必填 sizeBytes + 必填 channel ∈ {stable, beta}；
+ *   组声明则至少声明 win / mac 之一（否则 `artifact-group-empty`）。
+ *   未知键（如 version）忽略 —— 与官网「unknown keys ignored」同一口径。
+ */
+function checkDesktopGroup(errors, path, value) {
+  let entries = 0;
+  for (const platform of NEW_ARTIFACT_PLATFORMS.desktop) {
+    const entry = value[platform];
+    if (entry === undefined) continue;
+    entries += 1;
+    const p = `${path}.${platform}`;
+    checkNewArtifactBase(errors, p, entry, { requireSizeBytes: true });
+    if (!isPlainObject(entry)) continue;
+    if (entry.channel !== 'stable' && entry.channel !== 'beta') {
+      errors.push({ rule: 'artifact-channel', path: `${p}.channel`, message: 'channel is required and must be "stable" or "beta"' });
     }
+  }
+  if (entries === 0) {
+    errors.push({ rule: 'artifact-group-empty', path, message: 'must declare at least one of win / mac' });
+  }
+}
+
+/**
+ * mobile 组（对齐官网 `checkMobileArtifact`）：
+ *   ios = url + 必填 sha256 + 必填 buildNumber（非空 string 或非负整数；官网不校验 ios.sizeBytes）；
+ *   android = url + 必填 sha256 + 必填 sizeBytes；
+ *   组声明则至少声明 ios / android 之一（否则 `artifact-group-empty`）。
+ */
+function checkMobileGroup(errors, path, value) {
+  let entries = 0;
+  const ios = value.ios;
+  if (ios !== undefined) {
+    entries += 1;
+    const p = `${path}.ios`;
+    checkNewArtifactBase(errors, p, ios, { requireSizeBytes: false });
+    if (isPlainObject(ios)) {
+      const bn = ios.buildNumber;
+      const okBn =
+        (typeof bn === 'string' && bn.trim() !== '') ||
+        (typeof bn === 'number' && Number.isInteger(bn) && bn >= 0);
+      if (!okBn) {
+        errors.push({ rule: 'artifact-build-number', path: `${p}.buildNumber`, message: 'buildNumber is required and must be a non-empty string or non-negative integer' });
+      }
+    }
+  }
+  const android = value.android;
+  if (android !== undefined) {
+    entries += 1;
+    checkNewArtifactBase(errors, `${path}.android`, android, { requireSizeBytes: true });
+  }
+  if (entries === 0) {
+    errors.push({ rule: 'artifact-group-empty', path, message: 'must declare at least one of ios / android' });
   }
 }
 
@@ -175,18 +233,15 @@ export function validateUpdateManifest(raw) {
     for (const key of OLD_ARTIFACT_KEYS) {
       if (raw.artifacts[key] !== undefined) checkLegacyArtifact(errors, `artifacts.${key}`, key, raw.artifacts[key]);
     }
-    // ── 新字段：客户端制品（新增条目 sha256 必填）───────────────────────
-    for (const [group, platforms] of Object.entries(NEW_ARTIFACT_PLATFORMS)) {
+    // ── 新字段：客户端制品（必填项对齐官网 schema；组声明至少一个平台）──
+    for (const [group, checkGroup] of [['desktop', checkDesktopGroup], ['mobile', checkMobileGroup]]) {
       const block = raw.artifacts[group];
       if (block === undefined) continue; // 新字段可选
       if (!isPlainObject(block)) {
         errors.push({ rule: 'artifact-shape', path: `artifacts.${group}`, message: 'must be an object' });
         continue;
       }
-      for (const platform of platforms) {
-        if (block[platform] === undefined) continue; // 同组平台条目可选
-        checkNewArtifact(errors, `artifacts.${group}.${platform}`, block[platform]);
-      }
+      checkGroup(errors, `artifacts.${group}`, block);
     }
   }
 
@@ -215,14 +270,25 @@ export function validateUpdateManifest(raw) {
     if (!isPlainObject(raw.ui)) {
       errors.push({ rule: 'ui-shape', path: 'ui', message: 'must be an object' });
     } else {
-      if (typeof raw.ui.webFingerprint !== 'string' || raw.ui.webFingerprint.trim() === '' || raw.ui.webFingerprint.length > 256) {
-        errors.push({ rule: 'ui-web-fingerprint', path: 'ui.webFingerprint', message: 'must be a non-empty string (<= 256 chars)' });
+      if (typeof raw.ui.webFingerprint !== 'string' || raw.ui.webFingerprint.trim() === '') {
+        errors.push({ rule: 'ui-web-fingerprint', path: 'ui.webFingerprint', message: 'must be a non-empty string' });
       }
       checkHttpsUrl(errors, 'ui-manifest-url', 'ui.manifestUrl', raw.ui.manifestUrl);
       if (raw.ui.sha256 === null || raw.ui.sha256 === undefined || typeof raw.ui.sha256 !== 'string' || !SHA256_RE.test(raw.ui.sha256)) {
         errors.push({ rule: 'ui-sha256', path: 'ui.sha256', message: 'must be 64 lowercase hex chars' });
       }
     }
+  }
+
+  // ── mirror（对齐官网：pointerTxt 必须 https 且以 .txt 结尾；缺席只告警）──
+  if (raw.mirror !== undefined) {
+    if (!isPlainObject(raw.mirror) || typeof raw.mirror.pointerTxt !== 'string') {
+      errors.push({ rule: 'mirror-pointer-txt', path: 'mirror.pointerTxt', message: 'must be a https URL string' });
+    } else {
+      checkHttpsUrl(errors, 'mirror-pointer-txt', 'mirror.pointerTxt', raw.mirror.pointerTxt, { suffix: '.txt' });
+    }
+  } else {
+    warnings.push('mirror: absent — legacy OSS txt fallback is unset');
   }
 
   return { ok: errors.length === 0, errors, warnings };

@@ -55,7 +55,8 @@ private[gateway] object UpdateCheckRoutes:
           case other => other
       case "mobile-client" =>
         p match
-          case "iphone" | "ipados" | "ios" => "ios"
+          // #5540: iPad 别名补入（官网手机端平台面 ios/android）。
+          case "iphone" | "ipad" | "ipados" | "ios" => "ios"
           case other => other
       case _ => p
 
@@ -122,15 +123,22 @@ private[gateway] object UpdateCheckRoutes:
         val ui = m.ui
         val artifact = lookupArtifact(m, kind, platform)
         val missing = List.newBuilder[String]
+        // #5540：sizeBytes 必填面与官网 schema 对齐——desktop（win/mac）与 android 必填；
+        // ios 官网不校验 sizeBytes（缺失不算不完整）。
+        val sizeRequired = kind == "desktop-client" || platform == "android"
         if artifact.isEmpty then missing += s"artifacts.${if kind == "desktop-client" then "desktop" else "mobile"}.$platform"
         artifact.foreach { a =>
           if a.url.isEmpty then missing += "url"
           if a.sha256.isEmpty then missing += "sha256"
+          // 缺失 ⇒ manifest-incomplete；在场非法（sizeBytesInvalid）走下方 verify-failed。
+          if sizeRequired && a.sizeBytes.isEmpty && !a.sizeBytesInvalid then missing += "sizeBytes"
         }
         if ui.isEmpty then missing += "ui"
         ui.foreach { u =>
           if u.webFingerprint.isEmpty then missing += "ui.webFingerprint"
           if u.manifestUrl.isEmpty then missing += "ui.manifestUrl"
+          // #5540：ui.sha256 纳入 missing（缺 ⇒ 不完整，不静默放过）。
+          if u.sha256.isEmpty then missing += "ui.sha256"
         }
         val miss = missing.result()
         val manifestJson = Json.obj(
@@ -171,7 +179,7 @@ private[gateway] object UpdateCheckRoutes:
           val invalidReasons = List.newBuilder[String]
           if !validHttpsUrl(a.url.getOrElse("")) then invalidReasons += "artifact.url"
           if !Sha256Re.matches(a.sha256.getOrElse("")) then invalidReasons += "artifact.sha256"
-          if a.sizeBytesInvalid then invalidReasons += "artifact.sizeBytes"
+          if sizeRequired && a.sizeBytesInvalid then invalidReasons += "artifact.sizeBytes"
           val u = ui.get
           if !validHttpsUrl(u.manifestUrl.getOrElse("")) then invalidReasons += "ui.manifestUrl"
           u.sha256.foreach { s => if !Sha256Re.matches(s) then invalidReasons += "ui.sha256" }

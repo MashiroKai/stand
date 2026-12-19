@@ -10,7 +10,7 @@
 
 import { test, expect } from '@playwright/test';
 import {
-  ENGINE_VERSION, WINDOW_MIN, OUTDATED_VERSION,
+  ENGINE_VERSION, WINDOW_MIN, OUTDATED_VERSION, ROSTER,
   installAppStubs, waitHandshake, waitLoggedIn,
 } from '../scripts/lib/ver-sync-fixture.mjs';
 
@@ -180,6 +180,27 @@ test.describe('段 1 版本握手 / 只读降级（桌面 1440）', () => {
     await page.waitForTimeout(250);
     const afterSwitch = await page.evaluate(async () => (await import('/js/deviceSwitch.js')).getDeviceList().current.id);
     expect(afterSwitch).toBe('dev-nokind');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('C2. 旧网关（status 无 clients 键）⇒ 客户端分组空、引擎行照常、不崩', async ({ page }) => {
+    const { clients: _omit, ...legacyRoster } = ROSTER;
+    const { boot, pageErrors } = await installAppStubs(page, {
+      ownVersion: ENGINE_VERSION, healthMode: 'new', roster: legacyRoster,
+    });
+    await boot();
+    await waitLoggedIn(page);
+    const state = await page.evaluate(async () => {
+      const st = (await import('/js/neblink.js')).getNeblinkState();
+      return { clients: st.clients, peers: st.peers.length };
+    });
+    expect(state.clients).toEqual([]);
+    await page.locator('#activity-avatar').click();
+    await page.waitForSelector('.fm-context-menu');
+    const menu = page.locator('.fm-context-menu');
+    await expect(menu.locator('[data-device-kind="engine"]')).toHaveCount(3);
+    await expect(menu.locator('.fm-context-menu-header', { hasText: '桌面客户端' })).toHaveCount(0);
+    await expect(menu.locator('.fm-context-menu-header', { hasText: '手机端' })).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });

@@ -31,6 +31,8 @@ import { lookupAvatar, rememberAvatarProfile, lastKnownAvatarProfile, forgetAvat
 let neblinkState = {
   device: null,
   peers: [],
+  // #5540：服务端「已登记客户端设备」快照（桌面/手机），与 peers 并列；旧网关无此键 ⇒ 空数组。
+  clients: [],
   paired: false,
   pairing: false,
   enrollMsg: '',
@@ -321,6 +323,21 @@ export async function fetchNeblinkStatus() {
         // 段 1 ④（加法字段）：kind/version 原样透传；缺省由 deviceKinds 归一成 engine。
         kind: typeof p.kind === 'string' ? p.kind : '',
         version: typeof p.version === 'string' ? p.version : (typeof p.clientVersion === 'string' ? p.clientVersion : '')
+      }));
+    // #5540（三车道契约）：已登记客户端设备全量快照，每项
+    // `{deviceId, deviceName, kind, platform, version, channel, online, lastSeen}`。
+    // 旧网关无 clients 键 ⇒ 空数组；字段全可选，缺省不崩（kind 由 deviceKinds 归一）。
+    neblinkState.clients = (Array.isArray(data.clients) ? data.clients : [])
+      .filter(c => c && typeof c.deviceId === 'string' && c.deviceId)
+      .map(c => ({
+        deviceId: c.deviceId,
+        deviceName: typeof c.deviceName === 'string' ? c.deviceName : c.deviceId,
+        kind: typeof c.kind === 'string' ? c.kind : '',
+        platform: typeof c.platform === 'string' ? c.platform : '',
+        version: typeof c.version === 'string' ? c.version : '',
+        channel: typeof c.channel === 'string' ? c.channel : '',
+        online: typeof c.online === 'boolean' ? c.online : null,
+        lastSeen: Number.isFinite(Number(c.lastSeen)) ? Number(c.lastSeen) : null,
       }));
 
     // ①opt-A3：relay 隧道状态（本批新增字段，加法语义——老网关缺该字段 ⇒ null，

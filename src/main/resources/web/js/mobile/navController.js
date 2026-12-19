@@ -438,14 +438,15 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
   };
 
   const renderRows = () => {
-    const { current, peers } = getDeviceList();
-    const all = [...(current ? [current] : []), ...peers];
-    const grouped = groupDevices(all);
+    const { current, peers, clients } = getDeviceList();
+    const engineGrouped = groupDevices([...(current ? [current] : []), ...peers]);
     // 裁定②（作者 2026-12-12 16:25 拍板）：引擎清单只显示 **本机 + 在线对端**；离线与
     // 未知对端整行不渲染。只剩本机时照常出本机行，零空态文案。
-    const devices = grouped[DEVICE_KIND.ENGINE].filter((d) => d.current || d.online === true);
-    const desktopClients = grouped[DEVICE_KIND.DESKTOP];
-    const mobileClients = grouped[DEVICE_KIND.MOBILE];
+    const devices = engineGrouped[DEVICE_KIND.ENGINE].filter((d) => d.current || d.online === true);
+    // #5540：桌面/手机客户端分组改读 status.clients 快照（引擎行仍读 peers）。
+    const clientGrouped = groupDevices(clients);
+    const desktopClients = clientGrouped[DEVICE_KIND.DESKTOP];
+    const mobileClients = clientGrouped[DEVICE_KIND.MOBILE];
     list.replaceChildren();
     if (!devices.length && !desktopClients.length && !mobileClients.length) {
       list.appendChild(createStandMenuRow({ value: '', label: t('profile.deviceNone'), disabled: true }));

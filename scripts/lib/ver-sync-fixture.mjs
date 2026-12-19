@@ -24,7 +24,12 @@ const MIME = {
   '.ttf': 'font/ttf', '.webmanifest': 'application/manifest+json',
 };
 
-/** `/api/neblink/status` 夹具：engine / desktop-client / mobile-client 三类 + 缺 kind 旧数据。 */
+/**
+ * `/api/neblink/status` 夹具（#5540 三车道契约）：
+ *   · peers = 引擎对端（含缺 kind 旧数据 / 离线引擎）；
+ *   · clients = 已登记客户端设备全量快照（桌面 / 手机，字段 `{deviceId, deviceName, kind,
+ *     platform, version, channel, online, lastSeen}`）。
+ */
 export const ROSTER = {
   loggedIn: true,
   enrollIsolated: true,
@@ -35,10 +40,12 @@ export const ROSTER = {
     { deviceId: 'dev-studio', deviceName: 'Studio-M2', platform: 'darwin', online: true, directOnline: true, kind: 'engine', version: ENGINE_VERSION },
     { deviceId: 'dev-nokind', deviceName: 'Old-Peer', platform: 'linux', online: true, directOnline: true },
     { deviceId: 'dev-offline-engine', deviceName: 'Sleep-PC', platform: 'windows', online: false, directOnline: false, kind: 'engine' },
-    { deviceId: 'dev-desktop-win', deviceName: 'Office-Desktop', platform: 'windows', online: true, kind: 'desktop-client', version: '2026.12.18' },
-    { deviceId: 'dev-desktop-mac', deviceName: 'Design-Mac', platform: 'darwin', online: false, kind: 'desktop-client', version: '2026.12.17' },
-    { deviceId: 'dev-phone-ios', deviceName: 'Mashiro-iPhone', platform: 'ios', online: true, kind: 'mobile-client', version: '2026.12.18' },
-    { deviceId: 'dev-phone-android', deviceName: 'Pixel-9', platform: 'android', online: false, kind: 'mobile-client', version: '2026.12.16' },
+  ],
+  clients: [
+    { deviceId: 'dev-desktop-win', deviceName: 'Office-Desktop', kind: 'desktop-client', platform: 'windows', version: '2026.12.18', channel: 'stable', online: true, lastSeen: 1766000000000 },
+    { deviceId: 'dev-desktop-mac', deviceName: 'Design-Mac', kind: 'desktop-client', platform: 'darwin', version: '2026.12.17', channel: 'beta', online: false, lastSeen: 1765900000000 },
+    { deviceId: 'dev-phone-ios', deviceName: 'Mashiro-iPhone', kind: 'mobile-client', platform: 'ios', version: '2026.12.18', channel: 'stable', online: true, lastSeen: 1766000000000 },
+    { deviceId: 'dev-phone-android', deviceName: 'Pixel-9', kind: 'mobile-client', platform: 'android', version: '2026.12.16', channel: 'stable', online: false, lastSeen: 1765800000000 },
   ],
 };
 
@@ -72,12 +79,13 @@ export function healthBody(reportedHeader, healthMode) {
 /**
  * 给 page 装静默桩（static + /api + WS）。返回 { outbox, pageErrors, boot }。
  * @param {import('playwright-core').Page} page
- * @param {{ ownVersion?: string, healthMode?: 'new'|'legacy'|'none', locale?: string }} opts
+ * @param {{ ownVersion?: string, healthMode?: 'new'|'legacy'|'none', locale?: string, roster?: object }} opts
  */
 export async function installAppStubs(page, opts = {}) {
   const ownVersion = opts.ownVersion ?? ENGINE_VERSION;
   const healthMode = opts.healthMode ?? 'new';
   const locale = opts.locale ?? 'zh-CN';
+  const roster = opts.roster ?? ROSTER;
   const outbox = [];
   const pageErrors = [];
   let wsRef = null;
@@ -118,7 +126,7 @@ export async function installAppStubs(page, opts = {}) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     }
     if (p === '/api/neblink/status') {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ROSTER) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(roster) });
     }
     if (p.startsWith('/api/')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });

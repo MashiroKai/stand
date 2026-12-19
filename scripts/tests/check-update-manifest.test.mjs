@@ -59,3 +59,72 @@ test('sha256 mismatch on a new artifact is rejected with the format rule', () =>
   assert.equal(result.ok, false);
   assert.deepEqual(result.errors.map((e) => e.rule), ['new-artifact-sha-format']);
 });
+
+test('ios buildNumber accepts non-negative integer too (官网同口径)；ios 不校验 sizeBytes', () => {
+  const raw = JSON.parse(readFileSync(join(FIX, 'valid-full.json'), 'utf8'));
+  raw.artifacts.mobile.ios.buildNumber = 42;
+  delete raw.artifacts.mobile.ios.sizeBytes;
+  assert.equal(validateUpdateManifest(raw).ok, true);
+});
+
+test('desktop sizeBytes / channel are required (对齐官网)', () => {
+  const raw = JSON.parse(readFileSync(join(FIX, 'valid-full.json'), 'utf8'));
+  delete raw.artifacts.desktop.win.sizeBytes;
+  delete raw.artifacts.desktop.mac.channel;
+  const result = validateUpdateManifest(raw);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errors.map((e) => e.rule).sort(), ['artifact-channel', 'artifact-size']);
+});
+
+test('unknown artifact keys are ignored (官网 schema 加法兼容)', () => {
+  const raw = JSON.parse(readFileSync(join(FIX, 'valid-full.json'), 'utf8'));
+  raw.artifacts.desktop.win.futureField = { anything: true };
+  raw.artifacts.mobile.ios.extra = 'ignored';
+  assert.equal(validateUpdateManifest(raw).ok, true);
+});
+
+test('交叉样例回归：对账里的 valid-full / valid-no-ui / valid-legacy 与官网同判定（均 valid）', () => {
+  for (const name of ['valid-full.json', 'valid-no-ui.json', 'valid-legacy.json']) {
+    const raw = JSON.parse(readFileSync(join(FIX, name), 'utf8'));
+    assert.equal(validateUpdateManifest(raw).ok, true, `${name} must pass under aligned schema`);
+  }
+});
+
+/** 若本机存在官网 schema 原件（只读），对全部夹具 + 真实清单做同判定回归；不存在则跳过。 */
+const WEBSITE_SCHEMA_CANDIDATES = [
+  process.env.UPDATES_SCHEMA_WEBSITE,
+  'D:/stand/website/.stand/worktrees/app-stage1-device-kind-20261219/lib/updates-manifest-schema.mjs',
+  'D:/stand/website/lib/updates-manifest-schema.mjs',
+].filter(Boolean);
+const websiteManifestCandidates = [
+  'D:/stand/website/.stand/worktrees/app-stage1-device-kind-20261219/public/updates/manifest.json',
+  'D:/stand/website/.stand/worktrees/app-stage1-device-kind-20261219/public/updates/manifest-beta.json',
+].filter((p) => {
+  try { readFileSync(p); return true; } catch { return false; }
+});
+
+test('交叉判定：stand 校验器与官网 schema 对同一份清单给出相同 ok 判定', async (t) => {
+  let website = null;
+  for (const p of WEBSITE_SCHEMA_CANDIDATES) {
+    try {
+      website = await import(new URL(`file:///${p.replace(/\\/g, '/')}`).href);
+      break;
+    } catch { /* try next */ }
+  }
+  if (!website || typeof website.validateUpdateManifest !== 'function') {
+    t.skip('website updates-manifest-schema.mjs not available on this host');
+    return;
+  }
+  const samples = [];
+  for (const name of Object.keys(expected)) {
+    samples.push([name, JSON.parse(readFileSync(join(FIX, name), 'utf8'))]);
+  }
+  for (const p of websiteManifestCandidates) {
+    samples.push([p, JSON.parse(readFileSync(p, 'utf8'))]);
+  }
+  for (const [name, raw] of samples) {
+    const a = validateUpdateManifest(raw);
+    const b = website.validateUpdateManifest(raw);
+    assert.equal(a.ok, b.ok, `${name}: stand ok=${a.ok} vs website ok=${b.ok}; stand errors=${JSON.stringify(a.errors)}; website errors=${JSON.stringify(b.errors)}`);
+  }
+});

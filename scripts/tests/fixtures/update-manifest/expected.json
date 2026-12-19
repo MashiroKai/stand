@@ -15,5 +15,13 @@
   "invalid-ui-bad-sha.json": { "ok": false, "rule": "ui-sha256" },
   "invalid-ui-empty-fingerprint.json": { "ok": false, "rule": "ui-web-fingerprint" },
   "invalid-protocol-version.json": { "ok": false, "rule": "protocol-version" },
-  "invalid-min-client-version.json": { "ok": false, "rule": "min-client-version" }
+  "invalid-min-client-version.json": { "ok": false, "rule": "min-client-version" },
+  "invalid-desktop-channel.json": { "ok": false, "rule": "artifact-channel" },
+  "invalid-desktop-missing-size.json": { "ok": false, "rule": "artifact-size" },
+  "invalid-desktop-group-empty.json": { "ok": false, "rule": "artifact-group-empty" },
+  "invalid-ios-missing-build-number.json": { "ok": false, "rule": "artifact-build-number" },
+  "invalid-android-missing-size.json": { "ok": false, "rule": "artifact-size" },
+  "invalid-mobile-group-empty.json": { "ok": false, "rule": "artifact-group-empty" },
+  "invalid-mirror-pointer.json": { "ok": false, "rule": "mirror-pointer-txt" },
+  "invalid-mirror-pointer-suffix.json": { "ok": false, "rule": "mirror-pointer-txt" }
 }

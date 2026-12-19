@@ -62,12 +62,23 @@ class ClientVersionWindowSpec extends FunSuite:
       .getLogger("stand.gateway.ClientVersionHandshake")
       .asInstanceOf[ch.qos.logback.classic.Logger]
 
-  test("fallback window: 读不到清单 ⇒ 缺省 = 引擎自身版本（协议号基线 1）") {
+  test("policyFloor: 最近 2 个次版本政策推导下界 = 上一个次版本的 .0") {
+    assertEquals(ClientVersionHandshake.policyFloor("2026.12.15-beta.1"), Some("2026.11.0"))
+    assertEquals(ClientVersionHandshake.policyFloor("2026.12.20"), Some("2026.11.0"))
+    assertEquals(ClientVersionHandshake.policyFloor("v2026.3.7"), Some("2026.2.0"))
+    assertEquals(ClientVersionHandshake.policyFloor("dev"), None)
+    assertEquals(ClientVersionHandshake.policyFloor("2026"), None)
+  }
+
+  test("fallback window: 读不到清单 ⇒ 政策兜底下界（不是引擎版本本身），协议号基线 1") {
+    val expectedFloor = ClientVersionHandshake.policyFloor(EngineVersion.string)
+      .getOrElse(EngineVersion.string)
     val w = ClientVersionHandshake.windowFromManifest(None)
-    assertEquals(w.minClientVersion, EngineVersion.string)
+    assertEquals(w.minClientVersion, expectedFloor)
+    assertNotEquals(w.minClientVersion, EngineVersion.string, "兜底不得比政策更严（不得退回引擎版本）")
     assertEquals(w.minCompatibleEngine, EngineVersion.string)
     assertEquals(w.protocolVersion, 1)
-    assertEquals(w.minorVersions, None)
+    assertEquals(w.minorVersions, ClientVersionHandshake.minorSpan(expectedFloor, EngineVersion.string))
     assertEquals(w, ClientVersionHandshake.fallbackWindow)
   }
 
@@ -92,7 +103,7 @@ class ClientVersionWindowSpec extends FunSuite:
     assertEquals(w.minorVersions, ClientVersionHandshake.minorSpan("2026.11.1", EngineVersion.string))
   }
 
-  test("manifest missing minClientVersion ⇒ floor falls back to engine version, protocol still read") {
+  test("manifest missing minClientVersion ⇒ floor derived by compatibility policy, protocol still read") {
     val m = ReleaseManifest(
       channel = "stable",
       version = "2099.12.20",
@@ -107,9 +118,38 @@ class ClientVersionWindowSpec extends FunSuite:
       minClientVersion = None
     )
     val w = ClientVersionHandshake.windowFromManifest(Some(m))
-    assertEquals(w.minClientVersion, EngineVersion.string)
+    assertEquals(w.minClientVersion, ClientVersionHandshake.derivedFloor)
+    assertEquals(w.minClientVersion, ClientVersionHandshake.policyFloor(EngineVersion.string).getOrElse(EngineVersion.string))
     assertEquals(w.minCompatibleEngine, "2026.10.1")
     assertEquals(w.protocolVersion, 4)
+  }
+
+  test("policy window: 上一/当前次版本内的客户端不提示，更早的次版本提示（仍不硬拦）") {
+    val floor = ClientVersionHandshake.derivedFloor // 引擎 2026.12.x ⇒ 2026.11.0
+    val w = ClientVersionHandshake.fallbackWindow
+    assertEquals(w.minClientVersion, floor)
+    for v <- List("2026.11.0", "2026.11.5", EngineVersion.string) do
+      assertEquals(
+        ClientVersionHandshake.compatJson(Some(v), w).hcursor.downField("upgrade").as[Boolean].toOption,
+        Some(false),
+        s"政策窗口内不得提示: $v"
+      )
+    for v <- List("2026.10.31", "2026.9.1") do
+      assertEquals(
+        ClientVersionHandshake.compatJson(Some(v), w).hcursor.downField("upgrade").as[Boolean].toOption,
+        Some(true),
+        s"超窗只提示: $v"
+      )
+  }
+
+  test("client version higher than manifest version stays in-window (只按低于下界判超窗)") {
+    // 例：beta 客户端（高于正式清单 version）连到读正式清单的引擎 —— 仍按窗口内处理。
+    val w = ClientVersionHandshake.CompatWindow("2026.11.0", 1, "2026.11.0", Some(1))
+    for v <- List("2026.12.20-beta.1", EngineVersion.string, "2027.1.1", "9999.9999.9") do
+      val c = ClientVersionHandshake.compatJson(Some(v), w).hcursor
+      assertEquals(c.downField("upgrade").as[Boolean].toOption, Some(false), s"高于最新版不得判超窗: $v")
+      assertEquals(ClientVersionHandshake.isOutdated(v, w), false, s"isOutdated must only flag below-floor: $v")
+    assertEquals(ClientVersionHandshake.isOutdated("2026.10.31", w), true)
   }
 
   test("compatJson: out-of-window ⇒ upgrade=true + protocol/window readouts consistent") {
@@ -166,7 +206,7 @@ class ClientVersionWindowSpec extends FunSuite:
     ClientVersionHandshake.resetCompatWindowCache()
   }
 
-  test("manifest unreachable: fallback to engine version, ONE INFO line per URL (no WARN/ERROR)") {
+  test("manifest unreachable: fallback to policy floor, ONE INFO line per URL (no WARN/ERROR)") {
     val url = "file:///nonexistent-stage1/stage1-manifest.json"
     val lbLogger = handshakeLogger
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
@@ -179,15 +219,41 @@ class ClientVersionWindowSpec extends FunSuite:
         val w2 = ClientVersionHandshake.fetchWindow(false).unsafeRunSync()
         assertEquals(w1, ClientVersionHandshake.fallbackWindow)
         assertEquals(w2, ClientVersionHandshake.fallbackWindow)
+        assertEquals(w1.minClientVersion, ClientVersionHandshake.derivedFloor)
         val hits = appender.list.asScala.toList.filter(_.getLoggerName == "stand.gateway.ClientVersionHandshake")
         assertEquals(hits.size, 1, s"same URL logs fallback once, got=${hits.map(_.getFormattedMessage)}")
         assertEquals(hits.head.getLevel, ch.qos.logback.classic.Level.INFO)
-        assert(hits.head.getFormattedMessage.contains(s"falling back to engine version ${EngineVersion.string}"))
+        assert(
+          hits.head.getFormattedMessage.contains(
+            s"falling back to compatibility policy lower bound ${ClientVersionHandshake.derivedFloor}"
+          ),
+          hits.head.getFormattedMessage
+        )
+        assert(hits.head.getFormattedMessage.contains("minorSpan="), "minorSpan 读数进日志一行")
         assert(!appender.list.asScala.exists(_.getLevel.isGreaterOrEqual(ch.qos.logback.classic.Level.WARN)))
       }
     finally
       lbLogger.detachAppender(appender)
       ClientVersionHandshake.resetCompatWindowCache()
+  }
+
+  test("channel: 引擎自报 beta 通道 ⇒ 清单选择 beta（prewarm/currentWindow 同源），可显式注入 beta 清单 URL") {
+    assertEquals(ClientVersionHandshake.usesBetaManifest, EngineVersion.channel == "beta")
+    val stableUrl = writeFixture(manifestJson(minClient = "2026.10.1", protocol = 2, minEngine = "2026.10.1"))
+    val betaUrl = writeFixture(manifestJson(minClient = "2026.11.1", protocol = 5, minEngine = "2026.11.1"))
+    withProps(
+      manifestProp -> stableUrl,
+      "nebflow.updates.manifestBetaUrl" -> betaUrl
+    ) {
+      ClientVersionHandshake.resetCompatWindowCache()
+      val stable = ClientVersionHandshake.fetchWindow(false).unsafeRunSync()
+      assertEquals(stable.protocolVersion, 2)
+      assertEquals(stable.minClientVersion, "2026.10.1")
+      val beta = ClientVersionHandshake.fetchWindow(true).unsafeRunSync()
+      assertEquals(beta.protocolVersion, 5)
+      assertEquals(beta.minClientVersion, "2026.11.1")
+    }
+    ClientVersionHandshake.resetCompatWindowCache()
   }
 
   test("readout without header: old shell gets upgrade=true, reported:null, no log line") {
@@ -201,7 +267,7 @@ class ClientVersionWindowSpec extends FunSuite:
       val c = json.hcursor.downField(ClientVersionHandshake.Key)
       assertEquals(c.downField("reported").focus, Some(Json.Null))
       assertEquals(c.downField("upgrade").as[Boolean].toOption, Some(true))
-      assertEquals(c.downField("min").as[String].toOption, Some(EngineVersion.string))
+      assertEquals(c.downField("min").as[String].toOption, Some(ClientVersionHandshake.fallbackWindow.minClientVersion))
       assertEquals(appender.list.size, 0, "no header ⇒ zero handshake log lines")
     finally
       lbLogger.detachAppender(appender)

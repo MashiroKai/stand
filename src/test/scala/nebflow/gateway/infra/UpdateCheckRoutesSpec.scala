@@ -131,7 +131,7 @@ class UpdateCheckRoutesSpec extends FunSuite:
            "win": { "url": "$winUrl", "sha256": "$winSha", "sizeBytes": 5000, "version": "$version", "channel": "stable" }
          },
          "mobile": {
-           "ios": { "url": "https://mystand.space/updates/mobile/stand.ipa", "sha256": "$ValidSha", "sizeBytes": 4000 }$android
+           "ios": { "url": "https://mystand.space/updates/mobile/stand.ipa", "sha256": "$ValidSha", "sizeBytes": 4000, "buildNumber": "1" }$android
          }
        }
      }"""
@@ -218,6 +218,36 @@ class UpdateCheckRoutesSpec extends FunSuite:
     val noUi = UpdateCheckRoutes.evaluate(Some(manifest(ui = None)), "desktop-client", "2026.12.20", Some("wf-1"), "win")
     assertEquals(noUi.verdict, "manifest-incomplete")
     assert(noUi.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("ui")))
+
+    // #5540：missing 纳入 ui.sha256 与 sizeBytes（desktop/android 必填；ios 不要求）。
+    val noUiSha = UpdateCheckRoutes.evaluate(
+      Some(manifest(ui = Some(UiOk.copy(sha256 = None)))),
+      "desktop-client", "2026.12.20", Some("wf-1"), "win"
+    )
+    assertEquals(noUiSha.verdict, "manifest-incomplete")
+    assert(noUiSha.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("ui.sha256")))
+
+    val noSize = UpdateCheckRoutes.evaluate(
+      Some(manifest(desktopWin = Some(winArtifact(sizeBytes = None)))),
+      "desktop-client", "2026.12.20", Some("wf-1"), "win"
+    )
+    assertEquals(noSize.verdict, "manifest-incomplete")
+    assert(noSize.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("sizeBytes")))
+
+    val noAndroidSize = UpdateCheckRoutes.evaluate(
+      Some(manifest(desktopWin = None, mobileIos = None).copy(
+        mobileArtifacts = Map("android" -> winArtifact(sizeBytes = None))
+      )),
+      "mobile-client", "2026.12.20", Some("wf-1"), "android"
+    )
+    assertEquals(noAndroidSize.verdict, "manifest-incomplete")
+    assert(noAndroidSize.json.hcursor.downField("missing").as[List[String]].toOption.exists(_.contains("sizeBytes")))
+
+    val iosNoSize = UpdateCheckRoutes.evaluate(
+      Some(manifest(desktopWin = None, mobileIos = Some(winArtifact(sizeBytes = None)))),
+      "mobile-client", "2026.12.20", Some("wf-1"), "ios"
+    )
+    assertEquals(iosNoSize.verdict, "up-to-date", "ios 的 sizeBytes 非必填（对齐官网 schema）")
   }
 
   test("verdict verify-failed: sha256 mismatch / bad url / bad size / bad ui sha256") {
@@ -299,6 +329,17 @@ class UpdateCheckRoutesSpec extends FunSuite:
       val jm = bodyJson(mobile)
       assertEquals(verdictOf(jm), Some("update-available"))
       assertEquals(jm.hcursor.downField("platform").as[String].toOption, Some("ios"), "iPhone alias ⇒ ios")
+
+      // #5540：ipad 别名 ⇒ ios。
+      val ipad = app(req(Json.obj(
+        "kind" -> Json.fromString("mobile-client"),
+        "version" -> Json.fromString("2026.12.19"),
+        "platform" -> Json.fromString("iPad")
+      ))).unsafeRunSync()
+      assertEquals(ipad.status, Status.Ok)
+      val jp = bodyJson(ipad)
+      assertEquals(jp.hcursor.downField("platform").as[String].toOption, Some("ios"), "iPad alias ⇒ ios")
+      assertEquals(verdictOf(jp), Some("update-available"))
     }
   }
 
