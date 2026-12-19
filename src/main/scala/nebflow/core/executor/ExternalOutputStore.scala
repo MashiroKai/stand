@@ -49,6 +49,8 @@ object ExternalOutputStore:
   private final case class Entry(
     buffer: BgTaskOutputBuffer,
     process: Option[Process],
+    /** #5497：spawn 追踪器——取消时按指纹/子孙集合收尾（外置执行器可能起壳/子进程）。 */
+    tracker: Option[nebflow.core.util.ProcessTree.TreeTracker] = None,
     status: String, // running | completed | failed | blocked | cancelled
     startedAtMs: Long,
     finishedAtMs: Option[Long],
@@ -94,6 +96,7 @@ object ExternalOutputStore:
           val reset = e.copy(
             buffer = new BgTaskOutputBuffer(nebflow.core.tools.BgTaskOutputStore.CapBytes),
             process = None,
+            tracker = None,
             status = "running",
             startedAtMs = System.currentTimeMillis(),
             finishedAtMs = None,
@@ -134,11 +137,12 @@ object ExternalOutputStore:
       case _ => IO.pure(false))
 
   def attachProcessForRun(id: String, runId: String, process: Process): IO[Unit] =
+    val tracker = nebflow.core.util.ProcessTree.newTracker(process)
     entries
       .modify { current =>
         current.get(id) match
           case Some(entry) if entry.runId.contains(runId) && entry.status == "running" =>
-            (current.updated(id, entry.copy(process = Some(process))), true)
+            (current.updated(id, entry.copy(process = Some(process), tracker = Some(tracker))), true)
           case _ => (current, false)
       }
       .flatMap(attached => IO.raiseUnless(attached)(new IllegalStateException("Stale process attachment")))
@@ -162,9 +166,10 @@ object ExternalOutputStore:
         case _ => current
     }
 
-  /** attach 进程句柄（cancel 杀进程树的靶点）。 */
+  /** attach 进程句柄（cancel 杀进程树的靶点）。#5497：同点装配 tracker。 */
   def attachProcess(id: String, p: Process): IO[Unit] =
-    entries.update(m => m.updatedWith(id)(_.map(_.copy(process = Some(p)))))
+    val tracker = nebflow.core.util.ProcessTree.newTracker(p)
+    entries.update(m => m.updatedWith(id)(_.map(e => e.copy(process = Some(p), tracker = Some(tracker)))))
 
   /** 流面取到 CLI 会话 id 时回写（续聊锚点；首个胜出，不覆盖）。 */
   def setCliSession(id: String, cliSessionId: String): IO[Unit] =
@@ -270,9 +275,12 @@ object ExternalOutputStore:
     entries.get.flatMap { m =>
       m.get(id) match
         case Some(e) if e.status == "running" =>
-          e.process match
-            case Some(p) => nebflow.core.util.ProcessTree.killProcessTree(p).as(true)
-            case None => IO.pure(false)
+          e.tracker match
+            case Some(t) => nebflow.core.util.ProcessTree.killTracked(t).as(true)
+            case None =>
+              e.process match
+                case Some(p) => nebflow.core.util.ProcessTree.killProcessTree(p).as(true)
+                case None => IO.pure(false)
         case _ => IO.pure(false)
     }
 
