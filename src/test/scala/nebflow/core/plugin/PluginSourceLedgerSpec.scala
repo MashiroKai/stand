@@ -29,22 +29,17 @@ class PluginSourceLedgerSpec extends FunSuite:
   private var home: os.Path = os.Path("/tmp")
   private val fixtureRoot: os.Path = os.pwd / "target" / "plugin-source-ledger"
 
-  /** git loose object 在 Windows 上是只读文件，NIO delete 报 AccessDenied——先递归置可写再删
-    * （beforeAll/afterAll 共用：二次跑 spec 必须能清掉上一次的 leftover，不吞异常）。 */
-  private def forceRemoveAll(path: os.Path): Unit =
-    if os.exists(path) then
-      os.walk(path).foreach { p =>
-        val f = p.toNIO
-        if Files.isRegularFile(f) then f.toFile.setWritable(true)
-      }
-      os.remove.all(path)
+  // 台账 #5580：git loose object 在 Windows 上是只读文件，os.remove.all 报 AccessDenied——
+  // 正常跑完 afterAll 也会静默留夹具，同树第二次跑 beforeAll 必炸。beforeAll/afterAll
+  // 共用测试侧规范助手 ForceRemove.removeAll（先递归清 DOS 只读位再删，删除阶段 fail-loud）。
+  private def cleanFixtureRoot(): Unit = nebflow.ForceRemove.removeAll(fixtureRoot)
 
   override def beforeAll(): Unit =
     prevRoot = PathUtil.dataRoot
     home = os.Path(Files.createTempDirectory("nb-plugin-source-ledger"))
     PathUtil.setDataRoot(home)
     os.makeDir.all(home / "plugins")
-    forceRemoveAll(fixtureRoot)
+    cleanFixtureRoot()
     os.makeDir.all(fixtureRoot)
     PluginRegistry.invalidateCache()
     PluginRegistry.resetProvenanceBackfillGate()
@@ -55,7 +50,7 @@ class PluginSourceLedgerSpec extends FunSuite:
     PathUtil.setDataRoot(prevRoot)
     try os.remove.all(home)
     catch case _: Exception => ()
-    forceRemoveAll(fixtureRoot)
+    cleanFixtureRoot()
 
   // ── 夹具 ──────────────────────────────────────────────────
 
