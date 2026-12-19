@@ -1,3 +1,38 @@
+# Worktree Manifest — 独立App段2M手机端套壳（iOS 优先）
+
+---
+
+# 以下为基线 `feat/base`（ecd4b475d）自带的历史 Manifest 原文（5429 先例：逐任务流程文档并存，未经改写）
+
+
+- Branch: `feat/app-stage2m-mobile-shell-20261220`（worktree `.stand/worktrees/app-stage2m-mobile-shell-20261220`，基线 `feat/base` @ `ecd4b475d`；未合入、未 push）
+- Task: 作者 2026-12-20 00:55「手机端同步推进」→ 01:11 改令「优先 iOS 我是 iOS 我要先用上」+ AskHost 代答③（不装 Android SDK）
+- Scope: `mobile/` 手机端壳工程（Capacitor 7）：壳启动页（引擎地址 + health 检测 + 版本信息位 + 检查更新）、连接判定核心（与桌面 `desktop/src-tauri/src/engine.rs` 同语义，node --test 12/12）、iOS 平台目录（Windows 生成）+ ShellBridge 本地 Pod（info/probe/checkUpdate，对齐段1 client-check 契约）、Mac 一键构建脚本 `mobile/ios/build-on-mac.sh`、Android 工程冻结现状（模板 + ShellBridgePlugin.java，缺 SDK 未出包）。传输包在 `D:\stand\stand\.stand\tmp\app-stage2m-mobile-shell-20261220\transfer\`。
+- 红线遵守：主检出只读；未装全局软件；未跨设备操作（Mac 只读探测由作者车道完成）；未碰生产引擎（:6138 只读 health 一次）；未跑 sbt；未启动引擎实例。
+
+## Added Files（`mobile/`）
+- `package.json` / `package-lock.json` / `.gitignore` / `capacitor.config.json`（appId `space.mystand.mobile` 占位、appName `Stand`、webDir `www`、android.allowMixedContent）
+- `www/index.html` / `www/assets/shell.css` / `www/assets/shell.js` / `www/assets/shell-core.js`（壳启动页 + 判定核心）
+- `tests/shell-core.test.mjs`（12 例）
+- `ios/`（Capacitor iOS 模板：App.xcodeproj / App.xcworkspace / Podfile / App 源）+ `ios/build-on-mac.sh`（一键构建，8 步各带失败提示）
+- `ios-plugin/ShellBridge/`（Swift 插件 + CAP_PLUGIN 注册 + podspec，本地 Pod 接入）
+- `android/`（Capacitor Android 模板 + `ShellBridgePlugin.java` + MainActivity 注册 + cleartext 放行 + 占位图标）
+- `scripts/build-android.cmd`（一键脚本，SDK 缺失时给可读清单）/ `scripts/gen-icons.py`（占位图标生成）
+- `README.md`（连接规则 / Mac 步骤 / 首次启动填写项 / Android 冻结说明）
+- `evidence/m0-20261220-013500/toolchain-and-selfcheck.txt`
+
+## Verification
+- `npm test`：**12 pass / 0 fail**（node --test）
+- `npx cap add ios`：**success**（pod install 按预期跳过，留 Mac）
+- `npx cap add android`：**success**（Windows 生成）
+- `bash -n mobile/ios/build-on-mac.sh`：OK
+- `gradlew.bat --version`（JDK21）：**SSL 下载失败**（services.gradle.org）——Android 出包网络层阻断点，已记录
+- Android SDK / adb / gradle / Android Studio：**缺**（作者裁定不装）
+- 生产 `:6138`：未动（只读 health 读数各一次）
+
+## Evidence
+- `mobile/evidence/m0-20261220-013500/toolchain-and-selfcheck.txt`（工具链表、自检读数、SSL 阻断栈、红线核对）
+- 传输包：`D:\stand\stand\.stand\tmp\app-stage2m-mobile-shell-20261220\transfer\mobile-stage2m-20261220.tar.gz`（342794 B，sha256 80de44a5…c0e9）
 # Worktree Manifest — merge `#4670` 强杀改造 → 本地 `feat/base`（`task-4727-0ca6bf45`）
 
 - 合并：`feat/kill-gate-llm-judge-20261212`（`43ee0e329`）→ 本地 `feat/base`（`845bd77a1`），`--no-ff`；
