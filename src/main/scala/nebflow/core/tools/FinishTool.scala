@@ -156,7 +156,7 @@ object FinishTool extends Tool:
             verification = input("verification").flatMap(_.asString).filter(_.trim.nonEmpty),
             issues = input("issues").flatMap(_.asArray).map(_.toList).getOrElse(Nil).flatMap(_.asString),
             waitFor = input("waitFor").flatMap(_.asString).map(_.trim).filter(_.nonEmpty),
-            waitUntil = input("waitUntil").flatMap(_.asLong)
+            waitUntil = input("waitUntil").flatMap(FinishPayload.jsonLong)
           )
         )
 

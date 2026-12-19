@@ -109,9 +109,13 @@ object FinishPayload:
                 verification = obj("verification").flatMap(_.asString).filter(_.trim.nonEmpty),
                 issues = obj("issues").flatMap(_.asArray).map(_.toList).getOrElse(Nil).flatMap(_.asString),
                 waitFor = obj("waitFor").flatMap(_.asString).map(_.trim).filter(_.nonEmpty),
-                waitUntil = obj("waitUntil").flatMap(_.asLong)
+                waitUntil = obj("waitUntil").flatMap(jsonLong)
               )
             )
+
+  /** Epoch millis given as a JSON number (or a numeric string); None otherwise. */
+  def jsonLong(j: Json): Option[Long] =
+    j.asNumber.flatMap(_.toLong).orElse(j.asString.flatMap(s => scala.util.Try(s.toLong).toOption))
 
 end FinishPayload
 
