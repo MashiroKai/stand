@@ -34,6 +34,9 @@ export default {
   // 「任何取数/渲染路径必须有 loading 态与失败可见反馈，禁止静默无响应」）。
   'panel.diffRendering': 'Rendering diff…',
   'panel.diffOpenFailed': 'Could not open in Canvas — click the row to retry.',
+  // 台账 #5496：按需回执 404 的用户可读降级（不暴露旁路/HTTP 等内部实现词）。
+  'panel.diffUnavailable': "Diff details aren't available right now",
+  'panel.diffUnavailableHint': "File diffs aren't synced across devices yet. If this message was created on this device, run the task again to regenerate it.",
   // #27 Project tab + Flow Map tab (direction adjustment: Canvas tab form, team-panel paradigm)
   'project.workspaceOpen': 'Open',
   'project.workspaceReserved': 'Reserved for merge',

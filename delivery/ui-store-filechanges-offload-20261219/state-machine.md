@@ -57,10 +57,12 @@ stateDiagram-v2
 
 ## 收缩 no-op 判据
 
-- 冷路径 `streamSanitizedUiTail`：`changed = sanitized || needsOffload(msg)`；无裁剪/清洗/外置
-  时返回 `changed=false`，不重写文件。
+- 冷路径 `planShrinkUiFile`（流式扫描、不保留消息）+ `rewriteShrunkUiFileStreaming`（逐行
+  清洗/外置后流式写新档）：`changed = sanitized || needsOffload(msg)`；无裁剪/清洗/外置时
+  不重写文件。
 - 暖缓存 `shrinkOneUiFile`：`sanitizedChanged || cached.length > MaxStoredUiMessages ||
-  cached.exists(needsOffload)` 全假时返回同 size、同 mtime 的 no-op；否则流式重写并驱逐缓存。
+  cached.exists(needsOffload)` 全假时返回同 size、同 mtime 的 no-op；否则走冷路径流式重写并
+  驱逐缓存。
 - 外置后主档行不含 `HeavyDiffFields`，`needsOffload` 恒假 ⇒ 二次启动收缩与二次 normalize
   均不产生写入。
 
@@ -68,5 +70,7 @@ stateDiagram-v2
 
 - **孤儿 sidecar GC**：`Offloaded → Deleted` 之外的「行被裁掉/替换、文件仍在」会留下无引用
   旁路；建议按会话读活引用集合 + 宽限期只删非活 key（详见 `changes.md` 后续项）。
-- **云同步只带主档**：对端可能出现只有 `fcRef` 而无旁路的 `SidecarMissing` 态；需扩同步
-  旁路或前端显式降级提示（详见 `changes.md` 后续项）。
+- **未来云同步的旁路处理**：基线 `49792a288` 无会话云同步（账号云同步只含
+  `llm_config`/`secrets`/`favorites`/`panel`，云会话同步端点已删除），本批无跨端回退；
+  若未来恢复会话云同步，对端可能出现只有 `fcRef` 而无旁路的 `SidecarMissing` 态，需同时
+  扩同步旁路或明确降级（详见 `changes.md` 后续项）。

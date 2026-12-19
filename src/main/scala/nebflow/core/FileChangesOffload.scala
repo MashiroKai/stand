@@ -98,11 +98,12 @@ object FileChangesOffload:
       .filter(k => k.nonEmpty && k.forall(c => c.isLetterOrDigit || c == '-' || c == '_'))
 
   /**
-   * Offload one message if needed. Writes the sidecar durably first, then
-   * returns the lightweight row. Already-lightweight rows pass through
-   * untouched. Returns (row, changed).
+   * Offload one message if needed (synchronous form; used by the streaming
+   * shrink migration so only one row is held at a time). Writes the sidecar
+   * durably first, then returns the lightweight row. Already-lightweight rows
+   * pass through untouched. Returns (row, changed).
    */
-  def prepareOne(sessionsDir: os.Path, sessionId: String, msg: UiMessage): IO[(UiMessage, Boolean)] =
+  def prepareOneSync(sessionsDir: os.Path, sessionId: String, msg: UiMessage): (UiMessage, Boolean) =
     msg match
       case u: UiMessage.User =>
         u.fileChanges match
@@ -111,22 +112,24 @@ object FileChangesOffload:
             val bytes = payload.getBytes(StandardCharsets.UTF_8)
             val key = keyOf(payload)
             val path = sidecarFile(sessionsDir, sessionId, key)
-            val ensure =
-              IO.blocking(sidecarMatches(path, bytes.length)).flatMap {
-                case true => IO.unit
-                case false => AtomicJson.writeDurable(path, payload)
-              }
-            ensure.as(
-              (
-                u.copy(
-                  fileChanges = Some(FileChangesProjection.toLightweightSummary(fc)),
-                  fcRef = Some(fcRefFor(fc, key, bytes.length))
-                ),
-                true
-              )
+            if !sidecarMatches(path, bytes.length) then AtomicJson.writeSyncDurable(path, payload)
+            (
+              u.copy(
+                fileChanges = Some(FileChangesProjection.toLightweightSummary(fc)),
+                fcRef = Some(fcRefFor(fc, key, bytes.length))
+              ),
+              true
             )
-          case _ => IO.pure((u, false))
-      case other => IO.pure((other, false))
+          case _ => (u, false)
+      case other => (other, false)
+
+  /**
+   * Offload one message if needed. Writes the sidecar durably first, then
+   * returns the lightweight row. Already-lightweight rows pass through
+   * untouched. Returns (row, changed).
+   */
+  def prepareOne(sessionsDir: os.Path, sessionId: String, msg: UiMessage): IO[(UiMessage, Boolean)] =
+    IO.blocking(prepareOneSync(sessionsDir, sessionId, msg))
 
   /** Offload one message (convenience wrapper). */
   def offloadOne(sessionsDir: os.Path, sessionId: String, msg: UiMessage): IO[UiMessage] =

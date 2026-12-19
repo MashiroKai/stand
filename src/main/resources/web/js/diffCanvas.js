@@ -62,7 +62,11 @@ async function fetchFileDiffOnDemand(payload, file, opts = {}) {
     headers,
   });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+    // 台账 #5496：404（按需回执缺失/旁路不可用）由 renderReader 转成用户可读的
+    // 双行降级提示；其他状态码仍保留诊断信息，不静默吞错。
+    const err = new Error(`HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
   const data = await res.json();
   const fullFile = data?.file || null;
@@ -235,7 +239,17 @@ function renderReader(pane, payload, focus, opts = {}) {
         fail.className = 'nf-fc-empty';
         fail.setAttribute('data-cv-hint', 'empty');
         fail.setAttribute('data-diff-mount-fail', '1');
-        fail.textContent = `Diff not available (${String((err && err.message) || err)}).`;
+        if (err && err.status === 404) {
+          // 只有 404（按需回执不可用）走用户可读双行降级；文案不暴露内部实现词。
+          const mainLine = document.createElement('div');
+          mainLine.textContent = t('panel.diffUnavailable');
+          const detailLine = document.createElement('div');
+          detailLine.textContent = t('panel.diffUnavailableHint');
+          fail.appendChild(mainLine);
+          fail.appendChild(detailLine);
+        } else {
+          fail.textContent = `Diff not available (${String((err && err.message) || err)}).`;
+        }
         view.appendChild(fail);
       });
   } else {

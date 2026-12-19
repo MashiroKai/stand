@@ -266,6 +266,16 @@
       "measured": 44,
       "cap": 40,
       "text": "直接输入即覆盖当前值：Enter 或「保存」提交；点行外保存并收起；Esc 放弃并收起。"
+    },
+    {
+      "key": "src/main/resources/web/js/locales/zh-CN.js::panel.diffUnavailableHint::zh",
+      "file": "src/main/resources/web/js/locales/zh-CN.js",
+      "localeKey": "panel.diffUnavailableHint",
+      "lang": "zh",
+      "tier": "L1 就地 hint",
+      "measured": 47,
+      "cap": 40,
+      "text": "文件差异内容目前不随会话同步到其他设备；如果这条消息就是在当前设备生成的，重新运行该任务即可。"
     }
   ]
 }

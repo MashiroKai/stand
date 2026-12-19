@@ -902,41 +902,43 @@ class SessionStore(
                 IO.blocking(os.size(f)))
                 .map(newSize => List((f.last, oldSize, newSize, cached.length, reduced.length)))
           case None =>
-            IO.blocking(streamSanitizedUiTail(f)).flatMap {
+            IO.blocking(planShrinkUiFile(f)).flatMap {
               case Left(err) =>
                 IO.blocking(quarantineEvidence(f, s"ui-messages $id", err)).as(Nil)
-              case Right((total, reduced, changed)) if !changed =>
+              case Right((total, changed)) if !changed =>
                 // Idempotent no-op: already within the retention window and no
-                // message needed sanitizing — do not rewrite the file.
-                IO.pure(List((f.last, oldSize, oldSize, total, reduced.length)))
-              case Right((total, reduced, _)) =>
+                // message needed sanitizing/offloading — do not rewrite the file.
+                IO.pure(List((f.last, oldSize, oldSize, total, total)))
+              case Right((total, _)) =>
+                val reducedCount = math.min(total, SessionStore.MaxStoredUiMessages)
                 for
-                  _ <- writeUiMessagesStreamingToDisk(id, reduced)
+                  // Streaming migration (台账 #5496): rows are sanitized + offloaded
+                  // one at a time straight into the durable temp file; only the
+                  // current row is held in heap (largest Top1 file 586 MB stays
+                  // bounded instead of retaining every parsed heavy message).
+                  _ <- IO.blocking(rewriteShrunkUiFileStreaming(id, f, total))
+                  _ <- removeUiIdxQuietly(id)
+                  _ <- shadowUiAppend(id)
                   // Boot-migration hygiene: sessions touched only by this pass are
                   // (by definition) not being viewed — evict so the migration leaves
                   // no long-lived copies behind (cache repopulates on real access).
                   // Missing id = no-op; LRU order heals around the gap.
                   _ <- uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ()))
                   newSize <- IO.blocking(os.size(f))
-                yield List((f.last, oldSize, newSize, total, reduced.length))
+                yield List((f.last, oldSize, newSize, total, reducedCount))
             }
       }
     })
 
   /**
-   * Stream a `.ui.json` top-level array element-by-element, applying
-   * `sanitizeForStorage` per message and retaining only the newest
-   * `MaxStoredUiMessages` (identical result to
-   * `trimUiMessages(sanitizeForStorage(msgs))`). Returns
-   * `(originalCount, retained, changed)` where `changed` is true when anything
-   * was sanitized or dropped, or `Left(reason)` when the file is not a complete
+   * Streaming shrink plan (台账 #5496): element-by-element scan that does not
+   * retain parsed messages — reports `(totalRows, changed)` where `changed` is
+   * true when a row needs sanitizing/offloading or the count exceeds
+   * `MaxStoredUiMessages`, or `Left(reason)` when the file is not a complete
    * valid UI message array (caller quarantines — bytes preserved).
    */
-  private def streamSanitizedUiTail(
-    f: os.Path
-  ): Either[String, (Int, List[UiMessage], Boolean)] =
+  private def planShrinkUiFile(f: os.Path): Either[String, (Int, Boolean)] =
     val cap = SessionStore.MaxStoredUiMessages
-    val kept = scala.collection.mutable.ArrayDeque.empty[UiMessage]
     var total = 0
     var changed = false
     var decodeErr: String = null
@@ -946,10 +948,8 @@ class SessionStore(
           j.as[UiMessage] match
             case Right(msg) =>
               total += 1
-              val (clean, sanitized) = sanitizeOneForStorage(msg)
+              val (_, sanitized) = sanitizeOneForStorage(msg)
               if sanitized || FileChangesOffload.needsOffload(msg) then changed = true
-              if kept.size == cap then kept.removeHead()
-              kept.append(clean)
             case Left(err) =>
               throw new UiElementDecodeFailure(err.getMessage)
         }
@@ -957,8 +957,50 @@ class SessionStore(
         case e: UiElementDecodeFailure =>
           decodeErr = e.getMessage
           false
-    if ok then Right((total, kept.toList, changed || total > cap))
+    if ok then Right((total, changed || total > cap))
     else Left(if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array or unreadable file")
+
+  /**
+   * Stream the newest `MaxStoredUiMessages` rows straight into the durable temp
+   * file, sanitizing and offloading one row at a time (sidecars are written
+   * durably BEFORE the temp file is atomically moved over the main file — the
+   * same crash-safe order as the normal write path). Only the current row's
+   * AST/payload is held in heap, independent of the total file size.
+   */
+  private def rewriteShrunkUiFileStreaming(id: String, f: os.Path, total: Int): Unit =
+    val cap = SessionStore.MaxStoredUiMessages
+    val drop = math.max(0, total - cap)
+    var idx = 0
+    var decodeErr: String = null
+    AtomicJson.writeSyncStreamingDurable(f) { writer =>
+      writer.write("[")
+      var first = true
+      val ok =
+        try
+          JsonArrayStream.foreach(f) { j =>
+            val i = idx
+            idx += 1
+            if i >= drop then
+              j.as[UiMessage] match
+                case Right(msg) =>
+                  val (clean, _) = sanitizeOneForStorage(msg)
+                  val stored = FileChangesOffload.prepareOneSync(sessionsDir, id, clean)._1
+                  if !first then writer.write(",")
+                  first = false
+                  writer.write(stored.asJson.noSpaces)
+                case Left(err) =>
+                  throw new UiElementDecodeFailure(err.getMessage)
+          }
+        catch
+          case e: UiElementDecodeFailure =>
+            decodeErr = e.getMessage
+            false
+      if !ok then
+        throw new UiElementDecodeFailure(
+          if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array"
+        )
+      writer.write("]")
+    }
 
   /** Whole-array streaming read (no raw text / full AST), used by the cache-miss load path. */
   private def streamUiMessages(f: os.Path): Either[String, List[UiMessage]] =
