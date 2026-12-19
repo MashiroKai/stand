@@ -95,13 +95,24 @@ export function showHistoryLoadFailedIn(chat, label, onRetry) {
   loader.style.visibility = 'visible';
 }
 
+// 到顶文案三态（裁定 ⑧）：无缺口 → 现有「— 没有更多消息 —」；更早被裁 → N 条；
+// 上线前已裁且无法推算 → 数量未知（不编造精确数字）。旧帧无字段 = 旧文案。
+function historyEndText(meta) {
+  if (meta && meta.lostBeforeUnknown === true) return t('chat.historyLostUnknown');
+  const lost = meta && meta.lostBefore;
+  if (typeof lost === 'number' && lost > 0) return t('chat.historyLostBefore', { n: lost });
+  return t('chat.noMoreMessages');
+}
+
 /** 在指定聊天容器里显示「已加载全部消息」（主会话同一 `.history-end` 面）。 */
-export function showHistoryEndIn(chat) {
+export function showHistoryEndIn(chat, meta) {
   if (!chat) return;
   const loader = ensureHistoryLoader(chat);
   const end = document.createElement('span');
   end.className = 'history-end';
-  end.textContent = t('chat.noMoreMessages');
+  end.textContent = historyEndText(meta);
+  if (meta && meta.lostBeforeUnknown === true) end.dataset.lostBeforeUnknown = '1';
+  else if (meta && typeof meta.lostBefore === 'number') end.dataset.lostBefore = String(meta.lostBefore);
   loader.replaceChildren(end);
   loader.dataset.nfHistoryState = 'end';
   loader.style.visibility = 'visible';
@@ -138,8 +149,9 @@ export function hideHistoryLoader() {
   hideHistoryLoaderIn(targetPrimaryChat());
 }
 
-export function showHistoryEnd() {
-  showHistoryEndIn(targetPrimaryChat());
+export function showHistoryEnd(meta) {
+  const pv = chatViews.primary;
+  showHistoryEndIn(targetPrimaryChat(), meta || pv?.pagination || activeView?.pagination);
 }
 
 export function clearHistoryIndicators() {

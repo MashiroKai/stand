@@ -64,6 +64,7 @@ import { chatViews, setActiveView, activeView } from './chatView.js';
 import { emit } from './events.js';
 import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
+import { applyHistoryMeta, pickHistoryMeta } from './chat/historyArchive.js';
 import { getCachedSessionHistory, getCachedSessionHistoryAsync, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 import { hideHistoryLoader, showInitialHistoryLoadingIn } from './main/historyIndicators.js';
@@ -2299,6 +2300,7 @@ export function resetChatForActiveSession() {
   pv.pagination.offset = cached ? cached.offset : 0;
   pv.pagination.total = cached ? cached.total : 0;
   pv.pagination.hasMore = cached ? !!cached.hasMore : false;
+  if (cached) applyHistoryMeta(pv.pagination, cached);
   pv.pagination.pendingInitialLoad = !cached;
   pv.pagination.pendingReconcile = !!cached;
   cancelThinkingRAF();
@@ -2325,6 +2327,7 @@ export function resetChatForActiveSession() {
       offset: cached.offset,
       hasMore: cached.hasMore,
       pageFingerprint: cached.pageFingerprint,
+      ...pickHistoryMeta(cached),
       _fromCache: true,
     }, pv);
     pv.pagination.pendingReconcile = true;
@@ -2366,6 +2369,7 @@ export function resetChatForActiveSession() {
               offset: bHit.offset,
               hasMore: bHit.hasMore,
               pageFingerprint: bHit.pageFingerprint,
+              ...pickHistoryMeta(bHit),
               _fromCache: true,
             }, pv);
             showInitialHistoryLoadingIn(pv.dom.chat);
@@ -2397,6 +2401,7 @@ export function resetChatForActiveSession() {
             offset: idbHit.offset,
             hasMore: idbHit.hasMore,
             pageFingerprint: idbHit.pageFingerprint,
+            ...pickHistoryMeta(idbHit),
             _fromCache: true,
           }, pv);
           showInitialHistoryLoadingIn(pv.dom.chat);

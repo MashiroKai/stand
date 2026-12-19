@@ -35,6 +35,7 @@ import { isAskCertainlyClosed, activatePendingHistoryCards } from '../askPending
 import { cleanupCardIframes } from '../cardRegistry.js';
 import { clearHistoryIndicators } from '../main/historyIndicators.js';
 import { setCachedSessionHistory } from './sessionHistoryCache.js';
+import { applyHistoryMeta, archiveBelowOrdinalOf } from './historyArchive.js';
 
 /**
  * Replay one `historyPage` frame as the INITIAL load of `view`: wipe the chat
@@ -86,6 +87,9 @@ export function replayHistoryPageInitialLoad(msg, view) {
   view.pagination.offset = msg.offset;
   view.pagination.total = msg.total;
   view.pagination.hasMore = msg.hasMore;
+  // 分段历史归档元数据（archivedCount / lostBefore / lostBeforeUnknown /
+  // windowBaseOrdinal / archiveDegraded）：缺字段的旧帧保留既有值。
+  applyHistoryMeta(view.pagination, msg);
   // cap 前裁去重账本基线（chat-scroll-dup 批 2026-12-02）：初载帧的行全集 =
   // 已挂载行键账本的基线（幂等重放帧同消息 ⇒ 同账本，重建也幂等）。
   // 补页腿读它过滤裁移重叠（main.js onMessage('historyPage') 分页分支）。
@@ -122,7 +126,13 @@ export function replayHistoryPageInitialLoad(msg, view) {
   // reload/reconnect, the trailing segment must stay flat — grouping it
   // would stamp it 'failed' and strand a zombie group (see turnGroup.js).
   const isStillBusy = state.busySessionIds.has(sid);
-  restoreFromBackendHistory(msg.messages, { busyTail: isStillBusy, followBottom, anchor });
+  restoreFromBackendHistory(msg.messages, {
+    busyTail: isStillBusy,
+    followBottom,
+    anchor,
+    globalStartOrdinal: typeof msg.offset === 'number' ? msg.offset : undefined,
+    archiveBelowOrdinal: archiveBelowOrdinalOf(msg) ?? undefined,
+  });
 
   // Detect if the agent is waiting for AskUser — in that case it's NOT actively streaming.
   // Issue #43 (2026-09-03): agent-injected user bubbles (delegate results,
