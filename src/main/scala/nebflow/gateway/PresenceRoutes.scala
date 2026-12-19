@@ -3943,7 +3943,7 @@ private[gateway] object PresenceRoutes:
                     .toList
                     .traverse(group => group.toList.parTraverse(n => providerQuotaJson(n).map((_, j) => n -> j)))
                     .map(_.flatten)
-                    .map(pairs => Ok(Json.obj("ok" -> true.asJson, "results" -> Json.fromFields(pairs))))
+                    .flatMap(pairs => Ok(Json.obj("ok" -> true.asJson, "results" -> Json.fromFields(pairs))))
                 else if name.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: name".asJson))
                 else providerQuotaResponse(name)
               }
