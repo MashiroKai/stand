@@ -1514,6 +1514,7 @@
   flex: 1;
   height: 1px;
   background: var(--color-border, rgba(255, 255, 255, 0.12));
+  border-radius: var(--ds-radius-thin); /* 微格（短边 1px ≤12px）走 2px 档，规范 §2.6.1 */
 }
 /* 失败态（同族文字 + 行内「重试」）：整行可点重试，行内重试字带下划线。 */
 .history-end[role="button"] { cursor: pointer; }
@@ -3904,6 +3905,7 @@ body.mobile-layer #client-upgrade-pin {
   margin: 0;
   padding: calc(var(--ds-space-2) + env(safe-area-inset-top, 0px)) var(--ds-space-2) 0;
   background: var(--color-bg);
+  border-radius: var(--ds-radius-input); /* 提示条档 8px（§2.6.1），与内卡 .client-upgrade-pin-card 同档 */
 }
 body.mobile-layer.has-client-pin #mobile-pages {
   top: var(--client-pin-h, 0px);
