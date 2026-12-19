@@ -1,6 +1,6 @@
 # Stand Desktop（Tauri 2 桌面宿主）
 
-把 Stand 引擎（JVM / `stand-assembly-*.jar`）收进一个桌面壳里：壳启动时决定「附着到已在跑的引擎」还是「自己拉起引擎子进程」，用一次性的 ticket URL 打开控制台，并常驻系统托盘。B1 做了宿主壳本身；B2 补上 NSIS 安装包（自带 jlink runtime + 引擎 jar）、本机静默安装/卸载验收与 60s 退出宽限。整包更新（壳 + runtime + jar 一起更新）仍未做（等段 1 版本同步合入后再接）。
+把 Stand 引擎（JVM / `stand-assembly-*.jar`）收进一个桌面壳里：壳启动时决定「附着到已在跑的引擎」还是「自己拉起引擎子进程」，用一次性的 ticket URL 打开控制台，并常驻系统托盘。B1 做了宿主壳本身；B2 补上 NSIS 安装包（自带 jlink runtime + 引擎 jar）、本机静默安装/卸载验收与 60s 退出宽限；B2b 把全部桌面图标换成方案 A「官网原版书法 S」墨牌并重打安装包。整包更新（壳 + runtime + jar 一起更新）仍未做（等段 1 版本同步合入后再接）。
 
 ## 目录
 
@@ -11,7 +11,7 @@ desktop/
   ui/index.html             # 启动失败时的本地兜底页（frontendDist）
   src-tauri/
     Cargo.toml / build.rs
-    tauri.conf.json         # productName "Stand Desktop"，identifier space.mystand.desktop，bundle targets ["nsis"]，resources bundle/engine→engine、bundle/runtime→runtime，nsis.installMode=currentUser
+    tauri.conf.json         # productName "Stand Desktop"，identifier space.mystand.desktop，bundle targets ["nsis"]，resources bundle/engine→engine、bundle/runtime→runtime，nsis.installMode=currentUser，nsis.installerIcon/uninstallerIcon=icons/icon.ico
     capabilities/default.json
     icons/
     src/
@@ -21,7 +21,7 @@ desktop/
       http.rs               # loopback HTTP（GET/POST，ureq）
       auth.rs               # ticket URL 获取与重试、URL 脱敏（含单测）
     bundle/                 # 打包暂存（不入库，见 .gitignore）：bundle/engine/stand-assembly-*.jar + bundle/runtime/（jlink 产物）
-  evidence/                 # 取证（B1 见 evidence/b1-20261219-235144/；B2 见 evidence/b2-20261220-0137/）
+  evidence/                 # 取证（B1 见 evidence/b1-20261219-235144/；B2 见 evidence/b2-20261220-0137/；B2b 见 evidence/b2b-icon-20261220-0216/）
 ```
 
 ## 怎么跑（开发 / 验收）
@@ -77,8 +77,10 @@ cd desktop && TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com" npm run t
 | 项 | 值 |
 |---|---|
 | 路径 | `desktop/src-tauri/target/release/bundle/nsis/Stand Desktop_0.1.0_x64-setup.exe` |
-| 大小 | 187,853,461 字节（179.15 MiB） |
-| SHA256 | `25aa81d1fe495ca411f0885a2f1f207165a81623ebfe80c3e8fa17eadfe55e30` |
+| 大小 | 187,863,108 字节（179.16 MiB） |
+| SHA256 | `5c45ff6b714745b6d9c4e38a4187964420f116aa20104541c2a4d3cdef4ca746` |
+
+（上表为 B2b 换图标后的最终包。B2 首次打包产物 187,853,461 字节 / SHA256 `25aa81d1…e55e30` 已被此包取代；B2b 安装实测见 `evidence/b2b-icon-20261220-0216/`：169 文件 / 231,139,737 字节，`stand-desktop.exe` 9,655,296、`uninstall.exe` 88,211。）
 
 - `__TAURI_BUNDLE_TYPE` 环境变量警告出现在给 exe 打 bundle 类型信息时，无害，构建 exit 0。
 - 包内布局（安装后 169 文件 / 231,137,177 字节）：`stand-desktop.exe`（9,658,368）+ `uninstall.exe`（82,579）+ `engine\stand-assembly-2026.12.18-beta.4.jar`（170,714,042）+ `runtime\`（jlink 镜像，含 `java.sql@21.0.13.1`）。jar 源文件 SHA256 `18ad62fc…2264fad`（只读复制，未改）。
@@ -88,6 +90,22 @@ cd desktop && TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com" npm run t
 - **安装**：双击或 `Stand Desktop_0.1.0_x64-setup.exe /S` 静默安装（本机实测 exit 0、无 UAC）。`installMode=currentUser` → 装到 `%LOCALAPPDATA%\Stand Desktop`；写开始菜单 `Stand Desktop.lnk`（用户 Programs）；写卸载项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Stand Desktop`（DisplayName=Stand Desktop, DisplayVersion=0.1.0, Publisher=mystand）。
 - **卸载**：开始菜单/应用列表的卸载项或 `"%LOCALAPPDATA%\Stand Desktop\uninstall.exe" /S`（本机实测 exit 0）。卸载删除安装目录、开始菜单快捷方式、HKCU 卸载项；**数据保留**——静默卸载不会删 `%LOCALAPPDATA%\space.mystand.desktop`（NSIS 删除数据需勾选删除数据复选框），更不会触碰 `--home` 指定的隔离数据根。
 - **安装版验收（B2）**：用隔离数据根运行（`--home <worktree>/.stand/tmp/desktop-home-b2 --port 6182`），壳日志确认引擎由安装目录的 `runtime\bin\java.exe` + `engine\stand-assembly-2026.12.18-beta.4.jar` 拉起（`engine ready pid=8120 version=Some("2026.12.18-beta.4")`），窗口显示已认证控制台，全程未碰生产 `:6138`（PID 60916）与 `~/.stand`。卸载后隔离数据根 280 文件 / 3,459,860 字节原样保留。
+- **B2b 卸载实测注意**：本构建的 `uninstall.exe /S` 仍会弹出 NSIS 确认对话框（含「Delete the application data」复选框，默认不勾选，见 `14-uninstaller-dialog.png`）——不是完全静默；点 `Uninstall` 后才真正卸载（exit 0 只代表启动器返回）。不勾选时只删安装目录、开始菜单快捷方式、HKCU 卸载项，`%LOCALAPPDATA%\space.mystand.desktop`（WebView2 缓存）与 `--home` 隔离数据根保留。
+
+## 图标（B2b，方案 A 墨牌书法 S）
+
+品牌规矩：单色墨/纸，不用绿蓝。作者 2026-12-20 01:22 选定方案 A「官网原版书法 S」，替换掉原来的占位蓝紫方块图标。方案文档：`D:\stand-data\projects\stand\.stand\docs\独立App图标方案__20261220_010847.md`。
+
+- **源图**：官方墨牌 1024 PNG（圆角透明通道），`app-icon-ink-1024.png` 33,670 字节，SHA256 `9b96ac02a23351e4affd09aec9fa61a7e82f1be30a308c298051f1c1837f40ce`（只读复制，源文件未改）。
+- **生成**：`cd desktop && npm run tauri icon <源图>`（exit 0）→ 覆盖/生成 `src-tauri/icons/` 全套：`icon.ico`、`icon.icns`、`icon.png`、`32x32.png`、`64x64.png`、`128x128.png`、`128x128@2x.png`、`Square30/44/71/89/107/142/150/284/310Logo.png`、`StoreLogo.png`。
+- **小尺寸目检**：16px 仍可辨（墨底白笔锋 S）、32px 清晰，无需另做纯 glyph 小尺寸版（`28-sizes-strip.png` / `29-gen-32-16-check.png`）。
+- **五处覆盖机制**：
+  - 安装程序 / 卸载程序自身图标：`tauri.conf.json` 的 `bundle.windows.nsis.installerIcon` 与 `uninstallerIcon` 设为 `icons/icon.ico`（不设则 NSIS 用它自带图标）。
+  - 窗口左上角：exe 内嵌 Windows 图标资源（`build.rs` 增加 `cargo:rerun-if-changed=icons`，否则换图标后 cargo 不重嵌资源）。
+  - 快捷方式 / 开始菜单：同 exe 内嵌图标。
+  - 任务栏 / 托盘：托盘复用 `app.default_window_icon()`，无独立托盘资源；任务栏用 exe 图标。
+- **任务栏图标缓存现象**：Explorer 按 exe 路径缓存任务栏按钮图标。同一路径重装成新图标后，旧进程/旧路径仍显示占位蓝紫方块（`15-taskbar-old-cached-zoom.png`）；把安装目录复制到新路径启动，任务栏按钮立刻是墨牌白 S（`16/17` 对照）；重启 `explorer.exe` 后再启动规范路径实例，任务栏按钮也变为墨牌白 S（`06/07`）。属 Windows 图标缓存，不是打包缺陷。
+- **B2b 验收**（隔离数据根 `desktop-home-b2b` + 端口 `6182`，`:6138` PID 60916 与 `~/.stand` 未碰）：开始菜单/快捷方式、任务栏、窗口左上角、托盘 flyout 与右键菜单、安装程序/卸载程序/安装目录 exe 五处均为墨牌白书法 S，卸载与清理核验通过（无残留进程、`:6182` 无监听、无 `.pid` 残留）。
 
 ## 数据根与端口
 
@@ -146,6 +164,28 @@ B1 的 15s 宽限在真实窗口场景下不够：点 `Quit Stand` 时引擎 15s
 - 可选后续（引擎侧，不在本阶段）：排水时主动关闭/忽略控制台 WebSocket，以省掉常见场景的 30s 等待。
 
 ## 证据
+
+### B2b 图标方案 A（`evidence/b2b-icon-20261220-0216/`）
+
+隔离环境：数据根 `<worktree>/.stand/tmp/desktop-home-b2b`，端口 `6182`，安装版；全程未动生产 `:6138`（PID 60916）与 `~/.stand`。新包：`Stand Desktop_0.1.0_x64-setup.exe` 187,863,108 字节（179.16 MiB），SHA256 `5c45ff6b714745b6d9c4e38a4187964420f116aa20104541c2a4d3cdef4ca746`。
+
+| 文件 | 内容 |
+|---|---|
+| `01-startmenu-lnk-row-zoom.png` / `02-startmenu-lnk-icon-zoom.png` / `03-startmenu-programs.png` / `04-startmenu-lnk-extracted.ico` | 开始菜单/快捷方式：墨底白书法 S + 快捷方式箭头（含从 `.lnk` 提取的 ico） |
+| `06-taskbar-icon-zoom.png` / `07-window-taskbar-tray-full.png` | 任务栏按钮放大：墨黑底白书法 S（重启 Explorer 后规范路径实例）；全屏 |
+| `05-window-titlebar-icon-zoom.png` | 窗口标题栏左上角：墨牌白 S + 「Stand Desktop」 |
+| `08-tray-flyout.png` / `10-tray-flyout-icon-zoom.png` | 托盘 flyout 首枚图标为墨牌白 S |
+| `09-tray-menu-all-five-places.png` | 综合图：窗口标题栏墨 S、任务栏按钮墨 S、托盘 flyout 墨 S、托盘右键菜单（Show Stand / Hide window / Open data folder / Open logs folder / Quit Stand） |
+| `11-explorer-exe-icons.png` / `13-installed-exe-icon-zoom.png` | 安装目录 exe（应用）资源管理器显示墨牌白 S |
+| `12-installer-icon-extract.png` | 从新包安装程序 exe 与 `stand-desktop.exe` 提取的 32×32：均墨牌白 S |
+| `14-uninstaller-dialog.png` | 卸载确认框：右上角安装程序墨 S；「Delete the application data」未勾选 |
+| `15` / `16` / `17` | 任务栏图标缓存对照：旧缓存蓝紫（15）、副本路径新 exe 立即墨 S（16/17） |
+| `18-final-clean.png` | 卸载清理后桌面 |
+| `19-pre-install.txt` / `20-post-install.txt` / `21-cleanup.txt` | 安装前基线 / 安装后（lnk、HKCU 卸载项、安装目录 True）/ 卸载清理核验（安装目录、lnk、卸载项均无；无残留进程；`:6182` 无监听；无 `.pid` 残留；`:6138` 60916 与 `:8787` 未动） |
+| `22-installer.txt` | 新包路径/大小/SHA256、源图哈希、图标生成命令、构建命令、包布局、验收与任务栏缓存说明 |
+| `23-cargo-test.log` / `24-tauri-build.log` / `25-tauri-icon.log` | `cargo test`（13 passed）/ `tauri build` 结尾（exit 0）/ `tauri icon` 日志 |
+| `26a-shell-log-copy-path.txt` / `26b-shell-log-canonical.txt` / `27-state-after-quit.txt` | 副本路径与规范路径两次安装版运行的壳日志（engine ready pid=47040；graceful exit 30,854ms）/ 退出后状态 |
+| `28-sizes-strip.png` / `29-gen-32-16-check.png` | 生成图标各尺寸条带与 32/16 放大目检 |
 
 ### B2（`evidence/b2-20261220-0137/`）
 

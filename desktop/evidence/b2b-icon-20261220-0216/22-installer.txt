@@ -1,0 +1,56 @@
+=== B2b NSIS installer (plan-A ink-S icons) ===
+built: 2026-12-20 ~01:51 +08:00 (see 24-tauri-build.log)
+path: D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\desktop\src-tauri\target\release\bundle\nsis\Stand Desktop_0.1.0_x64-setup.exe
+size: 187,863,108 bytes (179.16 MiB)
+sha256: 5c45ff6b714745b6d9c4e38a4187964420f116aa20104541c2a4d3cdef4ca746
+not committed: desktop/src-tauri/target/ and desktop/src-tauri/bundle/ are gitignored (desktop/.gitignore); only the path, size and sha256 are recorded here.
+
+icon source (Source of Record, read-only copy, source never modified):
+  official ink tile 1024 PNG (rounded corners, alpha): app-icon-ink-1024.png, 33,670 bytes
+  sha256: 9b96ac02a23351e4affd09aec9fa61a7e82f1be30a308c298051f1c1837f40ce
+  (copied read-only from the mobile-shell worktree's mobile/icons/app-icon-ink-1024.png into the process tmp dir; only the copy was used)
+  plan doc: D:\stand-data\projects\stand\.stand\docs\独立App图标方案__20261220_010847.md  (author chose plan A "官网原版书法 S", 2026-12-20 01:22)
+  brand rule: monochrome ink/paper, no green/blue.
+
+icon generation:
+  npm run tauri icon <copied app-icon-ink-1024.png>   (log: 25-tauri-icon.log, exit 0)
+  -> desktop/src-tauri/icons/: icon.ico, icon.icns, icon.png, 32x32.png, 64x64.png, 128x128.png, 128x128@2x.png,
+     Square30/44/71/89/107/142/150/284/310Logo.png, StoreLogo.png
+  (old placeholder blue/purple tile icons were replaced; icons-before backup kept only in process tmp, not committed)
+  small-size visual check: 16px still legible (white brush S on ink tile), 32px crisp; no glyph-only variant needed
+  (see 28-sizes-strip.png, 29-gen-32-16-check.png).
+
+code changes that made the icon reach every surface:
+  - desktop/src-tauri/build.rs: println!("cargo:rerun-if-changed=icons") so cargo rebuilds/embeds the new icon resources.
+  - desktop/src-tauri/tauri.conf.json: bundle.windows.nsis = {"installMode":"currentUser","installerIcon":"icons/icon.ico","uninstallerIcon":"icons/icon.ico"}
+    -> installer exe and uninstaller exe now carry the ink-S icon (NSIS defaults to its own icon otherwise).
+  - tray icon reuses app.default_window_icon() (no separate tray asset) -> automatically ink-S.
+  - window icon comes from the embedded Windows icon resource -> ink-S.
+
+build command:
+  cd desktop
+  TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com" npm run tauri build
+  (same recipe as B2: runtime = jlink image with java.sql; engine jar = read-only copy of beta.4)
+  runtime: desktop/src-tauri/bundle/runtime (jlink JDK 21.0.13, modules include java.sql)
+  engine jar: desktop/src-tauri/bundle/engine/stand-assembly-2026.12.18-beta.4.jar (read-only copy, unchanged)
+  log: 24-tauri-build.log; BUILD_EXIT=0 ("Finished 1 bundle at: ... (179.16 MiB)"). __TAURI_BUNDLE_TYPE warning harmless.
+
+package layout (installMode=currentUser -> C:\Users\admin\AppData\Local\Stand Desktop):
+  stand-desktop.exe                              9,655,296 bytes
+  uninstall.exe                                     88,211 bytes
+  engine\stand-assembly-2026.12.18-beta.4.jar  170,714,042 bytes
+  runtime\...                                  (jlink image)
+  total installed: 169 files / 231,139,737 bytes (see 20-post-install.txt)
+
+verification:
+  - cargo test: 13 passed; 0 failed; CARGO_TEST_EXIT=0 (23-cargo-test.log)
+  - tauri build: BUILD_EXIT=0
+  - installed package (silent /S, exit 0, 01:53:41) run with isolated home + :6182:
+      engine launched from installed runtime\bin\java.exe + engine jar, engine ready pid=47040 version=2026.12.18-beta.4
+      (26b-shell-log-canonical.txt); graceful quit 30,854ms (grace=60s); APP_EXIT=0 (27-state-after-quit.txt)
+  - icon verified in all five places: see 01..14 PNG evidence and README icon section
+  - uninstall: uninstall.exe /S here still shows the NSIS GUI confirmation dialog (14-uninstaller-dialog.png);
+      clicking Uninstall (checkbox "Delete the application data" left unticked) removed install dir,
+      Start Menu lnk and HKCU Uninstall key; verified absent in 21-cleanup.txt.
+  - taskbar note: Explorer caches taskbar button icons per exe path; a fresh exe path (copy) showed ink-S immediately,
+      the canonical path kept the stale blue tile until explorer.exe was restarted (see 15/16/17 and README).
