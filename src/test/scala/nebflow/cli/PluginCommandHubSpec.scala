@@ -45,7 +45,8 @@ class PluginCommandHubSpec extends FunSuite:
       "/",
       (ex: HttpExchange) =>
         val path = ex.getRequestURI.getPath
-        val query = Option(ex.getRequestURI.getQuery).getOrElse("")
+        // getRawQuery（线上原样），非 getQuery（JDK 解码视图）——102 行断言验证的正是线上 URL 编码，解码视图永远看不到编码
+        val query = Option(ex.getRequestURI.getRawQuery).getOrElse("")
         queries.synchronized { queries += (path -> query) }
         val (status, body) = path match
           case "/api/plugins/hub" => (200, ListBody)
