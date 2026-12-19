@@ -97,7 +97,13 @@ class WebSocketRoutes(
    */
   takeover: ConsoleTakeover = ConsoleTakeover.disabled,
   browserTakeoverQueryFixture: Option[BrowserTakeoverQueryFixture.Dependencies] = None,
-  cuWindowSource: nebflow.core.desktop.CuWindowSource = nebflow.core.desktop.LiveCuWindowSource
+  cuWindowSource: nebflow.core.desktop.CuWindowSource = nebflow.core.desktop.LiveCuWindowSource,
+  /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：「提前送回」入口缝 —— WS 帧
+   * `groupAskEarlySend` 委托该回调（生产 = 群 Ask 桥 `earlySend`）；缺省空操作
+   * （既有测试构造点零改动）。
+   */
+  groupAskEarlySend: (String, String) => IO[Unit] = (_, _) => IO.unit
 ):
   private val logger = NebflowLogger.forName("stand.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
@@ -4252,7 +4258,8 @@ class WebSocketRoutes(
       projectCreateBroadcastImpl = (json: io.circe.Json) => wsHub.broadcast(json),
       // canvas ask 附图批：附图提问腿 + 已认证主体（落盘登记所有权）。
       handleAskUserTextImpl = handleAskUserText,
-      askOwnerAccess = askOwner
+      askOwnerAccess = askOwner,
+      groupAskEarlySendImpl = groupAskEarlySend
     )
   end wsDispatchContext
 

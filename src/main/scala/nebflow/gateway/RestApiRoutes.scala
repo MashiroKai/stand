@@ -49,7 +49,13 @@ class RestApiRoutes(
   connGuard: ConnGuard = ConnGuard.disabled,
   canvasTakeover: ConsoleTakeover =
     new ConsoleTakeover((_, _) => IO.unit, nebflow.shared.NebflowLogger.forName("stand.canvas-writer")),
-  readinessPhase: Option[IO[String]] = None
+  readinessPhase: Option[IO[String]] = None,
+  /**
+   * 群聊 Bot 批4 项5（GBP-SCN-031/032）：引擎侧群 Bot 名册/激活同步循环
+   * （`GET /api/group-bots/mine`、`POST /api/group-bots/activate` 的数据面）。
+   * `None`（旧装配 / 测试）= 两个端点 404，其余路由逐字不变。
+   */
+  groupBotSync: Option[nebflow.neblink.social.GroupBotSyncCycle] = None
 ):
   private val logger = nebflow.shared.NebflowLogger.forName("stand.rest-api")
 
@@ -201,6 +207,9 @@ class RestApiRoutes(
       // 中断/重试）+ /events 重连面。与既有 /api/update* 面互不重叠（本域前缀带
       // `/update/fleet` 字面量），全部经既有 withAuth 门、零新增凭据。
       FleetUpdateRoutes.routes(ctx) <+>
+      // 群聊 Bot 批4 项5（入群链路收口）：/api/group-bots/mine 与 /api/group-bots/activate
+      // —— `group-bots` 前缀与既有域互不重叠；未装配同步循环时 NotFound。
+      GroupBotRoutes.routes(ctx, groupBotSync) <+>
       // Phase 3b: the AuthAdmin face (break-glass ticket / token rotate /
       // sessions list+revoke), file-token Bearer ONLY (R1-1) — appended last:
       // its /api/auth/* paths are disjoint from every sibling above.

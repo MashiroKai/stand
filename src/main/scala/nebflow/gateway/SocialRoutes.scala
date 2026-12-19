@@ -1509,6 +1509,58 @@ private[gateway] object SocialRoutes:
       case req @ DELETE -> Root / "groups" / groupId =>
         groupProxy(req, "DELETE", s"/api/groups/${encSeg(groupId)}")
 
+      // ===== 群聊 Bot 两阶段入群 / 激活 / 编辑代理面（批1 补路由，2026-12-19）=====
+      //
+      // 契约真源 = link-server `main`@`237915b` `src/groups.rs:1942-1963`（生产已部署）：
+      //   · GET    /api/groups/{group_id}/bots                           → 群 Bot 名册
+      //   · POST   /api/groups/{group_id}/bots                           → 成员申请入群（201 pending）
+      //   · POST   /api/groups/{group_id}/bots/{owner}/{bot_id}/approve  → owner/admin 批准
+      //   · POST   /api/groups/{group_id}/bots/{owner}/{bot_id}/activate → 创建者激活（body `{hostDeviceId}` / `{}`）
+      //   · PATCH  /api/groups/{group_id}/bots/{owner}/{bot_id}          → 创建者编辑（displayName/intro/avatar）
+      //   · DELETE /api/groups/{group_id}/bots/{owner}/{bot_id}          → 创建者或 owner/admin 移出
+      //
+      // 全部走既有 [[groupProxy]]：**鉴权先于上游**（无 token ⇒ 403 零外发）、
+      // 未装配 friendService ⇒ 404 `NebLink not enabled`、请求体按原文透传、
+      // 上游 status + body 逐字回传（不折叠错误码、不做字段映射）。权限判定全部
+      // 留在服务端（申请 = 群成员；批准 = owner/admin；激活/编辑 = 创建者；
+      // 移出 = 创建者或 owner/admin）；本层**不复制**第二套权限逻辑。
+      //
+      // `/api/my-group-bots` 是引擎进程内对账腿（`NeblinkClient.myGroupBots` 直连
+      // 服务端），不经过浏览器 HTTP 代理面，故本文件不注册。
+      case req @ GET -> Root / "groups" / groupId / "bots" =>
+        groupProxy(req, "GET", s"/api/groups/${encSeg(groupId)}/bots")
+
+      case req @ POST -> Root / "groups" / groupId / "bots" =>
+        groupProxy(req, "POST", s"/api/groups/${encSeg(groupId)}/bots")
+
+      case req @ POST -> Root / "groups" / groupId / "bots" / ownerUserId / botId / "approve" =>
+        groupProxy(
+          req,
+          "POST",
+          s"/api/groups/${encSeg(groupId)}/bots/${encSeg(ownerUserId)}/${encSeg(botId)}/approve"
+        )
+
+      case req @ POST -> Root / "groups" / groupId / "bots" / ownerUserId / botId / "activate" =>
+        groupProxy(
+          req,
+          "POST",
+          s"/api/groups/${encSeg(groupId)}/bots/${encSeg(ownerUserId)}/${encSeg(botId)}/activate"
+        )
+
+      case req @ PATCH -> Root / "groups" / groupId / "bots" / ownerUserId / botId =>
+        groupProxy(
+          req,
+          "PATCH",
+          s"/api/groups/${encSeg(groupId)}/bots/${encSeg(ownerUserId)}/${encSeg(botId)}"
+        )
+
+      case req @ DELETE -> Root / "groups" / groupId / "bots" / ownerUserId / botId =>
+        groupProxy(
+          req,
+          "DELETE",
+          s"/api/groups/${encSeg(groupId)}/bots/${encSeg(ownerUserId)}/${encSeg(botId)}"
+        )
+
     }
 
   end routes

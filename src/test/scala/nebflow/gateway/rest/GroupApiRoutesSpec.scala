@@ -93,6 +93,20 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
     val sendJson =
       """{"messageId":5,"conversationId":"grp-1","createdAt":1234567899,"createdAtMs":1234567899000,
          "existing":false,"attachments":[]}""".stripMargin.replaceAll("\\n\\s*", "")
+    val botsRosterJson =
+      """{"bots":[{"ownerUserId":"u1","botId":"b1","displayName":"小红薯","state":"approved",
+         "intro":"答疑助手","hostDeviceId":"dev-1","hostDeviceOnline":true,"createdAtMs":1,"activatedAtMs":2}],
+         "pendingBots":[{"ownerUserId":"u2","botId":"b2","displayName":"日程管家","state":"pending",
+         "intro":"会议提醒","hostDeviceId":null,"hostDeviceOnline":false,"createdAtMs":3}],
+         "selfUserId":"u1"}""".stripMargin.replaceAll("\\n\\s*", "")
+    val botApplyJson =
+      """{"ok":true,"bot":{"ownerUserId":"u1","botId":"b1","displayName":"小红薯","state":"pending",
+         "intro":"答疑助手","hostDeviceId":null,"hostDeviceOnline":false,"createdAtMs":1},
+         "selfUserId":"u1"}""".stripMargin.replaceAll("\\n\\s*", "")
+    val botPatchJson =
+      """{"ok":true,"bot":{"ownerUserId":"u1","botId":"b1","displayName":"新名字","state":"approved",
+         "intro":"答疑助手","hostDeviceId":"dev-1","hostDeviceOnline":true,"createdAtMs":1}}"""
+        .stripMargin.replaceAll("\\n\\s*", "")
 
     server.createContext(
       "/api/groups",
@@ -109,6 +123,12 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
         if path.contains("gone-group") then respond(ex, 404, """{"error":"group_not_found"}""")
         else if path.contains("dead-group") then respond(ex, 403, """{"error":"group_disbanded"}""")
         else if path.contains("foreign-group") then respond(ex, 403, """{"error":"not_member"}""")
+        // 群 Bot 错误码哨兵（两阶段协议：名称占用 / 邀请过期 / 非管理员 / Bot 不在群）。
+        else if path.contains("bot-name-taken") then respond(ex, 409, """{"error":"bot_name_taken"}""")
+        else if path.contains("bot-expired") then respond(ex, 410, """{"error":"bot_invite_expired"}""")
+        else if path.contains("bot-admin-only") then respond(ex, 403, """{"error":"not_group_admin"}""")
+        else if path.contains("bot-creator-only") then respond(ex, 403, """{"error":"forbidden"}""")
+        else if path.contains("bot-missing") then respond(ex, 404, """{"error":"bot_not_found"}""")
         else
           (method, path) match
             case ("GET", "/api/groups") => respond(ex, 200, s"[$groupRow]")
@@ -129,6 +149,14 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
             case ("POST", p) if p.endsWith("/messages") => respond(ex, 201, sendJson)
             case ("POST", p) if p.endsWith("/leave") => respond(ex, 200, """{"ok":true}""")
             case ("PUT", p) if p.endsWith("/title") => respond(ex, 200, """{"ok":true,"title":"新名字"}""")
+            // 群聊 Bot 两阶段路由（link-server groups.rs:1942-1963）
+            case ("GET", p) if p.endsWith("/bots") => respond(ex, 200, botsRosterJson)
+            case ("POST", p) if p.endsWith("/bots") => respond(ex, 201, botApplyJson)
+            case ("POST", p) if p.endsWith("/approve") => respond(ex, 200, """{"ok":true,"state":"approved"}""")
+            case ("POST", p) if p.endsWith("/activate") =>
+              respond(ex, 200, """{"ok":true,"activation":{"status":"active"}}""")
+            case ("PATCH", p) if p.contains("/bots/") => respond(ex, 200, botPatchJson)
+            case ("DELETE", p) if p.contains("/bots/") => respond(ex, 200, """{"ok":true}""")
             case ("DELETE", _) => respond(ex, 200, """{"ok":true}""")
             case _ => respond(ex, 404, """{"error":"not found"}""")
         end if
@@ -219,6 +247,19 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
     (Method.POST, "/api/groups/grp-1/leave", "/groups/grp-1/leave", None),
     (Method.PUT, "/api/groups/grp-1/title", "/groups/grp-1/title", Some("""{"title":"新名字"}""")),
     (Method.DELETE, "/api/groups/grp-1", "/groups/grp-1", None)
+  )
+
+  /**
+   * 群聊 Bot 两阶段 / 激活 / 编辑 / 移出 6 条路由（link-server `main`@`237915b`
+   * `src/groups.rs:1942-1963`；批1 补路由 2026-12-19）。
+   */
+  private val BotRouteTable: List[(Method, String, String, Option[String])] = List(
+    (Method.GET, "/api/groups/grp-1/bots", "/groups/grp-1/bots", None),
+    (Method.POST, "/api/groups/grp-1/bots", "/groups/grp-1/bots", Some("""{"botId":"b1","displayName":"小红薯"}""")),
+    (Method.POST, "/api/groups/grp-1/bots/u1/b1/approve", "/groups/grp-1/bots/u1/b1/approve", None),
+    (Method.POST, "/api/groups/grp-1/bots/u1/b1/activate", "/groups/grp-1/bots/u1/b1/activate", Some("""{"hostDeviceId":"dev-1"}""")),
+    (Method.PATCH, "/api/groups/grp-1/bots/u1/b1", "/groups/grp-1/bots/u1/b1", Some("""{"displayName":"新名字"}""")),
+    (Method.DELETE, "/api/groups/grp-1/bots/u1/b1", "/groups/grp-1/bots/u1/b1", None)
   )
 
   test("路由对表：12 个 method+path 对逐条到达上游（方法 + 路径逐字）") {
@@ -426,6 +467,144 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
           resp.as[Json].map(body => assertEquals(body.hcursor.downField("groupId").as[String].toOption, Some("grp-1")))
         }
     }
+  }
+
+  // ── 群聊 Bot 两阶段 / 激活 / 编辑 / 移出 6 条代理路由（批1 补路由）──────
+
+  test("群 Bot 路由对表：6 个 method+path 对逐条到达上游（方法 + 路径逐字）") {
+    withMockServer { (_, client, fs) =>
+      client.login("d1", "dev", "macos", Nil) *>
+        BotRouteTable.traverse_ { case (m, upPath, gwPath, body) =>
+          IO(clearSeen()) *>
+            runWith(Some(fs))(
+              body match
+                case Some(b) => authed(rawBodyReq(m, gwPath, b))
+                case None => authed(Request[IO](m, Uri.unsafeFromString(gwPath)))
+            ).flatMap { resp =>
+              IO {
+                val got = seenList
+                val want = s"${m.name} $upPath"
+                assert(resp.status.isSuccess, s"网关 ${m.name} $gwPath 应透传上游成功状态，实际 ${resp.status}")
+                if got != List(want) then
+                  fail(
+                    s"群 Bot 路由对表失配：网关 ${m.name} $gwPath ⇒ 期望上游收到 [$want]，实际收到 $got（status=${resp.status}）"
+                  )
+              }
+            }
+        }
+    }
+  }
+
+  test("群 Bot 鉴权在先：6 条路由无 token 一律 403 且零上游外发") {
+    withMockServer { (_, client, fs) =>
+      client.login("d1", "dev", "macos", Nil) *>
+        BotRouteTable.traverse_ { case (m, _, gwPath, body) =>
+          IO(clearSeen()) *>
+            runWith(Some(fs))(
+              body match
+                case Some(b) => rawBodyReq(m, gwPath, b)
+                case None => Request[IO](m, Uri.unsafeFromString(gwPath))
+            ).flatMap { resp =>
+              IO {
+                assertEquals(resp.status, Status.Forbidden, s"无 token 访问 $gwPath 必须先被 withAuth 拒绝")
+                assertEquals(seenList, Nil, s"$gwPath 的鉴权失败不得产生任何上游往返")
+              }
+            }
+        }
+    }
+  }
+
+  test("群 Bot 请求体逐字转发：申请 / 激活 / PATCH 未知键保留、键序不变、不解析不重编码") {
+    val cases = List(
+      (Method.POST, "/groups/grp-1/bots", """{"zzz_unknown":42,"botId":"b1","displayName":"小红薯","hostDeviceId":"dev-1"}"""),
+      (Method.POST, "/groups/grp-1/bots/u1/b1/activate", """{"zzz_unknown":true,"hostDeviceId":"dev-1"}"""),
+      (Method.PATCH, "/groups/grp-1/bots/u1/b1", """{"zzz_unknown":9,"displayName":"新名字","intro":"答疑助手"}""")
+    )
+    withMockServer { (_, client, fs) =>
+      client.login("d1", "dev", "macos", Nil) *>
+        cases.traverse_ { case (m, path, raw) =>
+          IO(clearSeen()) *>
+            runWith(Some(fs))(authed(rawBodyReq(m, path, raw))).flatMap { resp =>
+              IO {
+                assert(resp.status.isSuccess, s"${m.name} $path 应转发成功，实际 ${resp.status}")
+                assertEquals(
+                  seenBodies.toArray(Array.empty[String]).toList,
+                  List(raw),
+                  s"${m.name} $path 上游收到的字节必须与客户端发出的逐字相同（解析后重编码会重排键/丢未知键）"
+                )
+              }
+            }
+        }
+    }
+  }
+
+  test("群 Bot 出参 status + 信封逐字回传：GET 名册 200 / POST 申请 201 不折叠、不 reshape") {
+    withMockServer { (_, client, fs) =>
+      client.login("d1", "dev", "macos", Nil) *>
+        runWith(Some(fs))(authed(Request[IO](Method.GET, Uri.unsafeFromString("/groups/grp-1/bots")))).flatMap { resp =>
+          assertEquals(resp.status, Status.Ok)
+          resp.as[Json].map { body =>
+            assertEquals(body.hcursor.downField("selfUserId").as[String].toOption, Some("u1"))
+            val active = body.hcursor.downField("bots").downArray
+            assertEquals(active.downField("ownerUserId").as[String].toOption, Some("u1"))
+            assertEquals(active.downField("botId").as[String].toOption, Some("b1"))
+            assertEquals(active.downField("state").as[String].toOption, Some("approved"))
+            assertEquals(active.downField("hostDeviceOnline").as[Boolean].toOption, Some(true))
+            val pending = body.hcursor.downField("pendingBots").downArray
+            assertEquals(pending.downField("botId").as[String].toOption, Some("b2"))
+            assertEquals(pending.downField("state").as[String].toOption, Some("pending"))
+          }
+        } *>
+        IO(clearSeen()) *>
+        runWith(Some(fs))(
+          authed(rawBodyReq(Method.POST, "/groups/grp-1/bots", """{"botId":"b1","displayName":"小红薯"}"""))
+        ).flatMap { resp =>
+          assertEquals(resp.status, Status.Created, "上游 201 必须保持 201")
+          resp.as[Json].map { body =>
+            assertEquals(body.hcursor.downField("ok").as[Boolean].toOption, Some(true))
+            assertEquals(body.hcursor.downField("bot").downField("botId").as[String].toOption, Some("b1"))
+            assertEquals(body.hcursor.downField("bot").downField("state").as[String].toOption, Some("pending"))
+            assertEquals(body.hcursor.downField("selfUserId").as[String].toOption, Some("u1"))
+          }
+        }
+    }
+  }
+
+  test("群 Bot 错误码逐字透传：409 / 410 / 403 / 404 不折成 502 或空成功") {
+    val cases = List(
+      (Method.POST, "/groups/bot-name-taken/bots", """{"botId":"b1","displayName":"重名"}""", Status.Conflict, "bot_name_taken"),
+      (Method.POST, "/groups/bot-expired/bots", """{"botId":"b1","displayName":"过期"}""", Status.Gone, "bot_invite_expired"),
+      (Method.POST, "/groups/bot-admin-only/bots/u1/b1/approve", "{}", Status.Forbidden, "not_group_admin"),
+      (Method.POST, "/groups/bot-creator-only/bots/u1/b1/activate", """{"hostDeviceId":"dev-1"}""", Status.Forbidden, "forbidden"),
+      (Method.DELETE, "/groups/grp-1/bots/bot-missing/b1", "", Status.NotFound, "bot_not_found")
+    )
+    withMockServer { (_, client, fs) =>
+      client.login("d1", "dev", "macos", Nil) *>
+        cases.traverse_ { case (m, path, raw, wantStatus, wantCode) =>
+          IO(clearSeen()) *>
+            runWith(Some(fs))(authed(rawBodyReq(m, path, raw))).flatMap { resp =>
+              IO {
+                assertEquals(resp.status, wantStatus, s"${m.name} $path 的状态码必须逐字透传（禁折成 502/500）")
+              } *> resp.as[Json].map { body =>
+                assertEquals(
+                  body.hcursor.downField("error").as[String].toOption,
+                  Some(wantCode),
+                  s"${m.name} $path 的语义码必须原样到达（禁折成空成功/泛化错误）"
+                )
+              }
+            }
+        }
+    }
+  }
+
+  test("群 Bot 路由同样 fail-closed：friendService 缺席 ⇒ 404 NebLink not enabled") {
+    runWith(None)(authed(Request[IO](Method.GET, Uri.unsafeFromString("/groups/grp-1/bots"))))
+      .flatMap { resp =>
+        assertEquals(resp.status, Status.NotFound)
+        resp
+          .as[Json]
+          .map(body => assertEquals(body.hcursor.downField("error").as[String].toOption, Some("NebLink not enabled")))
+      }
   }
 
 end GroupApiRoutesSpec

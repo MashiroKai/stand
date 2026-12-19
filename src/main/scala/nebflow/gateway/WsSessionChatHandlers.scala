@@ -198,6 +198,8 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val handlers: Map[String, WsDispatch.WsHandler] = Map(
     "askUserAnswer" -> handleAskUserAnswer,
     "askUserCancel" -> handleAskUserCancel,
+    // 群聊 Bot 批4 项2（GBP-SCN-022）：群内问题卡「提前送回」。
+    "groupAskEarlySend" -> handleGroupAskEarlySend,
     "permissionAnswer" -> handlePermissionAnswer,
     "mcpCardAction" -> handleMcpCardAction,
     "interrupt" -> handleInterrupt,
@@ -231,6 +233,26 @@ private[gateway] object WsSessionChatHandlers:
     "listSessions" -> handleListSessions,
     "createAgentSession" -> handleCreateAgentSession
   )
+
+  /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：`groupAskEarlySend` 帧
+   * `{conversationId, requestId}` → 群 Ask 桥 `earlySend`（引擎侧校验待答与已答数、
+   * 回灌已答子集并广播 `groupAskEarlySendResult` / `groupAskClosed`）。
+   * 缺字段 ⇒ 静默忽略（结果帧由桥统一广播）。
+   */
+  private def handleGroupAskEarlySend(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val hc = parsedJson(text).hcursor
+    val conversationId = hc.downField("conversationId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val requestId = hc.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    (conversationId, requestId) match
+      case (Some(c), Some(r)) => groupAskEarlySend(c, r)
+      case _ => IO.unit
 
   private def handleAskUserAnswer(
     ctx: WsDispatchCtx,

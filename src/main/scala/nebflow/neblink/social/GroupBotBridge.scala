@@ -299,9 +299,21 @@ final class GroupBotTriggerEngine(
   localDeviceId: Option[String],
   titleOf: String => IO[String],
   inject: (String, String, Option[String]) => IO[Unit],
-  nowMs: () => Long = () => System.currentTimeMillis()
+  nowMs: () => Long = () => System.currentTimeMillis(),
+  // 群聊 Bot 批4 项3（定案 5 可选增强，GBP-REQ-011）：前文附带条数 N 可配置
+  // （[[nebflow.shared.GroupBotConfig]]，缺省 10、范围 1..50）。缺省 = 批2 常量
+  // [[GroupBotBridge.ContextN]] ⇒ 既有构造点/测试零改动。
+  contextN: Int = GroupBotBridge.ContextN
 ):
   private val logger = NebflowLogger.forName("stand.group-bot")
+
+  /**
+   * 服务端群消息线字段 `createdAt` 是**秒**（线上实测 `1797607859`，同帧另有
+   * `createdAtMs`）；本机 `social.db.messages.created_at` 也存秒。触发窗比较与
+   * 上下文块时间戳都以毫秒为口径（`nowMs()` / `formatRowTime`），故此处把秒
+   * 归一成毫秒；已经是毫秒的值（测试/未来换单位）原样通过。
+   */
+  private def msOf(t: Long): Long = if t > 0L && t < 100000000000L then t * 1000L else t
 
   /** 补拉落库后的判定入口（两路共用：实时补拉 + 后台 harvest）。 */
   def onPulledMessages(conversationId: String, msgs: List[MessageSummary]): IO[Unit] =
@@ -327,7 +339,7 @@ final class GroupBotTriggerEngine(
             matched match
               case None => IO.unit
               case Some(bot) =>
-                val within = nowMs() - m.createdAt <= GroupBotBridge.ReTriggerWindowMs
+                val within = nowMs() - msOf(m.createdAt) <= GroupBotBridge.ReTriggerWindowMs
                 val state = if within then "injected" else "missed"
                 historyStore.reserveGroupTrigger(m.id, conversationId, bot.id, state).flatMap {
                   case Left(_) => IO.unit // 台账写失败 ⇒ 本轮放弃（下次到达再 reserve，零双注入风险）
@@ -357,15 +369,15 @@ final class GroupBotTriggerEngine(
         conversationId,
         m.createdAt,
         m.id,
-        GroupBotBridge.ContextN
+        contextN
       )
       rows = rowsE.getOrElse(Nil)
       names <- historyStore.personNames((rows.map(_.senderId) :+ m.senderId).distinct)
       nameOf = (senderId: String) => names.getOrElse(senderId, senderId)
       block = GroupBotBridge.contextBlock(
         title,
-        m.createdAt,
-        rows.map(r => (nameOf(r.senderId), r.createdAt, r.body))
+        msOf(m.createdAt),
+        rows.map(r => (nameOf(r.senderId), msOf(r.createdAt), r.body))
       )
       senderName = nameOf(m.senderId)
     yield (GroupBotBridge.injectBody(block, senderName, m.body), senderName)

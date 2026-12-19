@@ -89,7 +89,7 @@ import * as api from './friendsApi.js';
 // notifyFriendRefsSent/onRefsSent/stampForwarded/sendWs）零触碰 —— 群消息复用
 // 同一转发入口（主卡 D2：同一契约，ref.id/refType/type='ref' 逐字不变）。
 import {
-  refreshGroups, groupsAvailable, groupTitleOf, buildGroupSettings, groupErrToast,
+  refreshGroups, groupsAvailable, groupTitleOf, openGroupSettings, groupErrToast,
   groupAvatarGrid, repaintGroupMemberLabels,
   fetchGroupBotRoster, cachedGroupBotRoster, invalidateGroupBotRoster,
 } from './friendGroups.js';
@@ -3498,51 +3498,37 @@ function renderChatModal(conv) {
     title.appendChild(el('span', 'fm-modal-id', conv.friend?.neblinkId || ''));
   }
   header.appendChild(title);
-  // 群设置入口（仅群窗）：成员/邀请/改名/退群/解散抽屉（friendGroups.js 唯一属主）。
-  // H（决策卡 C/D/G/H）：入口**在会话窗头群名处** —— 窗头群名/标题区整块可点
-  // （微信原样），原 `.fm-gs-open` 图标钮**保留**为同族第二入口（既有断言面
-  // `.fm-gs-open` 不破；两入口共用同一个 mountDrawer，禁第二套抽屉实现）。
-  // 会话页头同构批（件二+件三）：`mountDrawer` / `groupSettingsMounted` 升到
-  // 群分支**外**——手机层右上三点菜单的「群设置」项与窗头 `.fm-gs-open`、
-  // 群名热区**共用同一个 mountDrawer**（禁第二套抽屉实现、禁第二份开合态）。
-  let groupSettingsMounted = false;
-  /** @type {null | (() => void)} 群设置抽屉的唯一开合腿（群窗才赋值）。 */
-  let mountDrawer = null;
+  // 群聊配置面板入口（仅群窗；friendGroups.openGroupSettings 唯一属主，#4810 阶段 2）：
+  // 面板 = Bot 资料卡同壳（主页 / 移出模式 / 群 Bot / 成员），取代旧下拉抽屉与旧浮层。
+  // 入口位置不变：① 窗头 `.fm-gs-open` 图标钮；② 窗头群名热区（点击 / Enter|Space）；
+  // ③ 手机层右上三点菜单「群设置」——三处共用同一个 `openSettingsPanel`。
+  /** @type {null | (() => void)} 群聊配置面板的唯一开合腿（群窗才赋值）。 */
+  let openSettingsPanel = null;
   if (conv.kind === 'group') {
     const settingsBtn = el('button', 'fm-gs-open');
     settingsBtn.type = 'button';
     setHtmlTree(settingsBtn, '<i data-lucide="users"></i>');
     settingsBtn.title = t('messages.groupSettings');
     settingsBtn.setAttribute('aria-label', t('messages.groupSettings'));
-    mountDrawer = () => {
+    openSettingsPanel = () => {
       if (!modalEls) return;
-      modalRoot()?.querySelector('.fm-group-settings')?.remove();
-      const drawer = buildGroupSettings(conv, {
-        toast: (s) => modalToast(s),
+      openGroupSettings(conv, {
+        // 手机层：群设置是全屏 `.mobile-subpage`（z-index 9000），窗内 `.fm-modal-toast`
+        // 被其压在下面 ⇒ 手机走全站唯一瞬时提示 `window.__showToast`（z-index 10000）；
+        // 桌面保持窗内 toast 原位。
+        toast: (s) => (document.body.classList.contains('mobile-layer') ? window.__showToast?.(s, 'info') : modalToast(s)),
         close: () => closeChat(),
         onChanged: () => {
-          // 成员/标题就地变化：列表/窗头重打 + 抽屉重建（成员数/踢人态刷新）。
+          // 成员/标题/成员数就地变化：列表 + 窗头重打（面板自己就地刷新，不重建）。
           renderList();
           updateModalTitle(conv);
           refreshGroupHeaderAvatar();
-          if (modalEls && groupSettingsMounted) mountDrawer();
         },
       });
-      // In the main area the header lives in #header, so the drawer opens at the top of the window instead.
-      if (inMain) modal.insertBefore(drawer, modal.firstChild);
-      else header.insertAdjacentElement('afterend', drawer);
-      groupSettingsMounted = true;
     };
     /** 窗头组合头像就地重打（成员/群列表变更 ⇒ 九宫格失效重算；禁整窗重建）。 */
     const refreshGroupHeaderAvatar = () => refreshOpenGroupHeaderAvatar();
-    settingsBtn.addEventListener('click', () => {
-      if (groupSettingsMounted) {
-        modalRoot()?.querySelector('.fm-group-settings')?.remove();
-        groupSettingsMounted = false;
-        return;
-      }
-      mountDrawer();
-    });
+    settingsBtn.addEventListener('click', () => { openSettingsPanel?.(); });
     header.appendChild(settingsBtn);
     // 窗头群名处入口（H）：**点击/键盘热区 = 群名本身**（作者 2026-09-17 令：
     // 「让 header 可点击展开的范围只是群名和按钮」）—— 类/role/tabindex/tooltip/
@@ -3551,15 +3537,14 @@ function renderChatModal(conv) {
     // 唯一 `flex:1` 项 ⇒ 整条中间带可点，`friends.css:632`）。
     // 🔴 可达性零回归：`role=button` / `tabindex=0` / Enter|Space 键盘契约**随迁**
     // （逐条断言见报告 §P3）；Tab 序不变（`.fm-modal-name` 仍在 `.fm-gs-open` 之前）。
-    // 🔴 与 `.fm-gs-open`（同族第二入口）仍共用同一个 `mountDrawer`，禁第二套抽屉实现。
-    const toggleFromTitle = () => { if (groupSettingsMounted) { modalRoot()?.querySelector('.fm-group-settings')?.remove(); groupSettingsMounted = false; } else { mountDrawer(); } };
+    // 🔴 与 `.fm-gs-open` 仍共用同一个 `openSettingsPanel`，禁第二套面板实现。
     nameEl.classList.add('fm-modal-title-btn');
     nameEl.setAttribute('role', 'button');
     nameEl.setAttribute('tabindex', '0');
     nameEl.title = t('messages.groupSettings');
-    nameEl.addEventListener('click', toggleFromTitle);
+    nameEl.addEventListener('click', () => { openSettingsPanel?.(); });
     nameEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFromTitle(); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSettingsPanel?.(); }
     });
   }
   // 信任模式 v1: 窗头信任状态指示（开启态一眼可辨；开关在好友行右键菜单）。
@@ -3627,10 +3612,10 @@ function renderChatModal(conv) {
             label: t('profile.open'),
             onClick: () => { void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {}); },
           });
-          // ② 群设置（与窗头 `.fm-gs-open` / 群名热区**共用同一个 mountDrawer**）。
+          // ② 群设置（与窗头 `.fm-gs-open` / 群名热区**共用同一个 openSettingsPanel**）。
           items.push({
             label: t('messages.groupSettings'),
-            onClick: () => { if (groupSettingsMounted) { modalRoot()?.querySelector('.fm-group-settings')?.remove(); groupSettingsMounted = false; } else mountDrawer?.(); },
+            onClick: () => { openSettingsPanel?.(); },
           });
         } else if (conv.kind === 'device') {
           // 设备无 Profile 面（有据偏离申报）：入口 = 既有设备描述编辑面板
@@ -6409,6 +6394,45 @@ function syncDayLines(flow) {
  *  行答一到即覆盖/清除）。convId -> Map(questionId -> {answer, senderId:'me', at})。 */
 const localAskAnswers = new Map();
 
+/** 批4 项2（定案 2）：同题冲突（409 `already_answered`）的既有答者。
+ *  convId -> Map(requestId -> Map(questionId -> {questionId, senderId}))。 */
+const localAskConflicts = new Map();
+
+/** 批4 项2：群卡失效/已送回态（`groupAskClosed` 服务端推帧 / 提前送回成功）。
+ *  `${convId}|${requestId}` -> reason（answered / early / interrupted / closed…）。 */
+const groupAskClosedState = new Map();
+
+/** 批4 项2：「提前送回」在途请求。`${convId}|${requestId}` -> resolve(boolean)
+ *  （等 `groupAskEarlySendResult` 帧；断线/发送失败直接 resolve(false)）。 */
+const pendingGroupAskEarly = new Map();
+
+function groupAskClosedKey(convId, requestId) {
+  return `${String(convId || '')}|${String(requestId || '')}`;
+}
+
+/** 该 requestId 的未答冲突表（已答位上的旧冲突自动退役）。无冲突 ⇒ null。 */
+function groupAskConflictsOf(convId, requestId, answerMap) {
+  const byReq = localAskConflicts.get(String(convId || ''));
+  const inner = byReq && byReq.get(String(requestId || ''));
+  if (!inner || !inner.size) return null;
+  for (const qid of [...inner.keys()]) {
+    if (answerMap && answerMap.has(qid)) inner.delete(qid);
+  }
+  if (!inner.size) {
+    byReq.delete(String(requestId || ''));
+    return null;
+  }
+  return new Map(inner);
+}
+
+/** 卡级展示态（失效/冲突）—— 签名与装配共用同一份判据。 */
+function groupAskStateOf(convId, requestId, answerMap) {
+  return {
+    closedReason: groupAskClosedState.get(groupAskClosedKey(convId, requestId)) || '',
+    conflicts: groupAskConflictsOf(convId, requestId, answerMap),
+  };
+}
+
 /** 聚合读点（唯一消费入口）：行答（先答先得展示口径）+ 我方本地暂挂（行未到的
  *  乐观腿）。行答已覆盖的题 ⇒ 暂挂退役（真源覆盖，禁双源并存）。 */
 function collectGroupAskAnswersMerged(convId, requestId) {
@@ -6426,7 +6450,8 @@ function collectGroupAskAnswersMerged(convId, requestId) {
 function groupAskSigOf(m, conv) {
   const parsed = parseGroupAskBody(m);
   if (!parsed) return '';
-  return groupAskSig(parsed, collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId));
+  const answers = collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId);
+  return groupAskSig(parsed, answers, groupAskStateOf(conv.conversationId, parsed.requestId, answers));
 }
 
 function isGroupAskAnswerRow(m, conv) {
@@ -6446,11 +6471,15 @@ function groupAskViewOf(m, conv) {
   const parsed = parseGroupAskBody(m);
   if (!parsed) return null;
   const answers = collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId);
+  const st = groupAskStateOf(conv.conversationId, parsed.requestId, answers);
   const node = buildGroupAskCard(parsed, answers, {
     onAnswer: (questionId, answer) => sendGroupAskAnswer(conv, parsed.requestId, questionId, answer),
     identityOf: (senderId) => groupAskIdentityOf(conv, senderId),
+    closedReason: st.closedReason,
+    conflicts: st.conflicts,
+    onEarlySend: () => sendGroupAskEarlySend(conv, parsed.requestId),
   });
-  return { node, sig: groupAskSig(parsed, answers) };
+  return { node, sig: groupAskSig(parsed, answers, st) };
 }
 
 /** 群内问题卡的**唯一**就地重组腿（`ask_answer` 到达 / 我方乐观翻面共用）：找到同
@@ -6517,10 +6546,83 @@ async function sendGroupAskAnswer(conv, requestId, questionId, answer) {
     return true;
   } catch (err) {
     const code = err && err.data && (err.data.error || err.data.code);
-    if (err && err.status === 409 && code === 'already_answered') modalToast(t('messages.groupAskConflict'));
-    else groupErrToast(err);
+    if (err && err.status === 409 && code === 'already_answered') {
+      // 批4 项2（定案 2）：既有答者（answeredBy）进冲突态 ⇒ 卡内该题显示冲突提示 +
+      // 既有答者 chip；toast 可判读（有答者名则点名）。答案文本以到达的 ask_answer 行为准。
+      const by = err.data && typeof err.data.answeredBy === 'string' ? err.data.answeredBy.trim() : '';
+      if (by) {
+        const convKey = String(conv.conversationId || '');
+        const reqKey = String(requestId || '');
+        const byReq = localAskConflicts.get(convKey) || new Map();
+        const inner = byReq.get(reqKey) || new Map();
+        inner.set(String(questionId), { questionId: String(questionId), senderId: by });
+        byReq.set(reqKey, inner);
+        localAskConflicts.set(convKey, byReq);
+      }
+      const who = by ? groupAskIdentityOf(conv, by) : null;
+      const name = who && who.name ? String(who.name) : '';
+      modalToast(name
+        ? t('messages.groupAskConflictBy', { name })
+        : t('messages.groupAskConflict'));
+      recomposeGroupAskCard(conv, requestId);
+    } else groupErrToast(err);
     return false;
   }
+}
+
+/** 批4 项2（定案 2 · 提前送回）：WS 帧 `groupAskEarlySend {conversationId, requestId}`
+ *  → 引擎 `GroupAskBridge.earlySend`。返回 Promise<boolean>：true = 已受理（等
+ *  `groupAskClosed` 帧落只读态）；false = 发送失败/拒送（按钮恢复可重试）。 */
+function sendGroupAskEarlySend(conv, requestId) {
+  return new Promise((resolve) => {
+    if (!conv || !requestId) { resolve(false); return; }
+    const convId = String(conv.conversationId || '');
+    const key = `${convId}|${String(requestId)}`;
+    let timer = 0;
+    const settle = (ok) => {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      if (pendingGroupAskEarly.get(key) === settle) pendingGroupAskEarly.delete(key);
+      resolve(ok === true);
+    };
+    timer = setTimeout(() => settle(false), 8000);
+    pendingGroupAskEarly.set(key, settle);
+    let sent = false;
+    try {
+      sent = sendWs({ type: 'groupAskEarlySend', conversationId: convId, requestId: String(requestId) });
+    } catch { sent = false; }
+    if (!sent) settle(false);
+  });
+}
+
+/** `groupAskClosed {conversationId, requestId, reason}` 服务端推帧：记失效态并就地重组卡。 */
+function onGroupAskClosedFrame(msg) {
+  const convId = String((msg && msg.conversationId) || '');
+  const requestId = String((msg && msg.requestId) || '');
+  if (!convId || !requestId) return;
+  const reason = (msg && typeof msg.reason === 'string' && msg.reason.trim()) || 'closed';
+  groupAskClosedState.set(groupAskClosedKey(convId, requestId), reason);
+  const conv = conversations.find((c) => c && c.conversationId === convId);
+  if (conv) recomposeGroupAskCard(conv, requestId);
+}
+
+/** `groupAskEarlySendResult {ok, reason}` 服务端推帧：失败 toast + 卡重组（按钮恢复），
+ *  并结算在途 Promise；ok=true 时先落 closed=`early`（随后 `groupAskClosed` 幂等同值）。 */
+function onGroupAskEarlySendResultFrame(msg) {
+  const convId = String((msg && msg.conversationId) || '');
+  const requestId = String((msg && msg.requestId) || '');
+  if (!convId || !requestId) return;
+  const ok = !!(msg && msg.ok === true);
+  if (ok) {
+    if (!groupAskClosedState.has(groupAskClosedKey(convId, requestId))) {
+      groupAskClosedState.set(groupAskClosedKey(convId, requestId), 'early');
+    }
+  } else {
+    modalToast(t('messages.groupAskEarlySendFailed'));
+  }
+  const conv = conversations.find((c) => c && c.conversationId === convId);
+  if (conv) recomposeGroupAskCard(conv, requestId);
+  const pending = pendingGroupAskEarly.get(groupAskClosedKey(convId, requestId));
+  if (pending) pending(ok);
 }
 
 /** 答者身份（头像 + 名字）：自己 = 本机设备档案（neblink status device 单点）；
@@ -8798,8 +8900,8 @@ async function onFriendEvent(msg, retried = false) {
     // `group_bot_changed`（批准/激活/改名/移出 → 相关成员，移出另带 removedBy）。
     // 处置 = 群 Bot 名册缓存失效 + `fm-groups-changed` 广播（既有监听腿 =
     // refreshConversations + 群列表重打 ⇒ latestBotEvent / `@Bot ×N` 角标的服务端
-    // 真源随 GET /api/groups 刷新）；开着的群设置抽屉在下次重建时重拉名册
-    //（buildGroupSettings 装配腿 = 同一数据源，禁第二套直改 DOM 链）。
+    // 真源随 GET /api/groups 刷新）；开着的群聊配置面板监听 FM_GROUPS_CHANGED
+    // 就地重拉名册（openGroupSettings 装配腿 = 同一数据源，禁第二套直改 DOM 链）。
     // 老服务端无此事件 ⇒ 分支天然不触发（GBP-SCN-025 降级口径的前向兼容面）。
     // 🔴 不做本地状态推演（谁是 pending 谁是 active 以名册重取为准，禁从 payload
     // 自行拼装第二真相源）。
@@ -9048,6 +9150,9 @@ export function initMessages() {
   document.addEventListener('selectionchange', syncMsgSelecting);
 
   onMessage('friend_event', onFriendEvent);
+  // 批4 项2（定案 2）：群问题卡失效/送回态与「提前送回」结果帧（服务端推帧）。
+  onMessage('groupAskClosed', onGroupAskClosedFrame);
+  onMessage('groupAskEarlySendResult', onGroupAskEarlySendResultFrame);
   onMessage('sessionList', () => {
     syncBotUnreadFromSessions(state.sessions);
     writeBotSessionsSnapshot(state.sessions);
