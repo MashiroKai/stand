@@ -1,0 +1,18 @@
+[info] welcome to sbt 1.10.10 (Eclipse Adoptium Java 21.0.13.1)
+[info] loading settings for project session-coldread-b2-20261219-build from plugins.sbt...
+[info] loading project definition from D:\stand\stand\.stand\worktrees\session-coldread-b2-20261219\project
+[info] loading settings for project root from build.sbt, e2e.sbt...
+[info] set current project to stand (in build file:/D:/stand/stand/.stand/worktrees/session-coldread-b2-20261219/)
+[warn] javaOptions will be ignored, fork is set to false
+BENCH_RESULT {"size":"5MB","mode":"no-sidecar","fileBytes":5235201,"messages":800,"samples":21,"p50ms":12.933,"p95ms":26.801,"minMs":11.307,"maxMs":470.296}
+BENCH_RESULT {"size":"5MB","mode":"sidecar","fileBytes":5235201,"messages":800,"samples":21,"p50ms":2.202,"p95ms":4.015,"minMs":1.537,"maxMs":8.485}
+BENCH_RESULT {"size":"50MB","mode":"no-sidecar","fileBytes":52419001,"messages":1000,"samples":21,"p50ms":79.204,"p95ms":84.328,"minMs":76.623,"maxMs":93.161}
+BENCH_RESULT {"size":"50MB","mode":"sidecar","fileBytes":52419001,"messages":1000,"samples":21,"p50ms":2.471,"p95ms":9.545,"minMs":2.009,"maxMs":11.031}
+BENCH_RESULT {"size":"350MB","mode":"no-sidecar","fileBytes":366985601,"messages":1600,"samples":7,"p50ms":530.685,"p95ms":593.491,"minMs":493.797,"maxMs":593.491}
+BENCH_RESULT {"size":"350MB","mode":"sidecar","fileBytes":366985601,"messages":1600,"samples":7,"p50ms":2.884,"p95ms":9.294,"minMs":2.436,"maxMs":9.294}
+BENCH_RESULT {"size":"680MB","mode":"no-sidecar","fileBytes":713016001,"messages":1600,"samples":7,"p50ms":1223.931,"p95ms":1797.497,"minMs":1036.404,"maxMs":1797.497}
+BENCH_RESULT {"size":"680MB","mode":"sidecar","fileBytes":713016001,"messages":1600,"samples":7,"p50ms":5.436,"p95ms":13.027,"minMs":3.023,"maxMs":13.027}
+[32mnebflow.gateway.session.UiHistoryColdReadBenchSpec:[0m
+[32m  + [0m[32mcold read benchmark: baseline/public getHistoryPage over synthetic big sessions[0m [90m18.608s[0m
+[info] Passed: Total 1, Failed 0, Errors 0, Passed 1
+[success] Total time: 53 s, completed 2026年12月20日 00:59:58
