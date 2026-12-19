@@ -175,9 +175,11 @@ const OWN_BOTS = [
 const SENT = [];
 /** Node 侧捕获的客户端 WS 上行帧（批4 项2：groupAskEarlySend 等）。 */
 const WS_SENT = [];
-const ROUTE_HITS = { botsG2: 0, applyBots: 0 };
+const ROUTE_HITS = { botsG2: 0, applyBots: 0, approveBots: 0 };
 const APPLY_REQ = [];
+const APPROVE_REQ = [];
 let applyFail404 = false;
+let approveFailCode = '';
 /** P5f 名册晚到门闩：置 Promise 则 /members 请求挂起（名册未落定态），置 null 放行。 */
 let membersHold = null;
 let srvSeq = 200;
@@ -263,6 +265,11 @@ async function newPage(browser, viewport = { width: 1280, height: 800 }, extraCo
       const gid = decodeURIComponent(m[1]);
       const owner = decodeURIComponent(m[2]);
       const botId = decodeURIComponent(m[3]);
+      ROUTE_HITS.approveBots++;
+      APPROVE_REQ.push({ gid, owner, botId });
+      if (approveFailCode) {
+        return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: approveFailCode }) });
+      }
       const roster = ROSTER[gid];
       const i = roster && Array.isArray(roster.pendingBots) ? roster.pendingBots.findIndex((b) => b.ownerUserId === owner && b.botId === botId) : -1;
       if (i < 0) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"bot_not_found"}' });
@@ -1005,15 +1012,23 @@ try {
   check('P10h 申请 404（旧服务端）：单点提示「服务端未就绪」，不落本地待批准行、停在添加页',
     p10notready.stillOnAdd && p10notready.rowCount === 0, JSON.stringify(p10notready));
   applyFail404 = false;
+  approveFailCode = 'not_group_admin';
   await page.click('.fm-group-settings [data-fm-gs-nav="apply-bot"]');
   await page.waitForFunction(() => {
     const sub = document.querySelector('.fm-group-settings[data-profile-subpage="bots"]');
     return !!sub && !!sub.querySelector('.fm-gs-bot-row[data-bot-id="bot-default"]');
   }, undefined, { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const globalText = [...document.querySelectorAll('.nebflow-toast')].map((t) => t.textContent || '').join(' ')
+      + ' ' + (document.querySelector('#canvas-notify-host')?.innerText || '');
+    return globalText.includes('权限');
+  }, undefined, { timeout: 6000 });
   const p10pending = await page.evaluate(() => {
     const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-default"]');
     const applyBtn = row.querySelector('.fm-gs-bot-approve');
     const removeBtn = row.querySelector('.fm-gs-bot-remove');
+    const toastText = [...document.querySelectorAll('.nebflow-toast')].map((el) => el.textContent || '').join(' | ')
+      + ' ' + (document.querySelector('#canvas-notify-host')?.innerText || '');
     return {
       name: row.querySelector('.fm-member-name') ? row.querySelector('.fm-member-name').textContent : '',
       pending: !!row.querySelector('.fm-role-tag-pending'),
@@ -1023,15 +1038,19 @@ try {
       removeText: removeBtn ? removeBtn.textContent : '',
       removeRadius: removeBtn ? getComputedStyle(removeBtn).borderRadius : null,
       addEntry: !!document.querySelector('.fm-group-settings[data-profile-subpage="bots"] [data-fm-gs-nav="add-bot"]'),
+      toast: toastText,
     };
   });
   const lastReq = APPLY_REQ[APPLY_REQ.length - 1] || null;
-  check('P10i 申请成功（201 pending）→ 自动回群 Bot 页显示「待批准」行 + 添加入口仍在 + 请求体符合批 1 协议',
+  const lastApprove = APPROVE_REQ[APPROVE_REQ.length - 1] || null;
+  check('P10i 群主申请成功（201 pending）→ 自动批准调用发出且失败不吞（权限单点提示），群 Bot 页保留待批准行 + 请求体符合批 1 协议',
     p10pending.name === 'Nebula 群助手' && p10pending.pending && p10pending.stateTag === '待批准'
       && p10pending.hasApprove && p10pending.removeText === '拒绝' && p10pending.addEntry
       && lastReq && lastReq.gid === 'g-1'
-      && lastReq.body.botId === 'bot-default' && lastReq.body.displayName === 'Nebula 群助手',
-    JSON.stringify({ ...p10pending, lastReq }));
+      && lastReq.body.botId === 'bot-default' && lastReq.body.displayName === 'Nebula 群助手'
+      && lastApprove && lastApprove.gid === 'g-1' && lastApprove.owner === SELF_ID && lastApprove.botId === 'bot-default'
+      && (p10pending.toast || '').includes('权限'),
+    JSON.stringify({ ...p10pending, lastReq, lastApprove }));
   check('P10j 批准 / 拒绝按钮圆角计算值 = 10px（.fm-group-settings button 单源；作者 12-14 裁定）',
     p10pending.approveRadius === '10px' && p10pending.removeRadius === '10px',
     JSON.stringify({ approve: p10pending.approveRadius, remove: p10pending.removeRadius }));
@@ -1045,6 +1064,57 @@ try {
   });
   await page.emulateMedia({ colorScheme: 'light' });
   check('P10k 暗色下批准 / 拒绝按钮圆角计算值仍 = 10px', darkRadius.approve === '10px' && darkRadius.remove === '10px', JSON.stringify(darkRadius));
+
+  // 自动批准失败留下的待批准行 → 清理失败注入后手动批准（沿用既有批准流）。
+  approveFailCode = '';
+  await page.click('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-default"] .fm-gs-bot-approve');
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-default"]');
+    const tag = row ? row.querySelector('.fm-role-tag') : null;
+    return !!row && !row.querySelector('.fm-gs-bot-approve') && !!tag && tag.textContent === '已批准';
+  }, undefined, { timeout: 10000 });
+  check('P10k2 群主手动批准待批准行：翻「已批准」、批准键退役', true);
+
+  // 群主一键添加成功路径：申请后自动批准，名册直接就绪（无待批准态）。
+  await page.click('.fm-group-settings[data-profile-subpage="bots"] [data-fm-gs-nav="add-bot"]');
+  await page.waitForFunction(() => document.querySelectorAll('.fm-group-settings .fm-gs-bot-pick').length === 2, undefined, { timeout: 8000 });
+  await page.click('.fm-group-settings .fm-gs-bot-pick[data-fm-gs-bot-id="bot-own-1"]');
+  await page.waitForFunction(() => {
+    const b = document.querySelector('.fm-group-settings [data-fm-gs-nav="apply-bot"]');
+    return !!b && b.disabled === false;
+  }, undefined, { timeout: 5000 });
+  await page.click('.fm-group-settings [data-fm-gs-nav="apply-bot"]');
+  await page.waitForFunction(() => {
+    const t = document.querySelector('.fm-modal-toast');
+    return !!t && !t.hidden && (t.textContent || '').includes('已添加并批准');
+  }, undefined, { timeout: 8000 });
+  await page.waitForFunction(() => {
+    const sub = document.querySelector('.fm-group-settings[data-profile-subpage="bots"]');
+    const row = sub && sub.querySelector('.fm-gs-bot-row[data-bot-id="bot-own-1"]');
+    return !!row && !row.querySelector('.fm-role-tag-pending') && !!row.querySelector('.fm-role-tag');
+  }, undefined, { timeout: 10000 });
+  const p10ownerAuto = await page.evaluate(() => {
+    const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-own-1"]');
+    const removeBtn = row ? row.querySelector('.fm-gs-bot-remove') : null;
+    const toast = document.querySelector('.fm-modal-toast');
+    return {
+      name: row && row.querySelector('.fm-member-name') ? row.querySelector('.fm-member-name').textContent : '',
+      pending: !!(row && row.querySelector('.fm-role-tag-pending')),
+      stateTag: row && row.querySelector('.fm-role-tag') ? row.querySelector('.fm-role-tag').textContent : '',
+      hasApprove: !!(row && row.querySelector('.fm-gs-bot-approve')),
+      removeText: removeBtn ? removeBtn.textContent : '',
+      toast: toast && !toast.hidden ? toast.textContent : '',
+    };
+  });
+  const lastReqAuto = APPLY_REQ[APPLY_REQ.length - 1] || null;
+  const lastApproveAuto = APPROVE_REQ[APPROVE_REQ.length - 1] || null;
+  check('P10k3 群主一键添加成功：申请后自动批准（POST approve）→ 名册直落「已批准」、无待批 chip/批准键、提示「已添加并批准该 Bot」',
+    p10ownerAuto.name === '速记助手' && !p10ownerAuto.pending && p10ownerAuto.stateTag === '已批准'
+      && !p10ownerAuto.hasApprove && p10ownerAuto.removeText === '移出'
+      && (p10ownerAuto.toast || '').includes('已添加并批准')
+      && lastReqAuto && lastReqAuto.gid === 'g-1' && lastReqAuto.body.botId === 'bot-own-1'
+      && lastApproveAuto && lastApproveAuto.gid === 'g-1' && lastApproveAuto.owner === SELF_ID && lastApproveAuto.botId === 'bot-own-1',
+    JSON.stringify({ ...p10ownerAuto, lastReqAuto, lastApproveAuto }));
 
   // 空态 + 普通成员申请（g-3 普通成员 · 空名册）
   await page.click('.fm-group-settings[data-profile-subpage="bots"] .profile-subpage-back-btn');
@@ -1098,6 +1168,7 @@ try {
   });
   check('P10n 选中自定义 Bot：群内显示名预填自身名（可改）+ 申请键可用',
     p10own.value === '速记助手' && p10own.disabled === false && p10own.applyDisabled === false, JSON.stringify(p10own));
+  const approveBeforeG3 = APPROVE_REQ.length;
   await page.click('.fm-group-settings [data-fm-gs-nav="apply-bot"]');
   await page.waitForFunction(() => {
     const sub = document.querySelector('.fm-group-settings[data-profile-subpage="bots"]');
@@ -1106,16 +1177,21 @@ try {
   const p10memberPending = await page.evaluate(() => {
     const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-own-1"]');
     const removeBtn = row.querySelector('.fm-gs-bot-remove');
+    const toast = document.querySelector('.fm-modal-toast');
     return {
       name: row.querySelector('.fm-member-name') ? row.querySelector('.fm-member-name').textContent : '',
       pending: !!row.querySelector('.fm-role-tag-pending'),
       approve: !!row.querySelector('.fm-gs-bot-approve'),
       remove: removeBtn ? removeBtn.textContent : '',
+      toast: toast && !toast.hidden ? toast.textContent : '',
     };
   });
-  check('P10o 普通成员申请成功：待批准行「速记助手」+ 无批准键（仅群主/管理员）+ 有移出键（创建者本人）',
-    p10memberPending.name === '速记助手' && p10memberPending.pending && !p10memberPending.approve && p10memberPending.remove === '移出',
-    JSON.stringify(p10memberPending));
+  const lastReqG3 = APPLY_REQ[APPLY_REQ.length - 1] || null;
+  check('P10o 普通成员申请成功：待批准行「速记助手」+ 无批准键（仅群主/管理员）+ 有移出键（创建者本人）+ 不自动批准（提示等待群主/管理员）',
+    p10memberPending.name === '速记助手' && p10memberPending.pending && !p10memberPending.approve && p10memberPending.remove === '移出'
+      && (p10memberPending.toast || '').includes('等待群主或管理员批准')
+      && lastReqG3 && lastReqG3.gid === 'g-3' && APPROVE_REQ.length === approveBeforeG3,
+    JSON.stringify({ ...p10memberPending, lastReqG3, approveCount: APPROVE_REQ.length, approveBeforeG3 }));
 
   // ── 零报错（白名单化已知噪声）────────────────────────────────────────────
   // 已知噪声（与本批代码无关，登记不判红）：
@@ -1128,6 +1204,7 @@ try {
   const noise = [
     { re: /Failed to load resource.*409/, why: 'intentional already_answered 409' },
     { re: /Failed to load resource.*404/, why: 'intentional roster 404' },
+    { re: /Failed to load resource.*403/, why: 'intentional auto-approve 403 not_group_admin' },
     { re: /resource load failed: <img> blob:/, why: 'avatar pool blob revocation (pre-existing)' },
   ];
   const realErrors = [];

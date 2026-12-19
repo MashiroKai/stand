@@ -4,8 +4,8 @@
  *   - `POST /api/group-bots/activate` → 手动重试激活（body `{conversationId, botId}`）；失败 409 带可读原因
  *
  * 鉴权沿用既有 `ctx.withAuth`（与其余域同一道门）；未装配同步循环（旧装配 / 测试）⇒ 404。
- * 这两个端点由前端（另一批 `feat/group-settings-panel-20261218`）读取/触发；服务端入群
- * 两阶段 API 仍由 link-server 同源提供（`POST /api/groups/{gid}/bots` 等，本域不代理）。
+ * 这两个端点由前端群设置面板读取/触发；服务端入群两阶段 API（`/api/groups/{gid}/bots*`
+ * 6 条）已由 `SocialRoutes.groupProxy` 代理到 link-server（2026-12-19 第一批整包）。
  */
 package nebflow.gateway
 

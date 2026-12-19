@@ -1421,10 +1421,25 @@ export function openGroupSettings(conv, hooks = {}) {
         // 若服务端直返 active（理论不会，activate 归引擎）则不伪造待批准行。
         const receipt = res && res.bot && typeof res.bot === 'object' ? res.bot : null;
         const receiptState = receipt && receipt.state ? String(receipt.state) : 'pending';
-        if (receiptState !== 'active') {
+        const ownerUserId = String((receipt && receipt.ownerUserId) || state.selfUserId || '');
+        const botId = String((receipt && receipt.botId) || b.id);
+        // 群主 / 管理员一键添加：申请成功后自动走两阶段第②步（服务端权限不变，
+        // 批准失败不吞 —— 沿 approveBot 同一单点 groupErrToast 提示，并保留待批准行）。
+        const autoApprove = receiptState !== 'active' && (isOwner() || isAdmin());
+        let autoApproved = false;
+        let approveErr = null;
+        if (autoApprove) {
+          try {
+            await api.approveGroupBot(groupId, ownerUserId, botId);
+            autoApproved = true;
+          } catch (err) {
+            approveErr = err;
+          }
+        }
+        if (receiptState !== 'active' && !autoApproved) {
           rememberOwnPendingApply({
-            ownerUserId: String((receipt && receipt.ownerUserId) || state.selfUserId || ''),
-            botId: String((receipt && receipt.botId) || b.id),
+            ownerUserId,
+            botId,
             displayName: String((receipt && receipt.displayName) || displayName),
             state: receiptState,
             intro: String((receipt && receipt.intro) || (b.intro || '').trim() || ''),
@@ -1434,7 +1449,8 @@ export function openGroupSettings(conv, hooks = {}) {
             createdAtMs: (receipt && receipt.createdAtMs) || Date.now(),
           });
         }
-        toast(t('messages.groupBotApplyDone'));
+        if (approveErr) groupErrToast(approveErr);
+        else toast(t(autoApproved ? 'messages.groupBotAutoApproveDone' : 'messages.groupBotApplyDone'));
         activeSubPage?.close?.();
         emitGroupsChanged();
         await refreshRoster();

@@ -573,17 +573,31 @@
       "requirement": "GBP-REQ-012",
       "scenario": "GBP-SCN-030",
       "implementation": [
+        "src/main/resources/web/js/friendGroups.js",
+        "src/main/resources/web/js/friendsApi.js",
+        "src/main/resources/web/js/messages.js",
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala",
+        "scripts/check-api-routes.mjs",
         "openspec/changes/group-bot/proposal.md",
         "openspec/changes/group-bot/design.md",
         "openspec/changes/group-bot/tasks.md",
         "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
         "openspec/changes/group-bot/trace.json"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10g–P10o：添加 Bot 空态/候选/默认 Bot 显式显示名/申请协议/普通成员待批准/群主管理员一键添加自动批准与失败不吞"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/GroupApiRoutesSpec.scala",
+          "name": "群 Bot 6 条网关代理路由对表 / 鉴权在先 / 原文透传 / 错误码逐字透传"
+        }
+      ],
       "manual": {
-        "reason": "群设置面板「群 Bot」页的申请入口与空态属前端另一批（feat/group-settings-panel-20261218）的实现面，本批只交付引擎侧名册/激活信号与规格。",
-        "steps": "在隔离联调环境以群成员账号打开群设置面板「群 Bot」页（名册为空），确认显示一行说明与添加入口且无空标题；选择默认 Bot 不填群内显示名提交，核对提示 invalid_display_name；填写显式名后提交并核对显示为待批准。",
-        "expected": "空态显示说明一行 + 添加入口，无空标题；候选为创建者名下 Bot；默认 Bot 缺显示名被拒并提示 422 invalid_display_name；填写显式名后产生 pending 行并在名册显示为待批准。"
+        "reason": "面板与网关代理已由本地桩与隔离实例（双路径：桌面本机网关代理 + 直连服务端）验证；真实双账号（成员 A / 群主 B）换包后的端到端验收留待作者执行。",
+        "steps": "换包后以真实成员 A / 群主 B 打开群设置面板「群 Bot」页（名册为空），核对空态与添加入口；默认 Bot 不填群内显示名提交应被拒；普通成员提交后显示待批准；群主/管理员提交成功后自动批准并刷新名册。",
+        "expected": "空态显示说明一行 + 添加入口，无空标题；候选为创建者名下 Bot；默认 Bot 缺显示名被拒并提示 422 invalid_display_name；普通成员落 pending，群主/管理员一键添加后名册直落已批准。"
       }
     },
     {

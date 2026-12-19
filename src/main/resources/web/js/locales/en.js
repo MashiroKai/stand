@@ -364,6 +364,7 @@ export default {
   'messages.groupBotDisplayNamePlaceholder': 'Enter the name this Bot shows in the group',
   'messages.groupBotApply': 'Request to join',
   'messages.groupBotApplyDone': 'Request sent — waiting for owner or admin approval',
+  'messages.groupBotAutoApproveDone': 'Bot added and approved',
   'messages.groupBotServerNotReady': 'Service not ready yet — try again later',
   'messages.groupBotNameTaken': 'That name is already used by another Bot in this group',
   'messages.groupBotAlreadyIn': 'This Bot is already in the group or has a pending request',

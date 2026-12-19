@@ -382,6 +382,7 @@ export default {
   'messages.groupBotDisplayNamePlaceholder': '输入该 Bot 在群内的显示名',
   'messages.groupBotApply': '申请入群',
   'messages.groupBotApplyDone': '已提交申请，等待群主或管理员批准',
+  'messages.groupBotAutoApproveDone': '已添加并批准该 Bot',
   'messages.groupBotServerNotReady': '服务端未就绪，请稍后再试',
   'messages.groupBotNameTaken': '该名称已被群内其他 Bot 使用',
   'messages.groupBotAlreadyIn': '该 Bot 已在群内或已有待批准申请',
