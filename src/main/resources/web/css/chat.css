@@ -7716,3 +7716,9 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 @media (prefers-reduced-motion: reduce) {
   .nf-igph-dot { transform: scale(0.92); opacity: calc(var(--o, 0.6) * 0.55); }
 }
+
+/* ── 「点开即见」批 1：列表摘要占位（2026-12-19）───────────────────────
+   点开会话首帧用列表最后一条摘要占位（真历史/缓存重放到达即被替换）；加载态复用
+   既有 .history-loader，不新增第二套加载视觉；占位行沿用 .row/.bubble 形态族。 */
+.row.session-open-placeholder { opacity: 0.72; }
+.session-open-placeholder-text { white-space: pre-wrap; word-break: break-word; }

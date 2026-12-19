@@ -213,6 +213,7 @@ import {
   getLocalBotHistoryPage,
   putLocalBotHistoryPage,
 } from './chat/sessionHistoryCache.js';
+import { classifyHistoryFrameForCache } from './chat/sessionOpenInstant.js';
 
 /** P2: pending B-engine older history pages awaiting A's unchanged/reconcile verdict. */
 const pendingLocalOlderPages = new Map();
@@ -2732,14 +2733,14 @@ onMessage('historyPage', (msg, view) => {
   if (!view) {
     // User switched away while getHistory was in flight: cache tail page for sid
     // without touching the active session's DOM or hiding its loader.
-    if (sid && !msg.unchanged && Array.isArray(msg.messages) && msg.requestedBeforeIndex == null) {
-      if (msg.appendDelta === true) {
+    // 落账动作收口到纯函数 classifyHistoryFrameForCache（会话切换/乱序/删除/撤回
+    // 的缓存收敛判据单源，随「点开即见」批 1 登记，Node 单测可覆）。
+    if (sid) {
+      const action = classifyHistoryFrameForCache(getCachedSessionHistory(sid), msg);
+      if (action === 'append') {
         appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
-      } else {
-        const isTailPage = (msg.offset || 0) + msg.messages.length >= (msg.total || 0);
-        if (isTailPage || !getCachedSessionHistory(sid)) {
-          setCachedSessionHistory(sid, msg);
-        }
+      } else if (action === 'replace') {
+        setCachedSessionHistory(sid, msg);
       }
     }
     return;
