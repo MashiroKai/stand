@@ -587,11 +587,67 @@
       "tests": [
         {
           "path": "tests/group-bot-web.spec.mjs",
-          "name": "P10g–P10o：添加 Bot 空态/候选/默认 Bot 显式显示名/申请协议/普通成员待批准/群主管理员一键添加自动批准与失败不吞"
+          "name": "P10g 候选选中默认 Bot：群内显示名输入启用且留空（须显式填写）+ 申请键禁用"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10h 申请 404（旧服务端）：单点提示「服务端未就绪」，不落本地待批准行、停在添加页"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10i 群主申请成功（201 pending）→ 自动批准调用发出且失败不吞（权限单点提示），群 Bot 页保留待批准行 + 请求体符合批 1 协议"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10j 批准 / 拒绝按钮圆角计算值 = 10px（.fm-group-settings button 单源；作者 12-14 裁定）"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10k 暗色下批准 / 拒绝按钮圆角计算值仍 = 10px"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10k2 群主手动批准待批准行：翻「已批准」、批准键退役"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10k3 群主一键添加成功：申请后自动批准（POST approve）→ 名册直落「已批准」、无待批 chip/批准键、提示「已添加并批准该 Bot」"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10l 普通成员主页：危险键=退出群聊 + 群 Bot 导航行可见（空名册值空）"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10m 群 Bot 空态：说明一行「群里还没有 Bot」+ 添加入口可见、无空标题"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10n 选中自定义 Bot：群内显示名预填自身名（可改）+ 申请键可用"
+        },
+        {
+          "path": "tests/group-bot-web.spec.mjs",
+          "name": "P10o 普通成员申请成功：待批准行「速记助手」+ 无批准键（仅群主/管理员）+ 有移出键（创建者本人）+ 不自动批准（提示等待群主/管理员）"
         },
         {
           "path": "src/test/scala/nebflow/gateway/rest/GroupApiRoutesSpec.scala",
-          "name": "群 Bot 6 条网关代理路由对表 / 鉴权在先 / 原文透传 / 错误码逐字透传"
+          "name": "群 Bot 路由对表：6 个 method+path 对逐条到达上游（方法 + 路径逐字）"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/GroupApiRoutesSpec.scala",
+          "name": "群 Bot 鉴权在先：6 条路由无 token 一律 403 且零上游外发"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/GroupApiRoutesSpec.scala",
+          "name": "群 Bot 请求体逐字转发：申请 / 激活 / PATCH 未知键保留、键序不变、不解析不重编码"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/GroupApiRoutesSpec.scala",
+          "name": "群 Bot 出参 status + 信封逐字回传：GET 名册 200 / POST 申请 201 不折叠、不 reshape"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/GroupApiRoutesSpec.scala",
+          "name": "群 Bot 错误码逐字透传：409 / 410 / 403 / 404 不折成 502 或空成功"
         }
       ],
       "manual": {
