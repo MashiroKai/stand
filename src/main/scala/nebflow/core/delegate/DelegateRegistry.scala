@@ -419,8 +419,6 @@ object DelegateRegistry:
               val standbyCleared =
                 if status != StandbyValue then None
                 else rec.standbySince
-              // 待命期边界：非 standby 申报把停靠槽清掉 ⇒ 旧待命期结束，看护记账清零。
-              if rec.standbySince.isDefined && standbyCleared.isEmpty then DelegateStandbyCare.resetPeriod(id)
               put(
                 rec.copy(
                   reportStatus = Some(status),
@@ -516,8 +514,6 @@ object DelegateRegistry:
               Right(()) // 幂等：非待命零写
             else
               try
-                // 待命期边界：停靠槽被清 = 该会话已被唤醒 / 已离开待命，看护记账清零。
-                DelegateStandbyCare.resetPeriod(id)
                 put(
                   rec.copy(
                     standbySince = None,

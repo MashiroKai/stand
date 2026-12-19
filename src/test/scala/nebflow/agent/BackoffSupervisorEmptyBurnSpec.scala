@@ -250,9 +250,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
     val parentSid = "eb-parent-1"
     val childSid = "delegate-eb-1"
     val stubBrief = "画一个「鹦鹉骑自行车」的循环动画"
-    // 待命提醒关（确定性——caretaker 的 10s 首催与本轮断言无关；IdleNudge 注入
-    // 形态由 DelegateStandbyCareSpec 钉）。
-    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
     for
       resources <- mkResources(system, tmp)
       // P2 邮箱化：父会话登记在场（MailboxProducer.deliver 父在场守卫）。
@@ -321,12 +318,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
       chainLines = ChainStore.listSync().flatMap(_.entries).filter(_.kind == "terminal-verdict")
       _ <- system.stopAll
-      _ <- IO {
-        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
-          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
-        )
-        ()
-      }
     yield
       // 两次续推：新 child 各收到一次「空烧 nudge」（非旧 completed 报文）
       val nudges = cmds
@@ -697,7 +688,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       Message(MessageRole.Assistant, Left("shot v02-projects.png saved")),
       Message(MessageRole.Assistant, Left(failureText))
     )
-    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
     for
       resources <- mkResources(system, tmp)
       // 父会话登记在场（MailboxProducer.deliver 父在场守卫）。
@@ -747,12 +737,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       cmds <- childCmds.get
       tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
       _ <- system.stopAll
-      _ <- IO {
-        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
-          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
-        )
-        ()
-      }
     yield
       assert(
         !mailed.exists(_.event.eventType == "completed"),
