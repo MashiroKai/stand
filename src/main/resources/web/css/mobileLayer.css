@@ -1152,12 +1152,10 @@ body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-bubble { o
 /* 正文 markdown 面（fm-md-social 批 · 2026-11-02）：手机层把**正文**字号提到 Apple
    正文档 —— 气泡里的 markdown 正文 = 用户真正要读的字，落 `--mfs-body`（17px）；
    纯文本腿 `.fm-msg-text`（无 md 语法）不在此列（本批不改既有纯文本排版）。
-   行内代码/代码块/表格同抬一档（13px → 15px，仍 ≥ footnote 13px 下限），
-   热区仍是 44×44（friends.css 的 ::before 外扩在手机层同样生效）。 */
+   #5505 补批 2026-12-19：表格字号必须与正文一致（17px），代码/行内代码与 bot
+   气泡同档（共享 `chat.css` 元素族 + 手机层 `.bubble pre` 规则），因此旧
+   code/pre code/table 的 15px 覆盖整段删除。热区仍是 44×44。 */
 body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md { font-size: var(--mfs-body); }
-body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md code,
-body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md pre code { font-size: var(--mfs-sub); }
-body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md table { font-size: var(--mfs-sub); }
 body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md .code-copy-btn {
   /* 触控档：常显 + 不小于 44 的可点面（本体 24 视觉 + ::before 外扩到 44）。 */
   opacity: 1;

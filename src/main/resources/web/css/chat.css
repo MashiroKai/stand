@@ -2299,6 +2299,24 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   }
 }
 .md-body li, .bubble.ai li, .bubble.injected li, .fm-msg-bubble li, .ask-bub.ai li { margin: var(--ds-space-half) 0; }
+/* 任务列表（#5505 补批 2026-12-19）：GFM 复选框 = 列表标记本身，去掉原生圆点并
+   统一盒尺寸/与文字基线对齐；左右内距与普通 li 同源（不另设 padding）。 */
+.md-body li:has(input[type="checkbox"]),
+.bubble.ai li:has(input[type="checkbox"]),
+.bubble.injected li:has(input[type="checkbox"]),
+.fm-msg-bubble li:has(input[type="checkbox"]),
+.ask-bub.ai li:has(input[type="checkbox"]) { list-style: none; }
+.md-body li input[type="checkbox"],
+.bubble.ai li input[type="checkbox"],
+.bubble.injected li input[type="checkbox"],
+.fm-msg-bubble li input[type="checkbox"],
+.ask-bub.ai li input[type="checkbox"] {
+  margin: 0 var(--ds-space-1) 0 0;
+  vertical-align: -0.1em;
+  width: 1em;
+  height: 1em;
+  accent-color: currentColor;
+}
 .md-body pre, .bubble.ai pre, .bubble.injected pre, .fm-msg-bubble pre, .ask-bub.ai pre {
   background: var(--color-code-block-bg);
   padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-block-y);
@@ -2323,6 +2341,10 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   background: rgba(0,0,0,0.25);
 }
 .md-body pre code, .bubble.ai pre code, .bubble.injected pre code, .fm-msg-bubble pre code, .ask-bub.ai pre code { background: none; padding: 0; font-size: var(--ds-fs-hint); white-space: pre; overflow-x: visible; overflow-wrap: normal; word-break: normal; }
+/* #5505 补批：代码自身按内容撑宽（不小于 pre 内容宽），让溢出量真实计入 pre 的
+   scrollWidth —— 否则溢出小于 pre 右内距（12px）时会被内距吞掉，无滚动条、行尾
+   贴边（1440 桌面宽气泡实测）。换行模式回落到 auto 以便 pre-wrap 正常折行。 */
+.md-body pre code, .bubble.ai pre code, .bubble.injected pre code, .fm-msg-bubble pre code, .ask-bub.ai pre code { display: block; width: max-content; min-width: 100%; }
 
 /* Code block wrapper & copy button */
 .md-body .code-block-wrap, .bubble.ai .code-block-wrap, .bubble.injected .code-block-wrap, .fm-msg-bubble .code-block-wrap, .ask-bub.ai .code-block-wrap {
@@ -2333,6 +2355,41 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 }
 .md-body .code-block-wrap pre, .bubble.ai .code-block-wrap pre, .bubble.injected .code-block-wrap pre, .fm-msg-bubble .code-block-wrap pre, .ask-bub.ai .code-block-wrap pre {
   margin: 0;
+}
+/* 横向溢出徽标（#5505 补批 2026-12-19）：真正溢出时（dom.js syncHScroll 打
+   .nf-has-xscroll）在工具条首件显示 ↔ 提示——常显、不压内容、未溢出无提示。 */
+.code-block-wrap.nf-has-xscroll > .code-block-toolbar::before {
+  content: '↔';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--ds-space-1);
+  border-radius: var(--ds-radius-chip);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+  font-size: var(--ds-fs-meta);
+  line-height: 1;
+}
+/* 表格横滑徽标（#5505 补批 2026-12-19）：占既有 30px 顶部槽左半（复制钮在右），
+   负上边、正下边让表格起点逐像素不变；未溢出不打标即不显示。 */
+.md-table-block.nf-has-xscroll::before {
+  content: '↔';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  min-width: 28px;
+  margin: -26px 0 4px;
+  padding: 0 var(--ds-space-2);
+  vertical-align: top;
+  border-radius: var(--ds-radius-chip);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: color-mix(in srgb, currentColor 72%, transparent);
+  font-size: var(--ds-fs-meta);
+  line-height: 1;
 }
 .code-copy-btn {
   position: absolute;
@@ -2486,6 +2543,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+.code-block-wrap.nf-code-wrap pre code { width: auto; min-width: 0; }
 /* 行号开关：每行 .nf-code-line 之前挂计数器（伪元素不进 textContent，复制不混行号）。 */
 .code-block-wrap.nf-code-linenos code { counter-reset: nf-code-line; }
 .code-block-wrap.nf-code-linenos .nf-code-line::before {
@@ -2500,7 +2558,9 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   user-select: none;
 }
 .md-body code, .bubble.ai code, .bubble.injected code, .fm-msg-bubble code, .ask-bub.ai code {
-  background: rgba(0,0,0,0.05);
+  /* #5505 补批：行内代码底色跟随 currentColor（绿底用户气泡 / 白泡 / 暗泡同源可读），
+     不再写死 rgba 黑/白（旧暗档另设覆写一并退役）。 */
+  background: color-mix(in srgb, currentColor 9%, transparent);
   padding: var(--ds-space-hair) var(--ds-space-1);
   border-radius: var(--ds-radius-badge);
   font-size: var(--ds-fs-hint);
@@ -2508,10 +2568,12 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   overflow-wrap: anywhere;
 }
 .md-body blockquote, .bubble.ai blockquote, .bubble.injected blockquote, .fm-msg-bubble blockquote, .ask-bub.ai blockquote {
-  border-left: 3px solid var(--color-border);
+  border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent);
   margin: var(--ds-space-1h) 0;
-  padding-left: var(--ds-space-inline-x);
-  color: var(--color-text-muted);
+  padding: var(--ds-space-half) var(--ds-space-2) var(--ds-space-half) var(--ds-space-inline-x);
+  border-radius: 0 var(--ds-radius-chip) var(--ds-radius-chip) 0;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: color-mix(in srgb, currentColor 82%, transparent);
 }
 .md-body h1, .md-body h2, .md-body h3, .md-body h4,
 .bubble.ai h1, .bubble.ai h2, .bubble.ai h3, .bubble.ai h4,
@@ -2527,21 +2589,49 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 .md-body table, .bubble.ai table, .bubble.injected table, .fm-msg-bubble table, .ask-bub.ai table {
   border-collapse: collapse;
   margin: var(--ds-space-1h) 0;
-  font-size: var(--ds-fs-hint);
+  /* #5505 补批（表格可读性）：字号与行高跟随正文（原来写死 hint 档，手机 15px vs
+     正文 17px、桌面 13px vs 14.5px）。 */
+  font-size: 1em;
+  line-height: inherit;
 }
 .md-body .md-table-wrap > table, .bubble.ai .md-table-wrap > table, .bubble.injected .md-table-wrap > table, .fm-msg-bubble .md-table-wrap > table, .ask-bub.ai .md-table-wrap > table {
   margin: 0;
+  /* #5505 补批：宽表按内容宽度（max-content）横滑，不在 1440 被 min-width:100%
+     强行拉满到难读；窄表也不摊满气泡。 */
+  width: max-content;
+  min-width: 0;
 }
 .md-body th, .md-body td, .bubble.ai th, .bubble.ai td, .bubble.injected th, .bubble.injected td, .fm-msg-bubble th, .fm-msg-bubble td, .ask-bub.ai th, .ask-bub.ai td {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  border: 1px solid var(--color-border);
+  /* #5505 补批：边框跟随 currentColor（绿底/白泡/暗泡同源可读），不再写死 --color-border
+     （亮档 #ddd 叠在绿底上几乎看不见）；单元格最小宽度 + nowrap 防挤成竖排。 */
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   padding: var(--ds-space-1) var(--ds-space-2);
   white-space: nowrap;
+  min-width: 4em;
+  line-height: inherit;
+  vertical-align: top;
 }
 .md-body th, .bubble.ai th, .bubble.injected th, .fm-msg-bubble th, .ask-bub.ai th {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: #f5f5f5; }
+  border-radius: var(--ds-radius-chip);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-weight: 600;
+  text-align: left;
+}
+/* 斑马纹（#5505 补批）：偶数行浅一档，长表横向扫读不串行；两主题同源 currentColor。 */
+.md-body tbody tr:nth-child(even) td,
+.bubble.ai tbody tr:nth-child(even) td,
+.bubble.injected tbody tr:nth-child(even) td,
+.fm-msg-bubble tbody tr:nth-child(even) td,
+.ask-bub.ai tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+/* 表格容器滚动条跟随主题滚动条令牌（亮/暗与绿底可见）。 */
+.md-body .md-table-wrap, .bubble.ai .md-table-wrap, .bubble.injected .md-table-wrap, .fm-msg-bubble .md-table-wrap, .ask-bub.ai .md-table-wrap {
+  scrollbar-color: var(--color-code-block-scrollbar) transparent;
+}
 .md-body a, .bubble.theirs a, .bubble.peer a, .ask-bub.theirs a { color: rgb(var(--sapphire)); overflow-wrap: anywhere; }
 .md-body a, .bubble.ours a, .bubble.user a, .bubble.ai a, .bubble.injected a {
   color: var(--color-text);
@@ -2832,10 +2922,8 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   .bubble.ai .file-tag { background: rgba(255,255,255,0.08); }
   .md-body pre::-webkit-scrollbar-thumb, .bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .fm-msg-bubble pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); }
   .md-body pre::-webkit-scrollbar-thumb:hover, .bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .fm-msg-bubble pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
-  .md-body code, .bubble.ai code, .bubble.injected code, .fm-msg-bubble code, .ask-bub.ai code { background: rgba(255,255,255,0.08); }
-  .md-body th, .bubble.ai th, .bubble.injected th, .fm-msg-bubble th, .ask-bub.ai th {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: #22252e; }
+  /* #5505 补批：行内代码 / 表头底色已改 currentColor 相对混合（两主题自适应），
+     旧写死 rgba(255,255,255,.08) 与 #22252e 覆写随之删除（暗档由基规则直接成立）。 */
   /* dark-border-weight 批 2026-11-18：本条 `border-top-color: #2a2d35` 已随上面
      基规则改走 --color-border 而**逐值冗余** —— 该令牌在本块同一个
      prefers-color-scheme: dark 条件下也解析成 #2a2d35，同特异度、更靠后本是它
