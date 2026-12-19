@@ -5765,8 +5765,11 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
       : shouldFollowBottom(chatViews.primary, chat);
     // +2px: minimal breathing room so the last message sits flush above the
     // chrome without touching the glass edge.
-    chat.style.setProperty('padding-bottom', `${inputHeight + 2}px`, 'important');
-    chat.style.setProperty('scroll-padding-bottom', `${inputHeight + 2}px`);
+    // 多选态滚动末端净空（作者 2026-12-19 10:48）：悬浮钮组在输入区之上另占一段；
+    // messageSelect.js 实测钮组足迹写入滚动容器 `--fm-select-end-pad`（非多选态为 0）。
+    const reserveCss = `calc(${inputHeight + 2}px + var(--fm-select-end-pad, 0px))`;
+    chat.style.setProperty('padding-bottom', reserveCss, 'important');
+    chat.style.setProperty('scroll-padding-bottom', reserveCss);
     // Only re-scroll if the user was already near the bottom — don't yank
     // them away from history they're reading (shared NEAR_BOTTOM_PX unit).
     // This runs *after* the write, so the pin lands on the grown reserve.
@@ -5802,6 +5805,11 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
   // ⇒ 用户已手动上滚时 latch 已撤，不强拉；reserve 仍只由 chatBottomReserve 实测给出，
   // 不新增第二套让位、不加任何像素常量。
   watchTailGrowth(chat, () => updateChatPadding({ follow: shouldFollowBottom(chatViews.primary, chat) }));
+  // 多选态净空随态来去（messageSelect 进出多选时派发）：重写同一份 reserve 并按应用
+  // 唯一跟随判定贴底/保持阅读位置；`--fm-select-end-pad` 的变化本身也会即时反映在 calc 上。
+  document.addEventListener('nf:bottom-float-changed', () => {
+    updateChatPadding({ follow: shouldFollowBottom(chatViews.primary, chat) });
+  });
 })();
 
 // Keep the FIRST chat message clear of the top overlays (the sibling of the

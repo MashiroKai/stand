@@ -28,6 +28,7 @@ import { pushLayer } from './focusTrap.js';
 // （滚动/resize 跟随、宿主离场自动收口）——不另造定位件（standSelect 同一真源）。
 import { placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
 import { statusIcon } from './utils.js';
+import { createUiButton } from './uiKit.js';
 
 let menuEl = null;
 /** @type {import('./focusTrap.js').Layer|null} */
@@ -64,19 +65,21 @@ export function hidePopupMenu() {
  *  keystroke). Zero behaviour change for existing consumers. */
 export function isPopupMenuOpen() { return !!menuEl; }
 
-/** 锚定浮层网格每行项数（微信式图标网格；> 项数时行间细分隔线换行）。 */
-const ANCHOR_GRID_EVERY = 5;
+/** 锚定浮层每 N 项插一条细分组线（竖排标准菜单键列表；> N 项时分段）。 */
+const ANCHOR_SEP_EVERY = 5;
 
 /**
  * 菜单主体 = item 模型的**单一渲染器**（showPopupMenu 与 showAnchoredMenu 同一份）。
  * @param {HTMLElement} menuEl
- * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, icon?: string, onClick?: () => void}>} items
- * @param {{ grid?: boolean }} [mode] `grid` = 锚定浮层模式：每行 ≤ ANCHOR_GRID_EVERY 项、
- *   行间细分隔线、`icon` 字段渲染为图标位（item 模型的**加性**字段——桌面玻璃面板
- *   路径忽略之，DOM 逐字节不变）。divider/header 两档在 grid 模式分别渲染为
- *   行分隔线 / 通栏标题。
+ * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, icon?: string, iconSvg?: string, onClick?: () => void}>} items
+ * @param {{ grid?: boolean, standard?: boolean }} [mode]
+ *   `grid` = 锚定浮层模式（竖排标准菜单键列表 + 行间细分隔线）；`standard` = 动作行
+ *   使用 UI Kit 标准菜单按钮（`.ui-btn.ui-btn-menu`，`createUiButton({ variant:'menu' })`）
+ *   —— 桌面右键玻璃菜单与手机锚定浮层恒开；手机全屏动作表（B 族）保持原整屏行 DOM。
+ *   `icon` / `iconSvg` 在标准模式下渲染进 `.ui-btn-ic` 图标槽（`iconSvg` 优先，供
+ *   forwardIcon.js 这类共享 SVG 单源使用）。
  */
-function appendMenuItems(menuEl, items, { grid = false } = {}) {
+function appendMenuItems(menuEl, items, { grid = false, standard = false } = {}) {
   let itemIndex = 0;
   for (const item of items) {
     if (!item) continue;
@@ -95,83 +98,87 @@ function appendMenuItems(menuEl, items, { grid = false } = {}) {
       menuEl.appendChild(hdr);
       continue;
     }
-    if (grid && itemIndex > 0 && itemIndex % ANCHOR_GRID_EVERY === 0) {
-      // 网格换行：第 ANCHOR_GRID_EVERY+1 项起另起一行，行间细分隔线。
+    if (grid && itemIndex > 0 && itemIndex % ANCHOR_SEP_EVERY === 0) {
       const cut = document.createElement('div');
       cut.className = 'nf-anchor-cut';
       cut.setAttribute('role', 'separator');
       menuEl.appendChild(cut);
     }
     itemIndex++;
-    const btn = document.createElement('button');
-    btn.type = 'button';
+    const rich = !grid && (typeof item.online === 'boolean' || item.online === null || item.badge || item.meta);
+    let btn;
+    if (standard && !rich) {
+      const labelText = item.checked ? `✓ ${item.label || ''}` : (item.label || '');
+      btn = createUiButton({
+        variant: 'menu',
+        label: labelText,
+        icon: item.iconSvg ? undefined : item.icon,
+        iconSvg: item.iconSvg,
+        ariaLabel: item.ariaLabel,
+        className: item.danger ? 'danger' : '',
+      });
+    } else {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      if (standard && rich) btn.classList.add('ui-btn', 'ui-btn-menu', 'fm-context-menu-item--rich');
+    }
     btn.setAttribute('role', 'menuitem');
     if (item.danger) btn.classList.add('danger');
     if (item.ariaLabel) btn.setAttribute('aria-label', item.ariaLabel);
     if (item.disabled) {
       btn.classList.add('disabled');
       btn.setAttribute('aria-disabled', 'true');
+      if (btn instanceof HTMLButtonElement) btn.disabled = true;
     }
     if (item.data && typeof item.data === 'object') {
       for (const [k, v] of Object.entries(item.data)) {
         if (v !== undefined && v !== null) btn.dataset[k] = String(v);
       }
     }
-    if (grid) {
-      // 锚定浮层格：图标在上（可选）、文字在下。rich 元数据（online/badge/meta）
-      // 为联系人行/设备菜单专属，消息类集合不带——grid 模式按纯文本降级。
-      if (item.icon) {
-        const ic = document.createElement('span');
-        ic.className = 'nf-anchor-ic';
-        ic.setAttribute('aria-hidden', 'true');
-        setHtmlTree(ic, statusIcon(item.icon, 18));
-        btn.appendChild(ic);
+    if (rich) {
+      // 富条目（设备切换/联系人行）：保留 .fm-menu-row 结构，按钮壳 = 标准菜单键。
+      if (item.checked) {
+        btn.setAttribute('role', 'menuitemradio');
+        btn.setAttribute('aria-checked', 'true');
+        btn.classList.add('is-checked');
       }
-      const labelSpan = document.createElement('span');
-      labelSpan.className = 'nf-anchor-label';
-      labelSpan.textContent = item.label || '';
-      btn.appendChild(labelSpan);
-    } else {
-      const hasRichMeta = typeof item.online === 'boolean' || item.online === null || item.badge || item.meta;
-      if (hasRichMeta) {
-        btn.classList.add('fm-context-menu-item--rich');
-        if (item.checked) {
-          btn.setAttribute('role', 'menuitemradio');
-          btn.setAttribute('aria-checked', 'true');
-          btn.classList.add('is-checked');
-        }
-        const row = document.createElement('span');
-        row.className = 'fm-menu-row';
-        if (item.online !== undefined) {
-          const dot = document.createElement('span');
-          dot.className = `fm-menu-dot ${item.online === true ? 'is-online' : item.online === false ? 'is-offline' : 'is-unknown'}`;
-          dot.setAttribute('aria-hidden', 'true');
-          row.appendChild(dot);
-        }
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'fm-menu-label';
-        nameSpan.textContent = item.label || '';
-        row.appendChild(nameSpan);
-        if (item.badge) {
-          const badgeEl = document.createElement('span');
-          badgeEl.className = 'fm-menu-badge';
-          badgeEl.textContent = item.badge;
-          row.appendChild(badgeEl);
-        }
-        if (item.meta) {
-          const metaEl = document.createElement('span');
-          metaEl.className = 'fm-menu-meta';
-          metaEl.textContent = item.meta;
-          row.appendChild(metaEl);
-        }
-        btn.appendChild(row);
-      } else if (item.checked) {
+      const row = document.createElement('span');
+      row.className = 'fm-menu-row';
+      if (item.online !== undefined) {
+        const dot = document.createElement('span');
+        dot.className = `fm-menu-dot ${item.online === true ? 'is-online' : item.online === false ? 'is-offline' : 'is-unknown'}`;
+        dot.setAttribute('aria-hidden', 'true');
+        row.appendChild(dot);
+      }
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'fm-menu-label';
+      nameSpan.textContent = item.label || '';
+      row.appendChild(nameSpan);
+      if (item.badge) {
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 'fm-menu-badge';
+        badgeEl.textContent = item.badge;
+        row.appendChild(badgeEl);
+      }
+      if (item.meta) {
+        const metaEl = document.createElement('span');
+        metaEl.className = 'fm-menu-meta';
+        metaEl.textContent = item.meta;
+        row.appendChild(metaEl);
+      }
+      btn.appendChild(row);
+    } else if (!standard) {
+      // 手机全屏动作表（B 族）legacy DOM：整屏玻璃行样式由 mobileLayer.css 自持。
+      if (item.checked) {
         btn.setAttribute('role', 'menuitemradio');
         btn.setAttribute('aria-checked', 'true');
         btn.textContent = `✓ ${item.label || ''}`;
       } else {
         btn.textContent = item.label || '';
       }
+    } else if (item.checked) {
+      btn.setAttribute('role', 'menuitemradio');
+      btn.setAttribute('aria-checked', 'true');
     }
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -187,7 +194,7 @@ function appendMenuItems(menuEl, items, { grid = false } = {}) {
  * Show a popup menu at (x, y).
  * @param {number} x clientX
  * @param {number} y clientY
- * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, icon?: string, onClick?: () => void}>} items
+ * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, icon?: string, iconSvg?: string, onClick?: () => void}>} items
  *   `ariaLabel` = 该行的**无障碍名**（可见文案被删时唯一的语义来源，不与可见文案争夺角色）。
  * @param {{ onClose?: () => void }} [opts] `onClose` = 任意关闭路径（点外 / Esc /
  *   选项点击 / resize / blur）都会调一次；用于把触发元素的 `aria-expanded` 收回 false。
@@ -201,7 +208,7 @@ export function showPopupMenu(x, y, items, opts = {}) {
   menuEl.setAttribute('role', 'menu');
   menuEl.style.left = x + 'px';
   menuEl.style.top = y + 'px';
-  appendMenuItems(menuEl, items);
+  appendMenuItems(menuEl, items, { standard: !document.body.classList.contains('mobile-layer') });
   document.body.appendChild(menuEl);
   // 弹窗退场批②：仅手机层注入左上返回钮（桌面 DOM 逐字节不变——friend-remark
   // 等桌面 spec 按 button 数/textContent 精确断言）。
@@ -250,6 +257,9 @@ const ANCHOR_PLACE_OPTS = /** @type {Parameters<typeof placeStandPopover>[2]} */
   align: 'center',
   minWidth: 140,
   maxWidth: 336,
+  // 顶带让位 = 手机 --mchrome-clear 默认档（16 顶距 + 48 返回圆钮 + 8 呼吸）：长按菜单
+  // 不再压住左上返回钮/顶部胶囊。
+  topInset: 72,
 });
 
 /**
@@ -257,7 +267,7 @@ const ANCHOR_PLACE_OPTS = /** @type {Parameters<typeof placeStandPopover>[2]} */
  * @param {Element} anchorEl 长按命中的消息内容盒（气泡/复合引用/工具卡/叠卡组/文件卡本体）。
  * @param {number} x clientX（保留位形参与 showPopupMenu 对齐；定位以 anchorEl 为准）
  * @param {number} y clientY
- * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, icon?: string, onClick?: () => void}>} items
+ * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, icon?: string, iconSvg?: string, onClick?: () => void}>} items
  *   与 showPopupMenu 同一份 item 模型；`icon` 在本模式渲染为图标位。
  * @param {{ onClose?: () => void }} [opts]
  * @returns {boolean} false = 锚/项无效未弹（调用方可据此回退）。
@@ -275,17 +285,17 @@ export function showAnchoredMenu(anchorEl, x, y, items, opts = {}) {
   // 🔴 不带 .fm-context-menu：弹窗退场批②的全屏铺平块（mobileLayer.css B 族）
   // 以该类为作用域且带 !important——锚定浮层若共用类名，`top/left:auto!important`
   // 会压过 placeStandPopover 的内联定位把浮层钉死在 (0,0)。锚定浮层是独立视觉族
-  // （微信式图标网格），样式完全自持（.nf-anchor-menu 块）。
+  // （竖排 UI Kit 标准菜单键列表，.nf-anchor-menu 块 + .ui-btn.ui-btn-menu）。
   menuEl = document.createElement('div');
   menuEl.className = 'nf-anchor-menu';
   menuEl.setAttribute('role', 'menu');
   // 🔴 尾件承载层不得自带 overflow：::after 尾以浮层为包含块且半出框——外层一旦
   // overflow-y:auto，出框半边被裁、框内半边与浮层同色 ⇒ 尾不可见（阶段 2 终审
-  // 作者拍板 2026-12-14）。滚动/溢出全部下沉到内层 .nf-anchor-scroll（网格 +
+  // 作者拍板 2026-12-14）。滚动/溢出全部下沉到内层 .nf-anchor-scroll（竖排菜单键 +
   // max-height + overflow-y），外层只承载底色/描边/圆角/阴影/尾件，零裁剪。
   const anchorScroll = document.createElement('div');
   anchorScroll.className = 'nf-anchor-scroll';
-  appendMenuItems(anchorScroll, items, { grid: true });
+  appendMenuItems(anchorScroll, items, { grid: true, standard: true });
   menuEl.appendChild(anchorScroll);
   document.body.appendChild(menuEl);
 

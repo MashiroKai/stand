@@ -43,6 +43,7 @@ import { t } from './i18n.js';
 import { showPopupMenu, showAnchoredMenu } from './contextMenu.js';
 import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { enterPrimaryMultiSelect } from './messageSelect.js';
+import { FORWARD_ICON } from './forwardIcon.js';
 import { MAX_PENDING_QUOTES, SELECTION_CONTEXT_CHARS } from './quoteConstants.js';
 import { copyToClipboard } from './clipboard.js';
 import {
@@ -694,7 +695,7 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
   }
   if (body.trim() || (Array.isArray(resolvedDesc.attachments) && resolvedDesc.attachments.length > 0)) {
     items.push({
-      icon: 'forward',
+      iconSvg: FORWARD_ICON,
       label: t('messages.forward'),
       onClick: () => {
         void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({
@@ -716,8 +717,8 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
   // 引用chip居中r2批：作用范围判断已上收为全菜单门控（选区判断后的 inContent），
   // 此处不再局部判断。
   const quoteItem = quoteMenuItemForRow(rowEl, itemDesc);
-  // icon 字段（task#4749 阶段 2，加性）：锚定浮层网格的图标位；桌面玻璃面板路径
-  // 忽略该字段（DOM 逐字节不变）。
+  // icon 字段（task#4749 阶段 2，加性）：标准菜单键（.ui-btn-ic 图标槽）的图标位；
+  // 桌面右键玻璃菜单与手机锚定浮层同源渲染（2026-12-19 15:03 按钮标准化后两端一致）。
   if (quoteItem) items.push({ ...quoteItem, icon: 'quote' });
   // 多选转发（forward-generalize 批 1 · 裁定 2/3）：主会话/Bot 窗与社媒窗同一入口名、
   // 同一共享骨架。与上面的「引用」是两件事（引用往输入框挂牌，多选转发是转给别处）。

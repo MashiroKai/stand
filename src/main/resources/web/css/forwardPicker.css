@@ -75,27 +75,10 @@
   box-sizing: border-box;
 }
 
+/* 取消键形态/配色/六态单源 = UI Kit 标准次级按钮（.ui-btn.ui-btn-secondary，
+   ui-kit.css + glass.css 投影 + flatButtons.css 共享态层）；这里只管落位。 */
 .nf-fwd-header-cancel {
   justify-self: start;
-  border: none;
-  background: transparent;
-  color: var(--color-text);
-  font-family: inherit;
-  font-size: var(--ds-fs-body);
-  font-weight: var(--ds-fw-btn);
-  min-height: var(--ds-hit-control, 36px);
-  padding: var(--ds-space-1h) var(--ds-space-2);
-  border-radius: var(--ds-radius-button);
-  cursor: pointer;
-}
-
-.nf-fwd-header-cancel:hover {
-  background: var(--color-frame-hover);
-}
-
-.nf-fwd-header-cancel:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .nf-fwd-header-title {
@@ -271,11 +254,25 @@
 }
 
 .nf-fwd-confirm-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
   font-size: var(--ds-panel-title-fs);
   font-weight: var(--ds-panel-title-fw);
   line-height: var(--ds-panel-title-lh);
   color: var(--color-text);
 }
+/* 统一转发图标（forwardIcon.js 单源）：颜色继承标题 currentColor，尺寸 18px 图标档。 */
+.nf-fwd-confirm-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--color-text);
+}
+.nf-fwd-confirm-icon svg { width: 18px; height: 18px; display: block; }
 
 .nf-fwd-confirm-target {
   display: flex;

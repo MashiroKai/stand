@@ -2089,6 +2089,14 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
    forward-generalize 批 1 · 作者 2026-12-12 裁定 3。 */
 .fm-flow.fm-select-mode .fm-msg,
 #chat.fm-select-mode > .row { max-width: 100%; width: 100%; padding-left: 30px; }
+/* 多选态滚动末端净空（作者 2026-12-19 10:48 裁定并入）：悬浮钮组浮在输入条上方，
+   滚动到底时最后一条必须完整落在钮组之上。`--fm-select-end-pad` 由 messageSelect.js
+   按钮组实测高（+ 8px 净空 + 8px 呼吸）写入滚动容器，退出即摘 ⇒ 只在多选态相加。
+   手机层由 mobileLayer.css 同名态规则按 `--mobile-scroll-end + var(...)` 覆盖。 */
+.fm-flow.fm-select-mode {
+  padding-bottom: calc(var(--ds-space-block-y) + var(--fm-select-end-pad, 0px));
+  scroll-padding-bottom: calc(var(--ds-space-block-y) + var(--fm-select-end-pad, 0px));
+}
 .fm-msg.fm-selecting,
 #chat > .row.fm-selecting { position: relative; }
 /* 🔴 「一次只留一个载面」在多选态的延伸：多选期间气泡左侧槽位归勾选面，
@@ -2167,8 +2175,9 @@ body.mobile-layer .fm-msg-check::after {
    （.g2-fab：形状/材质/尺寸/按下反馈全取 glass.css 单源）。落位由 `js/messageSelect.js`
    经底部悬浮层统一算式（`js/bottomFloatLayer.js`：参照输入条顶缘之上 + 净空）内联写入，
    与「回到底部」胶囊同一套排布规则（转发态下胶囊让位到钮组上方，零重叠）。
-   计数：窗头 `.fm-modal-select-count` 照旧（社媒窗），转发钮上的 `.fm-select-fab-badge`
-   角标随点选即时变化（主会话/Bot 窗没有窗头槽位时它是唯一计数落点）。 */
+   计数：窗头 `.fm-modal-select-count` 照旧（社媒窗），转发钮上的角标（标准计数角标类
+   `.nf-count-badge`，视觉由 design-system.css + stand-tokens 单源承载）随点选即时变化
+   （主会话/Bot 窗没有窗头槽位时它是唯一计数落点）。 */
 .fm-select-bar { pointer-events: none; }
 .fm-select-bar:not([hidden]) { display: flex; align-items: center; gap: var(--ds-space-2); }
 .fm-select-bar > .g2-fab { pointer-events: auto; }
@@ -2181,25 +2190,6 @@ body.mobile-layer .fm-msg-check::after {
   border-color: rgb(var(--sapphire));
   color: var(--ctl-send-ink, #fff);
 }
-.fm-select-fab-badge {
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--glass-etched-border);
-  background: var(--ds-surface, var(--color-surface));
-  color: var(--color-text);
-  font-family: inherit;
-  font-size: var(--ds-fs-meta);
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.fm-select-fab-badge:not([hidden]) { display: flex; }
-
 /* Input bar ── 悬浮毛玻璃条（contact-panel-unify 链 · 作者令 2026-11-06：
    「输入框：同样采用悬浮、毛玻璃半透明、带大圆角的设计」）─────────────────────
    与主会话 `#input-bar` **同一套 —— 现在是真的同一份定义**（composer 统一批

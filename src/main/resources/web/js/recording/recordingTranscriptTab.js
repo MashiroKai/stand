@@ -17,6 +17,7 @@
 
 import { t } from '../i18n.js';
 import { escapeHtml, statusIcon } from '../utils.js';
+import { FORWARD_ICON } from '../forwardIcon.js';
 import { setHtmlTree } from '../dom.js';
 import { openTab, getTabPane, closeTab, updateBrowserTabMeta } from '../canvas.js';
 import {
@@ -465,11 +466,13 @@ function primaryFabHtml(detail) {
   const canRead = !st.running && !st.errorCode;
   if (!st.running && !(canRead && blocks.length > 0)) return '';
   const label = st.running ? t('recording.doc.cancelBtn') : t('recording.doc.forwardBtn');
-  const icon = st.running ? 'x' : 'forward';
+  // 圆按钮只有图标（作者 2026-12-19 10:48 裁定②）：转发态图标 = 全站统一转发图标
+  // （forwardIcon.js 单源，作者 14:22 裁定）；运行态仍是取消 ×。文字只进 title/aria。
+  const iconHtml = st.running ? statusIcon('x', 18) : FORWARD_ICON;
   return `<button type="button" class="recording-doc-fab g2-fab ui-fab-primary stand-fab--br"`
     + ` data-recording-act="${st.running ? 'cancel' : 'forward'}"`
     + ` title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">`
-    + `${statusIcon(icon, 18)}</button>`;
+    + `${iconHtml}</button>`;
 }
 
 /** 面板整页 HTML（pane 里两件：可滚正文 + 右下主按钮）。

@@ -86,6 +86,9 @@ function solidPng(W, H, rgb) {
 const PNG = solidPng(320, 240, [80, 140, 220]);
 const PNG_B64 = PNG.toString('base64');
 
+/** 统一转发图标路径（forwardIcon.js 单源；作者 2026-12-19 14:22 裁定）。 */
+const EXPECT_FWD_PATH = 'M13.2 5.1c0-.86 1.02-1.3 1.65-.73l7.06 6.4c.44.4.44 1.08 0 1.48l-7.06 6.4c-.63.57-1.65.13-1.65-.73v-2.9c-4.3.14-7.02 1.42-9.06 4.06-.5.65-1.55.2-1.4-.6.9-4.7 3.9-8.5 10.46-8.9V5.1z';
+
 const FIXED = new Date(2026, 11, 9, 22, 30, 0).getTime();
 const iso = (ms) => new Date(ms).toISOString();
 const FRIEND1 = { userId: 'u-1', neblinkId: 'f1', name: 'Alice', avatarUrl: '', remark: '阿丽', since: iso(FIXED - 86400000) };
@@ -172,6 +175,27 @@ async function visibleRowId(page) {
   });
 }
 
+/** 探针：当前打开的消息菜单里「转发」项图标（手机锚定浮层图标位）。 */
+const probeMenuForwardIcon = (page) => page.evaluate(() => {
+  const scope = document.querySelector('.nf-anchor-menu') || document.querySelector('.fm-context-menu') || document.querySelector('.mobile-pop-sheet');
+  const items = [...(scope?.querySelectorAll('[role="menuitem"], button') || [])];
+  const fwd = items.find((b) => (b.textContent || '').trim() === '转发');
+  const svg = fwd?.querySelector('.ui-btn-ic svg') || null;
+  const cs = svg ? getComputedStyle(svg) : null;
+  return {
+    anchored: !!document.querySelector('.nf-anchor-menu'),
+    hasIcon: !!svg,
+    iconId: svg?.getAttribute('data-icon') || null,
+    path: svg?.querySelector('path')?.getAttribute('d') || null,
+    fill: cs?.fill || null,
+    stroke: cs?.stroke || null,
+    btnClass: fwd?.className || null,
+    btnRadius: fwd ? getComputedStyle(fwd).borderRadius : null,
+    btnMinH: fwd ? getComputedStyle(fwd).minHeight : null,
+    allStdMenuBtn: items.length > 0 && items.every((b) => b.classList.contains('ui-btn') && b.classList.contains('ui-btn-menu') && !!b.querySelector('.ui-btn-ic svg')),
+  };
+});
+
 async function enterViaContextMenu(page, rowId) {
   await page.evaluate((id) => {
     const row = document.querySelector(`.fm-flow .fm-msg[data-message-id="${id}"]`);
@@ -185,15 +209,20 @@ async function enterViaContextMenu(page, rowId) {
     }));
   }, rowId);
   await page.waitForSelector('.nf-anchor-menu, .fm-context-menu', { timeout: 5000 });
+  const icon = await probeMenuForwardIcon(page);
   await page.locator('.nf-anchor-menu [role="menuitem"], .fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^多选转发$/ }).first().click();
   await page.waitForTimeout(250);
+  return icon;
 }
 
 async function enterViaLongPress(page, rowId) {
   await touchLongPress(page, `.fm-flow .fm-msg[data-message-id="${rowId}"]`);
   await page.waitForTimeout(200);
+  await page.waitForSelector('.nf-anchor-menu, .fm-context-menu', { timeout: 5000 });
+  const icon = await probeMenuForwardIcon(page);
   await page.locator('.nf-anchor-menu [role="menuitem"], .fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^多选转发$/ }).first().click();
   await page.waitForTimeout(250);
+  return icon;
 }
 
 /** 多选态读数（真 DOM）。 */
@@ -209,8 +238,11 @@ const selectState = (page) => page.evaluate(() => {
     selectedRows: document.querySelectorAll('.fm-flow .fm-msg.fm-selected').length,
     selectedData: [...document.querySelectorAll('.fm-flow .fm-msg')].filter((r) => r.dataset.selected === '1').length,
     forwardDisabled: document.querySelector('.fm-select-forward')?.disabled ?? null,
-    badgeText: document.querySelector('.fm-select-fab-badge')?.textContent ?? null,
-    badgeHidden: document.querySelector('.fm-select-fab-badge')?.hidden ?? null,
+    badgeText: document.querySelector('[data-testid="nf-select-count"]')?.textContent ?? null,
+    badgeHidden: document.querySelector('[data-testid="nf-select-count"]')?.hidden ?? null,
+    badgeClass: document.querySelector('[data-testid="nf-select-count"]')?.className ?? null,
+    fwdIconPath: document.querySelector('.fm-select-forward svg[data-icon="forward-entry"] path')?.getAttribute('d') ?? null,
+    legacyForwardIcon: !!document.querySelector('.fm-select-forward [data-lucide="forward"], .fm-select-forward .lucide-forward'),
   };
 });
 
@@ -232,7 +264,7 @@ async function readGeometry(page) {
     const bar = q('.fm-select-bar');
     const exit = q('.fm-select-exit');
     const fw = q('.fm-select-forward');
-    const badge = q('.fm-select-fab-badge');
+    const badge = q('[data-testid="nf-select-count"]');
     const pill = q('.fm-modal .scroll-new-pill');
     const composer = q('.fm-input-bar');
     const dock = q('#mobile-dock');
@@ -289,6 +321,31 @@ try {
     const row101 = page.locator('.fm-flow .fm-msg[data-message-id="101"]').first();
     await row101.locator('.fm-msg-bubble').first().click({ button: 'right' });
     await page.waitForTimeout(200);
+    const dMenu = await page.evaluate(() => {
+      const menu = document.querySelector('.fm-context-menu');
+      const items = [...(menu?.querySelectorAll('[role="menuitem"]') || [])];
+      const fwd = items.find((b) => (b.textContent || '').trim() === '转发');
+      const svg = fwd?.querySelector('.ui-btn-ic svg') || null;
+      const scs = svg ? getComputedStyle(svg) : null;
+      const fcs = fwd ? getComputedStyle(fwd) : null;
+      return {
+        items: items.map((b) => (b.textContent || '').trim()),
+        allStdMenuBtn: items.length > 0 && items.every((b) => b.classList.contains('ui-btn') && b.classList.contains('ui-btn-menu') && !!b.querySelector('.ui-btn-ic svg')),
+        fwdIconId: svg?.getAttribute('data-icon') || null,
+        fwdIconFill: scs?.fill || null,
+        fwdIconStroke: scs?.stroke || null,
+        fwdRadius: fcs?.borderRadius || null,
+        fwdMinH: fcs?.minHeight || null,
+        hasLegacyForward: !!menu.querySelector('[data-lucide="forward"], .lucide-forward'),
+      };
+    });
+    ok('入口一致性·桌面 1440 右键玻璃菜单：全部动作项 = UI Kit 标准菜单键（.ui-btn.ui-btn-menu + 图标槽），「转发」项 = 统一曲线箭头（非旧 lucide forward）',
+      dMenu.allStdMenuBtn && dMenu.items.includes('转发')
+        && dMenu.fwdIconId === 'forward-entry' && dMenu.fwdIconStroke === 'none'
+        && dMenu.fwdIconFill !== 'none' && dMenu.fwdIconFill !== 'rgba(0, 0, 0, 0)'
+        && parseFloat(dMenu.fwdRadius) >= 999 && parseFloat(dMenu.fwdMinH) >= 36
+        && !dMenu.hasLegacyForward,
+      JSON.stringify(dMenu));
     await page.locator('.fm-context-menu [role="menuitem"]', { hasText: /^多选转发$/ }).first().click();
     await page.waitForTimeout(250);
 
@@ -377,6 +434,76 @@ try {
     // 只留 101 + 103（一条文字 + 一张图片）送 Bot
     await page.locator('.fm-flow .fm-msg[data-message-id="101"] [data-testid="nf-select-check"]').click();
     await page.waitForTimeout(250);
+
+    // ── 作者 2026-12-19 10:48 / 14:22 裁定：标准计数角标 + 统一转发图标 + 圆按钮图标-only ──
+    const dbadge = await page.evaluate(() => {
+      const badge = document.querySelector('[data-testid="nf-select-count"]');
+      const fw = document.querySelector('.fm-select-forward');
+      const cs = badge ? getComputedStyle(badge) : null;
+      const fcs = fw ? getComputedStyle(fw) : null;
+      const fr = fw ? fw.getBoundingClientRect() : null;
+      const pathOf = (sel) => document.querySelector(sel)?.getAttribute('d') || null;
+      const directText = fw ? [...fw.childNodes].filter((n) => n.nodeType === 3 && String(n.textContent || '').trim()).length : -1;
+      return {
+        badgeClass: badge?.className || null,
+        badgeBg: cs?.backgroundColor || null, badgeColor: cs?.color || null,
+        badgeBorder: cs?.borderTopWidth || null, badgeOutline: cs?.outlineStyle || null,
+        badgeShadow: cs?.boxShadow || null,
+        badgeVisibleText: badge?.textContent || null,
+        fwClass: fw?.className || null,
+        fwW: fr ? +fr.width.toFixed(1) : null, fwH: fr ? +fr.height.toFixed(1) : null,
+        fwRadius: fcs?.borderRadius || null,
+        fwSvgCount: fw ? fw.querySelectorAll('svg').length : 0,
+        fwSharedPath: pathOf('.fm-select-forward svg[data-icon="forward-entry"] path'),
+        footerSharedPath: pathOf('.fm-flow .fm-msg[data-message-id="101"] .fm-msg-actions button svg[data-icon="forward-entry"] path'),
+        cornerSharedPath: pathOf('.fm-flow .fm-msg[data-message-id="103"] .pop-media-canvas svg[data-icon="forward-entry"] path'),
+        directTextNodes: directText,
+        legacyForward: !!document.querySelector('[data-lucide="forward"], .lucide-forward'),
+      };
+    });
+    ok('裁定①·计数角标 = 现有标准角标（.nf-count-badge 绿底白字/无边框无描边，旧 .fm-select-fab-badge 已退役）',
+      (dbadge.badgeClass || '').split(/\s+/).includes('nf-count-badge')
+        && !(dbadge.badgeClass || '').includes('fm-select-fab-badge')
+        && dbadge.badgeBg === 'rgb(7, 193, 96)' && dbadge.badgeColor === 'rgb(255, 255, 255)'
+        && dbadge.badgeBorder === '0px' && dbadge.badgeOutline === 'none' && dbadge.badgeShadow === 'none'
+        && dbadge.badgeVisibleText === '2',
+      JSON.stringify(dbadge));
+    ok('裁定②·多选转发钮 = 圆按钮（.g2-fab）+ 只有图标无可见文字 + 统一转发图标（Canvas 角键同字形）',
+      (dbadge.fwClass || '').includes('g2-fab') && dbadge.fwW === dbadge.fwH
+        && parseFloat(dbadge.fwRadius) >= dbadge.fwW / 2
+        && dbadge.fwSvgCount === 1 && dbadge.directTextNodes === 0
+        && dbadge.fwSharedPath === EXPECT_FWD_PATH
+        && dbadge.footerSharedPath === EXPECT_FWD_PATH
+        && dbadge.cornerSharedPath === EXPECT_FWD_PATH
+        && !dbadge.legacyForward,
+      JSON.stringify(dbadge));
+
+    // 多选态滚动末端净空（桌面 1440）：滚到底时最后一条完整落在悬浮钮组与输入条之上
+    const dClear = await page.evaluate(async () => {
+      const flow = document.querySelector('.fm-flow');
+      flow.scrollTop = flow.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      flow.dispatchEvent(new Event('scroll'));
+      const rows = [...flow.querySelectorAll('.fm-msg')];
+      const last = rows[rows.length - 1];
+      const lr = last.getBoundingClientRect();
+      const bar = document.querySelector('.fm-select-bar').getBoundingClientRect();
+      const fw = document.querySelector('.fm-select-forward').getBoundingClientRect();
+      const composer = document.querySelector('.fm-input-bar').getBoundingClientRect();
+      const fcs = getComputedStyle(flow);
+      return {
+        lastBottom: +lr.bottom.toFixed(1), barTop: +bar.top.toFixed(1), fwTop: +fw.top.toFixed(1),
+        composerTop: +composer.top.toFixed(1),
+        gapBar: +(bar.top - lr.bottom).toFixed(1),
+        endPad: fcs.getPropertyValue('--fm-select-end-pad').trim(),
+        paddingBottom: fcs.paddingBottom,
+        atBottom: flow.scrollHeight - flow.clientHeight - flow.scrollTop < 2,
+      };
+    });
+    ok('滚动末端净空·桌面 1440 多选态滚到底：最后一条底边 < 悬浮钮组顶边 - 6px 且 < 输入条顶边（净空随态生效）',
+      dClear.atBottom && dClear.gapBar >= 6 && dClear.lastBottom < dClear.composerTop
+        && /px$/.test(dClear.endPad) && parseFloat(dClear.endPad) > 0,
+      JSON.stringify(dClear));
     await shot(page, 'desktop-select-text-image-light.png');
 
     // ── ③ 注入文本格式：Bot WS（文字 + 图片 = 一条普通用户消息 + 普通附件） ──
@@ -384,6 +511,19 @@ try {
     await page.waitForSelector('[data-testid="nf-forward-picker"]', { timeout: 5000 });
     await page.locator('[data-testid="nf-forward-item-bot"]', { hasText: 'CodeBot' }).first().click();
     await page.waitForSelector('[data-testid="nf-forward-confirm-card"]', { timeout: 5000 });
+    const pickerIcon = await page.evaluate(() => {
+      const card = document.querySelector('[data-testid="nf-forward-confirm-card"]');
+      const ic = card?.querySelector('.nf-fwd-confirm-icon svg[data-icon="forward-entry"]');
+      return {
+        titleText: (card?.querySelector('.nf-fwd-confirm-title')?.textContent || '').trim(),
+        icon: !!ic,
+        path: ic?.querySelector('path')?.getAttribute('d') || null,
+      };
+    });
+    ok('入口一致性·转发选择器确认卡：标题前置统一转发图标（与 Canvas 角键同字形），文案仍逐字「发送给」',
+      pickerIcon.icon && pickerIcon.titleText === '发送给'
+        && pickerIcon.path === EXPECT_FWD_PATH,
+      JSON.stringify(pickerIcon));
     await page.locator('[data-testid="nf-forward-confirm-send"]').click();
     await page.waitForSelector('.nebflow-toast.nebflow-toast-success', { timeout: 5000 });
     await page.waitForTimeout(400);
@@ -536,7 +676,14 @@ try {
     // 长按可见行进入多选（手机真实入口）
     const rowId = await visibleRowId(page);
     ok(`${vw}: 手机层会话流可滚动且顶部有可见消息行`, !!rowId, `rowId=${rowId}`);
-    await enterViaLongPress(page, rowId);
+    const menuIcon = await enterViaLongPress(page, rowId);
+    ok(`${vw}: 入口一致性·手机长按锚定菜单「转发」项 = 统一转发图标（实心曲线箭头，继承 currentColor，非旧 lucide 描边）且全部动作项 = 标准菜单键`,
+      menuIcon.anchored && menuIcon.hasIcon && menuIcon.iconId === 'forward-entry'
+        && menuIcon.path === EXPECT_FWD_PATH
+        && menuIcon.stroke === 'none' && menuIcon.fill !== 'none' && menuIcon.fill !== 'rgba(0, 0, 0, 0)'
+        && menuIcon.allStdMenuBtn
+        && parseFloat(menuIcon.btnRadius) >= 999 && parseFloat(menuIcon.btnMinH) >= 44,
+      JSON.stringify(menuIcon));
     const b0 = await selectState(page);
     ok(`${vw}: 长按 → 多选转发进入多选态（工具条在场、0 选禁用转发）`,
       b0.barHidden === false && b0.forwardDisabled === true && b0.selectedRows === 0 && b0.checks >= 25,
@@ -558,14 +705,31 @@ try {
         const cs = ck ? getComputedStyle(ck) : null;
         return { id, selected: r ? r.classList.contains('fm-selected') : null, svg: !!(ck && ck.querySelector('svg')), bg: cs?.backgroundColor, color: cs?.color, outline: bs?.outline };
       });
-      const badge = document.querySelector('.fm-select-fab-badge');
+      const badge = document.querySelector('[data-testid="nf-select-count"]');
       const fw = document.querySelector('.fm-select-forward');
+      const bcs = badge ? getComputedStyle(badge) : null;
+      const fcs = fw ? getComputedStyle(fw) : null;
+      const fr = fw ? fw.getBoundingClientRect() : null;
+      const pathOf = (sel) => document.querySelector(sel)?.getAttribute('d') || null;
       return {
         rows,
         badgeText: badge?.textContent, badgeHidden: badge?.hidden,
+        badgeClass: badge?.className || null,
+        badgeBg: bcs?.backgroundColor || null, badgeColor: bcs?.color || null,
+        badgeBorder: bcs?.borderTopWidth || null, badgeOutline: bcs?.outlineStyle || null,
+        badgeShadow: bcs?.boxShadow || null,
         badgeRect: badge ? (() => { const r = badge.getBoundingClientRect(); return { w: r.width, h: r.height, hidden: badge.hidden }; })() : null,
         fwDisabled: fw?.disabled, fwAria: fw?.getAttribute('aria-label'),
         fwTitle: fw?.title,
+        fwClass: fw?.className || null,
+        fwW: fr ? +fr.width.toFixed(1) : null, fwH: fr ? +fr.height.toFixed(1) : null,
+        fwRadius: fcs?.borderRadius || null,
+        fwSvgCount: fw ? fw.querySelectorAll('svg').length : 0,
+        fwDirectTextNodes: fw ? [...fw.childNodes].filter((n) => n.nodeType === 3 && String(n.textContent || '').trim()).length : -1,
+        fwIconPath: pathOf('.fm-select-forward svg[data-icon="forward-entry"] path'),
+        footerIconPath: pathOf('.fm-flow .fm-msg[data-message-id="101"] .fm-msg-actions button svg[data-icon="forward-entry"] path'),
+        cornerIconPath: pathOf('.fm-flow .fm-msg[data-message-id="103"] .pop-media-canvas svg[data-icon="forward-entry"] path'),
+        legacyForward: !!document.querySelector('[data-lucide="forward"], .lucide-forward'),
       };
     });
     ok(`${vw}: 选中 2 条（文字 + 图片）均显示选中反馈（气泡/附件组描边 + 实心白勾 SVG）`,
@@ -576,6 +740,21 @@ try {
         && selMobile.fwDisabled === false && selMobile.fwAria === '转发 2' && selMobile.fwTitle === '转发 2'
         && selMobile.badgeRect && selMobile.badgeRect.w > 0 && selMobile.badgeRect.h > 0,
       JSON.stringify({ badge: selMobile.badgeText, hidden: selMobile.badgeHidden, badgeRect: selMobile.badgeRect, aria: selMobile.fwAria, title: selMobile.fwTitle, disabled: selMobile.fwDisabled }));
+    ok(`${vw}: 裁定①·计数角标 = 现有标准角标（.nf-count-badge 绿底白字/无边框无描边）`,
+      (selMobile.badgeClass || '').split(/\s+/).includes('nf-count-badge')
+        && !(selMobile.badgeClass || '').includes('fm-select-fab-badge')
+        && selMobile.badgeBg === 'rgb(7, 193, 96)' && selMobile.badgeColor === 'rgb(255, 255, 255)'
+        && selMobile.badgeBorder === '0px' && selMobile.badgeOutline === 'none' && selMobile.badgeShadow === 'none',
+      JSON.stringify({ cls: selMobile.badgeClass, bg: selMobile.badgeBg, color: selMobile.badgeColor, border: selMobile.badgeBorder, outline: selMobile.badgeOutline, shadow: selMobile.badgeShadow }));
+    ok(`${vw}: 裁定②·多选转发钮（手机 ${vw}）= 圆按钮 .g2-fab + 只有图标无可见文字 + 统一转发图标（与 footer / Canvas 角键同字形）`,
+      (selMobile.fwClass || '').includes('g2-fab') && selMobile.fwW === selMobile.fwH
+        && parseFloat(selMobile.fwRadius) >= selMobile.fwW / 2
+        && selMobile.fwSvgCount === 1 && selMobile.fwDirectTextNodes === 0
+        && selMobile.fwIconPath === EXPECT_FWD_PATH
+        && selMobile.footerIconPath === EXPECT_FWD_PATH
+        && selMobile.cornerIconPath === EXPECT_FWD_PATH
+        && !selMobile.legacyForward,
+      JSON.stringify({ cls: selMobile.fwClass, w: selMobile.fwW, h: selMobile.fwH, radius: selMobile.fwRadius, svgCount: selMobile.fwSvgCount, directText: selMobile.fwDirectTextNodes, paths: [selMobile.fwIconPath === EXPECT_FWD_PATH, selMobile.footerIconPath === EXPECT_FWD_PATH, selMobile.cornerIconPath === EXPECT_FWD_PATH], legacy: selMobile.legacyForward }));
 
     // ── ④ 几何：两两包围盒不相交（悬浮钮 / 胶囊 / 输入框 / dock） ─────────────
     const g = await readGeometry(page);
@@ -620,6 +799,36 @@ try {
       JSON.stringify({ pillGap: +Number(pillGap).toFixed(1), composerGap: +Number(composerGap).toFixed(1), dockGap: +Number(dockGap).toFixed(1), rightAlign: +Number(rightAlign).toFixed(1), insideViewport, badgeInside }));
     console.log(`GEOMETRY ${vw}x${vh} ${JSON.stringify({ ...rects, bar: g.bar, badge: g.badge, pillGap, composerGap, dockGap, rightAlign })}`);
     await shot(page, `mobile-${vw}-select-pill-fab.png`);
+
+    // ── 多选态滚动末端净空：滚到底时最后一条必须完整落在悬浮钮组与输入条之上 ──
+    const mClear = await page.evaluate(async () => {
+      const flow = document.querySelector('.fm-flow');
+      flow.scrollTop = flow.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      flow.dispatchEvent(new Event('scroll'));
+      const rows = [...flow.querySelectorAll('.fm-msg')];
+      const last = rows[rows.length - 1];
+      const lr = last.getBoundingClientRect();
+      const bar = document.querySelector('.fm-select-bar').getBoundingClientRect();
+      const fw = document.querySelector('.fm-select-forward').getBoundingClientRect();
+      const composer = document.querySelector('.fm-input-bar').getBoundingClientRect();
+      const fcs = getComputedStyle(flow);
+      return {
+        lastId: last.dataset.messageId || null,
+        lastBottom: +lr.bottom.toFixed(1), barTop: +bar.top.toFixed(1), fwTop: +fw.top.toFixed(1),
+        composerTop: +composer.top.toFixed(1),
+        gapBar: +(bar.top - lr.bottom).toFixed(1),
+        gapComposer: +(composer.top - lr.bottom).toFixed(1),
+        endPad: fcs.getPropertyValue('--fm-select-end-pad').trim(),
+        paddingBottom: fcs.paddingBottom,
+        atBottom: flow.scrollHeight - flow.clientHeight - flow.scrollTop < 2,
+      };
+    });
+    ok(`${vw}: 滚动末端净空·多选态滚到底：最后一条底边在悬浮钮组上方 ≥6px 且在输入条上方（净空随态生效）`,
+      mClear.atBottom && mClear.gapBar >= 6 && mClear.lastBottom < mClear.composerTop
+        && /px$/.test(mClear.endPad) && parseFloat(mClear.endPad) > 0,
+      JSON.stringify(mClear));
+    await shot(page, `mobile-${vw}-select-scroll-bottom.png`);
 
     // ── ② 全部离开会话动作：自动结束多选 + 清空选择 ────────────────────────
     const leaveEvents = [

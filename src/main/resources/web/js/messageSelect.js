@@ -31,6 +31,7 @@ import { setHtmlTree } from './dom.js';
 
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
+import { FORWARD_ICON } from './forwardIcon.js';
 import { registerBottomFloatOccupant, parkAboveAnchor } from './bottomFloatLayer.js';
 
 /** @returns {any} 与 `messages.js` / `chat.js` 的同名装配助手同型（免逐处窄化推导）。 */
@@ -257,9 +258,31 @@ export function createMessageSelect(cfg) {
 
   const anchorEl = () => (typeof barAnchor === 'function' ? barAnchor() : barAnchor) || null;
 
+  /**
+   * 多选态滚动末端净空：把悬浮钮组的真实足迹（钮高 + 与输入区的 8px 净空 + 8px 呼吸）
+   * 发布为 CSS 变量 `--fm-select-end-pad` 到滚动容器（社媒 `.fm-flow` / 主会话 `#chat`）。
+   * CSS 侧只在既有 `fm-select-mode` 态上相加（friends.css / mobileLayer.css），主会话
+   * `#chat` 的 inline padding 也以同一变量相加；退出时移除 ⇒ 净空随态来去，零魔法常量。
+   */
+  const syncFlowFootprint = () => {
+    const flow = /** @type {HTMLElement|null} */ (typeof getFlow === 'function' ? getFlow() : null);
+    if (!flow) return;
+    if (!bar || bar.hidden || !active) {
+      flow.style.removeProperty('--fm-select-end-pad');
+      return;
+    }
+    const h = Math.ceil(bar.getBoundingClientRect().height || bar.offsetHeight || 0);
+    if (h <= 0) return;
+    const pad = `${h + 16}px`;
+    if (flow.style.getPropertyValue('--fm-select-end-pad') !== pad) {
+      flow.style.setProperty('--fm-select-end-pad', pad);
+    }
+  };
+
   const parkBar = () => {
     if (!bar || !active) return;
     parkAboveAnchor(bar, barHost, anchorEl(), 8);
+    syncFlowFootprint();
   };
 
   const dispatchFloatChanged = () => {
@@ -272,6 +295,7 @@ export function createMessageSelect(cfg) {
     if (typeof ResizeObserver === 'function' && !floatObserver) {
       floatObserver = new ResizeObserver(() => parkBar());
       floatObserver.observe(barHost);
+      if (bar) floatObserver.observe(bar);
       const a = anchorEl();
       if (a) floatObserver.observe(a);
       const flow = typeof getFlow === 'function' ? getFlow() : null;
@@ -313,12 +337,13 @@ export function createMessageSelect(cfg) {
     forwardBtn.dataset.testid = 'nf-select-forward';
     forwardBtn.title = t('messages.forward');
     forwardBtn.setAttribute('aria-label', t('messages.forward'));
-    const forwardIcon = el('i');
-    forwardIcon.setAttribute('data-lucide', 'forward');
-    forwardIcon.setAttribute('aria-hidden', 'true');
-    forwardBtn.appendChild(forwardIcon);
-    // 已选条数角标（始终随转发钮走；定位内联写入避免 CSS 新增 positioned selector）。
-    countEl = el('span', 'fm-select-fab-badge');
+    // 圆按钮只有图标（作者 2026-12-19 10:48 裁定②）：图标 = 全站统一转发图标
+    // （forwardIcon.js 单源；作者 14:22 裁定），不带任何可见文字。
+    setHtmlTree(forwardBtn, FORWARD_ICON);
+    // 已选条数角标 = 现有标准计数角标（作者 10:48 裁定①）：视觉由 design-system.css
+    // `.nf-count-badge` + stand-tokens `--badge-count-*` 单源承载（绿底白字/无边框无描边），
+    // 本模块零自定义外观；定位内联写入避免 CSS 新增 positioned selector。
+    countEl = el('span', 'nf-count-badge');
     countEl.dataset.testid = 'nf-select-count';
     countEl.hidden = true;
     countEl.style.position = 'absolute';
@@ -366,8 +391,11 @@ export function createMessageSelect(cfg) {
       selected.clear();
       if (bar) bar.hidden = true;
       releaseParking();
-      const flow = typeof getFlow === 'function' ? getFlow() : null;
-      if (flow) flow.classList.remove('fm-select-mode');
+      const flow = /** @type {HTMLElement|null} */ (typeof getFlow === 'function' ? getFlow() : null);
+      if (flow) {
+        flow.classList.remove('fm-select-mode');
+        flow.style.removeProperty('--fm-select-end-pad');
+      }
       for (const row of attachedRows) {
         row.classList.remove('fm-selecting', 'fm-selected');
         if (row.dataset) row.dataset.selected = '0';

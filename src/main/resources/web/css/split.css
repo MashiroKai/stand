@@ -486,7 +486,7 @@
 }
 .explorer-context-menu button,
 .canvas-tab-context-menu button,
-.fm-context-menu button {
+.fm-context-menu button:not(.ui-btn) {
   display: block;
   width: 100%;
   text-align: left;
@@ -503,7 +503,7 @@
 @media (hover: hover) {
   .explorer-context-menu button:hover,
   .canvas-tab-context-menu button:hover,
-  .fm-context-menu button:hover {
+  .fm-context-menu button:not(.ui-btn):hover {
     background: var(--color-hover, rgba(128,128,128,0.1));
   }
 }
@@ -512,7 +512,7 @@
    窗口打开」恒渲染但禁用（边界可见 + title 提示）；muted 面禁 hover 反馈。 */
 .explorer-context-menu button.disabled,
 .canvas-tab-context-menu button.disabled,
-.fm-context-menu button.disabled {
+.fm-context-menu button.disabled:not(.ui-btn) {
   color: var(--color-text-muted, #8b8e96);
   cursor: default;
   opacity: 0.62;
@@ -532,8 +532,11 @@
   user-select: none;
 }
 .fm-context-menu button.fm-context-menu-item--rich {
-  border-radius: var(--ds-radius-button);
   min-width: 220px;
+}
+/* 标准菜单键（.ui-btn.ui-btn-menu）的形状归 ui-kit.css 全圆角胶囊标准。 */
+.fm-context-menu button.fm-context-menu-item--rich:not(.ui-btn) {
+  border-radius: var(--ds-radius-button);
 }
 .fm-context-menu .fm-menu-row {
   display: flex;
@@ -579,13 +582,13 @@
 /* 可点暗示（作者 2026-12-12 裁定④，最终口径）：清单行右槽**不放任何箭头**（`›` 极易
    被误读成「有二级目录/子菜单」）⇒ 可点性只由行悬停/按压高亮承担。本仓别的菜单不做
    改动（没有 rich 行的菜单不吃这两条）。 */
-.fm-context-menu button.fm-context-menu-item--rich:not(.disabled):active {
+.fm-context-menu button.fm-context-menu-item--rich:not(.ui-btn):not(.disabled):active {
   background: var(--color-hover, rgba(128,128,128,0.1));
 }
 @media (hover: hover) {
   .explorer-context-menu button.disabled:hover,
   .canvas-tab-context-menu button.disabled:hover,
-  .fm-context-menu button.disabled:hover {
+  .fm-context-menu button.disabled:not(.ui-btn):hover {
     background: none;
   }
 }

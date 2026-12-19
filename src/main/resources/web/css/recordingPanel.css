@@ -748,7 +748,10 @@ body.mobile-layer .rm-turn-text {
   overflow-wrap: anywhere;
 }
 
-/* 主按钮固定右下（标注 15）：左侧搜索圆钮 + 蓝宝石主钮；只在有内容时出现。 */
+/* 主按钮固定右下（标注 15）：左侧搜索圆钮 + 蓝宝石主钮；只在有内容时出现。
+   主钮几何/材质/主色走共享 `.g2-fab.ui-fab-primary`（glass.css + ui-kit.css 单源：
+   48px 圆钮、图标-only、sapphire 实底白图标；作者 2026-12-19 10:48 裁定②），
+   本文件零私有 pill 几何 —— `.rm-fab-primary` 只留语义标记与 [hidden] 收口。 */
 body.mobile-layer .rm-fabbar {
   position: absolute;
   right: var(--fab-corner-right);
@@ -758,23 +761,6 @@ body.mobile-layer .rm-fabbar {
   gap: var(--ds-space-2);
   z-index: 20;
 }
-body.mobile-layer .rm-fab-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-height: var(--band-d, 48px);
-  padding: 0 var(--ds-space-4);
-  appearance: none;
-  border: 0;
-  border-radius: var(--ds-radius-pill);
-  background: rgb(var(--sapphire));
-  color: var(--ctl-send-ink);
-  font-size: var(--mfs-sub);
-  font-weight: var(--ds-fw-title);
-  box-shadow: var(--btn-shadow);
-  cursor: pointer;
-}
-body.mobile-layer .rm-fab-primary-label { white-space: nowrap; }
 body.mobile-layer .rm-fabbar[hidden],
 body.mobile-layer .rm-fab-search[hidden],
 body.mobile-layer .rm-fab-primary[hidden] { display: none; }

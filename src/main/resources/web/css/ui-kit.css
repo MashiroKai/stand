@@ -339,6 +339,107 @@ body.mobile-layer .ui-btn-icon {
   min-height: var(--mtap, 40px);
 }
 
+/* ── 3a. 标准菜单动作项按钮（.ui-btn.ui-btn-menu · 弹层/下拉动作行唯一标准） ──
+   作者 2026-12-19 15:03 令「下拉弹窗里的按钮设计要符合按钮设计标准」：
+   弹层/右键/锚定浮层内的 role=menuitem 动作行统一走 createUiButton({ variant:'menu' })
+   （= .ui-btn 基类 + 本修饰 + .ui-btn-ic / .ui-btn-label 槽）。
+   造型 = 标准全圆角胶囊 + 13px/500 字阶（与 .ui-btn 同基准），整行左对齐铺满；
+   默认幽灵面（透明底零描边零投影），hover / active 走设计令牌；按下缩放、键盘焦点环、
+   禁用档与触屏档由 flatButtons.css 的 .ui-btn 共享态层供给。弹层内面板栅格/列宽、
+   图标堆叠、自写 :active 底等一次性按钮样式一律退役。 */
+/* 选择器统一带 `button` 限定（特异度 0,2,1）：与 sapphire.css 的幽灵行
+   `:is(… .fm-context-menu button:not(.danger))` 同档且本文件后加载 ⇒ 稳定胜出；
+   不能改 sapphire 的 :is 参数（给参数加 :not(.ui-btn) 会把整条 :is() 抬到
+   (0,3,1)，压过 .nf-fwd-overlay 选中行的 (0,3,0) 背景）。 */
+button.ui-btn.ui-btn-menu {
+  display: inline-flex;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 var(--ds-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+  box-shadow: none;
+}
+button.ui-btn.ui-btn-menu > .ui-btn-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+button.ui-btn.ui-btn-menu > .ui-btn-ic > svg,
+button.ui-btn.ui-btn-menu > .ui-btn-ic > i {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+/* 统一转发图标（forwardIcon.js 单源）：实心曲线箭头继承 currentColor，不套
+   lucide 描边规则（否则实心面被填成镂空描边）。 */
+button.ui-btn.ui-btn-menu > .ui-btn-ic > svg.nf-fwd-ic {
+  fill: currentColor;
+  stroke: none;
+  stroke-linejoin: round;
+}
+button.ui-btn.ui-btn-menu > .ui-btn-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  button.ui-btn.ui-btn-menu:hover:not(:disabled) {
+    background: var(--ds-control-bg-hover, rgba(128, 128, 128, 0.12));
+  }
+}
+button.ui-btn.ui-btn-menu:active:not(:disabled) {
+  background: var(--color-frame-active, var(--btn-press-bg));
+}
+body.mobile-layer button.ui-btn.ui-btn-menu {
+  min-height: var(--mtap, 44px);
+}
+/* 破坏项：危险面仍归 --btn-danger-* 令牌（红描边+红字，无实底），形状归标准胶囊；
+   完整声明因为本文件末位加载，基础项的 color/background 会盖掉先加载的危险档。 */
+button.ui-btn.ui-btn-menu.danger {
+  border-radius: var(--ds-radius-pill);
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-ink);
+  border-color: transparent;
+  outline: 1px solid var(--btn-danger-stroke);
+  outline-offset: calc(-1 * 1px);
+  box-shadow: var(--btn-shadow);
+}
+@media (hover: hover) {
+  button.ui-btn.ui-btn-menu.danger:hover:not(:disabled) {
+    background: var(--btn-danger-tint);
+    color: var(--btn-danger-ink);
+  }
+}
+button.ui-btn.ui-btn-menu.danger:active:not(:disabled) {
+  background: var(--btn-danger-tint);
+  color: var(--btn-danger-ink);
+  outline: 1px solid var(--btn-danger-stroke);
+  outline-offset: calc(-1 * 1px);
+}
+/* 禁用档：与通行禁用令牌一致（覆盖基础项的字色，否则禁用字色导回正文色）。 */
+button.ui-btn.ui-btn-menu:disabled,
+button.ui-btn.ui-btn-menu[aria-disabled="true"] {
+  background: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-stroke);
+  color: var(--btn-disabled-ink);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
 /* ── 3. 标准横向分段切换条（Segmented Switch Bar · 单源基准 = 设置页 LLM Provider 切换条） ── */
 .ui-seg-bar {
   display: flex;

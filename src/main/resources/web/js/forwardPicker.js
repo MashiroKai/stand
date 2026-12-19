@@ -36,6 +36,7 @@ import { popBackHandler, registerOverlayBack } from './gesture/backSwipe.js';
 import { isMobileLayer, mobileSheetBack } from './mobile/popSheet.js';
 import { createUiButton, createUiSegmentedBar } from './uiKit.js';
 import { createIconsIn } from './utils.js';
+import { FORWARD_ICON } from './forwardIcon.js';
 import {
   buildForwardTargets,
   filterForwardTargets,
@@ -515,10 +516,16 @@ export async function openForwardPicker(input) {
   // 与其它面板同一套返回钮/标题胶囊、同一套返回栈（sheet:nf-forward-picker-overlay）。
   if (!mobileLayer) {
     const header = el('div', 'nf-fwd-header');
-    const cancelBtn = el('button', 'nf-fwd-header-cancel', t('forwardPicker.cancel'));
-    cancelBtn.type = 'button';
+    // 桌面层取消出口 = UI Kit 标准次级按钮（createUiButton({ variant:'secondary' })，
+    // 2026-12-19 15:03 作者令「弹窗里的按钮设计要符合按钮设计标准」）：不再用裸文字
+    // <button> + 私写透明底；data-testid 与 .nf-fwd-header-cancel 选择器面保留。
+    const cancelBtn = createUiButton({
+      variant: 'secondary',
+      label: t('forwardPicker.cancel'),
+      className: 'nf-fwd-header-cancel',
+      onClick: () => closeForwardPicker(),
+    });
     cancelBtn.dataset.testid = 'nf-forward-cancel';
-    cancelBtn.addEventListener('click', () => closeForwardPicker());
 
     const titleEl = el('div', 'nf-fwd-header-title', t('forwardPicker.title'));
     const spacerEl = el('div', 'nf-fwd-header-spacer');
@@ -647,7 +654,12 @@ export async function openForwardPicker(input) {
     card.setAttribute('aria-label', t('forwardPicker.confirmTitle'));
     card.dataset.testid = 'nf-forward-confirm-card';
 
-    const cardTitle = el('div', 'nf-fwd-confirm-title', t('forwardPicker.confirmTitle'));
+    // 确认卡标题 = 统一转发图标 + 标题文字（作者 2026-12-19 14:22 裁定：转发选择器
+    // 内的转发语义图标同样走 forwardIcon.js 单源；textContent 仍逐字只有标题文案）。
+    const cardTitle = el('div', 'nf-fwd-confirm-title');
+    const cardTitleIcon = el('span', 'nf-fwd-confirm-icon');
+    setHtmlTree(cardTitleIcon, FORWARD_ICON);
+    cardTitle.append(cardTitleIcon, el('span', 'nf-fwd-confirm-title-text', t('forwardPicker.confirmTitle')));
     card.appendChild(cardTitle);
 
     const targetRow = el('div', 'nf-fwd-confirm-target');
