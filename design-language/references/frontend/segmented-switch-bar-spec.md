@@ -44,6 +44,7 @@
 | Token 用量统计范围/维度/色阶/下钻切换条（4 处） | `js/usageDashboard.js`（`.ud-sranges` / `.ud-hdims` / `.ud-colormode` / `.ud-drill-dims`） | 已全部迁移至 `createUiSegmentedBar`，删除 `css/usage.css` 重复样式 |
 | 变更队列视图与门禁证据切换条（2 处） | `js/changeQueuePanel.js`（`.cq-tabs` / `.cq-ev-tabs`） | 已迁移至 `.ui-seg-bar` + `.ui-seg-tab` + `bindUiSegmentedBar`，删除 `css/changeQueuePanel.css` 重复样式 |
 | 转发确认卡多消息模式切换条（逐条 / 合并） | `js/forwardPicker.js`（`.nf-fwd-mode-bar`，`data-testid` nf-forward-mode-each/merge） | 已接入 `createUiSegmentedBar`（`role="radiogroup"` + `aria-checked` + 方向键切换），删除 `css/forwardPicker.css` 旧 `.nf-fwd-mode-row` / `.nf-fwd-mode-btn` 私造样式 |
+| 插件面板三面切换（已装 / 可用 / 市场）+ 市场能力筛选（全部 / Agent / Canvas） | `js/plugins.js`（`#plugins-face-tabs` / `#plugins-market-face`） | 已接入 `createUiSegmentedBar`（tablist 三面 + inline/compact 能力筛选） |
 
 ## 5. 门禁校验边界
 

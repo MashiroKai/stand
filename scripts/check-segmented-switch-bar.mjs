@@ -58,6 +58,8 @@ export function runSegmentedSwitchBarAudit(root = DEFAULT_ROOT) {
     ['src/main/resources/web/js/deliveryConfigPanel.js', ['bindUiSegmentedBar', 'ui-seg-bar', 'ui-seg-tab']],
     // #4958 转发确认卡模式切换（逐条/合并）收编标准分段切换条。
     ['src/main/resources/web/js/forwardPicker.js', ['createUiSegmentedBar']],
+    // #5282 插件 Hub M2：插件面板三面（已装 / 可用 / 市场）+ 市场能力筛选条收编标准分段切换条。
+    ['src/main/resources/web/js/plugins.js', ['createUiSegmentedBar']],
   ];
   for (const [rel, required] of jsMigrations) {
     const src = read(rel);
