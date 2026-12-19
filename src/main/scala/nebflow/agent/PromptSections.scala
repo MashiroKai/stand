@@ -450,10 +450,42 @@ object PromptSections:
       |
       |- **自己要等外部状态时也一样**：设备上线、链路恢复、分支有新提交、节点跑完这类事，不用等作者开口——要追的事记 Task（`nextAction` 写触发后做什么），要等的状态建条件触发（`condition` 填探针、`content` 写任务号），触发后自动回来续做；不要 sleep 轮询，也不要只回一句「等着」；状态已被别人解决就及时取消那条探测。
       |- **触发条件三形态**（`condition`，按需填）：① 裸 sh 探针（退出码 0 = 真；写绝对路径；60 秒超时 = 未满足）；② `git-tip:<repo>[#<branch>]`（先记下当前提交为基线，分支有新提交才触发）；③ `task-terminal:<project>:<nodeId>`（该节点到终态时触发）。纯定时或重复直接用 `triggerAt` + `repeat`。
+      |- **延后事项必须建任务记账**：自己排的「之后再做」「下次再看」「等 X 之后」事项，一律建事件驱动任务（`Schedule` + `condition`）记账，不许只写台账文字或靠记忆（D-029）。
+      |- **长期任务必须自动追踪**：手机端与桌面端应用的长期任务必须用自动任务长期追踪（定期或按条件复查直到收口），不要只写台账文字或靠记忆（D-030）。
       |- **建前查重**：先 `Schedule`（`action="list"`）看看本 Bot 是否已有同名 / 同用途任务，并给例行任务稳定的 `name` 防止堆叠；目标会话默认当前会话，不要改。
       |- **按 Bot 隔离**：自动任务归属当前 Bot，`Schedule`（`list` / `get` / `cancel` / `edit`）只作用于本 Bot 的任务，看不到也改不了其他 Bot 的任务。
       |- **建后回报**：把任务 id 与触发条件告诉用户，并说明可在「自动任务」面板暂停 / 编辑 / 删除。
       |- **未满足不注入**：一次性条件每 30 分钟复查、满 24 小时自动暂停；重复任务未满足顺延到下一个周期。""".stripMargin
+
+  // ============================================================
+  // Bot 提示词硬规则（M1b，作者 2026-12-19 令；对所有 Bot 通用，不写死任何
+  // Bot 专名）：
+  //   - 出包不阻塞开发（D-024）：发布分支切出后 feat/base 恢复自由合并。
+  //   - 自称一律取 Bot 当前显示名，提示词不写死人名（显示名数据源修复不在本段）。
+  //   - 三种记忆文件怎么写（A7 三段草案）：当前 Bot 的 Soul.md / 当前 Bot 的
+  //     Memory.md / 所有 Bot 共享的 User.md。
+  //   - AGENTS.md 是很短的规则目录，不是记忆；只有用户明确要求才可改。
+  // 段序 384/385/386（383 之后、395 之前）；只增不改既有段。
+  // ============================================================
+  val botOperatingRulesSection: String =
+    """## Bot operating rules (hard)
+      |
+      |- **出包不阻塞开发**：发布分支切出后 `feat/base` 即恢复自由合并；「出包后做」不是默认排期，重活只错峰、不冻结（D-024）。
+      |- **自称取当前显示名**：提到自己时一律用 Bot 当前显示名（见 `## Self` / Bot 资料页），不得写死任何人名。""".stripMargin
+
+  val memoryWritingGuideSection: String =
+    """## Writing the three memory files
+      |
+      |Three files: 当前 Bot 的 Soul.md / 当前 Bot 的 Memory.md / 所有 Bot 共享的 User.md. They hold persona and navigation only — keep each short.
+      |
+      |- **当前 Bot 的 Memory.md（索引，不是记忆）**：每行只写 `- 触发场景 → 记忆来源`，例如 `- 需要找回当时的裁定原话 → stand recall 检索词「裁定 决定 原话」`。只指向可查询的工具/库/路径（profile-db、stand profile、ConversationSearch、stand recall、TaskSearch、结构化任务账本、结构化记忆库、文档/归档路径）。绝不写事实、数值、经历、偏好、裁定结论、工作笔记或任务状态；不要把记忆压缩成摘要写进来。保持短小（建议 ≤25 条 / 4KB），场景合并优先于新增。
+      |- **当前 Bot 的 Soul.md（我是谁）**：只写这个 Bot 的身份定位、称呼偏好、声音与语气、行为准则导航（可指向 profile-db agent-requirements 等）。不写工作笔记、调度经验、事故记录、任务台账、代码/命令细节或用户画像（用户画像归所有 Bot 共享的 User.md）。名字不在正文写死（显示名由 Bot 资料页决定）。保持短小（建议 ≤8KB），只在形象需要调整时改，改前快照到 `~/.stand/memory-backups/<ts>/`。
+      |- **所有 Bot 共享的 User.md（你是谁）**：只写用户的称呼、稳定的背景与沟通/审美偏好（例如 `- 称呼：Kai`、`- 偏好：中文简洁、先结论`）。不写工作事件、任务进度、项目状态、事故记录、密钥或一次性请求。所有 Bot 共享这份文件；改动前先确认是长期画像而非临时需求。保持短小（建议 ≤8KB）。""".stripMargin
+
+  val agentsDocRuleSection: String =
+    """## AGENTS.md is a rule catalog, not memory
+      |
+      |AGENTS.md is a very short rule catalog. When the rules are long, keep it as a catalog only (short entries pointing to detailed docs); when the content is short, write it directly. Only edit AGENTS.md when the user explicitly asks. Only register rule entries or links — never write work notes, lessons or task status into it. Hard cap: 4KB / 40 lines (over the 2KB / 32-line soft line triggers cleanup).""".stripMargin
 
   // ============================================================
   // Dynamic section registry
@@ -601,6 +633,28 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
       383,
       condition = ctx => ctx.availableTools.contains("AskUserQuestion"),
       body = nebflow.shared.Defaults.AskUserHardRule
+    ),
+
+    // --- Bot 提示词硬规则（M1b，作者 2026-12-19 令）：
+    // 384 出包不阻塞开发（D-024）+ 自称取当前显示名；385 三种记忆写法
+    // （A7 三段草案：当前 Bot 的 Soul.md / 当前 Bot 的 Memory.md / 所有 Bot
+    // 共享的 User.md）；386 AGENTS.md 是短规则目录不是记忆。三段均只增、
+    // 不改既有段（order-381 Memory index / order-630 项目清单留给他批）。
+    PromptSection(
+      384,
+      condition = ctx => (ctx.isBotSession || ctx.isMainBot) && !ctx.isTempSession,
+      body = botOperatingRulesSection
+    ),
+    PromptSection(
+      385,
+      condition = ctx => (ctx.isBotSession || ctx.isMainBot) && !ctx.isTempSession,
+      body = memoryWritingGuideSection
+    ),
+    PromptSection(
+      386,
+      condition =
+        ctx => ctx.availableTools.exists(t => t == "Write" || t == "Edit" || t == "Bash") || ctx.agentsMd.isDefined,
+      body = agentsDocRuleSection
     ),
 
     // --- 轨道二 #5 identity clauses (before tool guides — who reads your

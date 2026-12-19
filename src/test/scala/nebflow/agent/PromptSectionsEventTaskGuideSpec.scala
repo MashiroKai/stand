@@ -11,6 +11,13 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
   private val selfWaitBullet =
     "- **自己要等外部状态时也一样**：设备上线、链路恢复、分支有新提交、节点跑完这类事，不用等作者开口——要追的事记 Task（`nextAction` 写触发后做什么），要等的状态建条件触发（`condition` 填探针、`content` 写任务号），触发后自动回来续做；不要 sleep 轮询，也不要只回一句「等着」；状态已被别人解决就及时取消那条探测。"
 
+  // M1b 硬规则（D-029 延后事项必须建任务记账 / D-030 手机端与桌面端长期任务必须自动追踪）。
+  private val deferredBookkeepingBullet =
+    "- **延后事项必须建任务记账**：自己排的「之后再做」「下次再看」「等 X 之后」事项，一律建事件驱动任务（`Schedule` + `condition`）记账，不许只写台账文字或靠记忆（D-029）。"
+
+  private val longTermTrackingBullet =
+    "- **长期任务必须自动追踪**：手机端与桌面端应用的长期任务必须用自动任务长期追踪（定期或按条件复查直到收口），不要只写台账文字或靠记忆（D-030）。"
+
   private def withIsolatedDataRoot[A](body: => A): A =
     val prevRoot = PathUtil.dataRoot
     val tempRoot = os.pwd / "target" / "test-event-task-guide-isolation"
@@ -34,6 +41,8 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
       assert(blocks.contains("task-terminal:<project>:<nodeId>"), blocks)
       assert(blocks.contains("每 30 分钟复查"), blocks)
       assert(blocks.contains(selfWaitBullet), s"self-wait bullet verbatim: $blocks")
+      assert(blocks.contains(deferredBookkeepingBullet), s"D-029 bullet verbatim: $blocks")
+      assert(blocks.contains(longTermTrackingBullet), s"D-030 bullet verbatim: $blocks")
       assert(blocks.indexOf("转交任务回报义务") < blocks.indexOf(guideMarker), "order 373 follows bot handoff (372)")
     }
 
