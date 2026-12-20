@@ -74,19 +74,22 @@ import { setHtmlTree } from './dom.js';
 // and breadcrumb on screen (only the error line changes).
 //
 // Interaction: breadcrumbs (etched strip, clickable ancestor segments, home
-// folded to its localized label) / up = first ".." row / new folder (inline
-// input row, Enter creates + enters) / click row to descend / truncation note
+// folded to its localized label) / up = first ".." row / new folder = the
+// bottom-left icon-only FAB floating over the list (方案 B, ledger #4651,
+// author ruling 2026-12-20 11:46; opens the inline input row, Enter creates
+// + enters) / click row to descend / truncation note
 // (two lines: the fact, then the way out) / inline path-error line / Cancel
-// (+ optional Clear for project-root mode) + Select This Folder / Esc closes /
-// overlay click cancels. IME composition is owned by imeGuard.js (author
-// ruling 2026-09-12: single composition predicate).
+// (+ optional Clear for project-root mode) + Select This Folder (the gem-blue
+// `.ui-btn-primary` primary, bottom-right) / Esc closes / overlay click
+// cancels. IME composition is owned by imeGuard.js (author ruling
+// 2026-09-12: single composition predicate).
 //
 // Visual: the shared glass-card group in modal.css carries the panel material
 // (.wsp-panel); layout/control styles (.wsp-*) live in chat.css — values follow
 // the app's directory-browser baseline, token-driven, both themes.
 import { sendWs, onMessage } from './ws.js';
 import { t } from './i18n.js';
-import { escapeHtml, statusIcon } from './utils.js';
+import { escapeHtml, statusIcon, createIconsIn } from './utils.js';
 import { hardenSearchInput } from './searchFieldGuard.js';
 import state from './state.js';
 // ⑤ Chinese-IME takeover (author ruling 2026-09-12): the ONE composition source = imeGuard.js.
@@ -319,14 +322,22 @@ export function openPicker(opts = {}) {
       '<div class="wsp-crumbs"></div>' +
       '<div class="wsp-note" hidden></div>' +
       '<div class="wsp-err" hidden></div>' +
-      '<div class="wsp-list"></div>' +
+      // 选择工作区面板重塑批（方案 B，台账 #4651，作者 2026-12-20 11:46 裁定）：
+      // 列表包一层 relative 容器，「新建文件夹」纯图标 FAB 浮现（悬浮）在列表
+      // 左下角上方——内容从按钮下方穿过，滚动末距由 .wsp-list 的 padding-bottom
+      // 让出（panel-spec §3.3 悬浮件标准：浮层不占位、让位写进滚动容器）。
+      '<div class="wsp-list-wrap">' +
+        '<div class="wsp-list"></div>' +
+      '</div>' +
       '<div class="wsp-foot">' +
-        '<span class="wsp-foot-slot"></span>' + // mkdir | 远端只读脚注（按模式挂载）
+        '<span class="wsp-foot-slot"></span>' + // 远端只读脚注（按模式挂载）
         '<span class="wsp-cur"></span>' +
         '<span class="wsp-foot-btns">' +
           '<button type="button" class="wsp-cancel">' + escapeHtml(t('workspacePicker.cancel')) + '</button>' +
           (opts.showClear ? '<button type="button" class="wsp-clear">' + statusIcon('trash-2', 12, 'st-err') + escapeHtml(t('workspacePicker.clear')) + '</button>' : '') +
-          '<button type="button" class="wsp-pick"' + (ctx.mode === 'file' ? ' disabled' : '') + '>' + escapeHtml(opts.pickLabel || (ctx.mode === 'file' ? (t('workspacePicker.selectFile') || '选择此文件') : t('workspacePicker.selectHere'))) + '</button>' +
+          // 方案 B：主按钮 = ui-kit 单源宝石蓝主钮（.ui-btn-primary，rgb(var(--sapphire))
+          // 实底 + 白字；ui-kit-spec §1.2——禁白底黑字/绿主钮/私写渐变投影）。
+          '<button type="button" class="wsp-pick ui-btn ui-btn-primary"' + (ctx.mode === 'file' ? ' disabled' : '') + '>' + escapeHtml(opts.pickLabel || (ctx.mode === 'file' ? (t('workspacePicker.selectFile') || '选择此文件') : t('workspacePicker.selectHere'))) + '</button>' +
         '</span>' +
       '</div>' +
     '</div>');
@@ -345,6 +356,9 @@ export function openPicker(opts = {}) {
   document.body.appendChild(overlay);
 
   const listEl = overlay.querySelector('.wsp-list');
+  // 方案 B（台账 #4651）：FAB 的定位宿主——列表包裹层（relative），桌面档 FAB
+  // 锚其左下角浮在列表上方；手机档由 mobileLayer.css 改锚视口（铺满面Sheet）。
+  const listWrap = /** @type {HTMLElement} */ (overlay.querySelector('.wsp-list-wrap'));
   const crumbsEl = overlay.querySelector('.wsp-crumbs');
   const curEl = /** @type {HTMLElement} */ (overlay.querySelector('.wsp-cur'));
   const noteEl = /** @type {HTMLElement} */ (overlay.querySelector('.wsp-note'));
@@ -510,9 +524,30 @@ export function openPicker(opts = {}) {
     setHtmlTree(footSlot, '');
     gotoEl = null;
     searchEl = null;
+    // 方案 B（台账 #4651）：「新建文件夹」从底栏文字钮升格为**左下纯图标 FAB**
+    // （浮现按钮，.g2-fab 玻璃圆钮材质 + folder-plus 单色线性图标；ui-kit-spec
+    // §1.3 纯图标硬性约束——悬浮按钮必须 icon + title/aria-label）。挂载点 =
+    // 列表包裹层（桌面锚列表左下、手机档改锚视口）。Absent-not-hidden 纪律不变：
+    // 远端只读腿 / 文件选择腿不挂 DOM。
+    const prevFab = listWrap.querySelector('.wsp-mkdir-fab');
+    if (prevFab) prevFab.remove();
+    if (!ctx.device && ctx.mode !== 'file') {
+      const fab = document.createElement('button');
+      fab.type = 'button';
+      // `.wsp-mkdir` 类名保留：既有测试/断言/禁用逻辑的寻址钩子（T2 点击、
+      // 盘符列表禁用、Absent-not-hidden 计数）。`.nf-glass` = 玻璃材质共享块
+      // （glass.css 单源；createUiButton glass 变体同款挂法）。
+      fab.className = 'wsp-mkdir g2-fab nf-glass wsp-mkdir-fab';
+      fab.setAttribute('aria-label', t('workspacePicker.newFolder'));
+      fab.title = t('workspacePicker.newFolder');
+      setHtmlTree(fab, '<i data-lucide="folder-plus" aria-hidden="true"></i>');
+      createIconsIn(fab);
+      fab.onclick = () => startMkdir();
+      listWrap.appendChild(fab);
+    }
     if (ctx.device) {
       // 远端只读：无 mkdir/goto/search（browsePath 无远端腿，D4 "picker only"），
-      // mkdir 的座位让远端只读脚注（deviceNote）。
+      // 底栏左座位让远端只读脚注（deviceNote）。
       const note = document.createElement('span');
       note.className = 'pick-note';
       note.textContent = t('workspacePicker.deviceNote');
@@ -530,14 +565,6 @@ export function openPicker(opts = {}) {
     searchEl = /** @type {HTMLInputElement} */ (chromeEl.querySelector('.wsp-search-input'));
     // autofill-guard 批（2026-12-12）：同类搜索框属性加固（js/searchFieldGuard.js 防线①）。
     if (searchEl) hardenSearchInput(searchEl);
-    if (ctx.mode !== 'file') {
-      const mkdir = document.createElement('button');
-      mkdir.type = 'button';
-      mkdir.className = 'wsp-mkdir';
-      mkdir.textContent = '+ ' + t('workspacePicker.newFolder');
-      mkdir.onclick = () => startMkdir();
-      footSlot.appendChild(mkdir);
-    }
     bindLocalChromeInputs();
   }
 
@@ -754,7 +781,8 @@ export function openPicker(opts = {}) {
     ctx.current = (ctx.isWindows || ctx.device) && rawResolved === '\\' ? '/' : rawResolved;
     const isDriveList = ctx.isWindows && ctx.current === '/';
     if (ctx.mode !== 'file') pickBtn.disabled = isDriveList;
-    const mkdirBtn = /** @type {HTMLButtonElement|null} */ (footSlot.querySelector('.wsp-mkdir'));
+    // 方案 B：mkdir FAB 移座列表包裹层（不在 footSlot）——盘符根列表禁用查询跟走。
+    const mkdirBtn = /** @type {HTMLButtonElement|null} */ (listWrap.querySelector('.wsp-mkdir'));
     if (mkdirBtn) mkdirBtn.disabled = isDriveList;
     renderCrumbs();
 

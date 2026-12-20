@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<!-- workspace-picker-plan-b harness.html — 「选择工作区面板按规范重塑（方案 B）」
+     前端验证静态 harness（台账 #4651，作者 2026-12-20 11:46 裁定派单实施）。
+
+     以真实渲染模块（workspacePicker.js + ws.js + uiKit.js，无 stub 无打包）验证
+     方案 B 三件事：
+       1. 「新建文件夹」= 左下纯图标 FAB（浮现按钮，.g2-fab 材质 + folder-plus
+          单色线性图标，悬浮在列表左下角上方）；
+       2. 「选中此目录」= 右下宝石蓝主钮（.ui-btn-primary，rgb(var(--sapphire))
+          实底 + 白字，ui-kit-spec §1.2）；
+       3. 手机端（≤768px 铺满面）底栏 sticky + env(safe-area-inset-bottom) 安全区，
+          双端零横向溢出。
+
+     spec（tests/workspace-picker-plan-b.spec.mjs）以临时静态服务驱动本页
+     （随机高位端口，never the 8080 host）；入站帧经 ws.js `_dispatchFrameForTest`
+     真实派发链注入，出站帧经 state.ws stub 捕获。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>workspace-picker plan-b harness</title>
+  <!-- 层叠序对齐 index.html（截选面板相关族）：base → chat → modal →
+       design-system → sapphire → glass → mobile → mobileLayer → ui-kit -->
+  <link rel="stylesheet" href="/src/main/resources/web/css/base.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/nav.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/sidebar.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/chat.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/modal.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/projectPanel.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/stand-tokens.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/design-system.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/sapphire.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/glass.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/mobile.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/mobileLayer.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/ui-kit.css">
+  <style>
+    html, body { margin: 0; height: 100%; background: var(--color-bg, #101418); }
+  </style>
+</head>
+<body>
+  <script defer src="/src/main/resources/web/vendor/lucide.min.js"></script>
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const theme = params.get('theme');
+    if (theme) document.documentElement.dataset.theme = theme;
+    if (params.get('mobile') === '1') document.body.classList.add('mobile-layer');
+
+    const WEB = '/src/main/resources/web/js';
+    const state = (await import(`${WEB}/state.js`)).default;
+    const ws = await import(`${WEB}/ws.js`);
+
+    // 出站帧捕获（无真 socket；workspacePicker 走 sendWs 全部落这里）
+    window.__captured = [];
+    state.ws = { readyState: 1, send: (data) => window.__captured.push(JSON.parse(data)) };
+    state.activeSessionId = 'wsp-planb-harness';
+
+    window.__openPicker = async (opts) => {
+      const m = await import(`${WEB}/workspacePicker.js`);
+      m.openPicker(opts || {});
+    };
+    // 入站帧走真实派发链（ws.js handleInboundFrame → onMessage 订阅）。
+    window.__respond = (msg) => ws._dispatchFrameForTest(msg);
+    window.__ready = true;
+  </script>
+</body>
+</html>
