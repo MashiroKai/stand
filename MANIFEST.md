@@ -274,3 +274,22 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 
 - `mobile/icons/`：官网官方墨牌 1024 + 纸牌备选 + 白/墨 glyph SVG + 墨牌 SVG（只读源复制入库，Source of Record）。
 - 渲染：Playwright（`scripts/render-glyph.cjs`，透明底白 S）+ PIL（`scripts/gen-icons.py` v2 重写）→ Android mipmap 五密度（launcher/round/foreground）+ 背景色 #000000、iOS AppIcon 1024 无 alpha、www favicon/apple-touch-icon；`index.html` 已接图标位。证据 `mobile/evidence/m0-20261220-015800/icons-plan-a.txt`；npm test 仍 12/12。
+
+---
+
+# Worktree Manifest — 进入会话消息被吞修复（fix/session-enter-swallow-20261220）
+
+- Branch: `fix/session-enter-swallow-20261220`（worktree `.stand/worktrees/session-enter-swallow-20261220`，基线 `feat/base` @ `b511096e4`；未合入、未 push）
+- Task: 作者 2026-12-20 10:02 报障「进入会话 刚发的消息都会被吞 不显示出来」→ 复现 + 根因 + 修复 + 红绿回归 + 双端矩阵
+- Root cause: friendsApi mock 三条发送腿自造字符串消息 id `'m-'+seq`，背离真服务端 `MessageSummary.id: Long` 契约（NeblinkModel.scala:1263）→ fmMessageCache.idOf 字符串返 0（:110-113）→ 窗口内零数字 id 消息时 watermark=0 → loadConversation（:238）/ readMessages（localStore.js:798）判无可信水位 → 重开落冷路径 → mock getMessages before 分支（friendsApi.js:963-973）parseInt=NaN 丢行 →「暂无消息」。真面 id 全数字免疫；非 beta.1 新引入。
+- Scope: `friendsApi.js`（:1050/:1320/:1770 发送腿 id 数值化）、`messages.js`（冷路径 catch 静默→留痕+coldFetchFailed+renderFlowStatus 三态化 error 档）、`locales/zh-CN.js`/`en.js`（`messages.flowLoadFailed`）、`css/friends.css`（`.fm-flow-status.error`）、`tests/session-enter-swallow-regression.spec.mjs`（新增，双引擎直连红绿回归）
+- 红线遵守：主检出 D:\stand\stand 只读；生产 ：6138/:8787 未触碰；未 push、未合并 feat/base；sbt 仅 copyResources（≤2 路）；复现/回归均打隔离实例（修后 54845 / 修前 54846 / mock LLM 18691，均为本任务自起、交付前按 PID 停）。
+
+## Verification
+- `node tests/session-enter-swallow-regression.spec.mjs`：**RESULT: PASS**（RED 腿修前引擎 msgs=0「暂无消息」复现吞；GREEN 腿修后引擎 msgs=1 repInViewport=true）
+- `node scripts/check-js-types.mjs`：**PASS**（258 < 基线 343，零新增）
+- `sbt copyResources`：success（修后资源进 target/scala-3.5.2/classes，grep 确认）
+- 修后矩阵（手机 390 / 桌面 1440）：g1/g2（群·切走/刷新重开）msgs=1、f1/f2（好友·seed 数字历史）msgs=4、g1b（数字 seed 夹具）msgs=4、d1/d2（桌面 Bot 主窗）rows=9、m1/m2（Bot WS 面）帧数 122/81——重开 5s REP 全部在视口内
+- BEFORE 引擎伺服验证：`/assets/app-7R7AMJGX.js`（修前 bundle）=200、`/assets/app-534VJKWX.js`（修后）=404
+- 未跑：sbt 全量 test、check:frontend（定向测试纪律）；真面矩阵需真实凭据（隔离实例 social API 401，硬约束禁生产凭据）；桌面好友/群窗 mock 面被 neblink 登录闸挡（桌面由 Bot 主窗 d1/d2 覆盖）
+- 证据：`D:\stand\stand\.stand\tmp\session-enter-swallow-20261220\evidence\repro\<case>\`（01-08 编号截图+readings.json）；入库文档 `D:\stand-data\projects\stand\.stand\docs\进入会话消息被吞根因与修复__20261220_111245.md`（check_wiki_docs 零新增违规）
