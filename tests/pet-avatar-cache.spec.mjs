@@ -82,7 +82,8 @@ const HARNESS_HTML = `<!doctype html>
       fallbackConnected: !!(el && el.isConnected),
       petCount: pets.length,
       ownPet: pets.length,
-      bg: pets.map((e) => e.getAttribute('style') || '').join('|'),
+      // #5512 三件套后版本化精灵表 URL 在剪影层/帧层的 inline style 上——容器与子层联合读取。
+      bg: pets.map((e) => [e.getAttribute('style') || ''].concat([...e.children].map((c) => c.getAttribute('style') || '')).join(' ∥ ')).join('|'),
       hostHtml: document.getElementById('host').innerHTML,
     };
   };

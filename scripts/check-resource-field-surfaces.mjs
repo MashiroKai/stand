@@ -77,7 +77,7 @@ export const RESOURCES = [
       createdAt: { status: 'readonly', shows: false, reason: '创建时间：只在缓存投影里原样传递（compactBotMeta），资料卡不展示' },
       updatedAt: { status: 'readonly', shows: false, reason: '更新时间：同上，只在缓存投影里原样传递' },
       group: { status: 'readonly', shows: false, reason: '群绑定块：写入口在群聊桥（GBP-SCN 系列），Bot 资料卡不投影它（只读态由引擎闸负责）' },
-      pet: { status: 'readonly', reason: '形象配置（B1 契约）：写入口在 pet-creator 插件（PUT /api/bots/:id/pet/sheet.png）与通用 PUT /api/bots/:id 的 pet 键，本批无资料卡表单控件；展示面 = 头像面两处（对话头像 botMode.js #bot-header-avatar 与消息列表头像 messages.js Bot 会话行，经 js/petAvatar.js 的 /api/bots/:id 读腿取 pet，不读 bots 快照）；语音气泡 / 联系人 / 资料卡不投影' },
+      pet: { status: 'readonly', reason: '形象配置（B1 契约）：写入口在 pet-creator 插件（PUT /api/bots/:id/pet/sheet.png）与通用 PUT /api/bots/:id 的 pet 键，本批无资料卡表单控件；展示面 = 头像面：对话头像 botMode.js #bot-header-avatar 与消息列表头像 messages.js Bot 会话行（经 js/petAvatar.js 的 /api/bots/:id 读腿取 pet，不读 bots 快照），以及 Bot 资料卡头部头像环的 H1 宠物样式标记（botMode.js markPetProfileRing，同一 /api/bots/:id 读腿；仅加样式标记类，不投影 pet 字段）；语音气泡 / 联系人仍不投影' },
       modelRef: {
         status: 'retired', since: '05898075c',
         reason: '「Bot 默认模型」格随资料卡精简批撤除；引擎仍读（BotIdentityResolver / AgentSessionExecution），'
