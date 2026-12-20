@@ -6,6 +6,7 @@ import io.circe.parser.parse as jsonParse
 import io.circe.syntax.*
 import nebflow.actor.{ActorRef, AgentCommand}
 import nebflow.core.AtomicJson
+import nebflow.core.tenant.WorkspaceClaims
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 /**
@@ -659,6 +660,13 @@ project's OWN registration dir, not in this workspace:
    * 既有永不覆盖」）。本函数对外语义**不变**：定义已存在仍返 Left（防覆盖 +
    * `ProjectStoreSpec` 「duplicate create rejected」钉住），补缺只发生在缺件面，
    * 既有件逐字节不变。需要逐件 created/skipped 报告的调用方用 [[createWithScaffold]]。
+   *
+   * B8（多租户阶段 1 · 裁定 8，2026-12-20）：本函数是**全部**项目定义写路径的单漏斗
+   * （工具面 / WS 面均经 `ProjectCreateService`，设备腿同路）⇒ 跨租户工作区占用闸
+   * 落这里：定义落盘**之前**查机器根 `workspace-claims.json`（被其他账号/根占用 ⇒
+   * 拒绝并点名占用者，拒绝路径零写入），定义落盘成功后记占用声明（失败只 WARN，
+   * 绝不翻转已成功的创建）。同根内部的占用扫描仍在调用方（`ProjectCreateService`
+   * reverse guard）—— B8 只管跨租户，回滚 = 删声明文件即失效。
    */
   def create(
     name: String,
@@ -688,55 +696,82 @@ project's OWN registration dir, not in this workspace:
     if name.isEmpty || name.contains("/") || name.contains("\\") || name == "." || name == ".." then
       IO.pure(Left(s"Invalid project name: '$name'"))
     else
-      IO.blocking {
-        if os.exists(projectJsonPath(name)) then Left(s"Project '$name' already exists")
-        else
-          val ws = os.Path(workspace, PathUtil.dataRoot)
-          val now = System.currentTimeMillis()
-          val projId = generateProjectId()
-          val remote = origin.exists(o => !isSelfDevice(o.device))
-          val pd =
-            if remote then
-              // 跨设备批（2026-10-25）：设备项目的 `workspace` 字段存**设备本盘原样
-              // 路径**（= origin.path），绝不经本机 os.Path 解析——`C:\Users\name\stand`
-              // 在 Mac 上经 `os.Path(_, dataRoot)` 会得到数据根下的假名路径（现场
-              // 事故原形）。引擎本机读写面走 [[brainWorkspace]]；展示面与文件浏览器
-              // 设备腿用本值 + origin.device 经设备通道。
-              // #913 ②：设备归属显式标注 = origin.device（与 origin 同源，读面
-              // effectiveDevice 单点归一）。
-              ProjectDef(
-                name = name,
-                id = Some(projId),
-                description = description,
-                workspace = origin.get.path,
-                agentFile = s"${origin.get.path}/AGENTS.md",
-                createdAt = now,
-                origin = origin,
-                device = Some(origin.get.device)
-              )
-            else
-              // S1 host-migration：本机项目不再写 "self"/"local"，显式写入本机 selfDeviceId；
-              // 若尚未建立 device.json（离线测试/未登录），写 None，后续 load 时自动回填。
-              val selfIdOpt = currentSelfDeviceId
-              ProjectDef(
-                name = name,
-                id = Some(projId),
-                description = description,
-                workspace = ws.toString,
-                agentFile = (ws / "AGENTS.md").toString,
-                createdAt = now,
-                origin = origin.map(o => if isSelfDevice(o.device) then o.copy(device = selfIdOpt.getOrElse(o.device)) else o),
-                device = selfIdOpt
-              )
-          os.makeDir.all(projectDir(name))
-          AtomicJson.writeSync(projectJsonPath(name), pd.asJson.noSpaces)
-          invalidateListCache()
-          // remote-origin：本地零脚手架（空报告——脚手架已由远端腿完成并验收）。
-          // 唯一例外 = 项目文档库（.stand/docs/）：它恒在**引擎侧注册目录**（大脑面，
-          // 与 [[brainWorkspace]] 同侧，设备项目也不例外），故设备腿同样落。
-          val workspaceReport = if remote then ScaffoldReport(Nil) else ensureScaffoldSync(ws, agentMdTemplate)
-          Right((pd, ScaffoldReport(workspaceReport.items :+ ensureLedgerDocsSync(name))))
+      // ── B8 跨租户占用闸（定义落盘之前；拒绝路径零写入）──────────────────
+      // 声明键取原始 workspace 字符串（normalizeString 归一化，不经 os.Path 重解析 ——
+      // 设备项目的 workspace 是远端本盘路径，见 WorkspaceClaims 类头 G.12 注）。
+      val claimant = WorkspaceClaims.currentClaimant
+      IO.blocking(WorkspaceClaims.check(PathUtil.machineRoot, workspace, claimant, name)).flatMap {
+        case Left(refusal) => IO.pure(Left(refusal))
+        case Right(())     => createDefinitionWithScaffold(name, workspace, description, agentMdTemplate, origin, claimant)
       }
+
+  /**
+   * 定义落盘主体（B8 从 [[createWithScaffold]] 拆出，逻辑逐字未动）：原有的
+   * 「防覆盖 → 定义构建 → 原子写 → 脚手架」一体块 + 成功腿尾接占用声明
+   * （`claimSoft` —— 加固面，失败只 WARN，绝不把已成功的创建翻转成失败）。
+   */
+  private def createDefinitionWithScaffold(
+    name: String,
+    workspace: String,
+    description: Option[String],
+    agentMdTemplate: String,
+    origin: Option[ProjectOrigin],
+    claimant: Option[String]
+  ): IO[Either[String, (ProjectDef, ScaffoldReport)]] =
+    IO.blocking {
+      if os.exists(projectJsonPath(name)) then Left(s"Project '$name' already exists")
+      else
+        val ws = os.Path(workspace, PathUtil.dataRoot)
+        val now = System.currentTimeMillis()
+        val projId = generateProjectId()
+        val remote = origin.exists(o => !isSelfDevice(o.device))
+        val pd =
+          if remote then
+            // 跨设备批（2026-10-25）：设备项目的 `workspace` 字段存**设备本盘原样
+            // 路径**（= origin.path），绝不经本机 os.Path 解析——`C:\Users\name\stand`
+            // 在 Mac 上经 `os.Path(_, dataRoot)` 会得到数据根下的假名路径（现场
+            // 事故原形）。引擎本机读写面走 [[brainWorkspace]]；展示面与文件浏览器
+            // 设备腿用本值 + origin.device 经设备通道。
+            // #913 ②：设备归属显式标注 = origin.device（与 origin 同源，读面
+            // effectiveDevice 单点归一）。
+            ProjectDef(
+              name = name,
+              id = Some(projId),
+              description = description,
+              workspace = origin.get.path,
+              agentFile = s"${origin.get.path}/AGENTS.md",
+              createdAt = now,
+              origin = origin,
+              device = Some(origin.get.device)
+            )
+          else
+            // S1 host-migration：本机项目不再写 "self"/"local"，显式写入本机 selfDeviceId；
+            // 若尚未建立 device.json（离线测试/未登录），写 None，后续 load 时自动回填。
+            val selfIdOpt = currentSelfDeviceId
+            ProjectDef(
+              name = name,
+              id = Some(projId),
+              description = description,
+              workspace = ws.toString,
+              agentFile = (ws / "AGENTS.md").toString,
+              createdAt = now,
+              origin = origin.map(o => if isSelfDevice(o.device) then o.copy(device = selfIdOpt.getOrElse(o.device)) else o),
+              device = selfIdOpt
+            )
+        os.makeDir.all(projectDir(name))
+        AtomicJson.writeSync(projectJsonPath(name), pd.asJson.noSpaces)
+        invalidateListCache()
+        // remote-origin：本地零脚手架（空报告——脚手架已由远端腿完成并验收）。
+        // 唯一例外 = 项目文档库（.stand/docs/）：它恒在**引擎侧注册目录**（大脑面，
+        // 与 [[brainWorkspace]] 同侧，设备项目也不例外），故设备腿同样落。
+        val workspaceReport = if remote then ScaffoldReport(Nil) else ensureScaffoldSync(ws, agentMdTemplate)
+        Right((pd, ScaffoldReport(workspaceReport.items :+ ensureLedgerDocsSync(name))))
+    }.flatMap {
+      case Right((pd, report)) =>
+        IO.blocking(WorkspaceClaims.claimSoft(PathUtil.machineRoot, workspace, claimant, name))
+          .as(Right((pd, report)))
+      case l @ Left(_) => IO.pure(l)
+    }
 
   /**
    * ③-8 补缺脚手架单点（作者 2026-09-17 12:09 裁定单）：逐件「缺失即补、既有永不覆盖」，
