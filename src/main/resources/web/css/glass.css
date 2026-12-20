@@ -972,6 +972,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 }
 .stand-fab--br { position: absolute; right: var(--fab-corner-right, 14px); bottom: var(--fab-corner-bottom, 24px); left: auto; top: auto; }
 .stand-fab--bl { position: absolute; left: var(--fab-corner-left, 16px); bottom: var(--fab-corner-bottom, 24px); right: auto; top: auto; }
+.stand-fab--bc { position: absolute; left: 50%; right: auto; bottom: var(--fab-corner-bottom, 24px); top: auto; transform: translateX(-50%); }
 .stand-fab--tr { position: absolute; top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px); left: auto; bottom: auto; }
 .stand-fab--tl { position: absolute; top: var(--fab-corner-top, 12px); left: var(--fab-corner-left, 16px); right: auto; bottom: auto; }
 
@@ -987,6 +988,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .stand-fab-group--tl { top: var(--fab-corner-top, 12px); left: var(--fab-corner-left, 16px); right: auto; bottom: auto; }
 .stand-fab-group--tr { top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px); left: auto; bottom: auto; }
 .stand-fab-group--bl { bottom: var(--fab-corner-bottom, 24px); left: var(--fab-corner-left, 16px); right: auto; top: auto; }
+.stand-fab-group--bc { bottom: var(--fab-corner-bottom, 24px); left: 50%; right: auto; top: auto; transform: translateX(-50%); }
 .stand-fab-group--br { bottom: var(--fab-corner-bottom, 24px); right: var(--fab-corner-right, 14px); left: auto; top: auto; }
 /* Canvas 面板胶囊组几何单源（canvas-buttons-standard-audit-20261212 批，作者实拍
    报障「canvas 里还有按钮没按面板设计标准」）：`.canvas-zoom-bar`（图片/PDF 缩放

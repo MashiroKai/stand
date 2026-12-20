@@ -3480,8 +3480,9 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #searc
   flex-direction: column;
   gap: 2px;
   padding: 8px 12px;
-  border-radius: var(--ds-radius-card, 12px);
-  background: var(--color-surface, var(--ds-bg-elev, rgba(127, 127, 127, 0.08)));
+  /* 原 --ds-radius-card 系 base 583687ec9 的未定义令牌名（家族是 -sm/-lg/-md）；12px 活令牌 = --ds-radius-xl（条状容器档），渲染同值。 */
+  border-radius: var(--ds-radius-xl);
+  background: var(--color-surface, rgba(127, 127, 127, 0.08));
   border: 1px solid var(--color-border, rgba(127, 127, 127, 0.22));
   font-size: var(--ds-fs-hint, 12px);
   line-height: 1.5;

@@ -10,8 +10,7 @@ import { setHtmlTree } from './dom.js';
 //   4. 轻量视觉反馈：左边缘跟手指示胶囊 + 当前层轻量阻尼位移，达标提交，未达标平滑回弹。
 
 import { topBackHandler, runTopBack } from './gesture/backSwipe.js';
-
-const EDGE_HOTSPOT_PX = 40;
+import { EDGE_BACK_HOTSPOT_PX as EDGE_HOTSPOT_PX } from './gesture/axisLock.js';
 const LOCK_DX_PX = 8;
 const LOCK_VERTICAL_PX = 12;
 const LOCK_RATIO = 0.75;
@@ -251,7 +250,7 @@ function onPointerDown(e) {
 
   const target = e.target instanceof Element ? e.target : null;
   if (target && target.closest(FORM_OR_BACK_SEL)) return;
-  if (target && target.closest('.conv-swipe-item.is-open')) return;
+  if (target && target.closest('.swipe-item.is-open, .conv-swipe-item.is-open')) return;
   if (isInHorizontalScrollWithOffset(target)) return;
   if (isLightboxZoomedDrag(target)) return;
 

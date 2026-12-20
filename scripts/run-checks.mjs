@@ -798,6 +798,11 @@ export const CHECKS = [
   // 模型/维度）；手机端工作台行/列表/详情/直录/项目选择器/说话人底卡。静态树桩零端口。
   { name: 'recording-panel-ui', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/recording-panel-ui.spec.mjs'] },
+  // 录音 UI 改版（作者 2026-12-19 样机验收 → B 批实现）：手机列表默认/左滑三钮/行内确认/
+  // 直录锁/文稿悬浮胶囊/底部卡动作区/长按原位菜单 + 桌面卡片盒/hover ⋯/右键菜单/重命名卡/
+  // 横拖三钮/删除确认卡/文稿转发 FAB；把样机 audit 口径（几何 + 对比度 ≥4.0）落成断言。
+  { name: 'recording-ui-redesign', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/recording-ui-redesign.spec.mjs'] },
   // provider-delete-feedback（#5213，2026-12-17）：真浏览器 + 路由拦截（投影 GET 拖慢 4s、
   // WS 回执晚到 1.2s）断言删除 provider 立刻可见消失 + 成功/失败均有反馈、拒绝时回滚，
   // 且 WS updateConfig 带 requestId；同时锁住「不得回到先等投影刷新才反馈」的老路。

@@ -13,8 +13,8 @@
 // 导出面（2b / 2c 直接用这一层，不要再造第二套 fetch）：
 //   RecordingApiError                     统一错误（code / message / status 原样带出）
 //   录音：listRecordings / getRecording / importRecording / retryRecording /
-//         cancelRecording / renameSpeakers / registerVoiceprint / getTranscript /
-//         exportRecording / deleteRecording / uploadRecordingAudio
+//         cancelRecording / renameRecording / renameSpeakers / registerVoiceprint /
+//         getTranscript / exportRecording / deleteRecording / uploadRecordingAudio
 //   直录草稿（批 2）：createCapture / putCaptureChunk / finalizeCapture /
 //         discardCapture / listUnfinishedCaptures
 //   引擎：listRecordingEngines / createRecordingEngine / updateRecordingEngine /
@@ -180,6 +180,20 @@ export async function retryRecording(id, engineId) {
  */
 export async function cancelRecording(id) {
   const resp = await request(`/recordings/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+  return resp.recording || null;
+}
+
+/**
+ * 改一条录音的标题（后端 trim、非空、长度上限与创建时一致，并刷新 updatedAtMs）。
+ * @param {string} id
+ * @param {string} title
+ * @returns {Promise<Record<string, any>>}
+ */
+export async function renameRecording(id, title) {
+  const resp = await request(`/recordings/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: { title: String(title ?? '').trim() },
+  });
   return resp.recording || null;
 }
 

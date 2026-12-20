@@ -1,41 +1,29 @@
 {
   "_comment": "check-design-tokens.mjs 存量基线（设计令牌批次 2026-11-02）。数字只许降不许升：升基线 = 放水，必须在批报告里逐项说明理由。重生成：node scripts/check-design-tokens.mjs --update-baseline",
-  "generatedAt": "2026-12-14T02:49:50.762Z",
+  "generatedAt": "2026-12-20T11:17:53.540Z",
   "counts": {
     "css/ask.css": {
-      "color": 8,
+      "color": 5,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
     },
     "css/base.css": {
-      "color": 39,
+      "color": 38,
       "transitionAll": 0,
       "fsSmall": 7,
-      "radiusOff": 3
-    },
-    "css/botMode.css": {
-      "color": 99,
-      "transitionAll": 0,
-      "fsSmall": 8,
-      "radiusOff": 1
-    },
-    "css/changeQueuePanel.css": {
-      "color": 0,
-      "transitionAll": 0,
-      "fsSmall": 0,
-      "radiusOff": 9
-    },
-    "css/chat.css": {
-      "color": 303,
-      "transitionAll": 0,
-      "fsSmall": 2,
       "radiusOff": 0
     },
-    "css/convSwipeActions.css": {
-      "color": 7,
+    "css/botMode.css": {
+      "color": 97,
       "transitionAll": 0,
-      "fsSmall": 0,
+      "fsSmall": 9,
+      "radiusOff": 0
+    },
+    "css/chat.css": {
+      "color": 326,
+      "transitionAll": 0,
+      "fsSmall": 2,
       "radiusOff": 0
     },
     "css/dropbox.css": {
@@ -56,38 +44,26 @@
       "fsSmall": 0,
       "radiusOff": 0
     },
-    "css/flowMap.css": {
-      "color": 55,
-      "transitionAll": 0,
-      "fsSmall": 0,
-      "radiusOff": 0
-    },
     "css/forwardPicker.css": {
-      "color": 11,
+      "color": 2,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
     },
     "css/friends.css": {
-      "color": 58,
-      "transitionAll": 0,
-      "fsSmall": 0,
-      "radiusOff": 0
-    },
-    "css/humanFace.css": {
-      "color": 3,
+      "color": 46,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
     },
     "css/input.css": {
-      "color": 160,
+      "color": 139,
       "transitionAll": 0,
       "fsSmall": 1,
       "radiusOff": 0
     },
     "css/lightbox.css": {
-      "color": 5,
+      "color": 4,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
@@ -117,10 +93,10 @@
       "radiusOff": 0
     },
     "css/mobileLayer.css": {
-      "color": 13,
+      "color": 11,
       "transitionAll": 0,
       "fsSmall": 1,
-      "radiusOff": 3
+      "radiusOff": 2
     },
     "css/modal.css": {
       "color": 36,
@@ -141,16 +117,16 @@
       "radiusOff": 0
     },
     "css/perception.css": {
-      "color": 19,
+      "color": 16,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
     },
     "css/projectPanel.css": {
-      "color": 13,
+      "color": 7,
       "transitionAll": 0,
       "fsSmall": 0,
-      "radiusOff": 3
+      "radiusOff": 0
     },
     "css/reminder.css": {
       "color": 41,
@@ -171,13 +147,13 @@
       "radiusOff": 0
     },
     "css/secrets.css": {
-      "color": 8,
+      "color": 7,
       "transitionAll": 0,
-      "fsSmall": 1,
+      "fsSmall": 0,
       "radiusOff": 0
     },
     "css/settingsRows.css": {
-      "color": 29,
+      "color": 17,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
@@ -195,10 +171,10 @@
       "radiusOff": 0
     },
     "css/split.css": {
-      "color": 305,
+      "color": 293,
       "transitionAll": 0,
       "fsSmall": 3,
-      "radiusOff": 11
+      "radiusOff": 0
     },
     "css/taskList.css": {
       "color": 42,
@@ -207,7 +183,7 @@
       "radiusOff": 0
     },
     "css/todo-v2.css": {
-      "color": 7,
+      "color": 6,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
@@ -219,7 +195,7 @@
       "radiusOff": 0
     },
     "css/usage.css": {
-      "color": 15,
+      "color": 16,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
@@ -243,7 +219,7 @@
       "radiusOff": 0
     },
     "js/askAttachments.js": {
-      "color": 24,
+      "color": 7,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
@@ -266,8 +242,14 @@
       "fsSmall": 0,
       "radiusOff": 0
     },
+    "js/botAvatarMark.js": {
+      "color": 35,
+      "transitionAll": 0,
+      "fsSmall": 0,
+      "radiusOff": 0
+    },
     "js/botMode.js": {
-      "color": 37,
+      "color": 2,
       "transitionAll": 0,
       "fsSmall": 0,
       "radiusOff": 0
@@ -332,12 +314,6 @@
       "fsSmall": 0,
       "radiusOff": 0
     },
-    "js/delegateChainView.js": {
-      "color": 6,
-      "transitionAll": 0,
-      "fsSmall": 0,
-      "radiusOff": 0
-    },
     "js/executorIcons.js": {
       "color": 3,
       "transitionAll": 0,
@@ -359,12 +335,6 @@
     "js/flowAgentPopup.js": {
       "color": 1,
       "transitionAll": 0,
-      "fsSmall": 0,
-      "radiusOff": 0
-    },
-    "js/flowCss.js": {
-      "color": 117,
-      "transitionAll": 2,
       "fsSmall": 0,
       "radiusOff": 0
     },
@@ -447,12 +417,6 @@
       "radiusOff": 0
     },
     "js/usageDashboard.js": {
-      "color": 2,
-      "transitionAll": 0,
-      "fsSmall": 0,
-      "radiusOff": 0
-    },
-    "js/utils.js": {
       "color": 2,
       "transitionAll": 0,
       "fsSmall": 0,

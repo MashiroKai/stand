@@ -118,6 +118,9 @@ final case class RecordingRecord(
 
 object RecordingRecord:
 
+  /** 标题长度上限（创建时 `fresh` 与改名 PATCH 同一口径，UTF-16 字符计）。 */
+  val TitleMaxLength: Int = 120
+
   def newId(): String = s"rec-${UUID.randomUUID().toString.take(8)}"
 
   def fresh(
@@ -132,7 +135,7 @@ object RecordingRecord:
   ): RecordingRecord =
     RecordingRecord(
       id = newId(),
-      title = title,
+      title = title.trim.take(TitleMaxLength),
       createdAtMs = nowMs,
       updatedAtMs = nowMs,
       status = RecordingStatus.Queued,

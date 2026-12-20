@@ -101,6 +101,11 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
    - 同角位出现 **≥ 2 枚**可见按钮时，自动收口合成为一个清透毛玻璃**组合胶囊**（`.stand-fab-group.is-pill.action-pill-group.stand-fab-group--<corner>` / `.ui-pill-group.nf-glass.action-pill-group`），最多 3 枚，胶囊内子按钮（`.stand-fab-pill-btn` / `.ui-pill-btn`）常态必须 `border: 0; background: transparent; box-shadow: none;`，严禁出现多余独立圆形边框或背景边缘；
    - 动态增减按钮时可通过 `setCorner(corner, nextItems)` 自动在单圆钮与组合胶囊之间切换。
 3. **三端防遮挡与安全区**：桌面亮色、桌面暗色与手机端（390×844）均通过 `--fab-corner-top/right/bottom/left`（手机端底角自动避让 `#mobile-dock` `--mobile-dock-top` 与 `env(safe-area-inset-bottom)`）及滚动体底部净空（`padding-bottom` / `--mobile-scroll-end`）保证零遮挡、零溢出。
+4. **底中悬浮例外（`bc` 角位，2026-12-19 作者裁定「居中悬浮吧」）**：整页唯一的主行动按钮（典型 = 手机端录音列表「开始录音」）允许挂在底缘**水平居中**的 `bc` 角位（`.stand-fab--bc` / `.stand-fab-group--bc`，`js/components/viewportFabs.js` 与 `css/glass.css` 同源），作为四角之外的唯一例外：
+   - 几何：水平居中于视口（左右对称，中心偏差 ≤ 1px），左右两侧各留 ≥ 16px；纵位取 `--fab-corner-bottom` 的底中派生式，**必须避让 `#mobile-dock`**（FAB 底缘与 dock 顶缘净空 ≥ 8px），不得贴视口底；
+   - 滚动体底部净空 ≥ 80px（列表末行可完整滚出 FAB 上方），需要时可启用 §3.3 同款透明渐隐遮罩（`.mobile-page:has(<FAB 选择器>:not([hidden]))::after`，仅 FAB 可见时生效，不设实底横带）；
+   - 禁止：同一面出现多个 `bc` FAB；把底中 FAB 用于可从顶栏/行内自然承载的次操作；录音直录进行中必须隐藏该 FAB（由捕获条接替主操作）；
+   - 机检：`tests/recording-ui-redesign.spec.mjs` 断言居中偏差、左右 ≥ 16、与 dock gap ≥ 8、body 底净空 ≥ 80。
 
 ### 3.3 Canvas 悬浮按钮（2026-12-18 作者回滚令：按钮浮在内容上方、内容从按钮下方穿过）
 
@@ -108,7 +113,7 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 
 1. **悬浮件是浮层，不占位**：Canvas 查看器顶部胶囊/关闭钮与底部工具条/页码点/dock 一律 `position: fixed/absolute` 浮在内容之上，**绝不**在内容容器（`.canvas-tab-pane`）上加 `padding-top` / `padding-bottom` 留出实底占位带，**绝不**用容器裁切（iframe/pane 被垫高缩短成上下两条分界带 = 回归）。内容容器必须**全幅铺满**到视口/面板上下缘，与悬浮件 bbox 重叠，滚动时正文从按钮**下方穿过**。
 2. **初态让位与首尾可达写进滚动容器自己的内边距**：让位随内容一起滚动，而不是由外层容器永久预留。顶部初态让位 = 滚动容器（或 iframe 文档 `body`）的 `padding-top` + `scroll-padding-top`，值取单一来源令牌（桌面 `--cv-safe-top` / 两行返回钮 `--cv-head-2row`；手机 `--mf-strip-h` / `--cv-safe-top`）；底部净空 = `padding-bottom` + `scroll-padding-bottom`，取 `max(--canvas-bottom-clearance, --mobile-scroll-end)`（桌面无 `--mobile-scroll-end` 即 0）。**禁写死像素**。HTML 查看器的滚动在 iframe 文档内部，故让位必须注入文档内（`<style id="nf-mobile-clearance">` 的 `html body{padding-top/bottom; scroll-padding-top/bottom}`，由 `htmlSafeAreaCSS` + `readCanvasSafeAreaInsets` + `observeCanvasSafeArea` 生成/跟随；pane 本身零垫）。
-3. **可读性只许渐变遮罩，不许实底带**：需要保证按钮下文字可读时可用透明→底色渐变 scrim；不得用不透明实底横带把上下切出「分界框」。
+3. **可读性只许渐变遮罩，不许实底带**：需要保证按钮下文字可读时可用透明→底色渐变 scrim；不得用不透明实底横带把上下切出「分界框」。既有登记：手机端录音列表底中悬浮 FAB 下方列表渐隐遮罩 `body.mobile-layer .mobile-page:has(.rm-fab-primary.stand-fab--bc:not([hidden]))::after`（扁平按钮门禁已在 `flat-button-spec.md` 例外清单登记，遮罩是页面伪元素而非按钮面，仅在 FAB 可见时生效）。
 4. **适用范围 = 全部 Canvas 查看器文档格式，手机与桌面同一规则**：HTML（iframe 文档，首要受验面）、Markdown、纯文本、代码（Monaco）、PDF（`.pdf-pages` 自滚容器）、EPUB（`.epub-reader-viewport`）、YAML/可自滚 pane（`.canvas-tab-pane.scrollable`）、图片/视频等舞台型 fit 查看器（在视口内按可用区 fit，不产生可滚占位带）、URL 内置浏览器流与降级卡（`.takeover-viewport` / `.canvas-url-body` 自持滚动内边距）、Office/大文本壳层（壳内自带流内工具条者，由各自滚动区承担）。**HTML 必须在三层检查中各至少一例**。
 5. **禁止形（机器判据，`scripts/check-canvas-viewer-floating.mjs`）**：
    - **F1**：JS 给 `pane` 挂 `.canvas-viewer-safe-top` / `.canvas-viewer-safe-bottom` 必须同一次 `classList.add()` 带 `'scrollable'`（pane 自身即滚动容器）——HTML/URL 这类内容在内层滚动的 pane 禁挂。

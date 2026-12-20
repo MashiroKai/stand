@@ -115,6 +115,9 @@ private[gateway] object RecordingRoutes:
   private final case class RenameReq(name: String)
   private given Decoder[RenameReq] = Decoder.forProduct1("name")(RenameReq.apply)
 
+  private final case class RecordingPatchReq(title: Option[String])
+  private given Decoder[RecordingPatchReq] = Decoder.forProduct1("title")(RecordingPatchReq.apply)
+
   // ── 助手 ──────────────────────────────────────────────────────────────────
 
   /** uploads scope（`recordings/`）根目录。 */
@@ -344,6 +347,39 @@ private[gateway] object RecordingRoutes:
             }
         }
 
+      case req @ PATCH -> Root / "recordings" / id =>
+        authenticate(ctx, req).flatMap {
+          case Left(resp) => IO.pure(resp)
+          case Right(access) =>
+            access.ownsResource("recording", id).flatMap {
+              case false => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+              case true =>
+                req.attemptAs[RecordingPatchReq].value.flatMap {
+                  case Left(err) =>
+                    errJson(Status.BadRequest, "BAD_REQUEST", s"invalid payload: ${err.message}")
+                  case Right(patch) =>
+                    val title = patch.title.getOrElse("").trim
+                    if title.isEmpty then
+                      errJson(Status.BadRequest, "BAD_REQUEST", "title is required")
+                    else if title.length > RecordingRecord.TitleMaxLength then
+                      errJson(
+                        Status.BadRequest,
+                        "BAD_REQUEST",
+                        s"title must be at most ${RecordingRecord.TitleMaxLength} characters"
+                      )
+                    else
+                      RecordingStore.read(id).flatMap {
+                        case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+                        case Some(rec) =>
+                          val next = rec.copy(title = title, updatedAtMs = System.currentTimeMillis())
+                          RecordingStore.saveAndBroadcast(next, ctx.wsHub).flatMap { saved =>
+                            Ok(Json.obj("ok" -> true.asJson, "recording" -> saved.asDetail))
+                          }
+                      }
+                }
+            }
+        }
+
       case req @ DELETE -> Root / "recordings" / id =>
         authenticate(ctx, req).flatMap {
           case Left(resp) => IO.pure(resp)
@@ -351,18 +387,19 @@ private[gateway] object RecordingRoutes:
             access.ownsResource("recording", id).flatMap {
               case false => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
               case true =>
-                RecordingPanel.tasks(ctx.wsHub).flatMap { tasks =>
-                  tasks.cancel(id).flatMap {
-                    case Left(_) => IO.unit // 已终态：直接走删除
-                    case Right(_) => IO.unit
-                  } *>
-                    RecordingStore.read(id).flatMap {
-                      case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
-                      case Some(rec) =>
-                        deleteArtifacts(access, rec) *>
-                          RecordingStore.delete(id) *>
-                          Ok(Json.obj("ok" -> true.asJson, "id" -> id.asJson))
-                    }
+                RecordingStore.read(id).flatMap {
+                  case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+                  case Some(rec) if !rec.status.isTerminal =>
+                    // 硬线（作者 2026-12-19 13:18 裁定）：运行中/排队中一律禁删，不再先 cancel 再硬删。
+                    errJson(
+                      Status.Conflict,
+                      "ALREADY_RUNNING",
+                      "recording is still in progress; cancel it first or wait until it finishes"
+                    )
+                  case Some(rec) =>
+                    deleteArtifacts(access, rec) *>
+                      RecordingStore.delete(id) *>
+                      Ok(Json.obj("ok" -> true.asJson, "id" -> id.asJson))
                 }
             }
         }

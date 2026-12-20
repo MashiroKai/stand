@@ -5,8 +5,8 @@
 //     胶囊内子按钮（.stand-fab-pill-btn）无独立圆形边框、背景与投影。
 import { createIconsIn } from '../utils.js';
 
-const VALID_CORNERS = ['tl', 'tr', 'bl', 'br'];
-const BOTTOM_CORNERS = new Set(['bl', 'br']);
+const VALID_CORNERS = ['tl', 'tr', 'bl', 'bc', 'br'];
+const BOTTOM_CORNERS = new Set(['bl', 'bc', 'br']);
 const MOBILE_MAX_BOTTOM_PER_CORNER = 3;
 
 function isMobileViewport() {
@@ -35,7 +35,7 @@ function isMobileViewport() {
 
 /**
  * @param {ViewportFabItem} item
- * @param {'tl'|'tr'|'bl'|'br'} corner
+ * @param {'tl'|'tr'|'bl'|'bc'|'br'} corner
  * @param {boolean} isPillMember
  * @returns {HTMLButtonElement}
  */
@@ -154,8 +154,8 @@ export function mountPageActionFabs(items, opts = {}) {
  * - 同角 2~3 枚可见按钮 -> 自动合并为无缝毛玻璃组合胶囊（`.stand-fab-group.is-pill.action-pill-group.stand-fab-group--<corner>`）。
  *
  * @param {HTMLElement} container
- * @param {Partial<Record<'tl'|'tr'|'bl'|'br', Array<ViewportFabItem>>>} corners
- * @param {{ maxPerCorner?: number, mobileMaxBottomPerCorner?: number, balanceBottom?: boolean }} [opts]
+ * @param {Partial<Record<'tl'|'tr'|'bl'|'bc'|'br', Array<ViewportFabItem>>>} corners
+ * @param {{ maxPerCorner?: number, mobileMaxBottomPerCorner?: number, balanceBottom?: boolean, groupClassName?: string }} [opts]
  */
 export function mountCornerFabs(container, corners = {}, opts = {}) {
   const maxPerCorner = typeof opts.maxPerCorner === 'number' && opts.maxPerCorner > 0 ? opts.maxPerCorner : 3;
@@ -229,6 +229,9 @@ export function mountCornerFabs(container, corners = {}, opts = {}) {
   const renderBottomPair = () => {
     const { bl, br } = computeBalancedBottom();
     if (Array.isArray(cornerState.bl) || bl.length) renderCorner('bl', bl);
+    const bcAll = (Array.isArray(cornerState.bc) ? cornerState.bc : [])
+      .filter((item) => item && !item.hidden);
+    if (Array.isArray(cornerState.bc) || bcAll.length) renderCorner('bc', bcAll.slice(0, capFor('bc')));
     if (Array.isArray(cornerState.br) || br.length) renderCorner('br', br);
   };
 
@@ -260,7 +263,7 @@ export function mountCornerFabs(container, corners = {}, opts = {}) {
     },
     /**
      * 更新指定角位的按钮列表并自动切换单钮圆形 / 多钮胶囊形态。
-     * @param {'tl'|'tr'|'bl'|'br'} corner
+     * @param {'tl'|'tr'|'bl'|'bc'|'br'} corner
      * @param {Array<ViewportFabItem>} nextItems
      */
     setCorner(corner, nextItems) {
