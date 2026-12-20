@@ -21,7 +21,17 @@ class UsageRecordStoreSpec extends FunSuite:
     cacheWrite: Int = 0,
     sessionId: Option[String] = Some("s1")
   ): LlmUsageRecord =
-    LlmUsageRecord(ts, provider, model, agent, sessionId, input, output, cacheRead, cacheWrite)
+    LlmUsageRecord(
+      ts,
+      provider,
+      model,
+      agent,
+      sessionId,
+      input,
+      output,
+      cacheRead,
+      if cacheWrite > 0 then Some(cacheWrite.toLong) else None
+    )
 
   test("record then loadAll round-trips all fields") {
     val dir = os.temp.dir()
@@ -126,11 +136,12 @@ class UsageRecordStoreSpec extends FunSuite:
     val inc = s.aggregate(Some("provider_model"), None, None).unsafeRunSync()
     val full = s.aggregateFull(Some("provider_model"), None, None).unsafeRunSync()
     assertEquals(inc, full, "incremental and full paths must match literally")
+    // 读时归一 provider 别名：Zai → zhipu（历史 jsonl 不改写），不再拆行
     assertEquals(
       inc.buckets.map(b => b.key -> b.inputTokens).toMap,
-      Map("zhipu/glm-5.4" -> 100L, "Zai/glm-5.4" -> 200L, "zhipu/glm-5.3-flash" -> 300L)
+      Map("zhipu/glm-5.4" -> 300L, "zhipu/glm-5.3-flash" -> 300L)
     )
-    assertEquals(inc.buckets.map(_.key), List("Zai/glm-5.4", "zhipu/glm-5.3-flash", "zhipu/glm-5.4"))
+    assertEquals(inc.buckets.map(_.key), List("zhipu/glm-5.3-flash", "zhipu/glm-5.4"))
     // totals are unchanged by the extra dimension split
     assertEquals(inc.totalInput, 600L)
     assertEquals(inc.totalOutput, 60L)
@@ -141,8 +152,8 @@ class UsageRecordStoreSpec extends FunSuite:
     val zai = s
       .aggregate(Some("provider_model"), None, None, provider = Some("Zai"), model = Some("glm-5.4"))
       .unsafeRunSync()
-    assertEquals(zai.buckets.map(_.key), List("Zai/glm-5.4"))
-    assertEquals(zai.totalInput, 200L)
+    assertEquals(zai.buckets.map(_.key), List("zhipu/glm-5.4"))
+    assertEquals(zai.totalInput, 300L)
   }
 
   test("missing provider legacy line decodes as unknown and keeps its row") {
@@ -386,7 +397,7 @@ class UsageRecordStoreSpec extends FunSuite:
         inputTokens = 1000,
         outputTokens = 400,
         cacheReadTokens = 200,
-        cacheWriteTokens = 50
+        cacheWriteTokens = Some(50L)
       )
     ).unsafeRunSync()
     s.record(
@@ -399,7 +410,7 @@ class UsageRecordStoreSpec extends FunSuite:
         inputTokens = 500,
         outputTokens = 100,
         cacheReadTokens = 0,
-        cacheWriteTokens = 0
+        cacheWriteTokens = None
       )
     ).unsafeRunSync()
 
@@ -430,7 +441,7 @@ class UsageRecordStoreSpec extends FunSuite:
         inputTokens = 2000,
         outputTokens = 600,
         cacheReadTokens = 300,
-        cacheWriteTokens = 0
+        cacheWriteTokens = None
       )
     ).unsafeRunSync()
 
@@ -506,8 +517,9 @@ class UsageRecordStoreSpec extends FunSuite:
     // The cache schema version is part of the contract: a canonical-agent change
     // invalidates every persisted cell table, so rows written under v2 would keep
     // the old (subagent-folded) keys. v4 adds the category dimension + bot keys;
-    // v5 moves canvas doc sessions (ask-*) into the temp bucket (D1 2026-12-17).
-    assertEquals(UsageAggCache.SchemaVersion, 5)
+    // v5 moves canvas doc sessions (ask-*) into the temp bucket (D1 2026-12-17);
+    // v6 adds estimated*/failed* splits + Option cacheWrite/reasoning (2026-12-19).
+    assertEquals(UsageAggCache.SchemaVersion, 6)
 
     val dir = os.temp.dir()
     val s = store(dir)
@@ -548,7 +560,7 @@ class UsageRecordStoreSpec extends FunSuite:
       inputTokens = 20,
       outputTokens = 2,
       cacheReadTokens = 0,
-      cacheWriteTokens = 0,
+      cacheWriteTokens = None,
       usageClass = Some(ModelRoles.SmallLlmWire),
       siteId = Some("cold-pre-compact")
     )
@@ -565,7 +577,7 @@ class UsageRecordStoreSpec extends FunSuite:
       inputTokens = 30,
       outputTokens = 3,
       cacheReadTokens = 0,
-      cacheWriteTokens = 0,
+      cacheWriteTokens = None,
       usageClass = Some(ModelRoles.SmallLlmWire),
       siteId = Some("delegate-card-digest")
     )

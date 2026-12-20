@@ -367,33 +367,57 @@ object LlmKernel:
       // 零网络（只有 active 模式的调度 tick 才会发请求）；未安装运行时 ⇒ 零动作。
       KeepWarmRuntime.observeBusinessCall(call, outcome)
     }.void
-    val storeRow = usage match
-      case None => IO.unit
-      case Some(u) =>
-        val isAuxSite = call.site != KernelCallSites.MainAgent
-        val usageClassOpt =
-          if isAuxSite || call.source == CandidateSource.SmallLlmModel then Some(nebflow.core.ModelRoles.SmallLlmWire)
-          else None
-        val siteIdOpt = if isAuxSite then Some(call.site.id) else None
-        // 辅助小 LLM 腿追得到会话就带 botId（追不到 = None，聚合侧按会话推断）。
-        UsageBotResolver.resolve(call.sessionId).flatMap { botId =>
-          UsageSink.emit(
-            LlmUsageRecord(
-              timestamp = System.currentTimeMillis(),
-              provider = providerId,
-              model = model,
-              agent = call.agentId.map(_.trim).filter(_.nonEmpty).getOrElse(sessionId),
-              sessionId = call.sessionId.orElse(Some(call.purpose)),
-              inputTokens = u.inputTokens,
-              outputTokens = u.outputTokens,
-              cacheReadTokens = u.cacheReadTokens.getOrElse(0),
-              cacheWriteTokens = u.cacheWriteTokens.getOrElse(0),
-              usageClass = usageClassOpt,
-              siteId = siteIdOpt,
-              botId = botId
+    val storeRow: IO[Unit] =
+      outcome match
+        case None => IO.unit
+        case Some(reply) =>
+          val isAuxSite = call.site != KernelCallSites.MainAgent
+          val usageClassOpt =
+            if isAuxSite || call.source == CandidateSource.SmallLlmModel then Some(nebflow.core.ModelRoles.SmallLlmWire)
+            else None
+          val siteIdOpt = if isAuxSite then Some(call.site.id) else None
+          val (inTok, outTok, crTok, cwTok, rzTok, src) = usage match
+            case Some(u) =>
+              (
+                u.inputTokens,
+                u.outputTokens,
+                u.cacheReadTokens.getOrElse(0),
+                u.cacheWriteTokens.map(_.toLong),
+                u.reasoningTokens.map(_.toLong),
+                LlmUsageRecord.UsageSourceProvider
+              )
+            case None =>
+              // 辅腿无 usage 但拿到了回文：Stand 侧估算入账（与主腿同口径）。
+              (
+                nebflow.core.UsageEstimator.estimateInputTokens(providerId, call.messages),
+                nebflow.core.UsageEstimator.estimateOutputTokens(providerId, reply.reply),
+                0,
+                None,
+                None,
+                LlmUsageRecord.UsageSourceEstimated
+              )
+          // 辅助小 LLM 腿追得到会话就带 botId（追不到 = None，聚合侧按会话推断）。
+          UsageBotResolver.resolve(call.sessionId).flatMap { botId =>
+            UsageSink.emit(
+              LlmUsageRecord(
+                timestamp = System.currentTimeMillis(),
+                provider = providerId,
+                model = model,
+                agent = call.agentId.map(_.trim).filter(_.nonEmpty).getOrElse(sessionId),
+                sessionId = call.sessionId.orElse(Some(call.purpose)),
+                inputTokens = inTok,
+                outputTokens = outTok,
+                cacheReadTokens = crTok,
+                cacheWriteTokens = cwTok,
+                reasoningTokens = rzTok,
+                usageSource = src,
+                status = LlmUsageRecord.StatusOk,
+                usageClass = usageClassOpt,
+                siteId = siteIdOpt,
+                botId = botId
+              )
             )
-          )
-        }
+          }
     accounts *> storeRow
 
   end meter
@@ -417,7 +441,7 @@ object LlmKernel:
             IO.raiseError(new RuntimeException(s"${call.purpose}: no candidate available for a streaming call"))
           case cand :: _ =>
             adapterFor(registry, call, cand.providerId).map { adapter =>
-              CacheAttribution.accountStream(
+              val raw = CacheAttribution.accountStream(
                 // task #5251: direct adapter stream (probe / auxiliary) — same
                 // image-limit 400 recovery as the LlmHandle path.
                 ImageLimitRetry.recoverSendParamsStream(assemble(call, cand), cand.providerId, cand.model) { p =>
@@ -429,9 +453,133 @@ object LlmKernel:
                 None,
                 if call.meterKind == MeterKind.Probe then "warmup" else "business"
               )
+              // B 项（辅腿统一入账）：流式辅腿（记忆提炼等）在 `CacheStats.record` 的
+              // 同一完结点补 `UsageSink.emit`——凡走 `CacheStats.record` 的路径必有一条
+              // usage 记录（不变式，见 LlmKernelStreamUsageSpec）。失败/取消/超时的
+              // 尝试（已到达上游）写 `status=failed` 估算记录；健康探针站点（首事件
+              // 即取消、诚实 0）不写失败记录。
+              meterStream(call, cand.providerId, cand.model, raw)
             }
         }
       }
+
+  private final case class StreamMeterState(
+    seen: Boolean = false,
+    firstUsage: Option[TokenUsage] = None,
+    positiveUsage: Option[TokenUsage] = None,
+    outChars: Long = 0L
+  )
+
+  /**
+   * 流式辅腿的 UsageSink 落账包装（B/C 项）。
+   *
+   *   - 正常完结（Succeeded 且见过 Done 帧）：写一条 `status=ok` 记录——有
+   *     usage 用实测（provider），无 usage 用 `UsageEstimator` 估算（estimated，
+   *     计入 total）；与 `CacheStats.record` 的完结判据一致（首个 input>0 的
+   *     usage，否则首个 Done 的 usage）。
+   *   - 失败 / 取消（Errored / Canceled，如记忆提炼 30s 超时）：写一条
+   *     `status=failed` 估算记录（默认不计入 total）；健康探针站点不写。
+   */
+  private def meterStream(
+    call: KernelCall,
+    providerId: String,
+    model: String,
+    source: fs2.Stream[IO, StreamChunk]
+  ): fs2.Stream[IO, StreamChunk] =
+    import cats.effect.kernel.Resource.ExitCase
+    fs2.Stream.eval(IO.ref(StreamMeterState())).flatMap { stateRef =>
+      source
+        .evalTap {
+          case StreamChunk.Done(_, usage, _, _) =>
+            stateRef.update { s =>
+              s.copy(
+                seen = true,
+                firstUsage = if s.seen then s.firstUsage else usage,
+                positiveUsage = s.positiveUsage.orElse(usage.filter(_.inputTokens > 0))
+              )
+            }
+          case StreamChunk.TextDelta(d) => stateRef.update(s => s.copy(outChars = s.outChars + d.length))
+          case StreamChunk.ThinkingDelta(d) => stateRef.update(s => s.copy(outChars = s.outChars + d.length))
+          case StreamChunk.ToolArgDelta(_, d) => stateRef.update(s => s.copy(outChars = s.outChars + d.length))
+          case _ => IO.unit
+        }
+        .onFinalizeCase {
+          case ExitCase.Succeeded =>
+            stateRef.get.flatMap { s =>
+              if !s.seen then IO.unit
+              else
+                val usage = s.positiveUsage.orElse(s.firstUsage)
+                emitKernelStreamRecord(call, providerId, model, usage, s.outChars, failed = false)
+            }
+          case ExitCase.Errored(_) | ExitCase.Canceled =>
+            if call.site == KernelCallSites.HealthProbe then IO.unit
+            else
+              stateRef.get.flatMap { s =>
+                emitKernelStreamRecord(call, providerId, model, None, s.outChars, failed = true)
+              }
+        }
+    }
+
+  private def emitKernelStreamRecord(
+    call: KernelCall,
+    providerId: String,
+    model: String,
+    usage: Option[TokenUsage],
+    outChars: Long,
+    failed: Boolean
+  ): IO[Unit] =
+    val isAuxSite = call.site != KernelCallSites.MainAgent
+    val usageClassOpt =
+      if isAuxSite || call.source == CandidateSource.SmallLlmModel then Some(nebflow.core.ModelRoles.SmallLlmWire)
+      else None
+    val siteIdOpt = if isAuxSite then Some(call.site.id) else None
+    val sessionId = call.sessionId.orElse(Some(call.purpose)).getOrElse(call.purpose)
+    val agent = call.agentId.map(_.trim).filter(_.nonEmpty).getOrElse(sessionId)
+    val (inTok, outTok, crTok, cwTok, rzTok, src) =
+      if failed then
+        (
+          nebflow.core.UsageEstimator.estimateInputTokens(providerId, call.messages),
+          nebflow.core.UsageEstimator.estimateOutputTokensFromChars(providerId, outChars),
+          0, None, None, LlmUsageRecord.UsageSourceEstimated
+        )
+      else
+        usage match
+          case Some(u) =>
+            (
+              u.inputTokens,
+              u.outputTokens,
+              u.cacheReadTokens.getOrElse(0),
+              u.cacheWriteTokens.map(_.toLong),
+              u.reasoningTokens.map(_.toLong),
+              LlmUsageRecord.UsageSourceProvider
+            )
+          case None =>
+            (
+              nebflow.core.UsageEstimator.estimateInputTokens(providerId, call.messages),
+              nebflow.core.UsageEstimator.estimateOutputTokensFromChars(providerId, outChars),
+              0, None, None, LlmUsageRecord.UsageSourceEstimated
+            )
+    UsageBotResolver.resolve(call.sessionId).flatMap { botId =>
+      UsageSink.emit(
+        LlmUsageRecord(
+          timestamp = System.currentTimeMillis(),
+          provider = providerId,
+          model = model,
+          agent = agent,
+          sessionId = Some(sessionId),
+          inputTokens = inTok,
+          outputTokens = outTok,
+          cacheReadTokens = crTok,
+          cacheWriteTokens = cwTok,
+          reasoningTokens = rzTok,
+          usageSource = src,
+          status = if failed then LlmUsageRecord.StatusFailed else LlmUsageRecord.StatusOk,
+          usageClass = usageClassOpt,
+          siteId = siteIdOpt,
+          botId = botId
+        )
+      )
+    }
 
   // ── 超时/传输类异常判定（缺陷① 重试闸，2026-11-02；自 `LlmAllocator` 迁入单点）──
 
