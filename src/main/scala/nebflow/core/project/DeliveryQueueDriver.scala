@@ -77,8 +77,9 @@ object DeliveryQueueDriver:
   object MergeCardSink:
     val none: MergeCardSink = _ => Left("CARD_SINK_UNAVAILABLE")
 
-  /** 门检结果；timedOut=true 表示超出上限被杀（退出码 [[GateTimeoutExitCode]]），与普通非零退出区分。 */
-  final case class GateResult(exit: Int, output: String, timedOut: Boolean = false)
+  /** 门检结果；timedOut=true 表示超出上限被杀（退出码 [[GateTimeoutExitCode]]），与普通非零退出区分。
+    * durationMs = 门检真实耗时（台账 #5608 耗时记录点；0 = 未计量，如 sbt 槽等待失败）。 */
+  final case class GateResult(exit: Int, output: String, timedOut: Boolean = false, durationMs: Long = 0L)
 
   trait GateRunner:
     def run(dir: Path, command: String, timeoutMs: Long): GateResult
@@ -109,7 +110,9 @@ object DeliveryQueueDriver:
     detail: String,
     candidateSha: Option[String] = None,
     targetBaseSha: Option[String] = None,
-    conflictFiles: List[String] = Nil
+    conflictFiles: List[String] = Nil,
+    /** 门检真实耗时（台账 #5608）：只在门检真实跑过（ready/gate_failed/gate_timeout）时带值。 */
+    gateDurationMs: Option[Long] = None
   )
 
   // ── M1 接线点（单点调用） ──────────────────────────────────────────────
@@ -148,10 +151,12 @@ object DeliveryQueueDriver:
   private def hasPython(workspace: Path): String = "python"
 
   /**
-   * 门检命令解析（只读）：policy.acceptCheck 优先（排斥 manifest-only）；缺失时按仓库
-   * 既有合并规范探测默认门禁脚本；仍无 ⇒ 显式 GATE_NOT_CONFIGURED（不静默）。
+   * 门检命令解析（只读）：policy.acceptCheck 优先（排斥 manifest-only）——manual 永远压过
+   * derived；缺失时按 [[DeliveryQueueDriver.GateTiering]] 登记档取约定名推导命令
+   * （仅 derived-verified 参与执行链；tierOverride = 分档决策的选中档，优先于登记档）；
+   * 仍无 ⇒ 原默认门禁脚本三级回落不变；全部落空 ⇒ 显式 GATE_NOT_CONFIGURED（不静默）。
    */
-  def resolveGateCommand(workspace: Path, policy: BranchPolicy): GateResolution =
+  def resolveGateCommand(workspace: Path, policy: BranchPolicy, tierOverride: Option[GateTiering.Tier] = None): GateResolution =
     val root = workspace.toAbsolutePath.normalize
     val configured = policy.acceptCheck.map(_.trim).filter(_.nonEmpty)
     configured match
@@ -163,24 +168,75 @@ object DeliveryQueueDriver:
         )
       case Some(cmd) => GateResolution(Some(cmd), "policy.acceptCheck", None)
       case None =>
-        val py = root.resolve("scripts/run-accept-gate.py")
-        val sh = root.resolve("scripts/accept-check.sh")
-        val js = root.resolve("scripts/run-checks.mjs")
-        if Files.isRegularFile(py) then
-          GateResolution(Some(s"${hasPython(root)} scripts/run-accept-gate.py"), "default:scripts/run-accept-gate.py", None)
-        else if Files.isRegularFile(sh) then
-          GateResolution(Some("bash scripts/accept-check.sh"), "default:scripts/accept-check.sh", None)
-        else if Files.isRegularFile(js) then
-          GateResolution(Some("node scripts/run-checks.mjs"), "default:scripts/run-checks.mjs", None)
-        else
-          GateResolution(
-            None,
-            "none",
-            Some(
-              "GATE_NOT_CONFIGURED: acceptCheck missing in branch-policy and no default gate script " +
-                "(scripts/run-accept-gate.py / scripts/accept-check.sh / scripts/run-checks.mjs) found"
-            )
-          )
+        // 台账 #5608（2026-12-20）：derived-verified 登记档 = 真正生效的门禁登记；
+        // 档位命令实时从仓内证据按约定名规则推导（确定性），推导不出 → 回落原默认脚本。
+        val tierCmd = tierOverride
+          .orElse(GateTiering.Tier.fromId(policy.gateTier))
+          .filter(_ => policy.gateSource == "derived-verified")
+          .flatMap(t => DeriveGateCandidates.deriveTierCommand(root, t))
+        tierCmd match
+          case Some(cmd) =>
+            val tierId = tierOverride.map(_.id).getOrElse(policy.gateTier)
+            GateResolution(Some(cmd), s"derived:$tierId", None)
+          case None =>
+            val py = root.resolve("scripts/run-accept-gate.py")
+            val sh = root.resolve("scripts/accept-check.sh")
+            val js = root.resolve("scripts/run-checks.mjs")
+            if Files.isRegularFile(py) then
+              GateResolution(Some(s"${hasPython(root)} scripts/run-accept-gate.py"), "default:scripts/run-accept-gate.py", None)
+            else if Files.isRegularFile(sh) then
+              GateResolution(Some("bash scripts/accept-check.sh"), "default:scripts/accept-check.sh", None)
+            else if Files.isRegularFile(js) then
+              GateResolution(Some("node scripts/run-checks.mjs"), "default:scripts/run-checks.mjs", None)
+            else
+              GateResolution(
+                None,
+                "none",
+                Some(
+                  "GATE_NOT_CONFIGURED: acceptCheck missing in branch-policy and no verified derived tier or default gate script " +
+                    "(scripts/run-accept-gate.py / scripts/accept-check.sh / scripts/run-checks.mjs) found"
+                )
+              )
+
+  // ── 门禁登记实测（台账 #5608：约定名推导候选必须实测跑绿才登记 derived-verified）──
+
+  /**
+   * 在隔离 HEAD 工作树实测推导档命令（不跑 merge，只验「当前基线跑绿 + 实测耗时」）；
+   * 绿 = Right((命令, GateResult))（durationMs = 实测耗时）；红 / 超时 / 推导缺档 = Left（人话）。
+   * 不落任何 ref，跑完即清理工作树；sbt 类命令走既有互斥槽。
+   */
+  def verifyGateCommand(root: Path, tierId: String): Either[String, (String, GateResult)] =
+    val abs = root.toAbsolutePath.normalize
+    GateTiering.Tier.fromId(tierId).toRight(s"未知档位：$tierId").flatMap { tier =>
+      DeriveGateCandidates.deriveTierCommand(abs, tier)
+        .toRight(s"仓里推导不出${tier.label}候选命令（缺 package.json / Makefile / CI 配置 / README 约定名声明）")
+        .flatMap { cmd =>
+          Try(Files.createTempDirectory("stand-gate-verify-")).toEither
+            .left.map(e => s"cannot create temp directory: ${Option(e.getMessage).getOrElse(e.toString)}")
+            .flatMap { temp =>
+              val tree = temp.resolve("tree")
+              val marker = temp.resolve(DriverMergeMarkerName)
+              val prepared = for
+                _ <- Try(Files.writeString(marker, s"$DriverMergeMarkerText\ntargetBaseSha=HEAD\nchangeId=gate-verify\n"))
+                  .toEither.left.map(e => s"cannot write verify marker: ${Option(e.getMessage).getOrElse(e.toString)}")
+                _ <- git(abs, List("worktree", "add", "--detach", tree.toString, "HEAD"))
+              yield ()
+              prepared match
+                case Left(err) =>
+                  deleteRecursive(temp)
+                  Left(s"WORKTREE_PREP_FAILED: $err")
+                case Right(_) =>
+                  try
+                    Right {
+                      val res = Try(GateRunner.Shell.run(tree, cmd, GateTimeoutMs)).getOrElse(
+                        GateResult(1, s"gate runner failed before/while starting: ${cmd.take(200)}")
+                      )
+                      (cmd, res.copy(output = res.output.take(4000)))
+                    }
+                  finally removeMergeWorktree(abs, tree, temp)
+            }
+        }
+    }
 
   // ── git / shell helpers ───────────────────────────────────────────────
 
@@ -203,6 +259,7 @@ object DeliveryQueueDriver:
   private[project] def runShell(dir: Path, command: String, timeoutMs: Long): GateResult =
     val isWindows = System.getProperty("os.name", "").toLowerCase.contains("win")
     val cmd = if isWindows then Seq("cmd", "/c", command) else Seq("sh", "-c", command)
+    val startedAt = System.currentTimeMillis()
     val process = new ProcessBuilder(cmd*).directory(dir.toFile).redirectErrorStream(true).start()
     val buffer = new java.lang.StringBuffer()
     val reader = new Thread(
@@ -219,9 +276,10 @@ object DeliveryQueueDriver:
     reader.setDaemon(true)
     reader.start()
     val finished = process.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    val durationMs = math.max(0L, System.currentTimeMillis() - startedAt)
     if finished then
       reader.join(5000L)
-      GateResult(process.exitValue(), Try(buffer.toString).getOrElse("").trim, timedOut = false)
+      GateResult(process.exitValue(), Try(buffer.toString).getOrElse("").trim, timedOut = false, durationMs = durationMs)
     else
       killProcessTree(process)
       Try(process.waitFor(10L, java.util.concurrent.TimeUnit.SECONDS))
@@ -229,7 +287,7 @@ object DeliveryQueueDriver:
       val out = Try(buffer.toString).getOrElse("").trim
       val note =
         s"[delivery-driver] GATE_TIMEOUT after ${timeoutMs}ms: killed gate process tree (descendants first, root)"
-      GateResult(GateTimeoutExitCode, (out + "\n" + note).trim, timedOut = true)
+      GateResult(GateTimeoutExitCode, (out + "\n" + note).trim, timedOut = true, durationMs = durationMs)
 
   // ── sbt 互斥槽（本仓约定：/d/stand-tmp/sbt-slot + owner.txt；复用同一把锁，不改公共脚本） ──
 
@@ -340,27 +398,35 @@ object DeliveryQueueDriver:
     done.get
 
   private def runGateWithSbtSlot(dir: Path, command: String, timeoutMs: Long): GateResult =
-    val deadline = System.currentTimeMillis() + timeoutMs
-    if !needsSbtSlot(command) then runShell(dir, command, timeoutMs)
-    else if sbtSlotHeldExternally() then runShell(dir, command, timeoutMs)
+    // 端到端计时（台账 #5608 耗时记录点）：含等槽/等外进程的排队时间——分档判断的预算
+    // 消耗是候选真实等待的全程，只记命令本体会低估。
+    val startedAt = System.currentTimeMillis()
+    def elapsed: Long = math.max(0L, System.currentTimeMillis() - startedAt)
+    def withDuration(r: GateResult): GateResult = r.copy(durationMs = math.max(r.durationMs, elapsed))
+    if !needsSbtSlot(command) then
+      withDuration(runShell(dir, command, timeoutMs))
+    else if sbtSlotHeldExternally() then
+      withDuration(runShell(dir, command, timeoutMs))
     else
       val slotDir = sbtSlotDir()
       val label = s"delivery-queue-gate:${dir.getFileName}"
-      acquireSbtSlot(slotDir, deadline, label) match
+      acquireSbtSlot(slotDir, startedAt + timeoutMs, label) match
         case Left(err) =>
-          GateResult(
-            GateTimeoutExitCode,
-            s"[delivery-driver] GATE_TIMEOUT waiting for sbt slot $slotDir: $err",
-            timedOut = true
+          withDuration(
+            GateResult(
+              GateTimeoutExitCode,
+              s"[delivery-driver] GATE_TIMEOUT waiting for sbt slot $slotDir: $err",
+              timedOut = true
+            )
           )
         case Right(handle) =>
           try
-            awaitNoForeignSbt(deadline) match
+            awaitNoForeignSbt(startedAt + timeoutMs) match
               case Left(err) =>
-                GateResult(GateTimeoutExitCode, s"[delivery-driver] GATE_TIMEOUT $err", timedOut = true)
+                withDuration(GateResult(GateTimeoutExitCode, s"[delivery-driver] GATE_TIMEOUT $err", timedOut = true))
               case Right(_) =>
-                val remaining = math.max(1L, deadline - System.currentTimeMillis())
-                runShell(dir, command, remaining)
+                val remaining = math.max(1L, (startedAt + timeoutMs) - System.currentTimeMillis())
+                withDuration(runShell(dir, command, remaining))
           finally releaseSbtSlot(handle)
 
   private def deleteRecursive(p: Path): Unit =
@@ -511,6 +577,7 @@ object DeliveryQueueDriver:
                     )
                     val targetAfter = git(root, List("rev-parse", "--verify", s"${ch.targetRef}^{commit}")).toOption.map(_.trim)
                     removeMergeWorktree(root, mergeRoot, temp)
+                    val gateMs = Option(gateRes.durationMs).filter(_ > 0L)
                     if targetAfter.exists(_ != targetBaseSha) then
                       PrecheckOutcome(
                         "drift",
@@ -523,7 +590,8 @@ object DeliveryQueueDriver:
                         "GATE_TIMEOUT",
                         s"gate timed out after ${GateTimeoutMs / 1000}s on isolated merge result: ${gateRes.output.take(600)}",
                         candidateSha = candidate,
-                        targetBaseSha = Some(targetBaseSha)
+                        targetBaseSha = Some(targetBaseSha),
+                        gateDurationMs = gateMs
                       )
                     else if gateRes.exit == 0 && candidate.isDefined then
                       PrecheckOutcome(
@@ -531,7 +599,8 @@ object DeliveryQueueDriver:
                         "GATE_GREEN",
                         s"candidate ${candidate.get} verified on isolated merge result",
                         candidateSha = candidate,
-                        targetBaseSha = Some(targetBaseSha)
+                        targetBaseSha = Some(targetBaseSha),
+                        gateDurationMs = gateMs
                       )
                     else
                       PrecheckOutcome(
@@ -539,7 +608,8 @@ object DeliveryQueueDriver:
                         "GATE_FAILED",
                         s"gate exit=${gateRes.exit} on isolated merge result: ${gateRes.output.take(600)}",
                         candidateSha = candidate,
-                        targetBaseSha = Some(targetBaseSha)
+                        targetBaseSha = Some(targetBaseSha),
+                        gateDurationMs = gateMs
                       )
 
   // ── attempt / lease helpers ───────────────────────────────────────────
@@ -555,7 +625,8 @@ object DeliveryQueueDriver:
     outcome: String,
     reasonCode: String,
     detail: String,
-    conflictFiles: List[String] = Nil
+    conflictFiles: List[String] = Nil,
+    gateDurationMs: Option[Long] = None
   ): Unit =
     val nowIso = Instant.now().toString
     Try {
@@ -574,6 +645,7 @@ object DeliveryQueueDriver:
           outcome = outcome,
           reasonCode = reasonCode,
           conflictFiles = conflictFiles,
+          gateDurationMs = gateDurationMs,
           recordedAt = nowIso
         )
       )
@@ -715,10 +787,21 @@ object DeliveryQueueDriver:
           notes += s"SOURCE_DRIFT: ${ch.changeId}"
           return
 
-        resolveGateCommand(root, policy).command match
+        val isProtected = DeliveryMergeCoordinator.matchesProtected(shortTarget, policy.protectedTargets)
+        val autoLand = policyMode == "B" && !isProtected && policy.mergeOnComplete
+        // 台账 #5608 分档决策（2026-12-20 作者裁定「全部按推荐做」）：仅 B 模式自动合入 +
+        // 无手填门禁 + derived-verified 登记才分档——manual 永远压过 derived（手填 acceptCheck
+        // 的仓行为不变）；derived-unverified 不参与自动合入；发布线（保护目标）走作者确认卡，
+        // 引擎不自行猜测发布意图。平时档 = 预算 ∧ GateTimeoutMs 硬上限内已实测档取最严。
+        val noManualGate = policy.acceptCheck.map(_.trim).filter(_.nonEmpty).isEmpty
+        val tierDecision: Option[GateTiering.Decision] =
+          if autoLand && noManualGate && policy.gateSource == "derived-verified" then
+            Some(GateTiering.decideRoutine(policy.gateBudgetMs, GateTimeoutMs, policy.gateDurationMs, policy.gateTier))
+          else None
+        val gateResolution = resolveGateCommand(root, policy, tierDecision.map(_.chosenTier))
+        gateResolution.command match
           case None =>
-            val gate = resolveGateCommand(root, policy)
-            val msg = gate.warning.getOrElse("GATE_NOT_CONFIGURED")
+            val msg = gateResolution.warning.getOrElse("GATE_NOT_CONFIGURED")
             store.saveChange(
               ch.copy(
                 status = ChangeStatus.Blocked,
@@ -742,8 +825,6 @@ object DeliveryQueueDriver:
             logger.warn(s"[delivery-driver] $msg (change=${ch.changeId})")
             notes += s"GATE_NOT_CONFIGURED: ${ch.changeId}"
           case Some(gateCmd) =>
-            val isProtected = DeliveryMergeCoordinator.matchesProtected(shortTarget, policy.protectedTargets)
-            val autoLand = policyMode == "B" && !isProtected && policy.mergeOnComplete
             if autoLand then
               ChangeAcceptanceEngine.acquireRound(root, ch.repoId, ch.targetRef, leaseMs, nowMs) match
                 case Left(err) =>
@@ -752,6 +833,10 @@ object DeliveryQueueDriver:
                   notes += s"ROUND_SKIP: ${ch.changeId}: queue head is ${queue.activeChangeId.getOrElse("?")}"
                 case Right(queue) =>
                   val round = queue.activeRound.getOrElse(0L)
+                  // 台账 #5608 审计行：分档决策留痕（project 级，尽力而为不阻断合入）。
+                  tierDecision.foreach(d =>
+                    TaskLedgerStore.open().recordGateTierDecidedSync(ch.project, d, gateResolution.source)
+                  )
                   var attempt = 0
                   var done = false
                   var lastNote = ""
@@ -761,11 +846,17 @@ object DeliveryQueueDriver:
                       .toOption
                       .map(_.trim)
                       .getOrElse(baseSha)
-                    precheck(root, ch, rev, retestB, gateCmd, gateRunner) match
+                    val outcome = precheck(root, ch, rev, retestB, gateCmd, gateRunner)
+                    // 台账 #5608 耗时写回：门检真实跑了（含超时）就把该档实测耗时写进
+                    // branch-policy.json gateDurationMs（不 bump version）。
+                    outcome.gateDurationMs.foreach { ms =>
+                      tierDecision.foreach(d => DeliveryConfigStore.recordGateDuration(root, d.chosenTier.id, ms))
+                    }
+                    outcome match
                       case p if p.status == "drift" =>
                         recordAttempt(
                           store, ch, rev, round, retestB, p.candidateSha, policy.version,
-                          "retest", p.reasonCode, p.detail
+                          "retest", p.reasonCode, p.detail, gateDurationMs = p.gateDurationMs
                         )
                         lastNote = s"DRIFT_RETEST: ${ch.changeId} attempt=$attempt"
                         if attempt >= 3 then
@@ -798,7 +889,7 @@ object DeliveryQueueDriver:
                       case p if p.status == "gate_timeout" =>
                         recordAttempt(
                           store, ch, rev, round, retestB, p.candidateSha, policy.version,
-                          "failed", "GATE_TIMEOUT", p.detail
+                          "failed", "GATE_TIMEOUT", p.detail, gateDurationMs = p.gateDurationMs
                         )
                         store.saveChange(
                           ch.copy(
@@ -814,7 +905,7 @@ object DeliveryQueueDriver:
                       case p if p.status == "gate_failed" =>
                         recordAttempt(
                           store, ch, rev, round, retestB, p.candidateSha, policy.version,
-                          "failed", "GATE_FAILED", p.detail
+                          "failed", "GATE_FAILED", p.detail, gateDurationMs = p.gateDurationMs
                         )
                         store.saveChange(
                           ch.copy(
@@ -976,7 +1067,8 @@ object DeliveryQueueDriver:
                 case p if p.status == "gate_timeout" =>
                   recordAttempt(
                     store, ch, rev, queueOpt.flatMap(_.activeRound).getOrElse(0L), baseSha,
-                    p.candidateSha, policy.version, "failed", "GATE_TIMEOUT", p.detail
+                    p.candidateSha, policy.version, "failed", "GATE_TIMEOUT", p.detail,
+                    gateDurationMs = p.gateDurationMs
                   )
                   store.saveChange(
                     ch.copy(
@@ -990,7 +1082,8 @@ object DeliveryQueueDriver:
                 case p if p.status == "gate_failed" =>
                   recordAttempt(
                     store, ch, rev, queueOpt.flatMap(_.activeRound).getOrElse(0L), baseSha,
-                    p.candidateSha, policy.version, "failed", "GATE_FAILED", p.detail
+                    p.candidateSha, policy.version, "failed", "GATE_FAILED", p.detail,
+                    gateDurationMs = p.gateDurationMs
                   )
                   store.saveChange(
                     ch.copy(

@@ -74,7 +74,18 @@ case class TaskLedgerEvent(
   gateResult: Option[String] = None,
   targetBaseSha: Option[String] = None,
   mergeSha: Option[String] = None,
-  conflictFiles: List[String] = Nil
+  conflictFiles: List[String] = Nil,
+  // ── gate-tier-decided（台账 #5608 自动分档审计行，2026-12-20；registry-style 扩展字段）──
+  /** 目标线（本批值域：平时——发布线由作者确认卡定档，引擎不自行决策）。 */
+  targetLine: Option[String] = None,
+  /** 各档实测耗时（快速/标准/全量，毫秒；缺档如实 null）。 */
+  tierDurations: Option[Map[String, Option[Long]]] = None,
+  /** 作者预算（毫秒；0 = 不限）。 */
+  budgetMs: Option[Long] = None,
+  /** 引擎门检硬上限（毫秒；读 [[nebflow.core.project.DeliveryQueueDriver.GateTimeoutMs]]，不写死）。 */
+  hardCapMs: Option[Long] = None,
+  /** 最终选中档（fast | standard | full）。 */
+  chosenTier: Option[String] = None
 )
 
 object TaskLedgerEvent:
@@ -252,6 +263,26 @@ class TaskLedgerHistory private ():
         try os.read.lines(path).count(_.contains(needle))
         catch case _: Exception => 0
     count(archiveFile) + count(file)
+
+  /**
+   * 最近一条 `gate-tier-decided` 事件（台账 #5608，按 project 过滤；deliver panel 理由行）。
+   * 读侧 registry-style：行文本预筛（kind 针）后才 decode，避免全文件 JSON 解析；
+   * 倒序（active 先、从尾往回）取第一条命中；任何读取故障 = None（展示面 fail-soft）。
+   */
+  def latestGateTierDecision(project: String): Option[TaskLedgerEvent] =
+    val kindNeedle = s""""kind":"${Kinds.GateTierDecided}""""
+    val projectNeedle = s""""project":"$project""""
+    def scanBack(path: os.Path): Option[TaskLedgerEvent] =
+      if !os.exists(path) then None
+      else
+        try
+          val lines = os.read.lines(path)
+          lines.reverseIterator
+            .filter(l => l.contains(kindNeedle) && l.contains(projectNeedle))
+            .flatMap(l => decode[TaskLedgerEvent](l).toOption)
+            .nextOption()
+        catch case _: Exception => None
+    scanBack(file).orElse(scanBack(archiveFile))
 end TaskLedgerHistory
 
 object TaskLedgerHistory:
@@ -312,6 +343,7 @@ object TaskLedgerHistory:
     val Complete = "complete"
     val DeliveryAccepted = "delivery-accepted"
     val MergeBlocked = "merge-blocked"
+    val GateTierDecided = "gate-tier-decided" // 自动分档审计行（台账 #5608，2026-12-20）
     val Close = "close"
     val Revive = "revive" // terminal -> open (Mail task-continuation batch, 2026-09-28)
     val Prune = "prune"

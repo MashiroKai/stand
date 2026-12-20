@@ -179,7 +179,9 @@
   .cq-kpi:nth-child(2) { border-bottom: 1px solid var(--cq-border); }
 }
 
-.cq-kpi-val { font-size: 13.5px; font-weight: 650; }
+.cq-kpi-val { font-size: 13.5px; font-weight: 650; overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cq-kpi-label { font-size: 12px; color: var(--cq-muted); }
 
 .cq-dot {
@@ -207,7 +209,8 @@
   border: 1px solid var(--cq-border);
   border-radius: var(--ds-radius-button);
   background: var(--cq-bg);
-  min-width: 0;
+  overflow: hidden;
+  min-width: 0; overflow-y: auto;
 }
 
 .cq-status-pill {
@@ -539,4 +542,327 @@
 
 @media (max-width: 480px) {
   .cq-view { padding: 10px 10px 12px; }
+}
+
+/* ── 台账 #5608 自动分档批（2026-12-20）：分档卡 / 推导结果卡 / 预算控件 / 来源三态 ── */
+
+/* 自动分档主卡（derived-verified 仓）：绿底一行说清平时/发布 */
+.dcp-auto-main {
+  border: 1px solid var(--cq-ok);
+  background: var(--cq-ok-soft);
+  border-radius: var(--ds-radius-xl);
+  padding: 12px 14px;
+  margin: 10px 0 2px;
+  min-width: 0;
+}
+
+.dcp-auto-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dcp-auto-badge {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--cq-ok);
+  border: 1px solid var(--cq-ok);
+  border-radius: var(--ds-radius-pill);
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+
+.dcp-auto-line {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cq-fg);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dcp-auto-sep {
+  color: var(--cq-muted);
+  font-weight: 400;
+  margin: 0 6px;
+}
+
+.dcp-auto-sub {
+  color: var(--cq-muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.dcp-why-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--cq-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  padding: 0;
+  margin-top: 7px;
+}
+
+.dcp-why {
+  margin-top: 10px;
+  border-top: 1px dashed var(--cq-border);
+  padding-top: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+.dcp-why-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.dcp-why-row .k {
+  color: var(--cq-muted);
+  white-space: nowrap;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.dcp-why-row p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cq-fg);
+  line-height: 1.55;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 预算分段控件（复用 segmented 视觉，独立类避免吃 cq-tab 行为） */
+.dcp-budget-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.dcp-budget-label {
+  font-size: 12px;
+  color: var(--cq-muted);
+}
+
+.dcp-budget-seg {
+  display: inline-flex;
+  background: var(--cq-subtle);
+  border: 1px solid var(--cq-border);
+  border-radius: var(--ds-radius-pill);
+  padding: 2px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.dcp-budget-btn {
+  border: 0;
+  background: transparent;
+  color: var(--cq-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 12px;
+  border-radius: var(--ds-radius-pill);
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.dcp-budget-btn.active {
+  background: var(--cq-active-bg);
+  color: var(--cq-active-fg);
+}
+
+.dcp-budget-note {
+  font-size: 11px;
+  color: var(--cq-muted);
+}
+
+/* 推导结果卡（未登记仓）：三档候选 + 来源三态 + 一键采用 */
+.dcp-derive-card {
+  border: 1px solid var(--cq-border);
+  border-radius: var(--ds-radius-xl);
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.dcp-derive-title {
+  font-weight: 600;
+  color: var(--cq-fg);
+  font-size: 13.5px;
+}
+
+.dcp-derive-sub {
+  color: var(--cq-muted);
+  font-size: 12px;
+  margin: 3px 0 10px;
+}
+
+.dcp-tier-row {
+  border: 1px solid var(--cq-border);
+  border-radius: var(--ds-radius-xl);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+.dcp-tier-row.reco {
+  border-color: var(--cq-ok);
+  background: var(--cq-ok-soft);
+}
+
+.dcp-tier-row.dcp-tier-miss {
+  opacity: 0.72;
+}
+
+.dcp-tier-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dcp-tier-name {
+  font-weight: 600;
+  color: var(--cq-fg);
+}
+
+.dcp-tag {
+  font-size: 11px;
+  border-radius: var(--ds-radius-pill);
+  padding: 1px 8px;
+  border: 1px solid var(--cq-border);
+  color: var(--cq-muted);
+  white-space: nowrap;
+}
+
+.dcp-tag-rec {
+  background: var(--cq-ok);
+  border-color: var(--cq-ok);
+  color: var(--cq-active-fg);
+  border-radius: inherit;
+  font-weight: 600;
+}
+
+.dcp-tag-dur {
+  font-family: var(--cq-mono);
+}
+
+.dcp-tag-miss {
+  color: var(--cq-muted);
+  border-style: dashed;
+  border-radius: inherit;
+}
+
+.dcp-tier-cmd {
+  font-size: 11.5px;
+  color: var(--cq-fg);
+  margin-top: 6px;
+  word-break: break-all;
+}
+
+.dcp-tier-cov {
+  font-size: 11px;
+  color: var(--cq-muted);
+  margin-top: 3px;
+}
+
+.dcp-footnote {
+  color: var(--cq-muted);
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+/* 加载态（推导中）：轻量转圈 */
+.dcp-derive-spin {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.dcp-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid var(--cq-border);
+  border-top-color: var(--cq-ok);
+  border-radius: 50%;
+  animation: dcp-spin 0.9s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes dcp-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 推不出的诚实降级（产物仓形态） */
+.dcp-soft {
+  border: 1px solid var(--cq-border);
+  background: var(--cq-subtle);
+  border-radius: var(--ds-radius-xl);
+  padding: 12px 14px;
+  margin: 10px 0;
+}
+
+.dcp-soft-title {
+  font-weight: 600;
+  color: var(--cq-fg);
+  margin-bottom: 4px;
+}
+
+.dcp-soft p {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--cq-fg);
+  line-height: 1.6;
+}
+
+/* 来源三态行（manual 徽标） */
+.dcp-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0 2px;
+}
+
+/* 非本机项目（远端仓）：虚线一句话，不用错误样式 */
+.dcp-remote-note {
+  border: 1px dashed var(--cq-border);
+  border-radius: var(--ds-radius-xl);
+  padding: 12px 14px;
+  color: var(--cq-muted);
+  font-size: 12.5px;
+}
+
+/* 高级折叠 */
+.dcp-adv {
+  border: 1px solid var(--cq-border);
+  border-radius: var(--ds-radius-xl);
+  padding: 10px 14px;
+  margin: 10px 0 2px;
+  min-width: 0;
+}
+
+.dcp-adv-summary {
+  color: var(--cq-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dcp-adv-hint {
+  margin-top: 6px;
+}
+
+@media (max-width: 480px) {
+  .dcp-auto-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .dcp-budget-row { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .dcp-tier-head { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .dcp-save-row { flex-direction: column; gap: 8px; }
+  .dcp-save-row .cq-btn { width: 100%; }
 }
