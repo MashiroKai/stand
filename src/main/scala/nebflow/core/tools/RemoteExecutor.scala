@@ -1067,20 +1067,25 @@ class RemoteExecutor(
     BrowseGetLoop
       .run(target, fetchChunk, progress, flag, startChunkSize = chunkSize, window = window)
       .guarantee(unregister)
-      .map {
+      .flatMap {
         case Right((path, size, sha)) =>
-          Right(
-            ScopedFetchResult(
-              path,
-              size,
-              sha,
-              chunks = if chunkSize > 0 then (size + chunkSize - 1) / chunkSize else 0L,
-              chunkSize = chunkSize,
-              window = window,
-              elapsedMs = (System.nanoTime() - startedNs) / 1000000L
+          // 指针注记（nf-ticket refetch 批 2026-12-20）：分块落盘完成即留指针——
+          // 字节 TTL 清扫后端点面仍能按桶问回 (device, path) 从来源设备重取
+          // （best-effort：失败只 WARN，见 [[PointerPickup.note]] 契约）。
+          IO.blocking(PointerPickup.note(peer.deviceId, remotePath)).attempt.void *> IO.pure(
+            Right(
+              ScopedFetchResult(
+                path,
+                size,
+                sha,
+                chunks = if chunkSize > 0 then (size + chunkSize - 1) / chunkSize else 0L,
+                chunkSize = chunkSize,
+                window = window,
+                elapsedMs = (System.nanoTime() - startedNs) / 1000000L
+              )
             )
           )
-        case Left(err) => Left(err)
+        case Left(err) => IO.pure(Left(err))
       }
 
   end transferGetScopedChunked
