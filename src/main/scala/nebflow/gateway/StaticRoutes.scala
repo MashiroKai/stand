@@ -525,7 +525,8 @@ object StaticRoutes:
           val loginUrl =
             if hasNext then login.toString
             else s"${login.toString}$joiner" + "next=%2Fportal"
-          val portal = Option(Branding.portalUrl.trim).filter(_.nonEmpty).getOrElse(s"$origin/portal")
+          val portal =
+            Option(Branding.portalUrl).map(_.trim).filter(_.nonEmpty).getOrElse(s"$origin/portal")
           Some(
             Json.obj(
               "login" -> Json.fromString(loginUrl),
