@@ -15,6 +15,7 @@
 
 import { t } from '../i18n.js';
 import { escapeHtml, statusIcon } from '../utils.js';
+import { FORWARD_ICON } from '../forwardIcon.js';
 import { setHtmlTree } from '../dom.js';
 import {
   listRecordings, getRecording, uploadRecordingAudio, importRecording, retryRecording,
@@ -1234,7 +1235,9 @@ export function buildRecordingDetailFace(body, ctx) {
   setHtmlTree(fabSearch, statusIcon('search', 20));
   const fabPrimary = document.createElement('button');
   fabPrimary.type = 'button';
-  fabPrimary.className = 'rm-fab-primary';
+  // 统一转发按钮标准（作者 2026-12-19 10:48 裁定②）：圆按钮、只有图标、不带文字；
+  // 几何/材质/主色走共享 `.g2-fab.ui-fab-primary`（glass.css + ui-kit.css 单源）。
+  fabPrimary.className = 'rm-fab-primary g2-fab ui-fab-primary';
   fabPrimary.dataset.rmAct = 'primary';
   fabbar.append(fabSearch, fabPrimary);
   if (page) page.appendChild(fabbar);
@@ -1297,14 +1300,15 @@ function paintDetailChrome() {
   detailHost.fabSearch.setAttribute('aria-pressed', detail.findOpen && showFind ? 'true' : 'false');
   detailHost.fabPrimary.hidden = !showPrimary;
   const primaryLabel = st.running ? t('recording.doc.cancelBtn') : t('recording.doc.forwardBtn');
-  const primaryIcon = st.running ? 'x' : 'forward';
-  const sig = `${primaryLabel}|${primaryIcon}`;
+  // 圆按钮只有图标（作者 2026-12-19 10:48 裁定②）：转发图标 = forwardIcon.js 单源；
+  // 运行态仍是取消 ×。可见文字不再渲染，语义只进 title/aria-label。
+  const primaryIconHtml = st.running ? statusIcon('x', 18) : FORWARD_ICON;
+  detailHost.fabPrimary.title = primaryLabel;
+  detailHost.fabPrimary.setAttribute('aria-label', primaryLabel);
+  const sig = `${primaryLabel}|${st.running ? 'x' : 'forward'}`;
   if (detailHost.fabPrimary.dataset.sig !== sig) {
     detailHost.fabPrimary.dataset.sig = sig;
-    setHtmlTree(
-      detailHost.fabPrimary,
-      `${statusIcon(primaryIcon, 18)}<span class="rm-fab-primary-label">${escapeHtml(primaryLabel)}</span>`,
-    );
+    setHtmlTree(detailHost.fabPrimary, primaryIconHtml);
   }
 }
 

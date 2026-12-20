@@ -15,6 +15,7 @@ import { copyToClipboard } from './clipboard.js';
 import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
+import { FORWARD_ICON } from './forwardIcon.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
 import { resolveBotAvatar } from './botAvatar.js';
@@ -3437,6 +3438,12 @@ function renderChatModal(conv) {
   // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
   // 禁跨窗残留；文本草稿的保留腿不受影响 —— 队列本就不进草稿）。
   if (modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
+  // 换会话重渲染窗口：旧多选态必须就地结束并清空选择集（转发态与选择按会话隔离，
+  // 切换会话后重新进入是普通态）。旧窗节点即将移除，先摘勾选面/隐藏动作条。
+  if (msgSelect) {
+    exitSelection();
+    msgSelect = null;
+  }
   document.getElementById('fm-chat-overlay')?.remove();
 
   // Desktop shows the conversation in the main chat area; the mobile layer keeps the dialog shell that its page
@@ -6234,7 +6241,8 @@ function fmRowActions(getWrap, conv, m) {
   // 11px 灰键 / hover / copied / 移动端热区全在 chat.css+mobileLayer.css 既有规则）；
   // `.fm-msg-act` 降为语义标记类，视觉零第二份。
   const fwd = el('button', 'fm-msg-act msg-copy');
-  setHtmlTree(fwd, '<i data-lucide="forward"></i>');
+  // 统一转发图标（forwardIcon.js 单源；作者 2026-12-19 14:22 裁定）：图标-only，无可见文字。
+  setHtmlTree(fwd, FORWARD_ICON);
   fwd.title = t('messages.forwardToAgent');
   fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
   fwd.addEventListener('click', () => forwardBubble(getWrap(), conv));
@@ -6366,7 +6374,7 @@ export function bubbleEl(m, conv) {
   const openBubbleMenu = (x, y) => {
     const items = [
       { icon: 'copy', label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
-      { icon: 'forward', label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
+      { iconSvg: FORWARD_ICON, label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
       { icon: 'quote', label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
       { icon: 'list-checks', label: t('messages.multiSelect'), onClick: () => enterSelection() },
     ];

@@ -2565,6 +2565,7 @@ export default {
   'forwardPicker.kindFriend': 'Friend',
   'forwardPicker.kindGroup': 'Group',
   'forwardPicker.kindDevice': 'Device',
+  'forwardPicker.forwardedFrom': 'Forwarded from {name}',
   'forwardPicker.attachmentImage': '[Image]',
   'forwardPicker.attachmentFile': '[File] {name}',
   // forward-generalize batch 1: multi-message payload / mode switch (merge = batch 2)

@@ -142,6 +142,17 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
    （`#profile-face-overlay`）宽度——375 档 375/375、1440 档 1440/1440；
    改前读数 = 420/1440（窄卡）与 375/375（手机层 A 族既有）。
 
+### 5.1 桌面右键/上下文弹层（非面板面）宽度随内容自适应
+
+桌面右键/上下文动作弹层（`.fm-context-menu` / `.explorer-context-menu` /
+`.canvas-tab-context-menu`，单源 `css/split.css`）**不是面板、不套用本节铺满口径，也
+不得写死宽度**：面板 `display:flex; flex-direction:column; align-items:stretch;
+width:max-content; min-width:140px; max-width:280px` ⇒ 面板宽 = 最长一项（图标 + 间距
++ 文字实宽）+ 左右内边距，同一面板内各项等宽，面板右内缘 − 最长标签右缘 ≤ 24px；
+超长标签省略号 + `title`。菜单子按钮不得写 `width:100%`（`position:fixed`
+shrink-to-fit 块会把多个百分比子项的 max-content 相加，撑出大片空白）。手机锚定浮层
+（`.nf-anchor-menu`）与手机全屏动作表是紧凑手机档，不在此列。
+
 ## 6. 滚动与吸顶
 
 - **画布族面板**（项目面板等）：头带让位令牌 `--panel-head-clear`（单行档，56）/ 
@@ -176,7 +187,7 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 | 搜索面板 | `js/chatSearch.js` | 页壳返回（收编页） | `search-modal-close` | css-hide | 手机层：页壳返回 ✓ / Esc ✓（X 由 2026-10-30 批隐藏；搜索面归后续节点，本批不动） |
 | 设置面板（设置模态） | `index.html` 壳 + `js/sidebar.js`（关闭接线） | 页壳返回（收编页） | `settings-modal-close` | css-hide | 手机层：页壳返回 ✓ / Esc ✓（X 由 2026-10-30 批隐藏） |
 | 消息多选动作条（共享骨架 · 两窗同一实现） | `js/messageSelect.js` | 无（**态**而非浮层：动作条嵌在窗内/输入条上方） | 无 X | record | 出口 = 「退出」键（`nf-select-exit`）✓ / Esc 由宿主 `escClose` 承接 ✓ / 转发完成自动退出 ✓ / 关窗随宿主收口 ✓；零遮罩、零浮层 ⇒ 无重复出口。旧 D7「转发窗」（`js/messages.js` 的 `fm-fwd-modal`）已随本批退役（裁定 3），本行为其继任登记 |
-| 转发目标选择器（C-2） | `js/forwardPicker.js` | mobileSheetBack（手机层共享返回钮，挂 `nf-forward-cancel`；确认卡开着先关确认卡） | 无 X（手机层无实底顶栏；桌面层顶栏 `nf-fwd-header-cancel` + 确认卡 `nf-fwd-btn-cancel`） | record | 桌面层：取消键 ✓ / 点遮罩外 ✓ / Esc ✓；手机层：共享返回键 ✓ / Esc ✓ / 右滑返回 ✓（返回栈 `sheet:nf-forward-picker-overlay`，确认卡打开先关确认卡）；一面一出口，无重复 X |
+| 转发目标选择器（C-2） | `js/forwardPicker.js` | mobileSheetBack（手机层共享返回钮，挂 `nf-forward-cancel`；确认卡开着先关确认卡） | 无 X（手机层无实底顶栏；桌面层顶栏 `nf-fwd-header-cancel`（UI Kit 标准次级按钮 `ui-btn ui-btn-secondary`）+ 确认卡 `nf-fwd-btn-cancel`（同标准）） | record | 桌面层：取消键 ✓ / 点遮罩外 ✓ / Esc ✓；手机层：共享返回键 ✓ / Esc ✓ / 右滑返回 ✓（返回栈 `sheet:nf-forward-picker-overlay`，确认卡打开先关确认卡）；一面一出口，无重复 X |
 | 邮件编辑面板（感知草稿 · 画布页签 pane） | `js/perception.js`（`openMailEditor` 画布 pane） | 无（页签切换） | 页签 ×（canvas 页签条） | record | 页签 × 关页签即出口；面内「放弃」是**放弃草稿**（服务端业务动作，不动页签），非第二关闭键；面的动作钮走视角悬浮按钮胶囊（§3.2），胶囊内无 X |
 
 ## 8. 例外清单（豁免必须有理由；陈旧例外 = 红）

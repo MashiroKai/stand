@@ -49,6 +49,13 @@
    - 以设置页服务商类型切换条（`#provider-type-tabs`）为唯一原型基准，统一抽象为 `.ui-seg-bar`（`.ui-seg-bar--inline` / `.ui-seg-bar--compact`）+ `.ui-seg-tab`（`css/ui-kit.css`）与 `createUiSegmentedBar` / `bindUiSegmentedBar` / `setUiSegmentedValue`（`js/uiKit.js`）。
    - 支持 `role="tablist"`/`tab`（`aria-selected`）与 `role="radiogroup"`/`radio`（`aria-checked`）双语义、内置 `ArrowLeft`/`ArrowRight`/`Home`/`End` 键盘导航与窄屏自动换行零溢出（`white-space: normal; overflow-wrap: anywhere;`），**严禁在业务模块私造平行分段切换条**。
 
+9. **统一转发图标与转发按钮（作者 2026-12-19 10:48 / 14:22 裁定）**：
+   - **唯一图标源** = `js/forwardIcon.js` 的 `FORWARD_ICON`（曲线转发箭头：箭头尖在右上、箭尾自左下以圆弧扫上来，`fill="currentColor"`、`data-icon="forward-entry"`），与媒体卡右上角「在 Canvas 打开」角键同一字形；全站转发入口（消息 footer 转发键、多选态底栏转发钮、消息长按/右键菜单「转发」项、转发选择器确认卡标题、录音文稿桌面/手机「交给智能体」浮钮）一律引用该单源，**禁止**另用 lucide `forward`／纸飞机／双箭头或各处手抄 path。
+   - **转发主按钮标准** = 圆按钮（`.g2-fab`，主色态 `.ui-fab-primary`）、**只有图标、不带可见文字**，语义只进 `title` / `aria-label`；多选态计数角标用现有统一计数角标（`.nf-count-badge` 等既有标准类，`css/design-system.css` + `css/stand-tokens.css` 单源，绿底白字无边框无描边），禁新造私有角标外观。
+   - **多选态滚动末端净空**：悬浮钮组足迹由 `messageSelect.js` 实测写入滚动容器 `--fm-select-end-pad`，CSS 只在 `fm-select-mode` 态与单源末端净空相加（`--mobile-scroll-end` / `#chat` inline reserve），退出即摘。
+   - **弹出菜单按钮标准（`.ui-btn.ui-btn-menu` · 作者 2026-12-19 15:03 令「下拉弹窗里的按钮设计要符合按钮设计标准」）**：弹层/下拉/锚定浮层内的动作行（`role="menuitem"`）一律使用 `createUiButton({ variant: 'menu', label, icon?, iconSvg? })` 产出的 `.ui-btn.ui-btn-menu` 标准键（`.ui-btn` 基类 + 整行左对齐胶囊幽灵面 + `.ui-btn-ic` / `.ui-btn-label` 槽，桌面 36px / 手机 44px 触击域）；hover / active / 按下缩放 / 键盘焦点环 / 禁用档由 `ui-kit.css` + `flatButtons.css` `.ui-btn` 登记供给；`iconSvg` 用于共享 SVG 单源（如 `forwardIcon.js`）。**禁止**在渲染器或页面里为菜单项自写格阵、字阶、底色/按下态等一次性按钮样式。桌面右键玻璃菜单与手机消息锚定浮层（竖排标准菜单键列表）是现役消费面；手机全屏动作表（B 族）仍属整屏非菜单形态。
+   - **桌面弹层宽度自适应（作者 2026-12-19 17:10 令）**：桌面右键/上下文弹层（共享面板族 `css/split.css`：`.fm-context-menu` / `.explorer-context-menu` / `.canvas-tab-context-menu`）宽度随内容走 —— `display:flex; flex-direction:column; align-items:stretch; width:max-content; min-width:140px; max-width:280px`（仓内无弹层宽度令牌，取 140/280 档）：面板宽 = 最长一项（图标 + 间距 + 文字实宽）+ 左右内边距，同一面板内各项等宽，面板右内缘 − 最长标签右缘 ≤ 24px；超长标签省略号 + `title`。**禁止**在菜单按钮/面板上写死宽度或给子按钮 `width:100%` 百分比（`position:fixed` shrink-to-fit 块会把多个百分比子项的 max-content 相加，撑出大片空白）；手机锚定浮层（`.nf-anchor-menu`，既有紧凑宽度由 `mobileLayer.css` 持有）与手机全屏动作表不受此桌面档影响。
+
 ## 2. 组件库 API / Class 速查
 
 | 能力 | JS API（`js/uiKit.js`） | CSS Class（`css/ui-kit.css` + `css/glass.css`） |
@@ -56,6 +63,7 @@
 | 统一面板 | `createUiPanel({ title, isMobile, onClose, actions, bodyNodes })` | `.ui-panel`, `.ui-panel--modal`, `.ui-panel--sheet`, `.ui-panel-header`, `.ui-panel-body`, `.ui-panel-fab-bar` |
 | 主按钮 | `createUiButton({ label, variant: 'primary', onClick })` | `.ui-btn.ui-btn-primary`, `.ui-pill-btn-primary`, `.ui-fab-primary` |
 | 次级/危险/图标钮 | `createUiButton({ variant: 'secondary' \| 'danger' \| 'icon' \| 'glass' })` | `.ui-btn-secondary`, `.ui-btn-danger`, `.ui-btn-icon`, `.ui-btn-glass` |
+| 标准菜单动作项 | `createUiButton({ variant: 'menu', label, icon?, iconSvg? })` | `.ui-btn.ui-btn-menu`, `.ui-btn-menu > .ui-btn-ic`, `.ui-btn-menu > .ui-btn-label` |
 | 连续悬浮胶囊组 | `createUiPillGroup(items, { ariaLabel })` | `.ui-pill-group.nf-glass` + `.ui-pill-btn`（或 `.stand-fab-group.is-pill` + `.stand-fab-pill-btn`） |
 | 统一单/多选下拉 | `createUiSelect(config)` / `trackUiPopover(...)` | `.stand-select-wrap`, `.stand-select-trigger`, `.stand-select-menu` |
 | 统一数字角标 | — | `.ds-count-badge`, `.nf-count-badge`, `.fm-row-badge`, `.activity-badge`, `.bot-pill-badge`, `.reminder-badge`, `.fm-archive-badge`, `.dock-badge.is-count`, `.mh-chrome-badge`（`css/design-system.css`，无边框无描边） |

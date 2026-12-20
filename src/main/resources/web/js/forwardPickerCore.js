@@ -411,150 +411,113 @@ export function buildForwardPreviewSummary(sources, labels = {}, limit = 3) {
   return lines.join('\n');
 }
 
-/** Build one `ref` for a source destined to a Bot session (single-point construction). */
-function buildForwardRefForSource(source, makeReferenceFn) {
-  const locRes = buildSourceLocator(source);
-  const locatorUri = locRes.ok && locRes.value ? locRes.value.uri : null;
-  const fullText = String(source.body || source.preview || '').slice(0, 4000);
-  const preview = fullText.slice(0, 160);
-  const convName = preferredDisplayName({
-    remark: source.remark,
-    displayName: source.conversationName || source.senderName,
-    conversationId: source.conversationId,
-  }) || '';
-
-  if (VALID_SOCIAL_KIND_SET.has(source.kind)) {
-    const refInput = {
-      refType: 'friend-message',
-      source: {
-        kind: 'friend-message',
-        sourceKind: source.kind,
-        conversationId: source.conversationId || '',
-        conversationName: convName,
-        messageId: String(source.messageId || ''),
-        friendName: source.senderName || convName,
-        friendNeblinkId: source.friendNeblinkId || '',
-        direction: source.direction === 'out' ? 'out' : 'in',
-        date: source.date || '',
-        ...(locatorUri ? { locator: locatorUri } : {}),
-      },
-      content: { fullText, preview },
-    };
-    return {
-      locatorUri,
-      ref: typeof makeReferenceFn === 'function'
-        ? makeReferenceFn(refInput)
-        : {
-            type: 'ref',
-            refType: 'friend-message',
-            id: refInput.source.messageId ? `ref:fm:${refInput.source.messageId}` : 'ref:fm:0',
-            source: refInput.source,
-            anchor: { kind: 'none' },
-            content: { preview, fullText },
-            meta: { icon: 'message-circle', typeLabel: source.kind, date: refInput.source.date },
-            display: { label: convName || refInput.source.friendName, preview, pageBadge: refInput.source.date },
-          },
-    };
-  }
-
-  if (source.fileCard && source.fileCard.path) {
-    // 带导出文件的源（录音文稿）：文件卡（refType=file）+ 全文进 content（Bot 拿得到正文）。
-    const fInput = {
-      refType: 'file',
-      source: {
-        kind: 'recording',
-        path: source.fileCard.path,
-        fileName: source.fileCard.name,
-        title: source.fileCard.name,
-        mimeType: 'text/markdown',
-        preview: fullText.slice(0, 160),
-      },
-      anchor: { kind: 'none' },
-      content: { fullText, preview: fullText.slice(0, 160) },
-    };
-    return {
-      locatorUri,
-      ref: typeof makeReferenceFn === 'function'
-        ? makeReferenceFn(fInput)
-        : {
-            type: 'ref',
-            refType: 'file',
-            id: `ref:file:${source.messageId}`,
-            source: fInput.source,
-            anchor: { kind: 'none' },
-            meta: { mimeType: 'text/markdown', icon: 'file-text', typeLabel: 'MD' },
-            content: { preview: fInput.content.preview, fullText },
-            display: { label: source.fileCard.name, preview: fInput.content.preview, pageBadge: '' },
-          },
-    };
-  }
-
-  const refInput = {
-    refType: 'chat-message',
-    source: {
-      messageId: String(source.messageId || ''),
-      senderRole: source.direction === 'out' ? 'user' : 'assistant',
-      senderName: source.senderName || source.conversationName || 'Bot',
-    },
-    content: { fullText, excerpt: fullText.slice(0, 80) },
-    meta: { ts: source.createdAtMs || Date.now() },
-  };
-  return {
-    locatorUri: null,
-    ref: typeof makeReferenceFn === 'function'
-      ? makeReferenceFn(refInput)
-      : {
-          type: 'ref',
-          refType: 'chat-message',
-          id: refInput.source.messageId ? `ref:cm:${refInput.source.messageId}` : 'ref:cm:0',
-          source: refInput.source,
-          anchor: { kind: 'none' },
-          content: refInput.content,
-          meta: refInput.meta,
-          display: { label: refInput.source.senderName, preview: refInput.content.excerpt, pageBadge: '' },
-        },
-  };
+/** 被转发源的可转性子集（保持选择序）。 */
+function forwardableSources(sources) {
+  const { sources: list } = normalizeForwardSources(Array.isArray(sources) ? sources : []);
+  return list.filter((s) => sourceForwardability(s).ok);
 }
 
 /**
- * Bot leg: ONE outbound message carrying N `ref`s (the existing ref mechanism —
- * batch 2 keeps Bot forwarding un-merged on purpose, see the OpenSpec design).
+ * 来源行（作者 2026-12-19 03:46 裁定）：只在正文末尾一句标明来源，
+ * 例如「转发自 动态宠物制作」。多来源按选择序去重后以顿号连接。
+ * @param {Array<object>} sources
+ * @param {object} [labels]
+ * @returns {string}
+ */
+export function buildForwardSourceLabel(sources, labels = {}) {
+  const names = [];
+  for (const s of forwardableSources(sources)) {
+    const name = (s.conversationName || s.senderName || s.remark || '').trim();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  if (!names.length) return '';
+  const tpl = typeof labels.forwardedFrom === 'string' && labels.forwardedFrom.trim()
+    ? labels.forwardedFrom
+    : '转发自 {name}';
+  return tpl.replace('{name}', names.join('、'));
+}
+
+/**
+ * 被转发消息正文（逐字、按选择序、条与条之间空一行）+ 末尾来源行。
+ * 与目标无关：Bot 注入文本 / 社媒消息正文同一口径（作者 2026-12-19）。
+ * @param {Array<object>} sources
+ * @param {object} [labels]
+ * @returns {string}
+ */
+export function buildForwardMessageText(sources, labels = {}) {
+  const list = forwardableSources(sources);
+  const parts = [];
+  for (const s of list) {
+    if (typeof s.body === 'string' && s.body.trim()) parts.push(s.body);
+  }
+  const label = buildForwardSourceLabel(list, labels);
+  if (label) parts.push(label);
+  return parts.join('\n\n');
+}
+
+/**
+ * 聚合被转发源消息的附件（按选择序，原对象保留：社媒附件 {id,...} / Bot 附件 {type,name,path,preview}）。
+ * @param {Array<object>} sources
+ * @returns {Array<object>}
+ */
+export function collectForwardAttachments(sources) {
+  const out = [];
+  for (const s of forwardableSources(sources)) {
+    for (const a of s.attachments) if (a) out.push(a);
+  }
+  return out;
+}
+
+/** 聚合社媒附件 id（attachmentId || id，按选择序）。 */
+export function collectForwardAttachmentIds(sources) {
+  return collectForwardAttachments(sources)
+    .map((a) => (a && (a.attachmentId || a.id) ? String(a.attachmentId || a.id) : ''))
+    .filter(Boolean);
+}
+
+/**
+ * Bot leg: ONE ordinary user message — body = forwarded text verbatim (blank line between
+ * messages) + one source line, source attachments carried as ordinary wire attachments.
+ * No `refs` (so no `[引用 · …]` injection / quote record on the server).
  * @param {object} [opts]
  * @param {Array<object>} [opts.sources]
  * @param {object} [opts.target]
  * @param {string} [opts.note]
  * @param {string} [opts.defaultPrompt]
- * @param {Function} [opts.makeReferenceFn]
- * @returns {{ sessionId: string, content: string, refs: Array<object>, locatorUris: Array<string> }}
+ * @param {object} [opts.labels] - `forwardedFrom` template（如 `转发自 {name}`）
+ * @returns {{ sessionId: string, content: string, refs: Array<object>, locatorUris: Array<string>, attachments: Array<object> }}
  */
 export function buildBotForwardPayload({
   sources = [],
   target = null,
   note = '',
   defaultPrompt = 'Please check this forwarded message',
-  makeReferenceFn = null,
+  labels = {},
 } = {}) {
   if (!target || !target.sessionId) {
     throw new Error('Target bot sessionId is required.');
   }
-  const built = (Array.isArray(sources) ? sources : [])
-    .filter((s) => sourceForwardability(s).ok)
-    .map((s) => buildForwardRefForSource(normalizeForwardSource(s), makeReferenceFn))
-    .filter(Boolean);
-  if (built.length === 0) throw new Error('No forwardable source message.');
+  const list = forwardableSources(sources);
+  if (list.length === 0) throw new Error('No forwardable source message.');
 
+  const forwarded = buildForwardMessageText(list, labels);
   const trimmedNote = normalizeText(note);
+  const content = trimmedNote
+    ? (forwarded ? `${trimmedNote}\n\n${forwarded}` : trimmedNote)
+    : (forwarded || normalizeText(defaultPrompt) || 'Please check this forwarded message');
   return {
     sessionId: String(target.sessionId),
-    content: trimmedNote || normalizeText(defaultPrompt) || 'Please check this forwarded message',
-    refs: built.map((b) => b.ref),
-    locatorUris: built.map((b) => b.locatorUri).filter(Boolean),
+    content,
+    refs: [],
+    locatorUris: [],
+    attachments: collectForwardAttachments(list),
   };
 }
 
 /**
- * Social leg (friend / group / device): the optional note becomes its own leading
- * message, then one outbound message per source in the given order.
+ * Social leg (friend / group): the optional note becomes its own leading message,
+ * then ONE ordinary message carrying all forwarded texts (blank line between) + source
+ * line + aggregated attachment ids (作者 2026-12-19：转发内容按普通消息注入，不逐条拆散).
  * @param {object} [opts]
  * @param {Array<object>} [opts.sources]
  * @param {object} [opts.target]
@@ -568,25 +531,36 @@ export function buildSocialForwardPlan({ sources = [], target = null, note = '',
   if (trimmedNote) messages.push({ text: trimmedNote, summary: trimmedNote, attachmentIds: [], isNote: true });
 
   const skipped = [];
+  const list = [];
   for (const raw of (Array.isArray(sources) ? sources : [])) {
     const source = normalizeForwardSource(raw);
     const f = sourceForwardability(raw);
     if (!f.ok) { skipped.push({ messageId: (source && source.messageId) || '', why: f.why }); continue; }
-    const body = source.body.trim();
-    const summary = buildSourcePreviewSummary(source, labels);
-    const attachmentIds = source.attachments
-      .map((a) => (a && (a.attachmentId || a.id) ? String(a.attachmentId || a.id) : ''))
-      .filter(Boolean);
-    if (body) {
-      messages.push({ text: body, summary, attachmentIds, isNote: false });
-    } else if (attachmentIds.length > 0) {
-      // Body-less attachment: the id carries the payload; a text-only transport
-      // (device dropbox) degrades to `summary` instead of sending an empty line.
-      messages.push({ text: '', summary, attachmentIds, isNote: false });
-    } else {
-      // Attachment without a transferable id (bot/device ref): keep the content as text.
-      messages.push({ text: summary, summary, attachmentIds: [], isNote: false });
+    list.push(source);
+  }
+
+  if (list.length > 0) {
+    const parts = [];
+    for (const source of list) {
+      if (source.body.trim()) { parts.push(source.body); continue; }
+      // 纯附件消息：附件走 attachmentIds；若源附件没有可迁移 id（Bot/设备来源），
+      // 用摘要文本兜底，内容不静默丢失。
+      const hasTransferableId = source.attachments.some((a) => a && (a.attachmentId || a.id));
+      if (!hasTransferableId) {
+        const summary = buildSourcePreviewSummary(source, labels);
+        if (summary) parts.push(summary);
+      }
     }
+    const label = buildForwardSourceLabel(list, labels);
+    if (label) parts.push(label);
+    const text = parts.join('\n\n');
+    const attachmentIds = collectForwardAttachmentIds(list);
+    messages.push({
+      text,
+      summary: text || buildForwardPreviewSummary(list, labels),
+      attachmentIds,
+      isNote: false,
+    });
   }
 
   return { targetKind: (target && target.targetKind) || 'friend', messages, skipped };
@@ -608,7 +582,6 @@ export function buildSocialForwardPlan({ sources = [], target = null, note = '',
  * @param {string} [opts.mode]
  * @param {object} [opts.labels]
  * @param {string} [opts.defaultPrompt]
- * @param {Function} [opts.makeReferenceFn]
  * @returns {{ ok: boolean, mode: string, reason?: string, transport?: string, payload?: object, skipped?: Array<object> }}
  */
 export function planForward({
@@ -618,7 +591,6 @@ export function planForward({
   mode = FORWARD_MODE_EACH,
   labels = {},
   defaultPrompt = '',
-  makeReferenceFn = null,
 } = {}) {
   if (!FORWARD_MODES.includes(mode)) {
     return { ok: false, mode: String(mode), reason: 'unknown-mode' };
@@ -638,7 +610,7 @@ export function planForward({
       target,
       note,
       defaultPrompt: defaultPrompt || 'Please check this forwarded message',
-      makeReferenceFn,
+      labels,
     });
     return {
       ok: true,

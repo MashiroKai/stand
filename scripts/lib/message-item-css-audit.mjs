@@ -55,11 +55,13 @@ export const FAMILY = {
     // `.bubble` 基座在 chat.css，`.fm-msg-bubble` 是 fm 窗的调制面（共用
     // chatItem.messageBubbleNode 节点 + --ds-bubble-* 令牌单源）⇒ 无共享几何块。
     identityProps: [],
+    // 多选转发选中反馈批（2026-12-19）：被选中气泡以 sapphire 描边强调 ⇒
+    // 登记 outline / outline-offset 两项上下文变体（与附件组选中描边同款 token）。
     variantProps: ['color', 'background', 'border', 'border-color', 'border-width',
       'border-bottom-right-radius', 'border-bottom-left-radius', 'border-radius', 'box-shadow',
       'font-size', 'padding', 'max-width', 'min-width', 'margin', 'margin-top', 'transform-origin',
       'display', 'animation', 'opacity', 'overflow-wrap', 'white-space', 'flex-direction', 'gap',
-      'width', 'backdrop-filter', '-webkit-backdrop-filter'],
+      'width', 'backdrop-filter', '-webkit-backdrop-filter', 'outline', 'outline-offset'],
   },
   attach: {
     // 统一批 2026-12-14：容器名收敛为单一 `.pop-group`（旧 `.fm-att-list` 变体别名
@@ -68,7 +70,9 @@ export const FAMILY = {
     label: '附件区',
     members: ['.pop-group'],
     identityProps: ['display', 'flex-direction', 'align-items', 'min-width'],
-    variantProps: ['align-items', 'max-width', 'gap', 'margin-top'],
+    // 多选转发选中反馈批（2026-12-19）：媒体行无气泡，选中强调描边落在附件组容器上
+    // （与气泡选中描边同款 sapphire token）⇒ 登记 outline / outline-offset 两项上下文变体。
+    variantProps: ['align-items', 'max-width', 'gap', 'margin-top', 'border-radius', 'outline', 'outline-offset'],
   },
   footer: {
     label: '通用 footer 基座',

@@ -2497,6 +2497,7 @@ export default {
   'forwardPicker.kindFriend': '好友',
   'forwardPicker.kindGroup': '群聊',
   'forwardPicker.kindDevice': '设备',
+  'forwardPicker.forwardedFrom': '转发自 {name}',
   'forwardPicker.attachmentImage': '[图片]',
   'forwardPicker.attachmentFile': '[文件] {name}',
   // forward-generalize 批 1：多消息载荷 / 模式切换位（合并转发 = 批 2 落地）

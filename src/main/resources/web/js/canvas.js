@@ -1016,6 +1016,10 @@ function showCanvasRefMenu(x, y, entry, actions = null) {
       menu.appendChild(popBtn);
     }
   }
+  // 面板 max-width(280px) 下超长标签省略号收口，完整文案靠 title。
+  menu.querySelectorAll('button').forEach((b) => {
+    if (!b.title) b.title = (b.textContent || '').trim();
+  });
   document.body.appendChild(menu);
   _canvasCtxMenu = menu;
   // Adjust if off-screen

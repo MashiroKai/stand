@@ -6,10 +6,15 @@ import { setHtmlTree } from '../dom.js';
  * 自适应上下翻转 + 视口钳位定位（桌面与手机端共用，防裁切）。
  * @param {HTMLElement} menuEl
  * @param {HTMLElement} anchorEl
- * @param {{maxWidth?: number, minWidth?: number, align?: 'left'|'right'|'center', prefer?: 'down'|'up', fitWidth?: boolean}} [opts]
+ * @param {{maxWidth?: number, minWidth?: number, align?: 'left'|'right'|'center', prefer?: 'down'|'up', fitWidth?: boolean, edge?: number, topInset?: number, bottomInset?: number}} [opts]
  */
 export function placeStandPopover(menuEl, anchorEl, opts = {}) {
   const r = anchorEl.getBoundingClientRect();
+  // 视口安全边：默认四边 8px；opts.topInset / bottomInset 可给浮层让出手机顶带/底栏
+  // （缺省 = 8，既有调用方零变化；锚定菜单用它避开顶部返回圆钮）。
+  const edge = opts.edge ?? 8;
+  const topInset = opts.topInset ?? edge;
+  const bottomInset = opts.bottomInset ?? edge;
   const maxW = opts.maxWidth ?? 320;
   const minW = opts.minWidth ?? Math.max(140, Math.round(r.width));
   const width = Math.min(maxW, Math.max(minW, Math.round(r.width)), window.innerWidth - 16);
@@ -21,12 +26,12 @@ export function placeStandPopover(menuEl, anchorEl, opts = {}) {
   let rawLeft = r.left;
   if (opts.align === 'right') rawLeft = r.right - measuredW;
   else if (opts.align === 'center') rawLeft = r.left + r.width / 2 - measuredW / 2;
-  menuEl.style.left = `${Math.max(8, Math.min(Math.round(rawLeft), window.innerWidth - measuredW - 8))}px`;
+  menuEl.style.left = `${Math.max(edge, Math.min(Math.round(rawLeft), window.innerWidth - measuredW - edge))}px`;
   menuEl.style.bottom = 'auto';
 
   const gap = 6;
-  const availBelow = Math.max(0, window.innerHeight - r.bottom - gap - 8);
-  const availAbove = Math.max(0, r.top - gap - 8);
+  const availBelow = Math.max(0, window.innerHeight - r.bottom - gap - bottomInset);
+  const availAbove = Math.max(0, r.top - gap - topInset);
   const h = menuEl.offsetHeight || 200;
   const preferUp = opts.prefer === 'up';
 
@@ -35,11 +40,11 @@ export function placeStandPopover(menuEl, anchorEl, opts = {}) {
     : (availBelow < h && availAbove > availBelow);
 
   if (openUp) {
-    const top = Math.max(8, Math.round(r.top - Math.min(h, availAbove) - gap));
+    const top = Math.max(topInset, Math.round(r.top - Math.min(h, availAbove) - gap));
     menuEl.style.top = `${top}px`;
   } else {
-    const top = Math.min(window.innerHeight - Math.min(h, availBelow) - 8, Math.round(r.bottom + gap));
-    menuEl.style.top = `${Math.max(8, top)}px`;
+    const top = Math.min(window.innerHeight - Math.min(h, availBelow) - bottomInset, Math.round(r.bottom + gap));
+    menuEl.style.top = `${Math.max(topInset, top)}px`;
   }
 }
 

@@ -3951,6 +3951,26 @@
       "severity": "P3",
       "reason": "宠物脚底椭圆柔影（纯装饰 ::after，径向渐变 88% 处衰减到 transparent）：无内容可裁，高度档位是造型参数非裁切",
       "owner": "#5615 宠物头像分档批 (2026-12-20)"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.explorer-context-menu button, .canvas-tab-context-menu button, .fm-context-menu button:not(.ui-btn)",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 503,
+      "rule": "text-truncation",
+      "selector": ".explorer-context-menu button, .canvas-tab-context-menu button, .fm-context-menu button:not(.ui-btn)",
+      "severity": "exempt",
+      "reason": "作者令 2026-12-19 17:10「电脑端弹层空白区域怎么这么大」：桌面右键/上下文弹层宽度随内容自适应（共享面板族 max-content + min 140/max 280），面板封顶 280px 后超长动作标签按令「省略号 + title」单行收口，此处为该项要求的菜单动作项省略号声明；手机锚定浮层形态不变",
+      "owner": "menu-width-adapt-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/ui-kit.css::text-truncation::button.ui-btn.ui-btn-menu > .ui-btn-label",
+      "file": "src/main/resources/web/css/ui-kit.css",
+      "line": 400,
+      "rule": "text-truncation",
+      "selector": "button.ui-btn.ui-btn-menu > .ui-btn-label",
+      "severity": "exempt",
+      "reason": "作者令 2026-12-19 17:10「电脑端弹层空白区域怎么这么大」：桌面右键/上下文弹层宽度随内容自适应（共享面板族 max-content + min 140/max 280），面板封顶 280px 后超长动作标签按令「省略号 + title」单行收口，此处为该项要求的菜单动作项省略号声明；手机锚定浮层形态不变",
+      "owner": "menu-width-adapt-20261219"
     }
   ],
   "runtime": [

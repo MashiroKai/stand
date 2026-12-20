@@ -162,9 +162,13 @@ function chatForwardSourceOfRow(row) {
   const attachments = d && Array.isArray(d.attachments) ? d.attachments : [];
   // 无正文且无附件的行（工作线/系统行）不参与多选：没有可转的内容。
   if (!text.trim() && attachments.length === 0) return null;
+  const sid = (d && d.sessionId) || state.activeSessionId || '';
+  const sess = Array.isArray(state.sessions) ? state.sessions.find((s) => s && s.id === sid) : null;
+  const conversationName = (sess && sess.name) || (document.getElementById('session-name')?.textContent || '').trim() || '';
   return {
     kind: 'bot',
-    sessionId: (d && d.sessionId) || state.activeSessionId || '',
+    sessionId: sid,
+    conversationName,
     messageId,
     senderName: (d && d.senderName) || '',
     direction: d && d.role === 'user' ? 'out' : 'in',

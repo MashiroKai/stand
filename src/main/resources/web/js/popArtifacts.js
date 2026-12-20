@@ -259,8 +259,9 @@ export { fileIconStyle, extOf } from './fileIcon.js';
 // 也要这两个符号：`export ... from` 只做转发、不建本地绑定 ⇒ 另起一条具名 import
 // （同一模块、同一份实现，零第二套表）。
 import { fileIconStyle, extOf } from './fileIcon.js';
-
-const FWD_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.2 5.1c0-.86 1.02-1.3 1.65-.73l7.06 6.4c.44.4.44 1.08 0 1.48l-7.06 6.4c-.63.57-1.65.13-1.65-.73v-2.9c-4.3.14-7.02 1.42-9.06 4.06-.5.65-1.55.2-1.4-.6.9-4.7 3.9-8.5 10.46-8.9V5.1z"/></svg>';
+// 统一转发图标（作者 2026-12-19 14:22 裁定）：Canvas 角键 / 文件卡 Canvas 键与全部
+// 转发入口共用同一份曲线箭头字形（叶子模块单源，禁手抄 path）。
+import { FORWARD_ICON } from './forwardIcon.js';
 
 /** 预览目标宽单源在 nfFileCache.previewWidth（Pop 叠卡 / 消息内联图 / 文档内联图
  *  共用一枚，保证同一 path 的脸 URL 逐字相同）；此处转发供既有导入面使用。 */
@@ -864,7 +865,7 @@ function canvasCornerButton(item, opts) {
   btn.className = 'pop-media-canvas';
   btn.setAttribute('aria-label', item.name || 'Media');
   btn.title = item.name || 'Media';
-  setHtmlTree(btn, FWD_ICON);
+  setHtmlTree(btn, FORWARD_ICON);
   btn.addEventListener('click', e => {
     e.stopPropagation();
     if (customOpen) { opts.onClick(); return; }
@@ -1590,7 +1591,7 @@ function buildFileCard(item, opts) {
     btn.type = 'button';
     btn.className = 'fwd-btn';
     btn.setAttribute('aria-label', t('chat.popOpenCanvas'));
-    setHtmlTree(btn, FWD_ICON + '<span class="fwd-tip">' + escapeHtml(t('chat.popOpenCanvas')) + '</span>');
+    setHtmlTree(btn, FORWARD_ICON + '<span class="fwd-tip">' + escapeHtml(t('chat.popOpenCanvas')) + '</span>');
     // #491 主题三: a card without an absolute path (a live user attachment whose
     // bytes ride inline, path unknown until the backend resolves it) renders but
     // opens nothing — never a bogus workspace-open-item with an empty path.
