@@ -1275,18 +1275,27 @@ class RemoteExecutor(
   /**
    * xfer 派发核心：P2P 优先 → relay 回落（与 [[fileTransferBestPath]] 同族判定形态，
    * 独立实例——腿回执与 directOnly 是本组新增语义，禁复用旧入口再补丁）。
+   *
+   * 死线按 `rateBytesPerSec`（发送端对端实测速率，≤0 = 契约的 24 KiB/s 保守假设）
+   * 派生（速度/死线批 2026-12-20；改前两腿都吃死值：P2P = `p2pDeadline(chunkBytes, 0)`
+   * ⇒ 4 MiB 恒 60s 上限；**relay 回落 = `DefaultRelayTimeout` 10s 硬默认** —— 4 MiB
+   * 块经中继在 >10s 的链路上是**确定性超时**，中继承载的传输必死。现两腿同源
+   * `AttachContract`：P2P = `p2pDeadline(chunkBytes, rate)`、relay =
+   * `relayDeadline(chunkBytes, rate)`，配合发送端自适应块长（DeviceXferService）
+   * 单块数据时间落进两腿各自窗口。
    */
   private def xferDispatch(
     peer: PeerInfo,
     params: JsonObject,
     chunkBytes: Long,
-    directOnly: Boolean
+    directOnly: Boolean,
+    rateBytesPerSec: Long = 0L
   ): IO[Either[String, XferDispatch]] =
     p2pExecuteWithRetry(
       peer,
       "FileTransfer",
       params,
-      AttachContract.p2pDeadline(chunkBytes, 0L),
+      AttachContract.p2pDeadline(chunkBytes, rateBytesPerSec),
       "",
       P2pPathDecision.probeBudget(false),
       kind = "xfer"
@@ -1307,14 +1316,21 @@ class RemoteExecutor(
           markFailure *> currentRelayClient.flatMap {
             case Some(client) =>
               auditDispatch(peer, "FileTransfer", params, "", "relay", "xfer") *>
-                client.relayExec(peer.deviceId, "FileTransfer", params).flatMap {
-                  case Right(out) =>
-                    IO
-                      .blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}"))
-                      .map(_.map(XferDispatch("relay", _)))
-                  case Left(relayErr) =>
-                    IO.pure(Left(s"p2p: ${p2pErr.message.take(120)}; relay: ${relayErr.take(300)}"))
-                }
+                client
+                  .relayExec(
+                    peer.deviceId,
+                    "FileTransfer",
+                    params,
+                    timeout = AttachContract.relayDeadline(chunkBytes, rateBytesPerSec)
+                  )
+                  .flatMap {
+                    case Right(out) =>
+                      IO
+                        .blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}"))
+                        .map(_.map(XferDispatch("relay", _)))
+                    case Left(relayErr) =>
+                      IO.pure(Left(s"p2p: ${p2pErr.message.take(120)}; relay: ${relayErr.take(300)}"))
+                  }
             case None => IO.pure(Left(s"p2p: ${p2pErr.message.take(200)} (no relay client)"))
           }
     }
@@ -1349,7 +1365,8 @@ class RemoteExecutor(
     wholeSha256: String,
     transferId: String,
     onConflict: String,
-    directOnly: Boolean
+    directOnly: Boolean,
+    rateBytesPerSec: Long = 0L
   ): IO[Either[String, XferDispatch]] =
     val effectiveChunk = math.max(1, math.min(AttachContract.MaxChunkSize, chunkSize))
     val chunkBytes = math.min(effectiveChunk.toLong, math.max(0L, totalBytes - chunkIndex.toLong * effectiveChunk))
@@ -1367,7 +1384,7 @@ class RemoteExecutor(
       "chunkSha256" -> chunkSha256.asJson,
       "wholeSha256" -> wholeSha256.asJson
     )
-    xferDispatch(peer, params, chunkBytes, directOnly)
+    xferDispatch(peer, params, chunkBytes, directOnly, rateBytesPerSec)
 
   /**
    * xfer 分块 get（`FileTransfer direction=get, scope=xfer`）：pull 腿的逐块取数——
@@ -1380,7 +1397,8 @@ class RemoteExecutor(
     chunkIndex: Int,
     chunkSize: Int,
     wantWholeSha256: Boolean,
-    directOnly: Boolean
+    directOnly: Boolean,
+    rateBytesPerSec: Long = 0L
   ): IO[Either[String, XferDispatch]] =
     val effectiveChunk = math.max(1024, math.min(AttachContract.MaxChunkSize, chunkSize))
     val params = JsonObject(
@@ -1391,7 +1409,7 @@ class RemoteExecutor(
       "chunkSize" -> effectiveChunk.asJson,
       "wantWholeSha256" -> wantWholeSha256.asJson
     )
-    xferDispatch(peer, params, chunkBytes = effectiveChunk.toLong, directOnly)
+    xferDispatch(peer, params, chunkBytes = effectiveChunk.toLong, directOnly, rateBytesPerSec)
 
   /** `FileTransfer` 双腿派发（P2P 优先 → relay 回落；与 capture 腿**同一**判定形态）。 */
   private def fileTransferBestPath(

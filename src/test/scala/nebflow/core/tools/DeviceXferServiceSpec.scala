@@ -152,7 +152,8 @@ class DeviceXferServiceSpec extends CatsEffectSuite:
       wholeSha256: String,
       transferId: String,
       onConflict: String,
-      directOnly: Boolean
+      directOnly: Boolean,
+      rateBytesPerSec: Long
     ): IO[Either[String, RemoteExecutor.XferDispatch]] =
       dispatch(
         JsonObject(
@@ -179,7 +180,8 @@ class DeviceXferServiceSpec extends CatsEffectSuite:
       chunkIndex: Int,
       chunkSize: Int,
       wantWholeSha256: Boolean,
-      directOnly: Boolean
+      directOnly: Boolean,
+      rateBytesPerSec: Long
     ): IO[Either[String, RemoteExecutor.XferDispatch]] =
       fetchedChunkIndexes.add(chunkIndex)
       dispatch(
