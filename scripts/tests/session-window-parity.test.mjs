@@ -28,7 +28,9 @@ test('entityAvatar.js：四类实体头像统一管线，Bot 头像单出口', (
   // 群：成员九宫格（无成员回落群名首字母）。
   assert.match(s, /groupAvatarGrid/);
   // Bot 入口复用 Bot 身份组件，不做改名/宠物本体渲染。
-  assert.match(s, /renderBotAvatarNode/);
+  // （列车 20261220e 适配：基座已把 renderBotAvatarNode 收编为唯一解析器
+  //   resolveBotAvatar（botAvatar.js）——单出口语义不变，换名。）
+  assert.match(s, /resolveBotAvatar/);
   assert.match(s, /createBotIdentityPill/);
   assert.doesNotMatch(s, /petAvatar|petAssets/);
 });
