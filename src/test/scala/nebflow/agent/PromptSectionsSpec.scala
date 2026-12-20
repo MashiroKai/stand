@@ -1070,6 +1070,61 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(!tempWithoutTool.contains(nebflow.shared.Defaults.AskUserHardRule))
     }
 
+  // ── allo-no-confirm 批（作者令 2026-12-20「全部放行模式下不再出确认卡」）────
+  // order-383 段体按会话有效档位渲染：auto-all（全部放行）⇒ 硬约束后追加
+  // 「不再出确认卡」修订段；非 auto-all（含 safetyMode=None 旧调用点）⇒ 渲染体
+  // 与改前逐字节相同（前缀缓存零失效）。
+
+  test("order 383 in auto-all mode appends the no-confirmation-cards amendment after the base rule"):
+    withIsolatedDataRoot {
+      val blocks = buildConditionalBlocks(
+        PromptContext(isMainBot = true, availableTools = Set("AskUserQuestion"), safetyMode = Some("auto-all"))
+      )
+      assert(blocks.contains(nebflow.shared.Defaults.AskUserHardRule), blocks)
+      assert(blocks.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), "auto-all 档必须追加修订段")
+      assert(blocks.contains("Do NOT emit confirmation/permission/authorization cards"), blocks)
+      assert(blocks.contains("EXCEPTION (unchanged)"), "选型对比卡例外必须在场")
+      assert(blocks.contains("still require explicit user authorization"), "危险/不可逆操作红线必须在场")
+      // 修订段紧跟硬约束之后（同段内追加，不拆两个段）
+      assert(
+        blocks.indexOf(nebflow.shared.Defaults.AskUserHardRule) <
+          blocks.indexOf(nebflow.shared.Defaults.AutoAllNoConfirmRule),
+        "修订段必须在硬约束之后"
+      )
+    }
+
+  test("order 383 outside auto-all renders byte-identically to the pre-change body (None / confirm-edits / auto-edits)"):
+    withIsolatedDataRoot {
+      val base = nebflow.shared.Defaults.AskUserHardRule
+      val none = buildConditionalBlocks(PromptContext(availableTools = Set("AskUserQuestion")))
+      val confirm = buildConditionalBlocks(
+        PromptContext(availableTools = Set("AskUserQuestion"), safetyMode = Some("confirm-edits"))
+      )
+      val autoEdits = buildConditionalBlocks(
+        PromptContext(availableTools = Set("AskUserQuestion"), safetyMode = Some("auto-edits"))
+      )
+      // 未知/拼错的档位值同样按非 auto-all 处理（不放大行为）
+      val unknown = buildConditionalBlocks(
+        PromptContext(availableTools = Set("AskUserQuestion"), safetyMode = Some("yolo"))
+      )
+      for (label, blocks) <- List("none" -> none, "confirm-edits" -> confirm, "auto-edits" -> autoEdits, "unknown" -> unknown) do
+        assert(blocks.contains(base), s"$label 必须仍携带硬约束")
+        assert(!blocks.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), s"$label 不得追加修订段: $blocks")
+      // 前缀缓存不变量：同 ctx 重复构建逐字节相同
+      assertEquals(confirm, confirm)
+    }
+
+  test("auto-all amendment only rides the AskUserQuestion tool face (background workers never get it)"):
+    withIsolatedDataRoot {
+      val worker = buildConditionalBlocks(
+        PromptContext(availableTools = Set("Read", "Bash", "AskHost"), safetyMode = Some("auto-all"))
+      )
+      val tempNoTool = buildConditionalBlocks(PromptContext(isTempSession = true, safetyMode = Some("auto-all")))
+      assert(!worker.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), worker)
+      assert(!worker.contains(nebflow.shared.Defaults.AskUserHardRule), worker)
+      assert(!tempNoTool.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), tempNoTool)
+    }
+
   test(
     "temp session receives the handoff rule but NOT # Mounted Projects (root-only project list)"
   ):

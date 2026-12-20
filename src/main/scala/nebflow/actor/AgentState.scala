@@ -914,7 +914,17 @@ case class SystemStableSnapshot(
    * devices axis. AgentState is never persisted ⇒ adding the field is
    * restart-safe by construction.
    */
-  identity: String = ""
+  identity: String = "",
+  /**
+   * 会话有效权限档位 wire 值（allo-no-confirm 批 2026-12-20 change detection）：
+   * systemStable 构建时的档位快照（`Some("auto-all")` 等）。与每轮现读
+   * （`SharedResources.effectiveSafetyModeFor`，同一单点）的差量驱动
+   * `safety-mode` 变更提醒——devices/identity 同款：stable 前缀在下一个
+   * 生命周期节点拾取新值，本提醒是会话中段切档的活性通道（全部放行档切换
+   * 必须当轮可见，否则「切了档会话还在弹确认卡」）。AgentState 不持久化
+   * ⇒ 加字段重启安全。
+   */
+  safetyMode: Option[String] = None
 )
 
 case class AgentState(

@@ -1131,6 +1131,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case Some(bot) => BotIdentityResolver.buildBotIdentityWithPlugins(bot)
                   case None =>
                     nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
+            // allo-no-confirm 批（作者令 2026-12-20「全部放行模式下不再出确认卡」）：
+            // 有效档位现读（与工具闸门同一单点 `effectiveSafetyModeFor` ⇒ 会话覆盖 →
+            // Ask registry → Bot 默认 → 父链/全局，热读）——order-383 段在 auto-all
+            // （全部放行）下追加「不再出确认卡」修订段；快照轴 + `safety-mode` 差量
+            // 提醒承担会话中段切档播报（devices/identity 同款）。
+            effSafetyMode <- resources.effectiveSafetyModeFor(stateForLlm.sessionId)
+            effSafetyModeWire = nebflow.core.SafetyMode.toString(effSafetyMode)
             // 时间锚闸（时间感知修复批 2026-11-05）：见 `TimeAnchorInjection` 头注——
             // 起始轮一律注入，不再有 1 小时 gap；工具往返轮靠请求级 systemDynamic 锚。
             // Plugin surface live convergence (plugins-live 批 2026-09-12). The Plugin
@@ -1182,7 +1189,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               language = stateForLlm.language,
               mountedProjects = mountedProjectsText,
               pluginCatalog = pluginSurfaceText,
-              identity = identitySelfText
+              identity = identitySelfText,
+              safetyMode = Some(effSafetyModeWire)
             )
             promptCtx = PromptContext(
               availableTools = allowedTools,
@@ -1218,7 +1226,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               sessionDevice = stateForLlm.session.sessionDevice,
               projectRoot = stateForLlm.session.projectRoot,
               sessionCwd = stateForLlm.session.sessionCwd,
-              targetEnvironment = sessionTargetEnv
+              targetEnvironment = sessionTargetEnv,
+              safetyMode = Some(effSafetyModeWire)
             )
             // systemStable: rebuilt only at lifecycle nodes; otherwise reuse the
             // cached string byte-for-byte (provider prefix cache stays hit).
@@ -1239,6 +1248,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   .getOrElse(currentSnapshot.identity)
                 if prevIdentity == identitySelfText then ""
                 else SystemReminders.renderIdentityChange(prevIdentity, identitySelfText)
+            // allo-no-confirm 批（2026-12-20）：档位差量（identity 轴同款）——会话
+            // 上次被告知的档位（快照轴）vs 现读——变更 ⇒ 提醒文本（真用户轮注入、
+            // 注入后基线推进）。生命周期轮不产提醒（重建的 systemStable 已携带新档）。
+            safetyModeDeltaText =
+              if isLifecycleRebuild then ""
+              else
+                val prevMode = stateForLlm.stableSnapshot.flatMap(_.safetyMode).orElse(currentSnapshot.safetyMode)
+                if prevMode == currentSnapshot.safetyMode then ""
+                else SystemReminders.renderSafetyModeChange(
+                  stateForLlm.stableSnapshot.flatMap(_.safetyMode),
+                  currentSnapshot.safetyMode
+                )
             (systemStable, changeDevices, changeLanguage, changeProjects) =
               if isLifecycleRebuild then (buildSystemPrompt(freshDef, promptCtx), "", Option.empty[String], "")
               else
@@ -1266,6 +1287,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 mountedProjectsDelta = changeProjects,
                 pluginSurfaceChange = pluginSurfaceChange,
                 identityDelta = identityDeltaText,
+                safetyModeDelta = safetyModeDeltaText,
                 // F-2 M2（kaiflap-diag §2.4）：compact / ask 轮的请求级提醒在下面的
                 // `contextMsg` 闸处**一律为空** ⇒ 提示对象到不了模型。抑制位让这类轮
                 // **不产生提醒对象**（连带不打计数行）——「没交付就不记数」。真变化保持
@@ -1413,6 +1435,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 真把 identity 提醒注入了请求（非 compact / 非 ask 轮且提醒在场）。
             identityDeltaInjected =
               contextMsg.nonEmpty && contextReminders.exists(_.category == "identity")
+            // allo-no-confirm 批（2026-12-20）：safety-mode 轴基线推进与 identity 轴
+            // 同一取舍（F-C）——本轮真把档位提醒注入了请求才推进快照。
+            safetyModeDeltaInjected =
+              contextMsg.nonEmpty && contextReminders.exists(_.category == SystemReminders.SafetyModeCategory)
             stateWithCache =
               if isLifecycleRebuild then stateWithBound.withSystemStableCache(systemStable, currentSnapshot)
               else
@@ -1428,11 +1454,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       stableSnapshot = withPluginBaseline.stableSnapshot.map(_.copy(devices = devInfo))
                     )
                   else withPluginBaseline
-                if identityDeltaInjected then
-                  withDevicesBaseline.copy(
-                    stableSnapshot = withDevicesBaseline.stableSnapshot.map(_.copy(identity = identitySelfText))
+                val withIdentityBaseline =
+                  if identityDeltaInjected then
+                    withDevicesBaseline.copy(
+                      stableSnapshot = withDevicesBaseline.stableSnapshot.map(_.copy(identity = identitySelfText))
+                    )
+                  else withDevicesBaseline
+                if safetyModeDeltaInjected then
+                  withIdentityBaseline.copy(
+                    stableSnapshot =
+                      withIdentityBaseline.stableSnapshot.map(_.copy(safetyMode = currentSnapshot.safetyMode))
                   )
-                else withDevicesBaseline
+                else withIdentityBaseline
             // Maintenance check: every N delegate/flow calls
             maintenanceMsg =
               if MaintenanceService.shouldTrigger(stateWithBound, depth, isCompactTurn, isAskTurn) then

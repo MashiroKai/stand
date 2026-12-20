@@ -385,4 +385,54 @@ class SystemRemindersSpec extends FunSuite:
     assertEquals(SystemReminders.DeviceChangeCount.claim("k-x"), false, "同一键第二次 = 零增量")
     assertEquals(SystemReminders.DeviceChangeCount.claim("k-y"), true, "换键 = 新变化")
 
+  // ============================================================
+  // Safety-mode (approval mode) change channel — allo-no-confirm 批
+  // 2026-12-20「全部放行模式下不再出确认卡」：会话中段切档的活性通道
+  // （devices/identity 同款差量提醒；stable 前缀在下一个生命周期节点拾取新值）。
+  // ============================================================
+
+  test("safety-mode reminder fires when safetyModeDelta is non-empty and carries the no-confirm directive for auto-all"):
+    val taskStore = freshTaskStore()
+    val delta = SystemReminders.renderSafetyModeChange(previous = Some("confirm-edits"), current = Some("auto-all"))
+    val reminders = SystemReminders
+      .collectAllIO(isUserTurn = true, taskStore = taskStore, sessionId = None, safetyModeDelta = delta)
+      .unsafeRunSync()
+    val mode = reminders.find(_.category == SystemReminders.SafetyModeCategory)
+    assert(mode.isDefined, s"expected a 'safety-mode' reminder, got: ${reminders.map(_.category)}")
+    assert(mode.get.content.contains("\"auto-all\""), mode.get.content)
+    assert(mode.get.content.contains("Do NOT emit confirmation"), "auto-all 正文必须携带不再出确认卡指令")
+    assert(mode.get.content.contains("EXCEPTION"), "选型对比卡例外必须在场")
+    assert(mode.get.content.contains("Previous: confirm-edits"), mode.get.content)
+
+  test("no safety-mode reminder when safetyModeDelta is empty"):
+    val taskStore = freshTaskStore()
+    val reminders = SystemReminders
+      .collectAllIO(isUserTurn = true, taskStore = taskStore, sessionId = None, safetyModeDelta = "")
+      .unsafeRunSync()
+    assert(
+      !reminders.exists(_.category == SystemReminders.SafetyModeCategory),
+      s"无变化 ⇒ 零注入: ${reminders.map(_.category)}"
+    )
+
+  test("renderSafetyModeChange: non-auto-all target restores confirmation discipline and names previous mode"):
+    val body = SystemReminders.renderSafetyModeChange(previous = Some("auto-all"), current = Some("confirm-edits"))
+    assert(body.contains("\"confirm-edits\""), body)
+    assert(body.contains("Confirmation discipline resumes"), body)
+    assert(body.contains("Previous: auto-all"), body)
+    assert(!body.contains("Do NOT emit confirmation"), "非全部放行档不得携带不弹卡指令")
+    // 缺省/空值兜底：current 缺失按 confirm-edits（最严档）宣读
+    val fallback = SystemReminders.renderSafetyModeChange(previous = None, current = None)
+    assert(fallback.contains("\"confirm-edits\""), fallback)
+    assert(fallback.contains("Previous: (none)"), fallback)
+    // auto-edits 也走「恢复确认纪律」分支（只有 auto-all 携带不弹卡指令）
+    val autoEdits = SystemReminders.renderSafetyModeChange(previous = Some("auto-all"), current = Some("auto-edits"))
+    assert(autoEdits.contains("\"auto-edits\""), autoEdits)
+    assert(autoEdits.contains("Confirmation discipline resumes"), autoEdits)
+
+  test("renderSafetyModeChange reuses the AutoAllNoConfirmRule body verbatim (single source, no drift)"):
+    val body = SystemReminders.renderSafetyModeChange(previous = None, current = Some("auto-all"))
+    val ruleBody = nebflow.shared.Defaults.AutoAllNoConfirmRule.linesIterator.drop(2).mkString("\n")
+    assert(body.endsWith(s"$ruleBody\n(Previous: (none))"), body)
+    assert(body.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule.linesIterator.drop(2).next()), body)
+
 end SystemRemindersSpec
