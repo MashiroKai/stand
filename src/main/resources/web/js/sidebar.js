@@ -69,6 +69,7 @@ import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 import { applyHistoryMeta, pickHistoryMeta } from './chat/historyArchive.js';
 import { getCachedSessionHistory, getCachedSessionHistoryAsync, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
+import { isSessionOpenInstantEnabled, planSessionOpen, renderInstantPlaceholder } from './chat/sessionOpenInstant.js';
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 import { hideHistoryLoader, showInitialHistoryLoadingIn } from './main/historyIndicators.js';
 import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
@@ -2049,6 +2050,9 @@ export function saveInputDraft(sessionId, view) {
   view = view || activeView || chatViews.primary;
   if (!sessionId || !view?.dom?.input) return;
   const text = view.dom.input.value;
+  const prevAttCount = (state.sessionInputDrafts[sessionId]
+    && Array.isArray(state.sessionInputDrafts[sessionId].attachments))
+    ? state.sessionInputDrafts[sessionId].attachments.length : 0;
   setDraft(draftKeyForSession(sessionId), text);
   const attachments = view.pendingAttachments;
   const skillMode = view.skillMode ? {
@@ -2071,6 +2075,11 @@ export function saveInputDraft(sessionId, view) {
   }
   persistDrafts();
   updateSessionDraftDisplay(sessionId);
+  // 附件草稿（无文字）不走 draftStore setDraft 的 notify ⇒ 补一条纯前端信号让消息列表同步
+  // 临时会话行的在场/离场（文字草稿由 draftStore 订阅腿处理）。
+  if (text.trim() === '' && (prevAttCount > 0 || attachments.length > 0) && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nf-session-draft-attachments-changed', { detail: { sessionId } }));
+  }
   // 临时会话假壳（作者 2026-12-18）：「草稿也算」——假壳里出现草稿（文字/附件）才真正
   // 创建会话；空切换（离开假壳）不触发。
   if (typeof sessionId === 'string' && sessionId.startsWith('pending-temp-')
@@ -2372,6 +2381,22 @@ export function resetChatForActiveSession() {
     const activeMeta = sid && Array.isArray(state.sessions)
       ? state.sessions.find((s) => s && s.id === sid)
       : null;
+    // 「点开即见」批 1（2026-12-19）：列表已有摘要（lastPreview）⇒ 立刻渲染最后一条
+    // 占位并挂既有 `.history-loader` 加载态，不再白屏等 getHistory 往返；开关
+    // features.sessionOpenInstant 默认开，关闭回退旧行为（空线程 + 顶部细加载行）。
+    // 真历史帧/IDB 缓存到达时 replayHistoryPageInitialLoad 清空聊天流 ⇒ 占位退场。
+    const openPlan = planSessionOpen({
+      sessionId: sid,
+      meta: activeMeta,
+      hasCache: false,
+      pending: !!(activeMeta && (activeMeta._pending || activeMeta._justCreated)),
+      enabled: isSessionOpenInstantEnabled(state.parsedConfig),
+    });
+    if (openPlan.mode === 'placeholder' && openPlan.placeholder) {
+      renderInstantPlaceholder(pv.dom.chat, openPlan.placeholder);
+      showInitialHistoryLoadingIn(pv.dom.chat);
+      pinChatToBottom(pv, pv.dom.chat);
+    }
     if (activeMeta && (activeMeta._pending || activeMeta._justCreated)) {
       activeMeta._justCreated = false;
       pv.pagination.pendingInitialLoad = false;

@@ -480,6 +480,18 @@ object GatewayMain extends IOApp:
     for
       _ <- ToolLoader.reload().handleErrorWith(e => logger.warn(s"External tool reload failed: ${e.getMessage}"))
       _ <- ToolLoader.startFileWatcher().start // background fiber — hot reload on file changes
+      // Perf batch 2026-12-19: startup + every 10 min sweep of engine-tree orphan
+      // search processes (dead parent + narrow fingerprint; never kill-by-name).
+      // Takes effect only after the engine is rebuilt and restarted.
+      _ <- nebflow.core.util.OrphanProcessReaper
+        .loop(
+          nebflow.core.util.OrphanProcessReaper.defaultRoots,
+          interval = 10.minutes,
+          minAgeMs = 5 * 60 * 1000L
+        )
+        .start
+        .void
+        .handleErrorWith(e => logger.warn(s"Orphan process reaper failed to start: ${e.getMessage}"))
     yield ()
 
   /**
@@ -3228,6 +3240,13 @@ object GatewayMain extends IOApp:
                                                           // peer 变化对账推。与 DeviceDelegate 同缝同序；
                                                           // 未接线（NebLink 未配置）⇒ initialize 内显式
                                                           // WARN + 跳过（单机形态零行为）。
+                                                          // 跨设备 Bot 交办（SendMessage to=`bot:<name>@<device>`）收件面：
+                                                          // data channel handler 注册（kind=bot-deliver/bot-deliver-ack），与
+                                                          // DeviceDelegate 同缝同序；NebLink 未配置 ⇒ initialize 内 fail-soft 跳过。
+                                                          nebflow.core.device.RemoteBotDeliver.initialize(
+                                                            sharedResourcesFinal
+                                                          )
+
                                                           nebflow.neblink.sync.AgentIdentitySync.initialize(
                                                             Some(neblinkService),
                                                             (json: io.circe.Json) => wsHub.broadcast(json)

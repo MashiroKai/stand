@@ -15,10 +15,11 @@
 
 import { t } from '../i18n.js';
 import { escapeHtml, statusIcon } from '../utils.js';
+import { FORWARD_ICON } from '../forwardIcon.js';
 import { setHtmlTree } from '../dom.js';
 import {
   listRecordings, getRecording, uploadRecordingAudio, importRecording, retryRecording,
-  cancelRecording, deleteRecording, exportRecording, renameSpeakers, registerVoiceprint,
+  cancelRecording, deleteRecording, exportRecording, renameRecording, renameSpeakers, registerVoiceprint,
   listVoiceprints, listRecordingEngines, setEngineRoles, subscribeRecordingUpdates,
   RecordingApiError, listProjectNames,
 } from './recordingApi.js';
@@ -37,12 +38,18 @@ import { setPanelTitleCapsuleHtml } from '../mobile/panelHeader.js';
 import {
   captureElapsedS, startCapture, stopCapture, cancelCapture, isCapturing, titleStamp,
 } from './recordingCapture.js';
+import {
+  enhanceSwipeRow, closeActiveSwipe, bindSwipeListContainer,
+} from '../components/swipeActions.js';
+import {
+  canForwardRecording, forwardRecording, exportMarkdownForRecording, RECORDING_ICON,
+} from './recordingActions.js';
 
 /** 手机端两页的路由 id（navController 的 PAGES 同值）。 */
 export const MOBILE_LIST_PAGE = 'recordings';
 export const MOBILE_DETAIL_PAGE = 'recording-detail';
 
-/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean, actionError: any, busyId: string, query: string, searchOpen: boolean, engine: {loaded: boolean, engines: any[], defaultEngineId: string|null, backupEngineId: string|null}, engineSheet: any, projectId: string, projects: any[], projectsLoaded: boolean, capture: {active: boolean, busy: boolean, startedAtMs: number, error: any, timer: any}}} */
+/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean, actionError: any, busyId: string, query: string, searchOpen: boolean, engine: {loaded: boolean, engines: any[], defaultEngineId: string|null, backupEngineId: string|null}, engineSheet: any, menuId: string, renameSheet: any, projectId: string, projects: any[], projectsLoaded: boolean, capture: {active: boolean, busy: boolean, startedAtMs: number, error: any, timer: any}}} */
 const list = {
   items: [],
   loaded: false,
@@ -55,6 +62,10 @@ const list = {
   searchOpen: false,
   engine: { loaded: false, engines: [], defaultEngineId: null, backupEngineId: null },
   engineSheet: null,
+  /** 长按原位菜单打开中的行 id（空串 = 无）。 */
+  menuId: '',
+  /** 重命名底部卡状态（{id, title, busy, error} | null）。 */
+  renameSheet: null,
   /** 导入关联项目（项目名 / 空串 = 不关联；与桌面端共用同一个记忆键）。 */
   projectId: '',
   projects: [],
@@ -218,12 +229,24 @@ function isTodayMs(ms) {
     && d.getDate() === now.getDate();
 }
 
+function isBusyStatus(status) {
+  const s = String(status || '');
+  return s === 'running' || s === 'queued' || s === 'submitting';
+}
+
+/** 列表排序：运行中（running/queued/submitting）置顶，其余按创建时间倒序。
+ *  WS 帧落地 unshift 后会被重画时的排序覆盖 —— 这里统一收口，不再两处相左。 */
 function filteredSortedItems() {
   const q = list.query.trim().toLowerCase();
   const base = q
     ? list.items.filter((r) => String(r?.title || '').toLowerCase().includes(q))
     : list.items.slice();
-  return base.sort((a, b) => Number(b?.createdAtMs || 0) - Number(a?.createdAtMs || 0));
+  return base.sort((a, b) => {
+    const ar = isBusyStatus(a?.status) ? 1 : 0;
+    const br = isBusyStatus(b?.status) ? 1 : 0;
+    if (ar !== br) return br - ar;
+    return Number(b?.createdAtMs || 0) - Number(a?.createdAtMs || 0);
+  });
 }
 
 /** 列表行：标题 + 元信息（时长 · 人数 · 引擎短名）+ 状态（/进度/失败原因）+ 右侧图标。 */
@@ -256,17 +279,21 @@ function rowHtml(summary) {
     errText = ev.through ? st.errorMessage : t(ev.titleKey);
   }
   const err = errText ? `<span class="rm-row-err">${escapeHtml(errText)}</span>` : '';
+  const busy = isBusyStatus(summary?.status) || pv.running;
+  const note = busy
+    ? `<span class="rm-row-note">${statusIcon('info', 14)}<span>${escapeHtml(t('recording.list.runningNote'))}</span></span>`
+    : '';
   const thumbIcon = String(summary?.status || '') === 'completed' ? 'audio-lines' : 'mic';
   const retry = (st.errorCode || st.errorMessage)
     ? `<button type="button" class="rm-row-retry" data-rm-retry="${escapeHtml(id)}" title="${escapeHtml(t('recording.doc.retryBtn'))}" aria-label="${escapeHtml(t('recording.doc.retryBtn'))}">${statusIcon('rotate-ccw', 18)}</button>`
     : '';
-  return `<div class="rm-row rm-tone--${st.tone}" data-rm-row="${escapeHtml(id)}">`
+  return `<div class="rm-row rm-tone--${st.tone}${busy ? ' rm-row--running' : ''}" data-rm-row="${escapeHtml(id)}">`
     + `<button type="button" class="rm-row-open" data-rm-open="${escapeHtml(id)}">`
     + `<span class="rm-row-main">`
     + `<span class="rm-row-title">${escapeHtml(title)}</span>`
     + `<span class="rm-row-meta">${escapeHtml(parts.join(' · '))}</span>`
     + `<span class="rm-row-status">${escapeHtml(statusText)}</span>`
-    + `${progress}${err}`
+    + `${progress}${err}${note}`
     + `</span>`
     + `<span class="rm-row-thumb" aria-hidden="true">${statusIcon(thumbIcon, 18)}</span>`
     + `</button>`
@@ -282,9 +309,223 @@ function vpRowHtml() {
     + `</button>`;
 }
 
+function isCaptureLocked() {
+  return Boolean(list.capture.active || list.capture.busy);
+}
+
+function summaryById(id) {
+  return list.items.find((r) => String(r?.id || '') === String(id || '')) || null;
+}
+
+/** 长按原位菜单 HTML：占满原行盒（两侧由 CSS 留 16px）、不带标题、4 钮。 */
+function inlineMenuHtml(summary) {
+  const id = String(summary?.id || '');
+  const canForward = canForwardRecording(summary);
+  const item = (act, icon, label, cls = '', disabled = false) => `<button type="button" role="menuitem"`
+    + ` class="${cls}" data-rm-menu-act="${act}" data-rm-menu-id="${escapeHtml(id)}"`
+    + ` title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"${disabled ? ' disabled' : ''}>`
+    + `${icon}<span>${escapeHtml(label)}</span></button>`;
+  return `<div class="rm-inline-menu" role="menu" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">`
+    + item('rename', RECORDING_ICON.rename(18), t('recording.doc.renameBtn'))
+    + item('forward', RECORDING_ICON.forward(18), t('recording.doc.forwardBtn'), '', !canForward)
+    + item('export', RECORDING_ICON.export(18), t('recording.action.export'))
+    + item('delete', RECORDING_ICON.delete(18), t('recording.doc.deleteBtn'), 'danger')
+    + `</div>`;
+}
+
+/** 运行中行的橡皮筋位移（左滑不出操作栏，只 -8px 反馈后回弹）。 */
+function attachLockedPull(row) {
+  let pid = null;
+  let sx = 0;
+  let sy = 0;
+  let pulling = false;
+  row.addEventListener('pointerdown', (e) => {
+    if (isCaptureLocked()) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target;
+    if (target instanceof Element && target.closest('.swipe-actions')) return;
+    pid = e.pointerId;
+    sx = e.clientX;
+    sy = e.clientY;
+    pulling = false;
+  });
+  row.addEventListener('pointermove', (e) => {
+    if (pid === null || e.pointerId !== pid) return;
+    const dx = e.clientX - sx;
+    const dy = e.clientY - sy;
+    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) && dx < 0) {
+      pulling = true;
+      row.classList.add('is-pulling');
+    } else if (Math.abs(dy) >= Math.abs(dx) || dx >= 0) {
+      row.classList.remove('is-pulling');
+    }
+  });
+  const end = () => {
+    pid = null;
+    pulling = false;
+    row.classList.remove('is-pulling');
+  };
+  row.addEventListener('pointerup', end);
+  row.addEventListener('pointercancel', end);
+}
+
+/** 长按 500ms 打开原位菜单（触屏）；桌面右键同样落到这一菜单。 */
+function attachLongPress(row, id, busy) {
+  let timer = 0;
+  let sx = 0;
+  let sy = 0;
+  const clear = () => {
+    if (timer) { clearTimeout(timer); timer = 0; }
+  };
+  const open = () => {
+    if (isCaptureLocked() || busy) return;
+    clear();
+    list.menuId = id;
+    paintList();
+  };
+  row.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (row.classList.contains('is-open') || row.classList.contains('is-swiping')) return;
+    const target = e.target;
+    if (target instanceof Element && target.closest('.swipe-actions, .rm-row-retry')) return;
+    sx = e.clientX;
+    sy = e.clientY;
+    clear();
+    timer = setTimeout(open, 500);
+  });
+  row.addEventListener('pointermove', (e) => {
+    if (!timer) return;
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 8) clear();
+  });
+  row.addEventListener('pointerup', clear);
+  row.addEventListener('pointercancel', clear);
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    open();
+  });
+}
+
+/** 给列表行挂左滑操作（通用 swipeActions 驱动）+ 长按原位菜单。 */
+function wireListRows() {
+  if (!listHost) return;
+  const rows = listHost.listBody.querySelectorAll('[data-rm-row]');
+  for (const row of rows) {
+    const id = row.getAttribute('data-rm-row') || '';
+    const summary = summaryById(id);
+    if (!summary) continue;
+    const busy = isBusyStatus(summary.status);
+    const canForward = canForwardRecording(summary);
+    const isMenu = list.menuId === id;
+    enhanceSwipeRow(row, {
+      equalWidth: false,
+      revealMode: 'margin',
+      locked: () => isCaptureLocked() || isBusyStatus(summary.status),
+      actions: busy ? [] : [
+        {
+          key: 'rename',
+          label: t('recording.doc.renameBtn'),
+          icon: RECORDING_ICON.rename(18),
+          tone: 'neutral',
+          className: 'rm-swipe-btn rm-swipe-btn--three',
+          fallbackWidth: 84,
+          onClick: () => {
+            if (isCaptureLocked()) return;
+            openRenameSheet(id, summary);
+          },
+        },
+        {
+          key: 'forward',
+          label: t('recording.doc.forwardBtn'),
+          icon: RECORDING_ICON.forward(18),
+          tone: 'neutral',
+          className: 'rm-swipe-btn rm-swipe-btn--three',
+          fallbackWidth: 84,
+          disabled: () => !canForward || isCaptureLocked(),
+          onClick: async () => { await forwardFromList(summary); },
+        },
+        {
+          key: 'delete',
+          label: t('recording.doc.deleteBtn'),
+          icon: RECORDING_ICON.delete(18),
+          danger: true,
+          className: 'rm-swipe-btn rm-swipe-btn--three',
+          fallbackWidth: 84,
+          confirm: true,
+        },
+      ],
+      confirm: 'inline',
+      confirmActionKey: 'delete',
+      inlineConfirm: {
+        cancelLabel: t('recording.voiceprint.cancelBtn'),
+        confirmLabel: t('recording.delete.confirm'),
+        cancelIcon: RECORDING_ICON.cancel(18),
+        confirmIcon: RECORDING_ICON.delete(18),
+        cancelClassName: 'rm-swipe-btn rm-swipe-btn--cancel swipe-btn--cancel swipe-btn--neutral',
+        confirmClassName: 'rm-swipe-btn rm-swipe-btn--confirm swipe-btn--confirm',
+        cancelWidth: 68,
+        confirmWidth: 112,
+        onConfirm: async () => { await deleteFromList(id); },
+      },
+    });
+    if (isMenu) {
+      row.classList.add('is-menu');
+      row.insertAdjacentHTML('beforeend', inlineMenuHtml(summary));
+    }
+    if (busy) attachLockedPull(row);
+    attachLongPress(row, id, busy);
+  }
+}
+
+async function forwardFromList(summary) {
+  if (!summary || isCaptureLocked() || !canForwardRecording(summary)) return;
+  list.actionError = null;
+  try {
+    await forwardRecording(String(summary.id || ''), summary);
+  } catch (err) {
+    list.actionError = errInfo(err);
+  }
+  paintList();
+}
+
+async function exportFromList(summary) {
+  if (!summary || isCaptureLocked()) return;
+  list.actionError = null;
+  try {
+    await exportMarkdownForRecording(String(summary.id || ''), { title: String(summary.title || ''), download: true });
+  } catch (err) {
+    list.actionError = errInfo(err);
+  }
+  paintList();
+}
+
+async function deleteFromList(id) {
+  const recId = String(id || '');
+  if (!recId || list.busyId) return;
+  const summary = summaryById(recId);
+  if (isCaptureLocked() || isBusyStatus(summary?.status)) {
+    list.actionError = { code: 'ALREADY_RUNNING', message: t('recording.list.captureLockNote') };
+    paintList();
+    return;
+  }
+  list.busyId = recId;
+  list.actionError = null;
+  try {
+    await deleteRecording(recId);
+    list.items = list.items.filter((r) => String(r?.id || '') !== recId);
+    list.menuId = '';
+    paintList();
+  } catch (err) {
+    list.actionError = errInfo(err);
+    paintList();
+  } finally {
+    list.busyId = '';
+  }
+}
+
 function paintList() {
   if (!listHost) return;
   const host = listHost.listBody;
+  listHost.listBody.classList.toggle('is-capture-locked', isCaptureLocked());
   if (list.loading && !list.items.length) {
     setHtmlTree(host, `<div class="rm-note">${escapeHtml(t('recording.list.loading'))}</div>`);
     return;
@@ -309,6 +550,7 @@ function paintList() {
     setHtmlTree(host, actionErr + `<div class="rm-note">${escapeHtml(t(emptyKey))}</div>` + vpRowHtml());
     return;
   }
+  if (list.menuId && !items.some((r) => String(r?.id || '') === list.menuId)) list.menuId = '';
   const today = [];
   const earlier = [];
   for (const it of items) (isTodayMs(it?.createdAtMs) ? today : earlier).push(it);
@@ -321,6 +563,7 @@ function paintList() {
   }
   html += vpRowHtml();
   setHtmlTree(host, html);
+  wireListRows();
 }
 
 function paintEngine() {
@@ -463,7 +706,23 @@ function captureBarHtml() {
 }
 
 function paintCapture() {
-  if (listHost && listHost.captureHost) setHtmlTree(listHost.captureHost, captureBarHtml());
+  const cp = list.capture;
+  if (listHost && listHost.captureHost) {
+    const lockNote = cp.active
+      ? `<div class="rm-lock-note" role="note">${statusIcon('lock', 14)}<span>${escapeHtml(t('recording.list.captureLockNote'))}</span></div>`
+      : '';
+    setHtmlTree(listHost.captureHost, captureBarHtml() + lockNote);
+  }
+  if (listHost && listHost.listBody) {
+    listHost.listBody.classList.toggle('is-capture-locked', isCaptureLocked());
+  }
+  if (cp.active) {
+    closeActiveSwipe();
+    if (list.menuId) {
+      list.menuId = '';
+      paintList();
+    }
+  }
   paintRecordBtn();
 }
 
@@ -471,14 +730,15 @@ function paintRecordBtn() {
   const btn = listHost && listHost.recordBtn;
   if (!btn) return;
   const cp = list.capture;
+  btn.hidden = cp.active || cp.busy;
   btn.setAttribute('aria-pressed', cp.active ? 'true' : 'false');
   btn.disabled = cp.busy || list.importing;
-  const label = cp.active ? t('recording.record.stopBtn') : t('recording.record.startBtn');
+  const label = t('recording.record.startBtn');
   btn.title = label;
   btn.setAttribute('aria-label', label);
-  if (btn.dataset.iconState !== (cp.active ? 'stop' : 'mic')) {
-    btn.dataset.iconState = cp.active ? 'stop' : 'mic';
-    setHtmlTree(btn, statusIcon(cp.active ? 'square' : 'mic', 18));
+  if (btn.dataset.iconState !== 'mic') {
+    btn.dataset.iconState = 'mic';
+    setHtmlTree(btn, `${statusIcon('mic', 18)}<span class="rm-fab-primary-label">${escapeHtml(label)}</span>`);
   }
 }
 
@@ -607,6 +867,15 @@ export function buildRecordingListFace(body, ctx) {
   const page = body.closest('.mobile-page');
   const root = document.createElement('div');
   root.className = 'rm-list';
+  // 长按原位菜单：点空白（列表外/页体/底栏任意处）收回。
+  const dismissInlineMenu = (ev) => {
+    if (!list.menuId) return;
+    const t = ev.target;
+    if (t instanceof Element && t.closest('.rm-inline-menu')) return;
+    list.menuId = '';
+    paintList();
+  };
+  document.addEventListener('pointerdown', dismissInlineMenu, true);
   const engineHost = document.createElement('div');
   engineHost.className = 'rm-engine-host';
   const projectRow = document.createElement('div');
@@ -640,26 +909,37 @@ export function buildRecordingListFace(body, ctx) {
   if (actionsHost) {
     const built = buildActionCapsule([
       { act: 'search', icon: 'search', label: t('recording.mobile.searchBtn') },
-      { act: 'record', icon: 'mic', label: t('recording.record.startBtn') },
       { act: 'import', icon: 'upload', label: t('recording.mobile.importBtn') },
     ]);
     capsule = built.cap;
     searchBtn = built.btns.search;
-    recordBtn = built.btns.record;
     importBtn = built.btns.import;
     searchBtn.setAttribute('aria-expanded', 'false');
-    recordBtn.setAttribute('aria-pressed', 'false');
     actionsHost.appendChild(capsule);
     actListener = (ev) => {
       const btn = ev.target instanceof Element ? ev.target.closest('[data-rm-act]') : null;
       if (!btn) return;
       const act = btn.getAttribute('data-rm-act');
       if (act === 'search') toggleSearch();
-      else if (act === 'record') toggleDirectRecording();
       else if (act === 'import') void pickAndImport();
     };
     capsule.addEventListener('click', actListener);
   }
+
+  // 底部居中悬浮「开始录音」主 FAB（作者 2026-12-19 14:13「居中悬浮吧」）。
+  const fabBtn = document.createElement('button');
+  fabBtn.type = 'button';
+  fabBtn.className = 'rm-fab-primary stand-fab--bc';
+  fabBtn.dataset.rmAct = 'record';
+  fabBtn.setAttribute('aria-pressed', 'false');
+  fabBtn.title = t('recording.record.startBtn');
+  fabBtn.setAttribute('aria-label', t('recording.record.startBtn'));
+  setHtmlTree(fabBtn, `${statusIcon('mic', 18)}<span class="rm-fab-primary-label">${escapeHtml(t('recording.record.startBtn'))}</span>`);
+  fabBtn.dataset.iconState = 'mic';
+  fabBtn.addEventListener('click', () => toggleDirectRecording());
+  if (page) page.appendChild(fabBtn);
+  else body.appendChild(fabBtn);
+  recordBtn = fabBtn;
 
   // 底部卡挂在 body 级（页面栈上下文 z=2 < 常驻 dock z=200）：fixed 幕布 + 底部卡
   // 才能压过 dock；离页时 syncRecordingMobileFaces 关掉。
@@ -669,7 +949,7 @@ export function buildRecordingListFace(body, ctx) {
 
   listHost = {
     page, engineHost, projectRow, projectHost, captureHost, searchRow, searchInput,
-    searchBtn, recordBtn, importBtn, listBody, sheetWrap,
+    searchBtn, recordBtn, importBtn, listBody, sheetWrap, fabBtn,
   };
 
   searchInput.addEventListener('input', () => {
@@ -684,6 +964,9 @@ export function buildRecordingListFace(body, ctx) {
   });
   root.addEventListener('click', onListClick);
   sheetWrap.addEventListener('click', onListClick);
+  sheetWrap.addEventListener('input', onListInput);
+  const scrollBox = page ? page.querySelector('.mobile-page-body') : null;
+  bindSwipeListContainer(scrollBox);
   wire();
   paintEngine();
   paintList();
@@ -696,10 +979,12 @@ export function buildRecordingListFace(body, ctx) {
     if (unsubscribe) { unsubscribe(); unsubscribe = null; }
     wired = false;
     window.removeEventListener('locale-changed', onLocaleChanged);
+    document.removeEventListener('pointerdown', dismissInlineMenu, true);
     stopCaptureClock();
     if (mobileProjectPicker) { try { mobileProjectPicker.destroy(); } catch { /* ignore */ } mobileProjectPicker = null; }
     root.remove();
     if (capsule) capsule.remove();
+    fabBtn.remove();
     sheetWrap.remove();
     listHost = null;
   };
@@ -720,9 +1005,30 @@ function toggleSearch(force) {
   }
 }
 
+function onListInput(ev) {
+  const target = ev.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  if (target.classList.contains('rm-sheet-name') && list.renameSheet) {
+    list.renameSheet.title = target.value;
+  }
+}
+
 function onListClick(ev) {
   const target = ev.target instanceof Element ? ev.target : null;
   if (!target) return;
+  const menuAct = target.closest('[data-rm-menu-act]');
+  if (menuAct) {
+    void handleInlineMenuAct(
+      menuAct.getAttribute('data-rm-menu-act') || '',
+      menuAct.getAttribute('data-rm-menu-id') || '',
+    );
+    return;
+  }
+  if (list.menuId && !target.closest('.rm-inline-menu')) {
+    list.menuId = '';
+    paintList();
+    return;
+  }
   const open = target.closest('[data-rm-open]');
   if (open) {
     openDetailFromList(open.getAttribute('data-rm-open') || '');
@@ -766,8 +1072,124 @@ function onListClick(ev) {
     nav.push('settings-recording-engines');
     return;
   }
-  if (kind === 'sheet-close') {
+  if (kind === 'sheet-close' || kind === 'sheet-cancel') {
     list.engineSheet = null;
+    list.renameSheet = null;
+    paintListSheet();
+    return;
+  }
+  if (kind === 'rename-save') {
+    void saveRenameSheet();
+  }
+}
+
+async function handleInlineMenuAct(kind, id) {
+  const summary = summaryById(id);
+  if (!summary || isCaptureLocked()) return;
+  const row = listHost?.listBody.querySelector(`[data-rm-row="${CSS.escape(id)}"]`) || null;
+  if (kind === 'rename') {
+    list.menuId = '';
+    paintList();
+    openRenameSheet(id, summary);
+    return;
+  }
+  if (kind === 'forward') {
+    if (!canForwardRecording(summary)) return;
+    list.menuId = '';
+    paintList();
+    await forwardFromList(summary);
+    return;
+  }
+  if (kind === 'export') {
+    list.menuId = '';
+    paintList();
+    await exportFromList(summary);
+    return;
+  }
+  if (kind === 'delete') {
+    list.menuId = '';
+    if (row) {
+      row.classList.remove('is-menu');
+      const menu = row.querySelector('.rm-inline-menu');
+      if (menu) menu.remove();
+      const rowAny = /** @type {any} */ (row);
+      if (typeof rowAny.__openSwipe === 'function') {
+        rowAny.__openSwipe();
+        if (typeof rowAny.__enterSwipeConfirm === 'function') rowAny.__enterSwipeConfirm();
+        return;
+      }
+    }
+    paintList();
+  }
+}
+
+/** 列表重命名底部卡（与 06a/06b 同一动作栏）。 */
+function renameSheetHtml() {
+  const sh = list.renameSheet;
+  if (!sh) return '';
+  const err = sh.error
+    ? `<div class="rm-note rm-note--err" role="alert">${escapeHtml(sh.error.code
+      ? (sh.error.code === 'TITLE_REQUIRED' ? String(sh.error.message || '') : t('recording.list.errorLine', { code: String(sh.error.code) }))
+      : String(sh.error.message || ''))}${sh.error.message && sh.error.code !== 'TITLE_REQUIRED' ? ` · ${escapeHtml(String(sh.error.message))}` : ''}</div>`
+    : '';
+  return `<div class="rm-sheet-scrim nf-glass-scrim" data-rm-act="sheet-close"></div>`
+    + `<div class="rm-sheet nf-glass" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('recording.rename.title'))}">`
+    + `<div class="rm-grab" aria-hidden="true"></div>`
+    + `<div class="rm-sheet-title">${escapeHtml(t('recording.rename.title'))}</div>`
+    + `<div class="rm-sheet-row rm-sheet-row--field">`
+    + `<input class="nf-field rm-sheet-name" type="text" value="${escapeHtml(String(sh.title || ''))}"`
+    + ` placeholder="${escapeHtml(t('recording.rename.placeholder'))}"`
+    + ` aria-label="${escapeHtml(t('recording.rename.title'))}" autocomplete="off" spellcheck="false">`
+    + `</div>`
+    + err
+    + `<div class="rm-sheet-actions">`
+    + `<button type="button" class="rm-sheet-act rm-sheet-act--secondary" data-rm-act="sheet-cancel">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
+    + `<button type="button" class="rm-sheet-act rm-sheet-act--primary" data-rm-act="rename-save"${sh.busy ? ' disabled' : ''}>${escapeHtml(t('recording.voiceprint.saveBtn'))}</button>`
+    + `</div>`
+    + `</div>`;
+}
+
+function openRenameSheet(id, summary) {
+  if (!id || isCaptureLocked()) return;
+  list.engineSheet = null;
+  list.renameSheet = { id: String(id), title: String(summary?.title || ''), busy: false, error: null };
+  paintListSheet();
+  requestAnimationFrame(() => {
+    const input = /** @type {HTMLInputElement|null} */ (listHost?.sheetWrap.querySelector('.rm-sheet-name') || null);
+    input?.focus();
+    input?.select();
+  });
+}
+
+async function saveRenameSheet() {
+  const sh = list.renameSheet;
+  if (!sh || sh.busy || !sh.id) return;
+  const input = /** @type {HTMLInputElement|null} */ (listHost?.sheetWrap.querySelector('.rm-sheet-name') || null);
+  if (input) sh.title = input.value;
+  const title = String(sh.title || '').trim();
+  if (!title) {
+    sh.error = { code: 'TITLE_REQUIRED', message: t('recording.rename.nameRequired') };
+    paintListSheet();
+    return;
+  }
+  sh.busy = true;
+  sh.error = null;
+  paintListSheet();
+  try {
+    const rec = await renameRecording(sh.id, title);
+    const patch = rec && typeof rec === 'object' ? rec : { id: sh.id, title };
+    list.items = list.items.map((r) => (String(r?.id || '') === sh.id ? { ...r, ...patch } : r));
+    if (detail.id === sh.id) {
+      if (detail.data) detail.data = { ...detail.data, ...patch };
+      if (detail.summary) detail.summary = { ...detail.summary, ...patch };
+      paintDetail();
+    }
+    list.renameSheet = null;
+    paintListSheet();
+    paintList();
+  } catch (err) {
+    sh.busy = false;
+    sh.error = errInfo(err);
     paintListSheet();
   }
 }
@@ -775,7 +1197,11 @@ function onListClick(ev) {
 async function pickEngine(id) {
   if (!id || !list.engineSheet) return;
   const cur = list.engine;
-  if (String(cur.defaultEngineId || '') === id) return;
+  if (String(cur.defaultEngineId || '') === id) {
+    list.engineSheet = null;
+    paintListSheet();
+    return;
+  }
   const backup = String(cur.backupEngineId || '');
   list.engineSheet = { error: null };
   paintListSheet();
@@ -823,19 +1249,19 @@ function engineSheetHtml() {
     + `<span class="rm-sheet-item-name">${escapeHtml(t('recording.mobile.engineManage'))}</span>`
     + statusIcon('chevron-right', 16)
     + `</button>`
-    + `<div class="rm-sheet-foot">`
-    + `<div class="ds-btn-row">`
-    + `<button type="button" class="ds-btn-row__item" data-rm-act="sheet-close">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
-    + `</div>`
+    + `<div class="rm-sheet-actions">`
+    + `<button type="button" class="rm-sheet-act rm-sheet-act--secondary" data-rm-act="sheet-close">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
     + `</div>`
     + `</div>`;
 }
 
 function paintListSheet() {
   if (!listHost || !listHost.sheetWrap) return;
-  const open = !!list.engineSheet;
+  const renameOpen = !!list.renameSheet;
+  const engineOpen = !!list.engineSheet;
+  const open = renameOpen || engineOpen;
   listHost.sheetWrap.classList.toggle('is-open', open);
-  setHtmlTree(listHost.sheetWrap, open ? engineSheetHtml() : '');
+  setHtmlTree(listHost.sheetWrap, renameOpen ? renameSheetHtml() : (engineOpen ? engineSheetHtml() : ''));
 }
 
 // ── 详情页 ─────────────────────────────────────────────────────────────────
@@ -1134,16 +1560,6 @@ function turnHtml(b, idx, canSeek) {
     + `</span></div>`;
 }
 
-function actionsHtml(d) {
-  const st = recordStatusView(d);
-  // 导出 / 交给智能体 已在右上胶囊与右下主按钮上，行内只留重试与删除；进行中由主按钮负责取消。
-  if (st.running) return '';
-  const btn = (act, label) => `<button type="button" class="ds-btn-row__item" data-rm-act="${act}">${escapeHtml(label)}</button>`;
-  const buttons = btn('retry', t('recording.doc.retryBtn'))
-    + btn('delete', detail.deleteArmed ? t('recording.doc.deleteConfirmBtn') : t('recording.doc.deleteBtn'));
-  return `<div class="ds-btn-row rm-actions" role="group" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">${buttons}</div>`;
-}
-
 function statusBlockHtml(d) {
   const st = recordStatusView(d);
   const pv = progressView(d);
@@ -1183,7 +1599,6 @@ function detailHtml() {
     if (hasPlayer(d)) parts.push(`<div class="rm-player" role="group" data-rm-player>${playerInnerHtml(d)}</div>`);
     parts.push(chipsHtml(d));
     if (detail.findOpen) parts.push(findRowHtml());
-    parts.push(actionsHtml(d));
     if (detail.actionError) {
       const line = detail.actionError.code
         ? `${t('recording.list.errorLine', { code: String(detail.actionError.code) })}${detail.actionError.message ? ` · ${detail.actionError.message}` : ''}`
@@ -1222,19 +1637,23 @@ export function buildRecordingDetailFace(body, ctx) {
   }
 
   const fabbar = document.createElement('div');
-  fabbar.className = 'rm-fabbar';
+  fabbar.className = 'rm-fabbar stand-fab-group is-pill action-pill-group stand-fab-group--br';
+  fabbar.setAttribute('role', 'group');
+  fabbar.setAttribute('aria-label', t('recording.doc.actionsLabel'));
   fabbar.hidden = true;
   const fabSearch = document.createElement('button');
   fabSearch.type = 'button';
-  fabSearch.className = 'rm-fab-search g2-fab nf-glass';
+  fabSearch.className = 'stand-fab-pill-btn';
   fabSearch.dataset.rmAct = 'find';
   fabSearch.title = t('recording.mobile.findBtn');
   fabSearch.setAttribute('aria-label', t('recording.mobile.findBtn'));
   fabSearch.setAttribute('aria-pressed', 'false');
-  setHtmlTree(fabSearch, statusIcon('search', 20));
+  setHtmlTree(fabSearch, statusIcon('search', 18));
   const fabPrimary = document.createElement('button');
   fabPrimary.type = 'button';
-  fabPrimary.className = 'rm-fab-primary';
+  // 统一转发按钮标准（作者 2026-12-19 10:48 裁定②）：圆按钮、只有图标、不带文字；
+  // 几何/材质/主色走共享 `.g2-fab.ui-fab-primary`（glass.css + ui-kit.css 单源）。
+  fabPrimary.className = 'rm-fab-primary g2-fab ui-fab-primary';
   fabPrimary.dataset.rmAct = 'primary';
   fabbar.append(fabSearch, fabPrimary);
   if (page) page.appendChild(fabbar);
@@ -1297,14 +1716,15 @@ function paintDetailChrome() {
   detailHost.fabSearch.setAttribute('aria-pressed', detail.findOpen && showFind ? 'true' : 'false');
   detailHost.fabPrimary.hidden = !showPrimary;
   const primaryLabel = st.running ? t('recording.doc.cancelBtn') : t('recording.doc.forwardBtn');
-  const primaryIcon = st.running ? 'x' : 'forward';
-  const sig = `${primaryLabel}|${primaryIcon}`;
+  // 圆按钮只有图标（作者 2026-12-19 10:48 裁定②）：转发图标 = forwardIcon.js 单源；
+  // 运行态仍是取消 ×。可见文字不再渲染，语义只进 title/aria-label。
+  const primaryIconHtml = st.running ? statusIcon('x', 18) : FORWARD_ICON;
+  detailHost.fabPrimary.title = primaryLabel;
+  detailHost.fabPrimary.setAttribute('aria-label', primaryLabel);
+  const sig = `${primaryLabel}|${st.running ? 'x' : 'forward'}`;
   if (detailHost.fabPrimary.dataset.sig !== sig) {
     detailHost.fabPrimary.dataset.sig = sig;
-    setHtmlTree(
-      detailHost.fabPrimary,
-      `${statusIcon(primaryIcon, 18)}<span class="rm-fab-primary-label">${escapeHtml(primaryLabel)}</span>`,
-    );
+    setHtmlTree(detailHost.fabPrimary, primaryIconHtml);
   }
 }
 
@@ -1355,9 +1775,9 @@ function sheetHtml() {
     const text = ev.through ? String(sh.error.message || '') : t(ev.titleKey);
     html += `<div class="rm-note rm-note--err" role="alert">${escapeHtml(text)}${!ev.through && sh.error.message ? ` · ${escapeHtml(String(sh.error.message))}` : ''}</div>`;
   }
-  html += `<div class="ds-btn-row rm-sheet-actions">`
-    + `<button type="button" class="ds-btn-row__item" data-rm-act="sheet-cancel">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
-    + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rm-act="sheet-save"${sh.busy ? ' disabled' : ''}>${escapeHtml(t('recording.voiceprint.saveBtn'))}</button>`
+  html += `<div class="rm-sheet-actions">`
+    + `<button type="button" class="rm-sheet-act rm-sheet-act--secondary" data-rm-act="sheet-cancel">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
+    + `<button type="button" class="rm-sheet-act rm-sheet-act--primary" data-rm-act="sheet-save"${sh.busy ? ' disabled' : ''}>${escapeHtml(t('recording.voiceprint.saveBtn'))}</button>`
     + `</div></div>`;
   return html;
 }

@@ -37,6 +37,7 @@
 // 一个，落位公式也只有一式。
 
 import { t } from './i18n.js';
+import { resolveBottomFloatAnchor } from './bottomFloatLayer.js';
 
 /**
  * 拐点阈值（px，距底距离）。取值依据 = 主会话**实测**的单行消息行距
@@ -123,7 +124,8 @@ export function createScrollPill(opts) {
    *  （offsetParent 与桌面不同），几何一律按**视口矩形**反算，两侧同一公式。 */
   function park() {
     const box = (el.offsetParent || host).getBoundingClientRect();
-    const refEl = anchor ? anchor() : null;
+    // 与底部悬浮层统一算位：同宿主有多选转发悬浮钮组在场时让位到它上方（同一算式）。
+    const refEl = resolveBottomFloatAnchor(host, anchor);
     const top = refEl ? refEl.getBoundingClientRect().top : box.bottom;
     el.style.bottom = `${Math.max(0, Math.round(box.bottom - top + gap))}px`;
   }
@@ -272,4 +274,13 @@ export function createScrollPill(opts) {
   };
   livePills.add(api);
   return api;
+}
+
+// 底部悬浮层占用变化（多选悬浮钮进场/退场）时，重新落位当前可见的胶囊。
+if (typeof document !== 'undefined') {
+  document.addEventListener('nf:bottom-float-changed', () => {
+    for (const p of livePills) {
+      try { p.refresh(); } catch { /* noop */ }
+    }
+  });
 }

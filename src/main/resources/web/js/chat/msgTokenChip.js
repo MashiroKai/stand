@@ -28,6 +28,8 @@ import { formatFooterTime } from '../timeFormat.js';
 // 渠道来源注记剥离单点（msgchip-provenance 批 2026-11-01）：牌窗与主会话气泡共用
 // 同一实现——判据按位置+结构（渠道前缀有固定位置与固定模板），绝不按关键词。
 import { stripChannelProvenance } from '../channelProvenance.js';
+import { renderMarkdownWithMath } from '../utils.js';
+import { setHtmlTree } from '../dom.js';
 
 // ── 语法面 ──────────────────────────────────────────────────────────────────
 
@@ -236,6 +238,7 @@ function renderPopBody(data) {
   if (!body) return;
   if (!data || typeof data.text !== 'string') {
     popEl.dataset.state = 'miss';
+    body.classList.remove('md-body');
     body.textContent = t('chat.msgTokenUnreachable');
     body.classList.add('msg-token-pop-miss');
     if (toggleBtn) toggleBtn.hidden = true;
@@ -249,7 +252,9 @@ function renderPopBody(data) {
   // 附件路径指针行一律剥除（单点实现 channelProvenance.stripChannelProvenance，判据 =
   // 位置+结构，正文里作者自己写的同类句子原样保留）。附件另起一条简短指示，不塞路径。
   const stripped = stripChannelProvenance(data.text);
-  body.textContent = stripped.text;
+  // md-render-surfaces 批（2026-12-19）：消息正文 = markdown 源文本 ⇒ 共享渲染腿。
+  body.classList.add('md-body');
+  setHtmlTree(body, renderMarkdownWithMath(stripped.text, true));
   // 附件指示（独立节点，在正文之外 ⇒ body.textContent 仍是纯正文，牌窗不出现路径噪声）。
   let attachNote = popEl.querySelector('.msg-token-pop-attach');
   if (stripped.attachments > 0) {

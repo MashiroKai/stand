@@ -11,6 +11,7 @@
 
 import { EVENTS } from '../events.js';
 import { uiBridge } from '../state.js';
+import { resolveBotAvatar } from '../botAvatar.js';
 
 // P2-4 cycle cut：Bot store 读写经 state.js 的 uiBridge accessor（botMode 注册），
 // 本模块不再静态 import botMode.js（避免 botMode ↔ botIdentityPill 循环依赖）。
@@ -24,13 +25,6 @@ function getBotBySessionId(sessionId, botId = null) {
 
 function ensureBotsLoaded() {
   return uiBridge.ensureBotsLoaded ? uiBridge.ensureBotsLoaded() : Promise.resolve([]);
-}
-
-function renderBotAvatarNode(botOrAvatar, size = 36) {
-  if (uiBridge.renderBotAvatarNode) return uiBridge.renderBotAvatarNode(botOrAvatar, size);
-  const el = document.createElement('span');
-  el.className = 'bot-avatar-fallback';
-  return el;
 }
 
 const ATTR_PILL = 'data-bot-identity-pill';
@@ -134,19 +128,22 @@ export function resolveBotDisplayName(botId, fallbackName = '') {
  * @returns {HTMLElement|SVGElement}
  */
 export function renderBotAvatar(botIdOrObj, size = 36, fallback = {}) {
+  // 胶囊/行内身份面 = 静态场景（动态头像取静态形象；无形象走上传图 → 身份标识）。
+  /** @type {import('../botAvatar.js').BotAvatarOptions} */
+  const opts = { mode: 'static', size, surface: 'bot-identity-pill' };
   if (typeof botIdOrObj === 'string') {
     const resolved = resolveBotIdentity(botIdOrObj, fallback);
-    return renderBotAvatarNode(resolved, size);
+    return resolveBotAvatar(resolved, opts);
   }
   if (botIdOrObj && typeof botIdOrObj === 'object') {
     const id = botIdOrObj.id || botIdOrObj.botId || '';
     if (id) {
       const resolved = resolveBotIdentity(id, { ...botIdOrObj, ...fallback });
-      return renderBotAvatarNode(resolved, size);
+      return resolveBotAvatar(resolved, opts);
     }
-    return renderBotAvatarNode(botIdOrObj, size);
+    return resolveBotAvatar(botIdOrObj, opts);
   }
-  return renderBotAvatarNode(fallback || null, size);
+  return resolveBotAvatar(fallback || null, opts);
 }
 
 function applyPillState(el) {
@@ -173,7 +170,7 @@ function applyPillState(el) {
     }
     avWrap.style.width = `${size}px`;
     avWrap.style.height = `${size}px`;
-    avWrap.replaceChildren(renderBotAvatarNode(resolved, size));
+    avWrap.replaceChildren(resolveBotAvatar(resolved, { mode: 'static', size, surface: 'bot-identity-pill' }));
   }
 
   if (showName) {

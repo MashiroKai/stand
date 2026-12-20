@@ -10,6 +10,8 @@ import { t } from './i18n.js';
 import { createUiCloseButton } from './uiKit.js';
 import { createBotIdentityPill } from './components/botIdentityPill.js';
 import { getDeviceRosterSnapshot } from './deviceRoster.js';
+import { renderMarkdownWithMath } from './utils.js';
+import { setHtmlTree } from './dom.js';
 
 // 设备 token 形状（36 位 GUID / 无连字符 32 位 hex）：用户视角不需要看到它，
 // 只有解析不出设备名时才允许省略整段（作者令 2026-12-12「关联项目的时候用户的
@@ -205,7 +207,16 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
       if (active?.card !== card) return;
       currentData = data;
       heading.textContent = data.title || '词条';
-      summary.textContent = data.summary || '';
+      // md-render-surfaces 批（2026-12-19）：正文来自模型（选区解释）或 markdown 源
+      // （词条定义 / 文档提要）时走全站唯一渲染腿 renderMarkdownWithMath（含净化），
+      // 不再用 textContent 把标题/列表/表格/代码块压成纯文本。纯 UI 文案保持纯文本。
+      if (data.summaryMarkdown === true) {
+        summary.classList.add('md-body');
+        setHtmlTree(summary, renderMarkdownWithMath(data.summary || '', true));
+      } else {
+        summary.classList.remove('md-body');
+        summary.textContent = data.summary || '';
+      }
       summary.classList.toggle('document-term-empty', Boolean(data.empty));
       metadata.textContent = data.metadata || '';
       metadata.hidden = !data.metadata;
@@ -352,10 +363,13 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     // 提要顺序的服务端读序已经在 payload 里落定（summarySource 显式回报来源）；
     // 没有提要 = 可读空态 + 具名缺哪个字段，绝不画纯空白。
     if (meta.summary) {
-      summary.textContent = meta.summary;
+      // 文档提要 = vault markdown 源文本（frontmatter summary / reader-summary 段）⇒ 渲染。
+      summary.classList.add('md-body');
+      setHtmlTree(summary, renderMarkdownWithMath(String(meta.summary), true));
       summary.dataset.summarySource = meta.summarySource || 'frontmatter';
       summary.title = meta.summary;
     } else {
+      summary.classList.remove('md-body');
       summary.textContent = '此文档暂无提要：frontmatter 未写 summary:，正文也没有 <!-- reader-summary --> 标记。';
       summary.classList.add('document-term-empty');
       summary.dataset.cvHint = 'empty';

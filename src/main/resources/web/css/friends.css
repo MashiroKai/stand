@@ -58,9 +58,11 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
+/* 列表选中态（panel-spec §10）：比列表底色深一档的灰 = 行激活洗选令牌
+   --ds-row-active（= --color-frame-active，亮 #d8d9dd / 暗 #2a2d36）；
+   无边框、无加粗、无内阴影装饰；与 :hover（--glass-control-bg-hover）各自成立。 */
 .fm-row[aria-selected="true"] {
-  background: var(--color-frame-active);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+  background: var(--ds-row-active);
 }
 
 .fm-avatar {
@@ -737,7 +739,7 @@ button.fm-req-decline:focus-visible {
 }
 
 .fm-conv-row.is-pinned[aria-selected="true"] {
-  background: var(--color-frame-active);
+  background: var(--ds-row-active);
 }
 
 .fm-pin-indicator {
@@ -1417,32 +1419,20 @@ button.fm-req-decline:focus-visible {
   pointer-events: none;
 }
 
-/* 统一批 2026-12-14：h1-h3 / blockquote / hr / 行内 code / pre / code-block-wrap /
-   table 族收敛进 chat.css `.fm-msg-bubble` 变体（与 bot 气泡同一份规则），此处零副本；
-   保留的覆写只有适配层语义：正文字阶下限（Apple HIG 13px 档，bot 面是 hint 档）、
-   右缘模糊淡出、代码复制钮热区、KaTeX/mermaid 超宽横滚。 */
-.fm-msg-md code { font-size: var(--ds-fs-body); word-break: break-all; }
-.fm-msg-md pre {
-  font-size: var(--ds-fs-body);
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
-}
-.fm-msg-md pre code { font-size: var(--ds-fs-body); }
+/* 统一批 2026-12-14 + #5505 补批 2026-12-19：h1-h3 / blockquote / hr / 行内 code /
+   pre / code-block-wrap / table 族全部收敛进 chat.css `.fm-msg-bubble` 变体（与 bot
+   气泡同一份规则），此处零副本。#5505 补批删除了三处与 bot 面漂移的覆盖：
+   · 行内 code / pre / 表格的独立字阶（表格改为与正文同字号同行高；code 与 bot 同档）；
+   · pre 与 `.md-table-wrap` 的右缘 mask（18px 模糊淡出会被读成「内容被裁切」——
+     改为容器内横滚 + dom.js `nf-has-xscroll` 触发的 ↔ 徽标提示）；
+   · code 的 `word-break: break-all`（横滚容器内长行按原样滚动，不强制断词）。
+   保留的覆写只有适配层语义：代码复制钮热区、KaTeX/mermaid 超宽横滚。 */
 /* 复制按钮热区 ≥44×44（Apple HIG）：本体保持既有小钮视觉，::before 外扩命中盒。
    （hover:none 常显档 = chat.css `.code-copy-btn` 全局既有规则，此处不再复写。） */
 .fm-msg-md .code-copy-btn::before {
   content: '';
   position: absolute;
   inset: -12px -6px;
-}
-
-/* 表格：小屏横向滚动（作者令「不许挤成一团」）+ 右缘模糊淡出由 chat.css 既有
-   `.md-table-wrap` 几何承担（th/td 圆角/描边/换行档 = `.fm-msg-bubble th/td` 单点）；
-   本处只留字阶下限与淡出覆写。 */
-.fm-msg-md table { font-size: var(--ds-fs-body); }
-.fm-msg-md .md-table-wrap {
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
 }
 
 /* mermaid 占位：超宽同样横向滚动而不是撑破气泡。数学（KaTeX）块与 Canvas /
@@ -2125,6 +2115,14 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
    forward-generalize 批 1 · 作者 2026-12-12 裁定 3。 */
 .fm-flow.fm-select-mode .fm-msg,
 #chat.fm-select-mode > .row { max-width: 100%; width: 100%; padding-left: 30px; }
+/* 多选态滚动末端净空（作者 2026-12-19 10:48 裁定并入）：悬浮钮组浮在输入条上方，
+   滚动到底时最后一条必须完整落在钮组之上。`--fm-select-end-pad` 由 messageSelect.js
+   按钮组实测高（+ 8px 净空 + 8px 呼吸）写入滚动容器，退出即摘 ⇒ 只在多选态相加。
+   手机层由 mobileLayer.css 同名态规则按 `--mobile-scroll-end + var(...)` 覆盖。 */
+.fm-flow.fm-select-mode {
+  padding-bottom: calc(var(--ds-space-block-y) + var(--fm-select-end-pad, 0px));
+  scroll-padding-bottom: calc(var(--ds-space-block-y) + var(--fm-select-end-pad, 0px));
+}
 .fm-msg.fm-selecting,
 #chat > .row.fm-selecting { position: relative; }
 /* 🔴 「一次只留一个载面」在多选态的延伸：多选期间气泡左侧槽位归勾选面，
@@ -2152,10 +2150,26 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 .fm-msg-check svg { width: 12px; height: 12px; display: block; }
 /* 🔴 **D3（照案 · A 档）= sapphire 实心 + 白勾**：守「每视口至多一个彩色强调事件」
    （不引入第二处微信绿语义 ⇒ 绿仍专属发送键）。色值全部 = 既有 `--sapphire` token。 */
-.fm-msg.fm-selected .fm-msg-check {
+.fm-msg.fm-selected .fm-msg-check,
+#chat > .row.fm-selected .fm-msg-check {
   background: rgb(var(--sapphire));
   border-color: rgb(var(--sapphire));
   color: #fff;
+}
+/* 选中反馈（作者 2026-12-19 03:46 手机实拍：「首先是没有选中反馈」）：除勾选圆
+   实心对勾外，被选中的消息本体进入选中样式 —— 气泡 / 附件组加一圈 sapphire 描边
+   （现成强调 token；主会话 `.row` 与社媒 `.fm-msg` 同一条）。图片等无气泡的媒体行
+   以附件组 `.pop-group` 为描边面。 */
+.fm-msg.fm-selected .bubble,
+#chat > .row.fm-selected .bubble {
+  outline: 2px solid rgb(var(--sapphire));
+  outline-offset: 2px;
+}
+.fm-msg.fm-selected > .pop-group,
+#chat > .row.fm-selected > .pop-group {
+  border-radius: var(--ds-radius-card-lg);
+  outline: 2px solid rgb(var(--sapphire));
+  outline-offset: 2px;
 }
 .fm-msg-check:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
@@ -2181,51 +2195,27 @@ body.mobile-layer .fm-msg-check::after {
    静止抑制（mobileLayer.css「iOS 长按消息系统 callout 抑制」），手势中途零
    user-select / 类名翻转。 */
 
-/* 多选工具条：与输入条同族（发丝上边线 + 同一节奏），动作**等分**（`flex:1`）。
-   🔴 **D5（照案）仍在社媒窗生效**：计数落**窗头**（`.fm-modal-select-count`），底部条
-   只留动作 —— 一个宿主只有一处计数。
-   🔴 forward-generalize 批 1：动作从 3 项收到 **2 项**（转发 / 退出）。「逐条转发」并入
-   转发（C-2 载荷本身就是多条），「合并转发」从工具条上移到 C-2 确认卡的模式切换行
-   （`data-phase="2"`，批 2 落地）—— 动作条不再是「一半键是死的」形态。
-   主会话/Bot 窗没有多选窗头槽位 ⇒ 该宿主的计数落在工具条内 `.fm-select-count`
-   （`js/messageSelect.js` 的 `countHost` 缺省分支）—— 同样一处。 */
-.fm-select-bar {
-  padding: var(--ds-space-block-y) var(--ds-space-4) var(--ds-space-3);
-  border-top: 1px solid var(--glass-etched-border);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted, #888);
-}
+/* 多选转发悬浮钮组（作者 2026-12-19 03:46 手机实拍：「操作控件改悬浮按钮…可以与
+   回到底部那个胶囊冲突重叠，可以用悬浮按钮的设计去做」）：
+   原压在输入框上方的整宽动作条退役，改为与发送圆钮/「交给智能体」浮钮同族的圆钮组
+   （.g2-fab：形状/材质/尺寸/按下反馈全取 glass.css 单源）。落位由 `js/messageSelect.js`
+   经底部悬浮层统一算式（`js/bottomFloatLayer.js`：参照输入条顶缘之上 + 净空）内联写入，
+   与「回到底部」胶囊同一套排布规则（转发态下胶囊让位到钮组上方，零重叠）。
+   计数：窗头 `.fm-modal-select-count` 照旧（社媒窗），转发钮上的角标（标准计数角标类
+   `.nf-count-badge`，视觉由 design-system.css + stand-tokens 单源承载）随点选即时变化
+   （主会话/Bot 窗没有窗头槽位时它是唯一计数落点）。 */
+.fm-select-bar { pointer-events: none; }
 .fm-select-bar:not([hidden]) { display: flex; align-items: center; gap: var(--ds-space-2); }
-/* 🔴 计数件**整个从底部条撤除**（D5）：宿主 = 窗头 `.fm-modal-select-count`，
-   底部条内**零** `.fm-select-count` 节点 ⇒ 此处**不保留**旧选择器规则（留则成死规则：
-   没有任何 DOM 命中它，且会误导「计数还在条里、只是被藏起来」）。`modalEls.selectCount`
-   的落点已随迁到窗头宿主（`messages.js` 的 `selectCount`），语义不变。 */
-.fm-select-act,
-.fm-select-exit {
-  flex: 1;
-  font-family: inherit;
-  font-size: var(--ds-fs-hint);
-  font-weight: 500;
-  padding: var(--ds-space-2) 14px;
-  border-radius: var(--ds-radius-button);
-  border: 1px solid var(--glass-etched-border);
-  background: transparent;
-  color: var(--color-text);
-  cursor: pointer;
+.fm-select-bar > .g2-fab { pointer-events: auto; }
+.fm-select-bar .fm-select-forward { position: relative; }
+/* 转发主钮：有选中条目时取 sapphire 实底 + 白图标（与「交给智能体」主浮钮同档；
+   0 选禁用时退回 .g2-fab:disabled 透明档）。不覆写 box-shadow / backdrop-filter
+   （材质仍由 glass.css .g2-fab 单源给）。 */
+.fm-select-bar .fm-select-forward.g2-fab:not(:disabled) {
+  background: rgb(var(--sapphire));
+  border-color: rgb(var(--sapphire));
+  color: var(--ctl-send-ink, #fff);
 }
-.fm-select-act:hover:not(:disabled),
-.fm-select-exit:hover { background: var(--color-frame-hover); }
-.fm-select-act:disabled { opacity: 0.4; cursor: not-allowed; }
-.fm-select-count {
-  flex: 0 0 auto;
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted, #888);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.fm-select-act:focus-visible,
-.fm-select-exit:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
-
 /* Input bar ── 悬浮毛玻璃条（contact-panel-unify 链 · 作者令 2026-11-06：
    「输入框：同样采用悬浮、毛玻璃半透明、带大圆角的设计」）─────────────────────
    与主会话 `#input-bar` **同一套 —— 现在是真的同一份定义**（composer 统一批
@@ -3490,8 +3480,9 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #searc
   flex-direction: column;
   gap: 2px;
   padding: 8px 12px;
-  border-radius: var(--ds-radius-card, 12px);
-  background: var(--color-surface, var(--ds-bg-elev, rgba(127, 127, 127, 0.08)));
+  /* 原 --ds-radius-card 系 base 583687ec9 的未定义令牌名（家族是 -sm/-lg/-md）；12px 活令牌 = --ds-radius-xl（条状容器档），渲染同值。 */
+  border-radius: var(--ds-radius-xl);
+  background: var(--color-surface, rgba(127, 127, 127, 0.08));
   border: 1px solid var(--color-border, rgba(127, 127, 127, 0.22));
   font-size: var(--ds-fs-hint, 12px);
   line-height: 1.5;

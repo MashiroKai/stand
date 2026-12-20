@@ -659,7 +659,7 @@ body.mobile-layer .mobile-page {
 }
 /* ① 底右悬浮钮页：浮钮出现即自动加一层钮带（项名 = 页内真实的浮钮类，
    不枚举页 id —— 新页接同族钮类即自动纳入）。 */
-body.mobile-layer .mobile-page:has(:is(.ta-fab, .ta-quick-fab, .tfl-fab-add, .reminder-fab-add, .proj-create-fab, [data-plugins-add], .stand-fab--bl, .stand-fab--br, .stand-fab-group--bl, .stand-fab-group--br):not([hidden])) {
+body.mobile-layer .mobile-page:has(:is(.ta-fab, .ta-quick-fab, .tfl-fab-add, .reminder-fab-add, .proj-create-fab, [data-plugins-add], .stand-fab--bl, .stand-fab--bc, .stand-fab--br, .stand-fab-group--bl, .stand-fab-group--bc, .stand-fab-group--br):not([hidden])) {
   --mobile-fab-layer: var(--mpage-fab-clearance);
 }
 /* ② 会话页：输入条浮在 dock 之上（另一件浮件，另占一条带）⇒ 末端净空再叠
@@ -1157,12 +1157,10 @@ body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-bubble { o
 /* 正文 markdown 面（fm-md-social 批 · 2026-11-02）：手机层把**正文**字号提到 Apple
    正文档 —— 气泡里的 markdown 正文 = 用户真正要读的字，落 `--mfs-body`（17px）；
    纯文本腿 `.fm-msg-text`（无 md 语法）不在此列（本批不改既有纯文本排版）。
-   行内代码/代码块/表格同抬一档（13px → 15px，仍 ≥ footnote 13px 下限），
-   热区仍是 44×44（friends.css 的 ::before 外扩在手机层同样生效）。 */
+   #5505 补批 2026-12-19：表格字号必须与正文一致（17px），代码/行内代码与 bot
+   气泡同档（共享 `chat.css` 元素族 + 手机层 `.bubble pre` 规则），因此旧
+   code/pre code/table 的 15px 覆盖整段删除。热区仍是 44×44。 */
 body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md { font-size: var(--mfs-body); }
-body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md code,
-body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md pre code { font-size: var(--mfs-sub); }
-body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md table { font-size: var(--mfs-sub); }
 body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-md .code-copy-btn {
   /* 触控档：常显 + 不小于 44 的可点面（本体 24 视觉 + ::before 外扩到 44）。 */
   opacity: 1;
@@ -1305,12 +1303,15 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-quote-strip:not([hi
    多层叠放的高度计算不在本批引入（多选态与引用态同时出现属边角，且两者互不阻塞）。 */
 body.mobile-layer .mobile-page[data-page='conversation'] .fm-select-bar:not([hidden]) {
   position: absolute;
-  left: var(--dock-inset-x);
+  left: auto;
   right: var(--dock-inset-x);
   bottom: calc(var(--mobile-dock-clearance) + var(--mobile-composer-measured, 62px) + var(--ds-space-2, 8px));
   margin: 0;
-  z-index: 4;
-  border-radius: var(--ds-radius-input);
+  z-index: 24;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 /* 主会话 / Bot 窗（2026-12-15 手机端转发链路整改）：`#input-area` 是 bottom:0
    绝对层（含 dock 座位内距）⇒ 流内的 `.fm-select-bar` 落到 dock 之下，转发/退出
@@ -1319,18 +1320,15 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-select-bar:not([hid
    材质/圆角/描边取输入条同族玻璃单源 ⇒ 条在消息之上可读、两枚动作键可点。 */
 body.mobile-layer #main .fm-select-bar:not([hidden]) {
   position: absolute;
-  left: var(--dock-inset-x);
+  left: auto;
   right: var(--dock-inset-x);
-  bottom: calc(var(--mobile-main-composer-measured, 128px) + var(--ds-space-2, 8px));
+  bottom: calc(var(--mobile-main-composer-measured, calc(var(--mobile-dock-clearance) + 72px)) + var(--ds-space-2, 8px));
   margin: 0;
-  z-index: 4;
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border: 1px solid var(--ds-border, var(--color-frame-border));
-  border-top: 1px solid var(--ds-border, var(--color-frame-border));
-  border-radius: var(--ds-radius-input);
-  background: var(--ds-surface, var(--color-surface));
-  box-shadow: var(--ds-shadow-pop);
-  color: var(--color-text);
+  z-index: 24;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 /* 玻璃 backdrop 捕获修复（浮层三件批实测）：`overflow: hidden` 的祖先会把
    `backdrop-filter` 的取材截断到该祖先自己的底面上（实测：输入条玻璃带在
@@ -1344,6 +1342,13 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-modal {
 body.mobile-layer .mobile-page[data-page='conversation'] .fm-flow {
   padding-bottom: var(--mobile-scroll-end);
   scroll-padding-bottom: var(--mobile-scroll-end);
+}
+/* 多选态滚动末端净空（作者 2026-12-19 10:48）：悬浮钮组在输入条之上另占一条带
+   （`--fm-select-end-pad` 由 messageSelect.js 实测钮组足迹写入滚动容器），滚动到底时
+   最后一条要落在钮组之上 ⇒ 在单源 `--mobile-scroll-end` 之上相加，退出即复原。 */
+body.mobile-layer .mobile-page[data-page='conversation'] .fm-flow.fm-select-mode {
+  padding-bottom: calc(var(--mobile-scroll-end) + var(--fm-select-end-pad, 0px));
+  scroll-padding-bottom: calc(var(--mobile-scroll-end) + var(--fm-select-end-pad, 0px));
 }
 
 /* ═══ 设置页顶栏悬空批（作者令 2026-11-18 16:36 第②条）══════════════════════
@@ -4539,15 +4544,16 @@ body.mobile-layer .nf-anchor-menu {
   left: 0;
   width: max-content;
   max-width: calc(100vw - 16px);
-  /* 2026-12-15 手机端转发链路整改（作者令：长按菜单做小一点，风格与 Canvas 合并
-     按钮/胶囊组一致）：材质 = Canvas 胶囊组共享的玻璃单源（--fab-glass-bg /
-     --nf-glass-input-filter / --fab-glass-border / --btn-shadow），几何 =
-     --ds-radius-pill 胶囊，内距收小（5px）。 */
+  /* 2026-12-19 15:03 作者令（下拉弹窗里的按钮设计必须符合按钮设计标准）：
+     外壳材质沿用 Canvas 胶囊组共享玻璃单源（--fab-glass-bg / --nf-glass-input-filter /
+     --fab-glass-border / --btn-shadow）；内容改为**竖排 UI Kit 标准菜单按钮**
+     （.ui-btn.ui-btn-menu，createUiButton({ variant:'menu' })），外壳圆角随圆角菜单
+     面板档 --ds-radius-card-md；旧 54px 横向格阵 + 自写 active 底整块退役。 */
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   border: 1px solid var(--fab-glass-border, var(--glass-border));
-  border-radius: var(--ds-radius-pill);
+  border-radius: var(--ds-radius-card-md, 14px);
   box-shadow: var(--btn-shadow);
-  padding: 5px;
+  padding: 6px;
   color: var(--color-frame-text, var(--color-text));
   z-index: 330;
   animation: nf-anchor-pop 0.14s ease-out;
@@ -4556,18 +4562,14 @@ body.mobile-layer .nf-anchor-menu {
   user-select: none;
   -webkit-touch-callout: none;
 }
-/* 网格与滚动在内层（外层零裁剪——::after 尾半出框才可见，见 showAnchoredMenu
-   注释；max-height 同步下移：100vh-88px 减外层上下 padding）。
-   终审作者令 2026-12-14 09:54 裁定 2：横排一格一项、菜单宽度随内容收窄——
-   列数随项数（auto-flow column + auto-columns），不再声明 5 列定宽。
-   2026-12-15：列宽 64 → 54（菜单整体收小，5 项仍在 390 视口内单行）。 */
+/* 内层承载滚动（外层零裁剪——::after 尾半出框才可见，见 showAnchoredMenu 注释）：
+   竖排标准菜单键列表（flex column），max-height 预留手机顶带让位。 */
 body.mobile-layer .nf-anchor-menu .nf-anchor-scroll {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: min(54px, calc((100vw - 36px) / 5));
-  justify-content: center;
-  align-content: start;
-  max-height: calc(100vh - 100px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  max-height: calc(100vh - 148px);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -4585,12 +4587,12 @@ body.mobile-layer .nf-anchor-menu::after {
   content: '';
   position: absolute;
   width: 12px;
-  height: 12px;
+  aspect-ratio: 1;
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   border-radius: var(--ds-radius-thin);
   transform: rotate(45deg);
   left: var(--nf-tail-x, 50%);
-  margin-left: -6px; overflow-y: auto;
+  margin-left: -6px;
 }
 body.mobile-layer .nf-anchor-menu:not(.nf-anchor-below)::after {
   top: calc(100% - 6px);
@@ -4598,42 +4600,27 @@ body.mobile-layer .nf-anchor-menu:not(.nf-anchor-below)::after {
 body.mobile-layer .nf-anchor-menu.nf-anchor-below::after {
   top: -6px;
 }
-/* 网格行间细分隔线（>5 项时 JS 渲染 .nf-anchor-cut）与通栏标题。 */
+/* 项间细分隔线（>5 项时 JS 渲染 .nf-anchor-cut）与通栏标题。 */
 body.mobile-layer .nf-anchor-menu .nf-anchor-cut {
-  grid-column: 1 / -1;
   height: 1px;
   border-radius: var(--ds-radius-thin);
   margin: 2px 8px;
   background: var(--ds-border);
 }
 body.mobile-layer .nf-anchor-menu .nf-anchor-head {
-  grid-column: 1 / -1;
   padding: 4px 8px 2px;
   font-size: var(--mfs-min, 13px);
   color: var(--color-frame-text-muted, var(--color-text-dim));
 }
-/* 项：图标上/文字下的微信式格；危险项沿用 --status-word 档——当前消息集合
-   无删除类破坏项，档位留给未来作者令。 */
-body.mobile-layer .nf-anchor-menu button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-height: var(--mtap, 44px);
-  padding: 5px 2px 6px;
-  border: none;
-  border-radius: var(--ds-radius-pill);
-  background: none;
-  color: inherit;
-  font-size: var(--ds-fs-hint, 12px);
-  text-align: center;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
+/* 项 = UI Kit 标准菜单键（.ui-btn.ui-btn-menu，六态/图标槽/字阶全在 ui-kit.css
+   + flatButtons.css；手机触击域 44px 由 ui-kit.css body.mobile-layer 覆盖给）。
+   旧的图标上/文字下 54px 格阵与自写 :active 底色随本批退役。 */
+body.mobile-layer .nf-anchor-menu .ui-btn.ui-btn-menu {
+  width: 100%;
+  justify-content: flex-start;
 }
-body.mobile-layer .nf-anchor-menu button:active {
-  background: var(--color-frame-hover);
+body.mobile-layer .nf-anchor-menu .ui-btn.ui-btn-menu.danger {
+  color: var(--status-word);
 }
 /* 焦点环只属于键盘（验收退回 ③ 2026-12-14）：开层落焦首项是脚本落焦，Chromium
    对脚本落焦一律命中 :focus-visible（真触腿实测同亮环），启发式不可依赖——
@@ -4641,9 +4628,6 @@ body.mobile-layer .nf-anchor-menu button:active {
    开层零环、键盘 Tab/方向键立刻恢复 UA 焦点环（可达性不回退）。 */
 body.mobile-layer .nf-anchor-menu.nf-anchor-keyless button {
   outline: none;
-}
-body.mobile-layer .nf-anchor-menu button.danger {
-  color: var(--status-word);
 }
 /* ── iOS 长按消息系统 callout 抑制（task#5171）───────────────────────────────
    长按消息文本会同时触发 iOS 原生 callout（拷贝/查询/分享）与自绘锚定浮层 ⇒
@@ -4656,31 +4640,6 @@ body.mobile-layer .nf-anchor-menu button.danger {
 body.mobile-layer .fm-flow,
 body.mobile-layer #chat {
   -webkit-touch-callout: none;
-}
-body.mobile-layer .nf-anchor-menu button .nf-anchor-ic {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 18px;
-}
-body.mobile-layer .nf-anchor-menu button .nf-anchor-ic svg {
-  width: 18px;
-  height: 18px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-body.mobile-layer .nf-anchor-menu button .nf-anchor-label {
-                                                   
-                                                        
-  overflow: hidden;
-  white-space: nowrap;
-  max-width: 100%;
-  line-height: 1.2;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
 }
 
 /* 词条点击提示保留为视口内小弹层；此处不得将它改回页面化全屏卡。 */

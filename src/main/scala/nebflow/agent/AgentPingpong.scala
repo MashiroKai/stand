@@ -326,7 +326,10 @@ private[agent] object AgentPingpong:
           .map(m => AgentModelConfig(preferred = Some(m)))
           .orElse(agentDef.model), // §B3：缺省与主腿同模型链；点名则钉死摘要模型
         // 与现行压缩轮同款 opt-out：server 端搜索永不进摘要请求（WebSearch P0 语义）
-        searchAllowed = false
+        searchAllowed = false,
+        // 辅腿统一入账（2026-12-19）：非流 send 的记账归属按调用方站点声明。
+        usageClass = Some(nebflow.core.ModelRoles.SmallLlmWire),
+        usageSiteId = Some("pingpong-shadow")
       )
 
       def parse(text: String) =

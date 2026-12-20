@@ -20,6 +20,10 @@ status: active
      - `botIdentityPillHtml(opts)` + `hydrateBotIdentityPills(root)`（模板字符串构造 + 挂载）
      - `resolveBotIdentity(botId, fallback)` / `resolveBotDisplayName(botId, fallbackName)` / `renderBotAvatar(botIdOrObj, size, fallback)`
    - **严禁**在业务模块中私自拼装 `.project-bot-badge`、`<img class="bg-task-bot-av">`、`<span class="bg-task-bot-dot">` 或复制 `renderLeafBotAvatar` 等第二套像素 SVG 渲染器。
+   - **头像来源（2026-12-19 动态头像统一）**：胶囊里的 Bot 头像不再自拼，统一经唯一解析器
+     `resolveBotAvatar(bot, { mode: 'static', size, surface: 'bot-identity-pill' })`
+     （`src/main/resources/web/js/botAvatar.js`，规范见 [[dynamic-avatar-spec]]）。动态头像（宠物）
+     > 上传头像 > Bot 身份标识像素 SVG，静态场景取 `static.png?v=<updatedAt>`。
 3. **全局零刷新联动**：
    - 统一组件自动订阅 `EVENTS.BOT_CACHE_UPDATED`、`EVENTS.BOT_LIST_CHANGED`、`EVENTS.BOT_DELETED`（及 WebSocket `botUpdated` 广播），任意 Bot 改名、换头像或列表更新时，页面上所有已挂载的 `[data-bot-identity-pill="1"]` 胶囊**无需刷新页面即同步更新**。
    - `botMode.js` 的 `syncUpdatedBotCache` 与 `syncBotModelInCache` 必须同时触发 `BOT_LIST_CHANGED` 与 `BOT_CACHE_UPDATED`，`botOnboardingCard.js` 保存后必须调用 `syncUpdatedBotCache`。

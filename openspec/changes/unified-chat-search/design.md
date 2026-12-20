@@ -183,14 +183,34 @@
 （`1bd3c54b0`，2026-11-16）、手机层默认首页改 `messages` 后 `[data-chrome="search"]` 被消息页搜索条
 遮挡（`d3b4044f7`，2026-12-08）。改夹具不改判据（仍要求首屏一页、逐段前进、翻到最早一条）。
 
-## 四批路线图（批2–批3 未落地）
+## 四批路线图（批2 最小重放，批3 未落地）
 
 - 批1（已落地）：身份锚 `mid` + 定位腿容差、唯一跳转腿 `revealLocator`、失败面收敛
-  （就地摊开完整原文）。回放水位列与索引行清理推迟（见 tasks.md 的批1 未做清单）。
-- 批2（统一检索面）：手机搜索页、桌面消息面板、`stand recall` 与聊天页放大镜共用同一
-  查询构造与结果形状（当前 Bot 腿已是索引腿，社交会话腿仍走 `/api/search/social`）。
+  （就地摊开完整原文）。
+- 批2（2026-12-20 最小重放）：检索面收敛（查询构造/命中形状单点）与实时行 `data-mid` 统一打标。
 - 批3（性能与体验）：命中计数/分页语义统一、归档命中的「跳到压缩前快照」只读视图、
   以及搜索结果面的空态/降级态一致性。
+
+## 批2 最小重放决定（2026-12-20）
+
+本次只重放仍缺且与当前基线兼容的三块，不回放已被后续裁定取代的功能：
+
+| 面 | 唯一出口 | 调用方 |
+| --- | --- | --- |
+| 浏览器查询构造 | `web/js/searchQuery.js#buildChatSearchParams/Url` | `chatSearch.js`、`socialSearchCore.js` |
+| 浏览器命中归一化 | `web/js/searchQuery.js#normalizeChatHit` | 同上 |
+| 应答体合法性判据 | `web/js/searchQuery.js#parseChatSearchBody` | 首屏、续取页与 Bot 索引腿 |
+| 服务端参数与游标 | `ChatSearchSurface#fromParamMap/encodeCursor/decodeCursor` | `ChatSearchRoutes` |
+| 服务端结果形状 | `ChatSearchSurface#hitJson/payloadJson` | `ChatSearchRoutes` |
+| 时间界解析 | `ChatSearchSurface#parseTimeBound` | `ChatHistorySearchCore` |
+| DOM 身份打标 | `web/js/messageIdentity.js#tagRowMid` | 历史回放腿与 `chat.js` 三类实时行 |
+
+- ~~`stand recall --chat`~~ —— **已被 2026-12-18 裁定③取代**，不新增 CLI 检索面。
+- ~~`sessions.ui_first_ts` 回放水位列及 `ReplayFloorSpec`~~ —— **已被 2026-12-18 裁定⑥取代**；
+  分段历史归档下，只按 `.ui.json` 窗口地板排除会误伤归档段命中，留待 B2/B3 以分段边界重新设计。
+
+实时行只在正文终态打标：`finishAi` / `finishAgent` 使用同一个终态时间戳，`renderUserBubble`
+在行装配后打标。tool/ask/system 等非承载行不打标，继续走既有定位兼容腿。
 
 ## 残留与未覆盖（诚实清单）
 

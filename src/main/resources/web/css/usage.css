@@ -112,6 +112,36 @@
 }
 .ud-card-sub .ud-sub-tag { white-space: nowrap; }
 .ud-trend { color: rgb(var(--sapphire) / 0.9); }
+/* 总计卡分列（token 记账完整性批 2026-12-19）：其中估算 / 失败尝试消耗（估算） */
+.ud-card-extra {
+  font-size: var(--ds-fs-hint);
+  line-height: 1.35;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: var(--ds-space-hair);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ud-measured-toggle.active {
+  color: rgb(var(--sapphire) / 0.95);
+  border-color: rgb(var(--sapphire) / 0.45);
+}
+.ud-est-badge {
+  display: inline-block;
+  margin-left: var(--ds-space-half);
+  padding: 0 5px;
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+  background: var(--color-surface-2, rgba(128, 128, 128, 0.12));
+  vertical-align: middle;
+}
+.ud-unreported {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
 
 /* ── Controls (v1.3: three independent groups) ───────────────────── */
 .ud-filters { display: flex; gap: var(--ds-space-1h); flex-shrink: 0; flex-wrap: wrap; }
@@ -463,16 +493,7 @@
   background: var(--glass-etched-bg);
 }
 .ud-bot-avatar img { display: block; object-fit: cover; aspect-ratio: 1 / 1; }
-.ud-bot-initial {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--ds-radius-pill);
-  background: rgb(var(--sapphire) / 0.8);
-  color: var(--color-text);
-  font-weight: 600;
-  line-height: 1;
-}
+.ud-bot-avatar svg { display: block; }
 .ud-keycell { min-width: 0; }
 .ud-keyrow { display: flex; align-items: center; gap: var(--ds-space-1h); min-width: 0; }
 .ud-keylabel { display: inline-flex; align-items: center; gap: var(--ds-space-1); min-width: 0; }

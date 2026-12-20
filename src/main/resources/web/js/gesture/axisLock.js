@@ -15,6 +15,16 @@
 // 位移是另一族（无触摸硬件抖动，纯手感偏差），指针类型 = mouse 时改用 24px 死区 +
 // 2 倍横竖比（= 只有**明显**的横向拖动才算滑），点击一律不吞。
 
+// 手机左缘返回热区与滑动行左缘忽略阈值共用本文件的常量来源（作者 2026-12-19
+// 录音列表手势 A 批：先对齐来源，不改现有手机左缘返回行为）。
+//   · EDGE_BACK_HOTSPOT_PX（40px）由 `mobileEdgeSwipeBack.js` 消费；
+//   · SWIPE_ROW_EDGE_IGNORE_PX（24px）由 `components/swipeActions.js` 消费。
+// 两者存在 24–40px 的重叠带：clientX <= 24 时滑动行不接管手势（留给左缘返回），
+// 24 < clientX <= 40 时两边都会看到 pointerdown —— 这是现状行为，本批只对齐常量
+// 来源并补回归用例，不改左缘返回与滑动行的判定阈值。
+export const EDGE_BACK_HOTSPOT_PX = 40;
+export const SWIPE_ROW_EDGE_IGNORE_PX = 24;
+
 export const HORIZONTAL_LOCK_PX = 10;
 export const VERTICAL_LOCK_PX = 12;
 export const HORIZONTAL_PRIORITY_RATIO = 0.75;

@@ -1,0 +1,516 @@
+// botAvatar.js — **Bot 头像唯一解析器**（2026-12-19 作者令：宠物头像 → 动态头像，所有展示面统一）。
+//
+// 全站任何展示 Bot 头像的地方都必须调用 `resolveBotAvatar(bot, opts)`；禁止各自取
+// `bot.avatarUrl` / 自建 `<img>` / 自画像素 SVG（`scripts/check-bot-avatar-source.mjs` 静态拦截）。
+//
+// 优先级（沿用产品现有行为，pet 优先于上传图）：
+//   1. 动态头像（`bot.pet` 合法 + 资源可取）：
+//      · 场景允许动画（`mode:'animated'`，或 `mode:'auto'` 且 size ≥ 24 且未 reduce-motion）
+//        → 动态精灵表 `/api/bots/<id>/pet/sheet.png?v=<updatedAt>`（九态实时切换）；
+//      · 静态场景（`mode:'static'`，或 `auto` 的小尺寸/降动效）→ 静态形象
+//        `/api/bots/<id>/pet/static.png?v=<updatedAt>`；旧 Bot 只有精灵表时回落取精灵表
+//        idle 首帧（同一 `?v=` 版本，静态不播）。
+//   2. 没有动态头像 → 上传头像 `bot.avatarUrl`（`/api/bots/...` 补 `?v=<updatedAt>` + 设备路由）。
+//   3. 都没有 → Bot 身份标识（像素 SVG `renderBotAvatarSvg(bot.avatar)`）；**不回落首字母**。
+//
+// 返回形状：同步返回可直接塞进 DOM 的 `HTMLElement`（首帧不等待网络：立即可见上传图或
+// 身份标识），解析到动态/静态形象后**就地替换**该节点（`replaceWith`）；任何一步失败
+// （无 pet / 网络错误 / 资源 404 / 节点已脱离文档）都保持原节点不动，绝不破图、不空白。
+//
+// 版本与缓存：`updatedAt` 是唯一版本键。`fetchBotPet(id, {version})` 按版本自愈（#5424
+// 修复：null 答案同样带版本，Bot 写回形象后版本变 ⇒ 强制重取）；所有资源 URL 带
+// `?v=<updatedAt>`，Bot 更新后静态形象与动态形象一起换版、旧 URL 缓存自然失效。
+//
+// 状态源（动态面实时动作）：复用既有会话状态单源 `sessionStatusSnapshot()`，经
+// `composerCapsules.petStateKeyForSession` 注入 `opts.getStateKey`；`syncPetAvatars()`
+// 由既有状态事件 / WS 帧驱动，不另造状态机。
+
+import {
+  fetchBotPet,
+  petSheetUrl,
+  petStaticUrl,
+  probePetSheetShared,
+  probePetStaticShared,
+  resolvePetAction,
+} from './petAssets.js';
+import { renderBotAvatarSvg } from './botAvatarMark.js';
+import { appendDeviceRouteQuery } from './deviceScope.js';
+
+/** @typedef {import('./petAssets.js').BotPetConfig} BotPetConfig */
+/** @typedef {import('./petAssets.js').PetAction} PetAction */
+/** @typedef {'auto'|'static'|'animated'} BotAvatarMode */
+
+/**
+ * @typedef {Object} BotAvatarOptions
+ * @property {BotAvatarMode} [mode='auto']   auto = 场景允许动画时动态，否则静态
+ * @property {number} [size=36]             头像槽位边长（px）
+ * @property {number} [tierSize]            分档输入（#5512）= 挂载槽位外径；缺省用 size 回落
+ * @property {() => string} [getStateKey]   动态面九态键来源（缺省恒 'idle'）
+ * @property {string} [surface]             展示面标识（写入 data-bot-avatar-surface，供盘点/门禁）
+ * @property {boolean} [keepImgFallback]    静态腿精灵回退时**保留既有 <img> 兜底**（资料卡头像环
+ *                                          等以 img 为契约的面：#5465 H1 标记走 img 清圆角；
+ *                                          缺省 false = 换成精灵表 idle 首帧 span）
+ * @property {string} [alt]                 图片 alt（缺省取 bot.name）
+ */
+
+/** `auto` 模式允许动画的最小槽位边长：行内小头像（@提及/胶囊 14–20px）用静态形象。 */
+export const AUTO_ANIMATE_MIN_SIZE = 24;
+
+/** @type {MediaQueryList} */
+const REDUCED = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-reduced-motion: reduce)')
+  : /** @type {any} */ ({ matches: false });
+
+/* ── 动态角色动画调度（全页面单 rAF；静态形象不入表） ───────────────────── */
+
+/**
+ * @typedef {Object} PetAvatarAnim
+ * @property {HTMLElement} el
+ * @property {BotPetConfig} pet
+ * @property {PetAction} action
+ * @property {string} stateKey
+ * @property {() => string} getStateKey
+ * @property {number} idx
+ * @property {number} acc
+ * @property {boolean} hold
+ * @property {number} fw
+ * @property {number} fh
+ */
+
+/** @type {Set<PetAvatarAnim>} */
+const active = new Set();
+let raf = 0;
+let lastTs = 0;
+
+/** @param {PetAvatarAnim} e */
+function paint(e) {
+  e.el.style.backgroundPosition = `${-e.idx * e.fw}px ${-e.action.row * e.fh}px`;
+}
+
+/** @param {PetAvatarAnim} e @returns {boolean} */
+function canAdvance(e) {
+  return !!e.action && e.action.count > 1 && !e.hold && !!e.el && e.el.isConnected;
+}
+
+function prune() {
+  for (const e of active) {
+    if (!e.el || !e.el.isConnected) active.delete(e);
+  }
+}
+
+function ensureLoop() {
+  if (raf || REDUCED.matches) return;
+  prune();
+  let any = false;
+  for (const e of active) {
+    if (canAdvance(e)) { any = true; break; }
+  }
+  if (!any) return;
+  lastTs = 0;
+  raf = requestAnimationFrame(step);
+}
+
+/** @param {PetAvatarAnim} e @param {number} dt */
+function advance(e, dt) {
+  const a = e.action;
+  if (!a || a.count <= 1 || e.hold) return;
+  e.acc += dt;
+  let changed = false;
+  let guard = 0;
+  while (e.acc >= a.frameMs && guard++ < 8) {
+    e.acc -= a.frameMs;
+    if (e.idx + 1 < a.count) {
+      e.idx += 1;
+      changed = true;
+    } else if (a.once) {
+      const idle = resolvePetAction(e.pet, 'idle');
+      if (idle && idle.name !== a.name) {
+        e.action = idle;
+        e.idx = 0;
+        e.acc = 0;
+        paint(e);
+        return;
+      }
+      e.hold = true;
+      e.acc = 0;
+      break;
+    } else {
+      e.idx = 0;
+      changed = true;
+    }
+  }
+  if (changed) paint(e);
+}
+
+/** @param {number} ts */
+function step(ts) {
+  raf = 0;
+  if (REDUCED.matches) {
+    lastTs = 0;
+    return;
+  }
+  const dt = lastTs ? Math.min(ts - lastTs, 250) : 16;
+  lastTs = ts;
+  let again = false;
+  for (const e of [...active]) {
+    if (!e.el || !e.el.isConnected) {
+      active.delete(e);
+      continue;
+    }
+    advance(e, dt);
+    if (canAdvance(e)) again = true;
+  }
+  if (again) raf = requestAnimationFrame(step);
+  else lastTs = 0;
+}
+
+/** @param {(() => string) | undefined} getStateKey @returns {string} */
+function safeKey(getStateKey) {
+  try {
+    const k = typeof getStateKey === 'function' ? getStateKey() : '';
+    return k ? String(k) : 'idle';
+  } catch {
+    return 'idle';
+  }
+}
+
+/** @param {PetAvatarAnim} e */
+function syncEntry(e) {
+  const key = safeKey(e.getStateKey);
+  if (key === e.stateKey) return;
+  e.stateKey = key;
+  const action = resolvePetAction(e.pet, key);
+  if (!action) return;
+  if (e.action && e.action.name === action.name && !e.hold) return;
+  e.action = action;
+  e.idx = 0;
+  e.acc = 0;
+  e.hold = false;
+  paint(e);
+  ensureLoop();
+}
+
+/** 重新对位全部在文档里的动态头像（既有状态事件 / WS 帧驱动；reduce-motion ⇒ no-op）。 */
+export function syncPetAvatars() {
+  if (REDUCED.matches) return;
+  prune();
+  for (const e of [...active]) syncEntry(e);
+}
+
+let reducedBound = false;
+function bindReducedMotion() {
+  if (reducedBound) return;
+  reducedBound = true;
+  if (!REDUCED || typeof REDUCED.addEventListener !== 'function') return;
+  REDUCED.addEventListener('change', () => {
+    if (REDUCED.matches) {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      lastTs = 0;
+      for (const e of active) {
+        const idle = resolvePetAction(e.pet, 'idle');
+        if (!idle) continue;
+        e.action = idle;
+        e.idx = 0;
+        e.acc = 0;
+        e.hold = true;
+        paint(e);
+      }
+    } else {
+      for (const e of active) e.stateKey = '';
+      syncPetAvatars();
+      ensureLoop();
+    }
+  });
+}
+
+/* ── 节点构造 ──────────────────────────────────────────────────────────── */
+
+/** @param {any} bot */
+function botIdOf(bot) {
+  if (!bot || typeof bot !== 'object') return '';
+  const raw = bot.id != null ? bot.id : bot.botId;
+  return (typeof raw === 'string' || typeof raw === 'number') ? String(raw).trim() : '';
+}
+
+/** 上传头像 URL（带版本 + 设备路由）。 @param {any} bot @returns {string} */
+function uploadedAvatarUrl(bot) {
+  const raw = bot && typeof bot.avatarUrl === 'string' ? bot.avatarUrl.trim() : '';
+  if (!raw) return '';
+  let src = raw;
+  const ver = bot && bot.updatedAt ? String(bot.updatedAt) : '';
+  if (ver && src.startsWith('/api/bots/') && !src.includes('v=')) {
+    src += (src.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(ver);
+  }
+  if (src.startsWith('/api/')) src = appendDeviceRouteQuery(src);
+  return src;
+}
+
+/** @param {any} bot @param {number} size @param {string} [alt] @param {(n: HTMLElement) => void} [onFallback] @returns {HTMLElement} */
+function buildUploadedAvatarEl(bot, size, alt, onFallback) {
+  const img = document.createElement('img');
+  img.className = 'bot-avatar-img';
+  img.src = uploadedAvatarUrl(bot);
+  img.alt = alt || ((bot && bot.name) ? String(bot.name) : 'Bot');
+  img.width = size;
+  img.height = size;
+  img.style.width = `${size}px`;
+  img.style.height = `${size}px`;
+  img.style.borderRadius = '50%';
+  img.style.objectFit = 'cover';
+  img.style.aspectRatio = '1 / 1';
+  img.style.display = 'block';
+  img.style.flexShrink = '0';
+  img.draggable = false;
+  // 上传图加载失败 ⇒ 身份标识（**不回落首字母**；动态/静态形象解析成功后也会就地替换）。
+  img.addEventListener('error', () => {
+    if (!img.isConnected) return;
+    const mark = buildIdentityMarkEl(bot, size, alt);
+    if (img.dataset.botAvatarSurface) mark.dataset.botAvatarSurface = img.dataset.botAvatarSurface;
+    img.replaceWith(mark);
+    if (onFallback) onFallback(mark);
+  }, { once: true });
+  return img;
+}
+
+/** 最终回落：Bot 身份标识像素 SVG（装饰性 aria-hidden；alt 语义挂包裹面）。 @param {any} bot @param {number} size @param {string} [_alt] 调用面传入的可读文本，仅用于未来包裹层挂载，SVG 本体保持 aria-hidden @returns {HTMLElement} */
+function buildIdentityMarkEl(bot, size, _alt) {
+  const avatarObj = bot && bot.avatar ? bot.avatar : (bot && (bot.pattern || bot.palette) ? bot : null);
+  return /** @type {any} */ (renderBotAvatarSvg(avatarObj, size));
+}
+
+/** 同步首帧节点：有上传图用上传图，否则身份标识。 @param {any} bot @param {number} size @param {string} [alt] @param {(n: HTMLElement) => void} [onFallback] */
+function buildFallbackEl(bot, size, alt, onFallback) {
+  const url = uploadedAvatarUrl(bot);
+  if (url) return buildUploadedAvatarEl(bot, size, alt, onFallback);
+  return buildIdentityMarkEl(bot, size, alt);
+}
+
+/**
+ * 尺寸分档判定（#5512，作者 2026-12-20 11:12 裁定；唯一档位边界落点；随动态头像统一
+ * 从 petAvatar.js 移入本文件，语义逐字不变）。
+ * 输入 = 头像挂载槽位边长（槽位外径优先，无槽位读数时用单帧盒边长回落）：
+ *   ≥40 full（H1 全参：双层贴身影 + 落地椭圆 + 浮起）；28–39 single（单层贴身影）；
+ *   24–27 faint（极淡单层，作者裁定 24 是极淡影不是无影）；≤23 none（不画影，
+ *   产品面即 ≤20 胶囊 / @提及）。
+ * 档位值写进节点的 data-pet-shadow 属性，CSS 端唯一分档落点在 botMode.css。
+ * @param {number} px 槽位/节点边长
+ * @returns {'full'|'single'|'faint'|'none'}
+ */
+export function petShadowTier(px) {
+  const v = Number(px);
+  if (!Number.isFinite(v) || v <= 0) return 'full';
+  if (v >= 40) return 'full';
+  if (v >= 28) return 'single';
+  if (v >= 24) return 'faint';
+  return 'none';
+}
+
+/**
+ * 动态精灵表节点（三件套：容器 + 剪影层 + 动画帧层；帧位移由 paint() 写帧层）。
+ * 贴身影画在剪影层（静态 idle 首帧 + brightness(0) + drop-shadow，botMode.css 分档
+ * 规则管剂量）——影恒定不随帧抖，动画帧层零 filter。
+ * @param {BotPetConfig} pet
+ * @param {string} url
+ * @param {number} size
+ * @param {number} [tierSize] 槽位边长（分档输入；缺省用 size 回落）
+ * @returns {HTMLElement} 容器（.bot-avatar-pet；帧层用 .bot-avatar-pet-frame 取）
+ */
+function buildPetEl(pet, url, size, tierSize) {
+  const s = Number.isFinite(size) && size > 0 ? Math.floor(size) : 36;
+  const el = document.createElement('span');
+  el.className = 'bot-avatar-pet';
+  el.setAttribute('aria-hidden', 'true');
+  el.dataset.petShadow = petShadowTier(Number(tierSize) > 0 ? Number(tierSize) : s);
+  el.style.width = `${s}px`;
+  el.style.height = `${s}px`;
+
+  // 剪影层（z 0）：静态 idle 首帧，影的唯一来源（恒定）。
+  const shadow = document.createElement('i');
+  shadow.className = 'bot-avatar-pet-shadow';
+  shadow.style.backgroundImage = `url("${url}")`;
+  shadow.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
+  const idle = resolvePetAction(pet, 'idle');
+  shadow.style.backgroundPosition = `0px ${-(idle ? idle.row : 0) * s}px`;
+
+  // 动画帧层（z 1）：paint() 写 backgroundPosition，零 filter。
+  const frame = document.createElement('i');
+  frame.className = 'bot-avatar-pet-frame';
+  frame.style.backgroundImage = `url("${url}")`;
+  frame.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
+
+  el.append(shadow, frame);
+  return el;
+}
+
+/**
+ * 静态形象节点（场景不允许动画时）：优先 `static.png`（静态形象），失败时由调用方
+ * 回落「精灵表 idle 首帧」——同为静态、同版本 URL。
+ * @param {string} url
+ * @param {number} size
+ * @param {string} [alt]
+ * @returns {HTMLImageElement}
+ */
+function buildStaticImgEl(url, size, alt) {
+  const img = document.createElement('img');
+  img.className = 'bot-avatar-img bot-avatar-static-img';
+  img.src = url;
+  img.alt = alt || 'Bot';
+  img.width = size;
+  img.height = size;
+  img.style.width = `${size}px`;
+  img.style.height = `${size}px`;
+  img.style.borderRadius = '50%';
+  img.style.objectFit = 'cover';
+  img.style.aspectRatio = '1 / 1';
+  img.style.display = 'block';
+  img.style.flexShrink = '0';
+  img.draggable = false;
+  return img;
+}
+
+/**
+ * 旧 Bot 静态兜底：从精灵表取 idle 首帧（同一 `?v=<updatedAt>`，静态不播）。
+ * @param {BotPetConfig} pet
+ * @param {string} sheetUrl
+ * @param {PetAction} idle
+ * @param {number} size
+ * @returns {HTMLElement}
+ */
+function buildStaticFrameEl(pet, sheetUrl, idle, size) {
+  const s = Number.isFinite(size) && size > 0 ? Math.floor(size) : 36;
+  const el = document.createElement('span');
+  el.className = 'bot-avatar-pet bot-avatar-pet-static';
+  el.setAttribute('aria-hidden', 'true');
+  el.style.width = `${s}px`;
+  el.style.height = `${s}px`;
+  el.style.backgroundImage = `url("${sheetUrl}")`;
+  el.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
+  el.style.backgroundPosition = `0px ${-idle.row * s}px`;
+  return el;
+}
+
+/** @param {BotAvatarMode} mode @param {number} size @returns {boolean} */
+function shouldAnimate(mode, size) {
+  if (mode === 'animated') return true;
+  if (mode === 'static') return false;
+  // auto：≥24 走精灵表三件套——reduce-motion 时帧层停在 idle 首帧、不进循环（upgrade
+  // 内部已处理），但剪影层的 H1 落地柔影是**静态装饰**，不能因 reduce 而消失
+  // （#5512/H1 口径；pet-avatar-h1-shadow.spec 的 reduce 用例即此契约）。更小尺寸
+  // 行内头像（≤23，档位 none）与显式 mode:'static' 走静态形象。
+  return size >= AUTO_ANIMATE_MIN_SIZE;
+}
+
+/**
+ * 解析并就地升级为动态头像 / 静态形象（异步；失败保持原节点不动）。
+ * @param {{ node: HTMLElement }} holder 已挂载的同步首帧节点（上传图或身份标识；上传图失败时由内部更新）
+ * @param {any} bot
+ * @param {string} id
+ * @param {number} size
+ * @param {BotAvatarMode} mode
+ * @param {BotAvatarOptions} opts
+ */
+async function upgrade(holder, bot, id, size, mode, opts) {
+  const ver = Number(bot.updatedAt) || 0;
+  const entry = await fetchBotPet(id, ver > 0 ? { version: ver } : undefined);
+  if (!entry || !entry.pet) return;
+  const idle = resolvePetAction(entry.pet, 'idle');
+  if (!idle) return;
+  const alt = opts.alt || (bot.name ? String(bot.name) : 'Bot');
+
+  if (shouldAnimate(mode, size)) {
+    const url = petSheetUrl(id, entry.updatedAt);
+    const ok = await probePetSheetShared(url);
+    const node = holder.node;
+    if (!ok || !node.isConnected) return;
+    bindReducedMotion();
+    const reduced = !!REDUCED.matches;
+    const stateKey = reduced ? 'idle' : safeKey(opts.getStateKey);
+    const action = reduced ? idle : (resolvePetAction(entry.pet, stateKey) || idle);
+    const el = buildPetEl(entry.pet, url, size, Number(opts.tierSize) > 0 ? Number(opts.tierSize) : 0);
+    // paint() 写点 = 动画帧层（剪影层建节点时已写死 idle 首帧，此后不再动）。
+    const frameEl = /** @type {HTMLElement} */ (el.querySelector('.bot-avatar-pet-frame'));
+    /** @type {PetAvatarAnim} */
+    const anim = {
+      el: frameEl || el,
+      pet: entry.pet,
+      action,
+      stateKey,
+      getStateKey: opts.getStateKey || (() => 'idle'),
+      idx: 0,
+      acc: 0,
+      hold: reduced,
+      fw: Math.floor(size),
+      fh: Math.floor(size),
+    };
+    paint(anim);
+    node.replaceWith(el);
+    holder.node = el;
+    active.add(anim);
+    if (!reduced) ensureLoop();
+    return;
+  }
+
+  // 静态场景：静态形象 static.png（同版本）→ 旧 Bot 回落精灵表 idle 首帧。
+  const staticUrl = petStaticUrl(id, entry.updatedAt);
+  if (staticUrl) {
+    const okStatic = await probePetStaticShared(staticUrl);
+    const node = holder.node;
+    if (!node.isConnected) return;
+    if (okStatic) {
+      const img = buildStaticImgEl(staticUrl, size, alt);
+      img.addEventListener('error', () => {
+        if (!img.isConnected) return;
+        const fb = buildFallbackEl(bot, size, alt);
+        img.replaceWith(fb);
+        holder.node = fb;
+      }, { once: true });
+      node.replaceWith(img);
+      holder.node = img;
+      return;
+    }
+  }
+  const sheetUrl = petSheetUrl(id, entry.updatedAt);
+  const okSheet = await probePetSheetShared(sheetUrl);
+  const node2 = holder.node;
+  if (!okSheet || !node2.isConnected) return;
+  // keepImgFallback（资料卡头像环等 img 契约面）：既有 <img>（上传头像）本身就是合格
+  // 的静态形象——不换成精灵表 span，保住 #5465 H1「img 清圆角 + 环 --pet 标记」契约。
+  if (opts.keepImgFallback && node2.tagName === 'IMG') return;
+  const frameEl = buildStaticFrameEl(entry.pet, sheetUrl, idle, size);
+  node2.replaceWith(frameEl);
+  holder.node = frameEl;
+}
+
+/**
+ * **Bot 头像唯一解析器**（同步返回节点，异步升级为动态头像 / 静态形象）。
+ *
+ * @param {any} bot  Bot 记录 / store 解析结果（需含 `id`；可选 `updatedAt` `avatarUrl` `avatar` `name`）
+ * @param {BotAvatarOptions} [opts]
+ * @returns {HTMLElement} 可直接塞进 DOM 的头像节点（img / svg / span.bot-avatar-pet）
+ */
+export function resolveBotAvatar(bot, opts = {}) {
+  const size = Number(opts.size) > 0 ? Math.floor(Number(opts.size)) : 36;
+  const mode = opts.mode === 'static' || opts.mode === 'animated' ? opts.mode : 'auto';
+  const surface = opts.surface ? String(opts.surface) : '';
+  const alt = opts.alt || (bot && bot.name ? String(bot.name) : 'Bot');
+
+  /** @type {{ node: HTMLElement }} */
+  const holder = { node: /** @type {any} */ (null) };
+  holder.node = buildFallbackEl(bot, size, alt, (next) => { holder.node = next; });
+  if (surface) holder.node.dataset.botAvatarSurface = surface;
+
+  const id = botIdOf(bot);
+  if (id) {
+    void upgrade(holder, bot, id, size, mode, { ...opts, alt }).catch(() => {
+      // 任何异常都只意味着「保持首帧节点」，绝不向调用方抛（头像渲染不允许破图）。
+    });
+  }
+  return holder.node;
+}
+
+/** 测试/诊断用：当前在播/在管的动态头像节点数（只读）。 */
+export function petAvatarActiveCount() {
+  prune();
+  return active.size;
+}

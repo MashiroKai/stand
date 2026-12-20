@@ -1,4 +1,5 @@
-import { setHtmlTree } from './dom.js';
+import { setHtmlTree, refreshHScroll } from './dom.js';
+import { resolveBotAvatar } from './botAvatar.js';
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import { renderUiCard } from './uicard.js';
 import { transformLinksAndPaths } from './linkLayer.js';
@@ -18,7 +19,7 @@ installMdLinkImageFallback();
 import { copyToClipboard, copyRichToClipboard } from './clipboard.js';
 
 import { t, getLocale } from './i18n.js';
-import { appendDeviceRouteQuery } from './deviceScope.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
+// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
 // （花名册 self + configData.selfDevice 两源缓存），utils 只消费其同步读数面。
 import { currentSelfDeviceName } from './deviceRoster.js';
 // voice 块补封批 2026-10-31（作者令「封存所有会话的 voice 块——应随全双工 TTS
@@ -426,14 +427,19 @@ function isMentionWordStart(text, at) {
   return at === 0 || !MENTION_ASCII_ALNUM_RE.test(text[at - 1]);
 }
 
-export function resolveBotAvatarSrc(bot) {
-  const raw = bot && typeof bot.avatarUrl === 'string' ? bot.avatarUrl.trim() : '';
-  if (!raw) return '';
-  const ver = bot && bot.updatedAt ? String(bot.updatedAt) : '';
-  const withVer = (ver && raw.startsWith('/api/bots/') && !raw.includes('v='))
-    ? (raw + (raw.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(ver))
-    : raw;
-  return withVer.startsWith('/api/') ? appendDeviceRouteQuery(withVer) : withVer;
+// Bot 头像统一（2026-12-19）：@提及芯片的 Bot 头像走唯一解析器 js/botAvatar.js，
+// 本文件不再自建图片地址 / 第二套像素 SVG / 首字兜底。
+function buildBotAvatarHtml(bot) {
+  if (bot && bot.kind === 'device') return buildDeviceMentionIconHtml(bot);
+  const node = resolveBotAvatar(bot || {}, { mode: 'static', size: 16, surface: 'mention-chip' });
+  if (node instanceof HTMLImageElement) {
+    node.classList.add('bot-mention-avatar-img');
+    node.alt = '';
+    node.dataset.botName = String((bot && bot.name) || 'B');
+  } else if (node instanceof SVGElement) {
+    node.classList.add('bot-mention-avatar-svg');
+  }
+  return node.outerHTML;
 }
 
 function resolveDeviceMentionIconKind(bot) {
@@ -495,93 +501,17 @@ function buildDeviceMentionIconDom(bot) {
   return span;
 }
 
-function buildBotAvatarHtml(bot) {
-  if (bot && bot.kind === 'device') return buildDeviceMentionIconHtml(bot);
-  const name = bot && typeof bot.name === 'string' ? bot.name : 'B';
-  const initial = escapeHtml(name.trim().charAt(0).toUpperCase() || 'B');
-  const src = resolveBotAvatarSrc(bot);
-  if (src) {
-    const srcAttr = escapeHtml(src).replace(/"/g, '&quot;');
-    const nameAttr = escapeHtml(name).replace(/"/g, '&quot;');
-    return '<img class="bot-mention-avatar-img" src="' + srcAttr + '" alt="" width="16" height="16" data-bot-name="' + nameAttr + '">';
-  }
-  const av = bot && bot.avatar;
-  if (av && Array.isArray(av.pattern) && av.pattern.length > 0) {
-    const color = typeof av.color === 'string' && av.color ? av.color : '#6366f1';
-    const pal = Array.isArray(av.palette) ? av.palette : [];
-    const gridSize = av.pattern.length;
-    const vbSize = gridSize + 4;
-    let rects = '';
-    for (let r = 0; r < gridSize; r++) {
-      const row = String(av.pattern[r] || '');
-      for (let c = 0; c < Math.min(gridSize, row.length); c++) {
-        const ch = row[c];
-        if (ch >= '1' && ch <= '9') {
-          const fill = (pal.length ? pal[Number(ch) - 1] : '') || color;
-          rects += '<rect x="' + (c + 2) + '" y="' + (r + 2) + '" width="1" height="1" rx="0.18" fill="' + escapeHtml(fill).replace(/"/g, '&quot;') + '"/>';
-        }
-      }
-    }
-    if (rects) {
-      return '<svg class="bot-mention-avatar-svg" viewBox="0 0 ' + vbSize + ' ' + vbSize + '" width="16" height="16" aria-hidden="true">' + rects + '</svg>';
-    }
-  }
-  return '<span class="bot-mention-avatar-fallback" aria-hidden="true">' + initial + '</span>';
-}
-
 function buildBotAvatarDom(bot) {
   if (bot && bot.kind === 'device') return buildDeviceMentionIconDom(bot);
-  const name = bot && typeof bot.name === 'string' ? bot.name : 'B';
-  const initial = name.trim().charAt(0).toUpperCase() || 'B';
-  const src = resolveBotAvatarSrc(bot);
-  if (src) {
-    const img = document.createElement('img');
-    img.className = 'bot-mention-avatar-img';
-    img.src = src;
-    img.alt = '';
-    img.width = 16;
-    img.height = 16;
-    img.dataset.botName = name;
-    return img;
+  const node = resolveBotAvatar(bot || {}, { mode: 'static', size: 16, surface: 'mention-chip' });
+  if (node instanceof HTMLImageElement) {
+    node.classList.add('bot-mention-avatar-img');
+    node.alt = '';
+    node.dataset.botName = String((bot && bot.name) || 'B');
+  } else if (node instanceof SVGElement) {
+    node.classList.add('bot-mention-avatar-svg');
   }
-  const av = bot && bot.avatar;
-  if (av && Array.isArray(av.pattern) && av.pattern.length > 0) {
-    const color = typeof av.color === 'string' && av.color ? av.color : '#6366f1';
-    const pal = Array.isArray(av.palette) ? av.palette : [];
-    const gridSize = av.pattern.length;
-    const vbSize = gridSize + 4;
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNS, 'svg');
-    svg.setAttribute('viewBox', `0 0 ${vbSize} ${vbSize}`);
-    svg.setAttribute('width', '16');
-    svg.setAttribute('height', '16');
-    svg.setAttribute('aria-hidden', 'true');
-    svg.classList.add('bot-mention-avatar-svg');
-    let count = 0;
-    for (let r = 0; r < gridSize; r++) {
-      const row = String(av.pattern[r] || '');
-      for (let c = 0; c < Math.min(gridSize, row.length); c++) {
-        const ch = row[c];
-        if (ch >= '1' && ch <= '9') {
-          const px = document.createElementNS(svgNS, 'rect');
-          px.setAttribute('x', String(c + 2));
-          px.setAttribute('y', String(r + 2));
-          px.setAttribute('width', '1');
-          px.setAttribute('height', '1');
-          px.setAttribute('rx', '0.18');
-          px.setAttribute('fill', (pal.length ? pal[Number(ch) - 1] : '') || color);
-          svg.appendChild(px);
-          count++;
-        }
-      }
-    }
-    if (count > 0) return /** @type {any} */ (svg);
-  }
-  const fallback = document.createElement('span');
-  fallback.className = 'bot-mention-avatar-fallback';
-  fallback.setAttribute('aria-hidden', 'true');
-  fallback.textContent = initial;
-  return fallback;
+  return node;
 }
 
 /**
@@ -2101,19 +2031,39 @@ export function appendTextWithMentions(parent, text) {
   if (rest) appendTextWithRefs(parent, rest);
 }
 
-// === User-message face with diagram fences (rich-render 批, 2026-11-05) ===
+// === User-message face (rich-render 批 2026-11-05 → #5505 补批 2026-12-19) ===
 //
-// 作者令 2026-11-05 08:51 第 1 条要求「至少覆盖 agent 回复与用户消息两种气泡
-// 面」。用户气泡**整体不走 markdown**（既有裁定：用户输入不得被解释成 markdown，
-// 见 appendTextWithMentions 头注），本批不推翻它——只放行**已闭合的图围栏**：
-//   · ```mermaid / ```svg 围栏 → 与共享管线同形的占位 div（同一批
-//     mermaidRenderer/svgFence 水合，不另起一套渲染）；
-//   · 围栏外的一切仍是纯文本（+ @提及 span），零 markdown 解释；
-//   · 未闭合围栏（流式中途/手误）整段按纯文本落地——内容零丢失，也不产图。
-// 落 DOM 全走 createElement/setAttribute/textContent：无 HTML 串、无注入面。
+// 用户侧气泡渲染单点。历史：2026-11-05 旧令只放行已闭合 mermaid/svg 围栏、
+// 其余逐字纯文本（「用户输入不得被解释成 markdown」）；2026-12-19 16:10 作者
+// #5505 补充令改为「用户侧发的 Markdown 必须清楚可读（尤其表格）」，审计范围
+// 覆盖 Bot / 好友 / 群聊三类会话的用户气泡 ⇒ 有 markdown 语法的用户正文走
+// 共享 `renderMarkdownWithMath`（与 agent 气泡同一套 marked+hljs+表格/代码/
+// 列表/引用/任务列表元素族；落 .md-body 由 setHtmlTree 写入），无语法纯文本
+// 继续走 `appendUserTextWithFences`（提及/引用牌 + 图围栏，形态逐字不变）。
+// 渲染器单点仍是 utils.js，不新建第二套。
 
 /**
- * 用户气泡富文本：已闭合的 mermaid/svg 围栏 → 图占位；其余逐字纯文本。
+ * 用户气泡正文（唯一入口）：有 markdown 语法 → 共享 Markdown 管线（挂 .md-body）；
+ * 否则 → 纯文本 + @提及/引用牌 + 已闭合 mermaid/svg 图围栏。
+ * @param {HTMLElement} parent
+ * @param {string} text
+ * @returns {boolean} true = 走了 markdown 渲染
+ */
+export function renderUserTextNode(parent, text) {
+  const src = String(text || '');
+  if (!src) return false;
+  if (looksLikeMarkdown(src)) {
+    parent.classList.add('md-body');
+    setHtmlTree(parent, renderMarkdownWithMath(src, false));
+    return true;
+  }
+  appendUserTextWithFences(parent, src);
+  return false;
+}
+
+/**
+ * 纯文本用户正文：已闭合的 mermaid/svg 围栏 → 图占位；其余逐字纯文本（+提及/引用牌）。
+ * 仅由 `renderUserTextNode` 在无 markdown 语法时调用（保留旧函数名以零回归）。
  * @param {HTMLElement} parent
  * @param {string} text
  */
@@ -4033,6 +3983,8 @@ document.addEventListener('click', (event) => {
     if (!cls) return;
     const on = wrap.classList.toggle(cls);
     tool.setAttribute('aria-pressed', on ? 'true' : 'false');
+    // 换行/行号切换会改变代码块溢出量：重测 ↔ 横滚徽标（#5505 补批）。
+    refreshHScroll(wrap);
     return;
   }
   const button = target && target.closest('.code-copy-btn');

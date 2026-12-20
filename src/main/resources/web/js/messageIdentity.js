@@ -153,3 +153,17 @@ export function carriesMid(m) {
 export function midOfCarrier(m) {
   return carriesMid(m) ? midOfMessage(m) : null;
 }
+
+/**
+ * 给一条消息行 DOM 打 `data-mid`；非承载行不动。
+ * @param {Element|null|undefined} el
+ * @param {{type?: string, timestamp?: number, text?: string}} m
+ * @returns {boolean}
+ */
+export function tagRowMid(el, m) {
+  if (!el || !(/** @type {any} */ (el).dataset)) return false;
+  const mid = midOfCarrier(m);
+  if (!mid) return false;
+  /** @type {any} */ (el).dataset.mid = mid;
+  return true;
+}

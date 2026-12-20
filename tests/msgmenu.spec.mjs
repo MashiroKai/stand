@@ -981,8 +981,10 @@ async function scenarioSelect(page, pageErrors, retrySlot = null) {
   await sleep(300);
   const targetTail = SRV.msgs.cC.slice(targetBefore).map(r => r.body);
   put('select.forwarded', { targetTail, calls: callsOf(c => c.method === 'POST').map(c => ({ p: c.p, body: c.body.body })) });
-  ok('S3 逐条转发：目标会话实收 N 条 = 选中条数，且**保持原顺序**（窗口序，非点击序）',
-    targetTail.length === 2 && targetTail[0] === '早上好' && targetTail[1] === '带上笔记本',
+  // 2026-12-19 作者裁定：转发内容按普通消息注入 —— 选中多条合并为一条普通消息
+  // （原文逐字、条间空一行、末尾一句来源行），按窗口序而非点击序。
+  ok('S3 转发注入：目标会话实收 1 条普通消息 = 选中原文按窗口序逐字 + 来源行',
+    targetTail.length === 1 && targetTail[0] === '早上好\n\n带上笔记本\n\n转发自 分页君',
     JSON.stringify(targetTail));
   const afterFwd = await barRead(page);
   const toastR = await unifiedToastRead(page);
@@ -1017,8 +1019,9 @@ async function scenarioSelect(page, pageErrors, retrySlot = null) {
   const received = await page.$$eval('.fm-flow .fm-msg .fm-msg-text', els => els.map(e => e.textContent));
   put('select.received', received);
   await shot(page, 'target-conversation-received');
-  ok('S3 落点回执（真渲染）：目标会话窗口实收 2 条且顺序与转发序一致',
-    received.length === 2 && received[0] === '早上好' && received[1] === '带上笔记本', JSON.stringify(received));
+  ok('S3 落点回执（真渲染）：目标会话窗口新增 1 条普通消息，正文 = 原文按转发序 + 来源行',
+    received.length === 2 && received[received.length - 1] === '早上好\n\n带上笔记本\n\n转发自 分页君',
+    JSON.stringify(received));
   ok('S3 多选腿零 pageerror', pageErrors.length === 0, JSON.stringify(pageErrors));
 }
 
@@ -1132,8 +1135,9 @@ async function scenarioForwardWindow(page, pageErrors) {
   const got = SRV.msgs.cC.slice(targetBefore).map(r => r.body);
   put('fwd.sent', { got, calls: callsOf(c => c.method === 'POST').map(c => c.body.body) });
   await shot(page, 'fwd-sent-receipt');
-  ok('S4 D7 端到端：附言先发（独立一条）+ 2 条被转消息按**窗口序**（非点击序），确认卡/弹窗收口',
-    got.length === 3 && got[0] === '见上，转发给你' && got[1] === '早上好' && got[2] === '带上笔记本',
+  ok('S4 D7 端到端：附言先发（独立一条）+ 1 条合并普通消息（窗口序原文 + 来源行），确认卡/弹窗收口',
+    got.length === 2 && got[0] === '见上，转发给你'
+      && got[1] === '早上好\n\n带上笔记本\n\n转发自 分页君',
     JSON.stringify(got));
   const after = await pickerRead();
   const afterBar = await barRead(page);

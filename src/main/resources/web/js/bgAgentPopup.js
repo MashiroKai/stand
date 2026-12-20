@@ -16,7 +16,7 @@ import { sendWs, onMessage, onReconnect, setBgAgentStepInterceptor } from './ws.
 import { listScopedTasks, onDurableTasksChanged, refreshScopedTasks } from './delegateChainProvider.js';
 import { taskExecutionPresentation, TERMINAL_STATUSES, failureReasonOf, isRestorableRow } from './subagentRevision.js';
 import { restoreFromBackendHistory } from './persistence.js';
-import { isBgAgentId, truncateMiddle, shouldFollowBottom, initScrollFollow, statusIcon } from './utils.js';
+import { isBgAgentId, truncateMiddle, shouldFollowBottom, initScrollFollow, statusIcon, renderMarkdownWithMath } from './utils.js';
 import { nfIconHtml } from './iconButtons.js';
 import state from './state.js';
 import { key } from './branding.js';
@@ -65,6 +65,9 @@ import { fetchDelegateCard } from './chat/delegateRefCard.js';
 import {
   renderFlipText, formatCompactTokens, normalizeTokenUsage, normalizeDiffStats, parseToolResultDiff,
 } from './delegateCard.js';
+import {
+  createUsageTracker, applyServerUsage, applyRoundUsage, trackerUsage, trackerLastRound,
+} from './delegateUsage.js';
 import { createCounterScheduler, createSecondTicker } from './chat/liveCounterScheduler.js';
 import { settleBottom } from './chat/settleBottom.js';
 import { BGAGENT_BOTTOM_CHROME, watchBottomReserve } from './mobile/bottomChrome.js';
@@ -188,6 +191,12 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   white-space: pre-wrap; word-break: break-word;
   max-height: 132px; overflow-y: auto;
 }
+/* md-render-surfaces 批（2026-12-19）：brief / 报告 / 判词理由挂 .md-body 后由共享
+   markdown 元素族承担块级排版——关掉纯文本 pre-wrap；判词理由保持单行省略（行内
+   markdown 仍渲染加粗/行内代码），不撑高摘要条。 */
+.bgagent-strip-tasktext.md-body,
+.bgagent-strip-report.md-body { white-space: normal; }
+.bgagent-strip-verdict-reason.md-body > * { display: inline; margin: 0; }
 /* 显示集中优化批（作者令 2026-12-14 23:00）：.bgagent-history-bar / .bgagent-load-more-btn
    / .bgagent-history-end / .bgagent-vspacer-* / .bgagent-md-expand-btn 五块随
    「虚拟列表 + 正文截断」整件退役——「加载更早消息」改为复用主会话那一枚
@@ -682,7 +691,8 @@ function mountDelegateStrip(nodeSessionId, modal, chatContainer, opts) {
     if (!hideTask && cleanLedgerTitle && strip.dataset.briefSource !== 'history') {
       briefLine.textContent = cleanLedgerTitle;
       briefLine.title = cleanLedgerTitle;
-      taskText.textContent = ledgerTitle;
+      taskText.classList.add('md-body');
+      setHtmlTree(taskText, renderMarkdownWithMath(ledgerTitle, true));
       taskText.title = ledgerTitle;
       taskText.hidden = false;
     }
@@ -694,10 +704,14 @@ function mountDelegateStrip(nodeSessionId, modal, chatContainer, opts) {
       const wordKey = STRIP_VERDICT_KEY[st] || '';
       const word = wordKey ? t(wordKey) : String((verdict && verdict.verdict) || '');
       verdictWord.textContent = word;
-      verdictReason.textContent = String((verdict && verdict.reason) || '');
-      verdictReason.title = String((verdict && verdict.reason) || '');
+      const reasonText = String((verdict && verdict.reason) || '');
+      // 判词理由 / 报告正文 = 判定模型与执行模型的 markdown 输出 ⇒ 共享渲染腿。
+      verdictReason.classList.add('md-body');
+      setHtmlTree(verdictReason, renderMarkdownWithMath(reasonText, true));
+      verdictReason.title = reasonText;
       verdictRow.hidden = !verdict;
-      reportText.textContent = reportDetail;
+      reportText.classList.add('md-body');
+      setHtmlTree(reportText, renderMarkdownWithMath(reportDetail, true));
       reportText.hidden = !reportDetail;
       resultSec.hidden = !verdict && !reportDetail;
       if (word) {
@@ -737,7 +751,8 @@ function fillStripTaskBody(nodeSessionId, messages) {
   // 历史正文 = 唯一权威（覆盖台账标题占位——首刷回执与 G4 单查并行，到序不定）。
   const el = strip.querySelector('.bgagent-strip-tasktext');
   if (el) {
-    el.textContent = text;
+    el.classList.add('md-body');
+    setHtmlTree(el, renderMarkdownWithMath(text, true));
     el.title = text;
     el.hidden = false;
   }
@@ -2091,7 +2106,8 @@ function createBgStatsParts() {
  *   diffStats: any,
  *   serverDiffStats: any,
  *   localDiff: { additions: number, deletions: number, paths: Set<string> }|null,
- *   liveUsage: any,
+ *   usageTracker: any,
+ *   lastRound: { inputTokens: number, outputTokens: number, total: number }|null,
  *   prevTokText: string, prevTokNum: number,
  *   prevDiffAdd: string, prevDiffAddNum: number,
  *   prevDiffDel: string, prevDiffDelNum: number,
@@ -2115,13 +2131,21 @@ function statsPaused() {
 /** 状态条读数落地（唯一写入点；只写变化字段、只写不读布局）。 */
 function paintStats(snapshot) {
   if (!popupOverlay || !bgStats) return;
-  const { tokenUsage, diffStats } = snapshot;
+  const { tokenUsage, diffStats, lastRound } = snapshot;
   const { diffEl, tokEl } = bgStats.dom;
   if (!diffEl || !tokEl) return;
   const st = bgStats;
   const addText = diffStats && diffStats.additions > 0 ? `+${diffStats.additions}` : '';
   const delText = diffStats && diffStats.deletions > 0 ? `-${diffStats.deletions}` : '';
-  const tokText = tokenUsage ? `${formatCompactTokens(tokenUsage.displayTokens)} tok` : '';
+  // 横栏主数字 = 会话累计合计（input + output，口径与卡片 / 面板一致）；
+  // 本轮量只作次要信息（「累计 X · 本轮 Y」）。
+  const cumulative = tokenUsage ? tokenUsage.displayTokens : 0;
+  const roundText = lastRound && lastRound.total > 0
+    ? ` · ${t('usage.bar.round')} ${formatCompactTokens(lastRound.total)} tok`
+    : '';
+  const tokText = tokenUsage
+    ? `${t('usage.bar.cumulative')} ${formatCompactTokens(cumulative)} tok${roundText}`
+    : '';
 
   // diff：两个数字各自一枚翻转字件（与回执卡同一枚 renderFlipText）；文本未变不重绘。
   const addDir = st.prevDiffAdd && diffStats && diffStats.additions < st.prevDiffAddNum ? 'down' : 'up';
@@ -2151,11 +2175,16 @@ function paintStats(snapshot) {
   if (diffEl.title !== diffTitle) diffEl.title = diffTitle;
   const tokTitle = tokenUsage
     ? [
-      `净消耗 ${tokenUsage.displayTokens.toLocaleString('en-US')}`,
-      `输入 ${tokenUsage.inputTokens.toLocaleString('en-US')}`,
-      `输出 ${tokenUsage.outputTokens.toLocaleString('en-US')}`,
-      `累计请求 ${tokenUsage.totalTokens.toLocaleString('en-US')}`,
-      ...(tokenUsage.cacheReadTokens > 0 ? [`缓存命中 ${tokenUsage.cacheReadTokens.toLocaleString('en-US')}`] : []),
+      `${t('usage.card.window')}`,
+      `${t('usage.bar.cumulative')} ${tokenUsage.totalTokens.toLocaleString('en-US')} tokens`,
+      `${t('usage.card.net')} ${tokenUsage.netTokens.toLocaleString('en-US')}`,
+      `${t('usage.input')} ${tokenUsage.inputTokens.toLocaleString('en-US')}`,
+      `${t('usage.output')} ${tokenUsage.outputTokens.toLocaleString('en-US')}`,
+      ...(tokenUsage.cacheReadTokens > 0 ? [`${t('usage.cacheHit')} ${tokenUsage.cacheReadTokens.toLocaleString('en-US')}`] : []),
+      ...(lastRound && lastRound.total > 0
+        ? [`${t('usage.bar.round')} ${lastRound.total.toLocaleString('en-US')} tokens`]
+        : []),
+      t('usage.card.formula'),
     ].join(' · ')
     : '';
   if (tokEl.title !== tokTitle) tokEl.title = tokTitle;
@@ -2167,18 +2196,11 @@ function paintStats(snapshot) {
 
 function pushStats() {
   if (!bgStats) return;
-  bgStats.scheduler.push({ tokenUsage: bgStats.tokenUsage, diffStats: bgStats.diffStats });
-}
-
-function bgUsageAccumulatorFrom(usage) {
-  if (!usage) return null;
-  return {
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    cacheReadTokens: usage.cacheReadTokens,
-    cacheWriteTokens: usage.cacheWriteTokens,
-    rounds: usage.rounds || 0,
-  };
+  bgStats.scheduler.push({
+    tokenUsage: bgStats.tokenUsage,
+    diffStats: bgStats.diffStats,
+    lastRound: bgStats.lastRound,
+  });
 }
 
 /** 服务端 worktree diffStats 优先；无 worktree 时回落到本地累计。 */
@@ -2222,7 +2244,8 @@ function mountBgStats(entry) {
     diffStats: null,
     serverDiffStats: null,
     localDiff: null,
-    liveUsage: null,
+    usageTracker: createUsageTracker(),
+    lastRound: null,
     prevTokText: '', prevTokNum: 0,
     prevDiffAdd: '', prevDiffAddNum: 0, prevDiffDel: '', prevDiffDelNum: 0,
     scheduler: createCounterScheduler({
@@ -2250,10 +2273,13 @@ function mountBgStats(entry) {
   const sid = entry.view.sessionId;
   fetchDelegateCard(sid).then((res) => {
     if (!bgStats || bgStats.entry !== entry || res.status !== 'ok') return;
-    const nextUsage = normalizeTokenUsage(res.data.tokenUsage);
-    if (nextUsage && !bgStats.tokenUsage) {
-      bgStats.tokenUsage = nextUsage;
-      if (!bgStats.liveUsage) bgStats.liveUsage = bgUsageAccumulatorFrom(nextUsage);
+    // Server cumulative session total is ALWAYS the baseline (refresh / re-enter /
+    // other device shows the full cumulative figure immediately, never restarts from 0).
+    // Live increments that raced ahead of this fetch are preserved on top.
+    if (res.data.tokenUsage) {
+      if (applyServerUsage(bgStats.usageTracker, res.data.tokenUsage)) {
+        bgStats.tokenUsage = trackerUsage(bgStats.usageTracker);
+      }
     }
     const nextDiff = normalizeDiffStats(res.data.diffStats);
     const curDiffTotal = bgStats.serverDiffStats ? bgStats.serverDiffStats.additions + bgStats.serverDiffStats.deletions : -1;
@@ -2342,37 +2368,20 @@ function applyStatsFrame(msg) {
   if (!bgStatsMatches(msg)) return;
   let touched = false;
   if (msg.tokenUsage !== undefined) {
-    const next = normalizeTokenUsage(msg.tokenUsage);
-    if (next) {
-      bgStats.tokenUsage = next;
-      bgStats.liveUsage = bgUsageAccumulatorFrom(next);
+    // Server cumulative snapshot (authoritative baseline).
+    if (applyServerUsage(bgStats.usageTracker, msg.tokenUsage)) {
+      bgStats.tokenUsage = trackerUsage(bgStats.usageTracker);
       touched = true;
     }
   } else if (msg.inputTokens != null || msg.outputTokens != null) {
-    // 主会话 delegate 的 usageUpdate 帧逐轮给 inputTokens/outputTokens（没有汇总
-    // tokenUsage 对象）：按轮累计成与卡片同口径的 tokenUsage，实时可见。
-    const inTok = Math.max(0, Number(msg.inputTokens) || 0);
-    const outTok = Math.max(0, Number(msg.outputTokens) || 0);
-    if (inTok > 0 || outTok > 0) {
-      const acc = bgStats.liveUsage || {
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        rounds: 0,
-      };
-      acc.inputTokens += inTok;
-      acc.outputTokens += outTok;
-      acc.rounds += 1;
-      bgStats.liveUsage = acc;
-      bgStats.tokenUsage = normalizeTokenUsage({
-        inputTokens: acc.inputTokens,
-        outputTokens: acc.outputTokens,
-        cacheReadTokens: acc.cacheReadTokens,
-        cacheWriteTokens: acc.cacheWriteTokens,
-        totalTokens: acc.inputTokens + acc.outputTokens,
-        rounds: acc.rounds,
-      });
+    // 主会话 delegate 的 usageUpdate 帧逐轮给 inputTokens/outputTokens（本轮量）：
+    // 只作为增量叠加在服务端会话累计基线上（横栏显示累计，本轮只作次要信息）。
+    if (applyRoundUsage(bgStats.usageTracker, {
+      inputTokens: msg.inputTokens,
+      outputTokens: msg.outputTokens,
+    })) {
+      bgStats.tokenUsage = trackerUsage(bgStats.usageTracker);
+      bgStats.lastRound = trackerLastRound(bgStats.usageTracker);
       touched = true;
     }
   }

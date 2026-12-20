@@ -100,7 +100,7 @@ status: active
 | `type` | `ref` 规则 | 典型 `anchor` | 当前消费者 |
 |---|---|---|---|
 | `doc` | 规范化绝对路径 | `{kind: block/heading/line/page/cell/selection, …}` | Canvas 文档 Ask（`openspec/changes/canvas-ask-temp-session/`） |
-| `bot` | botId | `{field: "pet"}` 或 `null` | 宠物形象设计（pet-creator，`openspec/changes/bound-temp-session-standard/pet-avatar-inventory.md`） |
+| `bot` | botId | `{field: "pet"}` 或 `null` | 动态头像设计（原称宠物形象设计；pet-creator，`openspec/changes/bound-temp-session-standard/pet-avatar-inventory.md`；头像标准见 [[dynamic-avatar-spec]]） |
 | `image` | 图片路径或 id | `{kind: "region", …}` | 预留（尚未接入） |
 | `task` | taskId | `{todoId, …}` 或 `null` | 预留（尚未接入） |
 

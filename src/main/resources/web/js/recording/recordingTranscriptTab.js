@@ -17,6 +17,7 @@
 
 import { t } from '../i18n.js';
 import { escapeHtml, statusIcon } from '../utils.js';
+import { FORWARD_ICON } from '../forwardIcon.js';
 import { setHtmlTree } from '../dom.js';
 import { openTab, getTabPane, closeTab, updateBrowserTabMeta } from '../canvas.js';
 import {
@@ -465,11 +466,13 @@ function primaryFabHtml(detail) {
   const canRead = !st.running && !st.errorCode;
   if (!st.running && !(canRead && blocks.length > 0)) return '';
   const label = st.running ? t('recording.doc.cancelBtn') : t('recording.doc.forwardBtn');
-  const icon = st.running ? 'x' : 'forward';
+  // 圆按钮只有图标（作者 2026-12-19 10:48 裁定②）：转发态图标 = 全站统一转发图标
+  // （forwardIcon.js 单源，作者 14:22 裁定）；运行态仍是取消 ×。文字只进 title/aria。
+  const iconHtml = st.running ? statusIcon('x', 18) : FORWARD_ICON;
   return `<button type="button" class="recording-doc-fab g2-fab ui-fab-primary stand-fab--br"`
     + ` data-recording-act="${st.running ? 'cancel' : 'forward'}"`
     + ` title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">`
-    + `${statusIcon(icon, 18)}</button>`;
+    + `${iconHtml}</button>`;
 }
 
 /** 面板整页 HTML（pane 里两件：可滚正文 + 右下主按钮）。
@@ -512,13 +515,7 @@ function pageHtml(id) {
     ? `<div class="recording-doc-player" role="group" data-rec-player>${playerInnerHtml(st)}</div>`
     : '';
   const chips = detail ? chipsHtml(detail) : '';
-  const retryRow = detail && !recordStatusView(detail).running
-    ? `<div class="ds-btn-row recording-doc-actions" role="group" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">`
-      + `<button type="button" class="ds-btn-row__item" data-recording-act="retry">${escapeHtml(t('recording.doc.retryBtn'))}</button>`
-      + `<button type="button" class="ds-btn-row__item" data-recording-act="delete">${escapeHtml(
-        armedDelete.has(id) ? t('recording.doc.deleteConfirmBtn') : t('recording.doc.deleteBtn'))}</button>`
-      + `</div>`
-    : '';
+  // 内联「重试 / 删除」已按默认项收进侧栏行的右键/悬停菜单与横拖栏（不进文稿正文行）。
   return `<div class="recording-pane">`
     + `<div ${span}>`
     + head
@@ -526,7 +523,6 @@ function pageHtml(id) {
     + chips
     + actionError + notice + exported
     + termsHtml(st)
-    + retryRow
     + `<div class="recording-doc-body">${bodyHtml(id, detail || {})}</div>`
     + `</div>`
     + `${fab}`

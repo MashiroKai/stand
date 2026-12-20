@@ -322,7 +322,7 @@ async function probeMenu(page) {
  *  对每个项标签取文本节点做 Range 行盒解剖——全部标签行盒数 = 1（不换行）。 */
 async function probeLabelLines(page) {
   return page.evaluate(() => {
-    const labels = [...document.querySelectorAll('.nf-anchor-menu .nf-anchor-label')];
+    const labels = [...document.querySelectorAll('.nf-anchor-menu .ui-btn-label')];
     const perLabel = labels.map((label) => {
       const tn = label.firstChild;
       if (!tn || tn.nodeType !== Node.TEXT_NODE) return { label: label.textContent, lines: -1 };
@@ -373,7 +373,7 @@ try {
       await page.waitForTimeout(300);
       let p = await probeMenu(page);
       ok(`${tag} 菜单出现且 role=menu`, p.found && p.role === 'menu', String(p.role));
-      ok(`${tag} 内层网格展示（.nf-anchor-scroll display:grid）`, p.scrollDisplay === 'grid', String(p.scrollDisplay));
+      ok(`${tag} 内层标准菜单键列表（.nf-anchor-scroll display:flex 竖排）`, p.scrollDisplay === 'flex', String(p.scrollDisplay));
       ok(`${tag} 外层零裁剪（overflow visible——尾件出框半边不被裁）`, p.overflowMenu === 'visible/visible', p.overflowMenu);
       ok(`${tag} 内层承载滚动（overflow-y:auto）`, p.scrollOverflowY === 'auto', String(p.scrollOverflowY));
       // 终审作者令 2026-12-14 09:54 裁定 1/2：四项（转发给 agent 删——统一转发入口
@@ -388,13 +388,13 @@ try {
       ok(`${tag} 尾尖命中浮层（elementFromPoint，上方姿态）`, p.tailTipHit, JSON.stringify({ tip: p.tailTip, hit: p.tailTipHitTag }));
       const lw = await probeLabelLines(page);
       ok(`${tag} 标签全部单行（Range 行盒数 = 1）`, lw.allSingleLine, JSON.stringify(lw.perLabel));
-      // 2026-12-15 手机端转发链路整改：消息菜单壳对齐 Canvas 顶栏合并按钮的
-      // 玻璃胶囊组（--fab-glass-bg / --nf-glass-input-filter / --ds-radius-pill），
-      // 不再是旧的实底 --ds-surface 圆角14块。
+      // 2026-12-19 15:03 作者令（下拉弹窗里的按钮必须符合按钮设计标准）：
+      // 玻璃材质单源沿用（--fab-glass-bg / --nf-glass-input-filter），内容改为竖排
+      // UI Kit 标准菜单键（.ui-btn.ui-btn-menu），面板圆角随圆角菜单面板档 card-md(14px)。
       const themeGlass = theme === 'light' ? 'rgba(255, 255, 255, 0.16)' : 'rgba(24, 28, 38, 0.16)';
       ok(`${tag} 底色跟随主题（玻璃胶囊 --fab-glass-bg=${themeGlass}）`, p.background === themeGlass, p.background);
       ok(`${tag} 玻璃材质 backdrop-filter 生效`, /blur\(/.test(p.backdropFilter), p.backdropFilter);
-      ok(`${tag} 胶囊圆角（--ds-radius-pill）`, parseFloat(p.radius) >= 999, p.radius);
+      ok(`${tag} 圆角菜单面板档（--ds-radius-card-md 14px）`, Math.round(parseFloat(p.radius)) === 14, p.radius);
       ok(`${tag} 浮层在锚上方且不遮锚`, p.anchorRect && p.menuRect.bottom <= p.anchorRect.top + 2, JSON.stringify({ menu: p.menuRect, anchor: p.anchorRect }));
       ok(`${tag} 未翻面（尾在下缘）`, !p.belowClass, String(p.belowClass));
       ok(`${tag} 横向钳在视口内`, p.menuRect.left >= 8 && p.menuRect.right <= 382, JSON.stringify(p.menuRect));
@@ -421,7 +421,7 @@ try {
       await page.waitForSelector('.nf-anchor-menu', { timeout: 5000 });
       await page.waitForTimeout(300);
       p = await probeMenu(page);
-      ok(`${tag} 自己气泡同壳`, p.found && p.scrollDisplay === 'grid' && p.itemText.length === 4, JSON.stringify(p.itemText));
+      ok(`${tag} 自己气泡同壳`, p.found && p.scrollDisplay === 'flex' && p.itemText.length === 4, JSON.stringify(p.itemText));
       const ring = await page.evaluate(() => {
         const btn = document.querySelector('.nf-anchor-menu button:focus');
         if (!btn) return { focused: false };

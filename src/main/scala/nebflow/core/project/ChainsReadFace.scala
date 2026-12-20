@@ -148,8 +148,36 @@ object ChainsReadFace:
       // 阶段②（delegate-lifecycle-reform）：两窗划分改由**状态派生可见性**供给
       // （[[nebflow.core.delegate.DelegateVisibility.Reading.historyWindow]] = 收口 ∧
       // （非破坏性确认/忽略旗 ∨ 存量归档旗））——存储式归档写点已退役，读面不再看旗本身。
+      // #5213：逐条 readOf(id) 会二次读 record + 每条重复读父任务档（663 条记录 ×
+      // 4–5 次盘 → 重压磁盘时单拍 30–42s）。这里直接复用手上 record，并按
+      // parentSessionId 记忆 subagent-tasks 档（同父只读一次）；判据与
+      // DelegateVisibility.readOf 完全一致（rounds / children / ownTaskStatus 同源）。
+      // Perf batch 2026-12-19 (N+1 收口): when the caller already loaded all task
+      // rows (findAllTasks on /api/chains and /api/delegates), derive children and
+      // ownTaskStatus from them instead of re-reading <parent>.json per record.
+      // Fall back to the stamped DelegateVisibility reader only for scopes absent
+      // from taskRows (callers/tests passing Nil, or a vanished/unreadable file).
+      val taskRowsByParent: Map[String, List[nebflow.shared.SubAgentTask]] =
+        if taskRows.isEmpty then Map.empty else taskRows.groupBy(_.parentSessionId)
+      def ownTaskStatusOf(r: DelegateRegistry.Record): Option[String] =
+        taskRowsByParent.get(r.parentSessionId) match
+          case Some(rows) => rows.find(_.taskId == r.id).map(_.status)
+          case None => nebflow.core.delegate.DelegateVisibility.ownTaskStatusOf(r)
+      def liveChildrenOf(id: String): nebflow.core.delegate.DelegateVisibility.LiveChildren =
+        taskRowsByParent.get(id) match
+          case Some(rows) => nebflow.core.delegate.DelegateVisibility.liveChildrenOfRows(rows)
+          case None => nebflow.core.delegate.DelegateVisibility.liveChildrenOf(id)
       val readings: Map[String, nebflow.core.delegate.DelegateVisibility.Reading] =
-        records.map(r => r.id -> nebflow.core.delegate.DelegateVisibility.readOf(r.id)).toMap
+        records.map { r =>
+          val rounds = nebflow.core.delegate.DelegateRoundLedger.currentRounds(r.id)
+          val children = liveChildrenOf(r.id)
+          r.id -> nebflow.core.delegate.DelegateVisibility.read(
+            Some(r),
+            rounds,
+            children,
+            ownTaskStatusOf(r)
+          )
+        }.toMap
       // 面板残行清理批（2026-12-05）：**已失效（重启前会话）**判定——现读、零写盘，
       // 判据单点 [[nebflow.core.delegate.DelegateStaleness]]。活性取本实例在册快照
       // （与 [[rowJson]] 的 live 读数同一单点：`adopted` ∧ Processing/WaitingForUser）；
@@ -345,8 +373,31 @@ object ChainsReadFace:
         .as(rec.asJson)
     )
 
+  // #5213：每行判词投影按 (mtime, size) 记忆——行投影每拍不再为每条记录重读
+  // chains/<key>.json（663 条记录 → 最多一次全量读，未变键零读盘）。
+  private final case class VerdictStamp(mtime: Long, size: Long, verdict: Option[Json])
+  private val verdictCache = new java.util.concurrent.ConcurrentHashMap[String, VerdictStamp]()
+
   /** 某键的最新 `terminal-verdict` 行投影（{verdict,reason,source,at}；无行 = None）。 */
   private def latestVerdict(key: String): Option[Json] =
+    val p = PathUtil.dataRoot / "chains" / s"$key.json"
+    if !os.exists(p) then
+      verdictCache.remove(key)
+      None
+    else
+      try
+        val m = os.mtime(p)
+        val s = os.size(p)
+        val cached = Option(verdictCache.get(key))
+        cached match
+          case Some(c) if c.mtime == m && c.size == s => c.verdict
+          case _ =>
+            val v = latestVerdictUncached(key)
+            verdictCache.put(key, VerdictStamp(m, s, v))
+            v
+      catch case _: Throwable => latestVerdictUncached(key)
+
+  private def latestVerdictUncached(key: String): Option[Json] =
     ChainStore.readSync(key).flatMap { rec =>
       rec.entries
         .filter(_.kind == VerdictRowKind)
@@ -458,12 +509,37 @@ object ChainsReadFace:
    * 纪律：**零解析**（只读字节算 hash，坏/超大文件跳过，见 [[ChainStore.digestsSync]]）、
    * 零写盘、零新权威——摘要变了只意味着「取一次详情」，绝不据摘要删改任何视图。
    */
+  // #5213：摘要快照短 TTL（1.5s）+ 写入代数失效——同拍多个轮询合并成一次扫盘；
+  // 任何 ChainStore.appendSync 都会让代数前进，读后写语义保持即时可见。
+  private final case class DigestSnapshot(
+    version: Long,
+    at: Long,
+    entries: List[(String, String)],
+    fingerprint: String
+  )
+  private val digestSnapshot = new java.util.concurrent.atomic.AtomicReference[Option[DigestSnapshot]](None)
+  private val DigestSnapshotTtlMs: Long = 1500L
+
+  private def currentDigestSnapshot(): DigestSnapshot =
+    val now = System.currentTimeMillis()
+    val ver = ChainStore.version
+    val existing = digestSnapshot.get()
+    existing match
+      case Some(s) if s.version == ver && now - s.at < DigestSnapshotTtlMs => s
+      case _ =>
+        val entries = ChainStore.digestsSync().map((k, d) => k -> d.take(16))
+        val fingerprint = ChainStore
+          .sha256Hex(entries.map((k, d) => s"$k:$d").mkString("\n").getBytes("UTF-8"))
+          .take(16)
+        val next = DigestSnapshot(ver, now, entries, fingerprint)
+        digestSnapshot.set(Some(next))
+        next
+
   def chainDigestsJson(since: Option[String] = None): IO[Json] =
     IO.blocking {
-      val entries = ChainStore.digestsSync().map((k, d) => k -> d.take(16))
-      val fingerprint = ChainStore
-        .sha256Hex(entries.map((k, d) => s"$k:$d").mkString("\n").getBytes("UTF-8"))
-        .take(16)
+      val snap = currentDigestSnapshot()
+      val entries = snap.entries
+      val fingerprint = snap.fingerprint
       if since.contains(fingerprint) then
         Json.obj("v" -> DigestFaceVersion.asJson, "fingerprint" -> fingerprint.asJson, "unchanged" -> true.asJson)
       else

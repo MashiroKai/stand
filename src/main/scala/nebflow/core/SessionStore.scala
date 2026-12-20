@@ -2676,7 +2676,7 @@ class SessionStore(
    * Bot unify Phase 1: promote an existing (or newly created) session to a Bot session
    * in-place without touching message history files.
    *
-   * `sessionKind`（宠物形象 B1）：默认 `Some("bot")` = 原有语义；调用方带
+   * `sessionKind`（动态头像 B1）：默认 `Some("bot")` = 原有语义；调用方带
    * `sessionKind = Some("temp")` 时只写归属（`botId`）而**不动** kind —— 宠物/
    * Bot 制作会话是 temp 会话，不占 Bot 本体会话那口。
    */

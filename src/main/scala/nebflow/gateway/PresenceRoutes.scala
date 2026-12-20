@@ -106,7 +106,7 @@ private[gateway] object PresenceRoutes:
   // 并发打开面板全部拿到同一份读数（根治「智谱慢 → 撞 409 → 前端安静放弃 →
   // 等重画」的体验坑，作者令 2026-12-14 10:56）。
   private val quotaRides =
-    new java.util.concurrent.ConcurrentHashMap[String, Deferred[IO, Response[IO]]]()
+    new java.util.concurrent.ConcurrentHashMap[String, Deferred[IO, (org.http4s.Status, io.circe.Json)]]()
   private val QuotaOkTtlMs: Long = 60_000L
   private val QuotaFailTtlMs: Long = 15_000L
 
@@ -1705,13 +1705,17 @@ private[gateway] object PresenceRoutes:
               .flatMap { case (taskRows, statuses) =>
                 nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap { adopted =>
                   nebflow.core.executor.ExternalOutputStore.liveIds.flatMap { externalLiveIds =>
+                    // #5213：拓扑子项从本请求已加载的 taskRows 按父分组派生（与
+                    // findAllTasks/statuses 同一快照），不再对每个星型行逐条
+                    // findByParent 再读盘（N+1）。
+                    val tasksByParent = taskRows.groupBy(_.parentSessionId)
                     ChainsReadFace
                       .delegatesJson(
                         reg,
                         archived,
                         statuses,
                         project,
-                        sharedResources.subAgentTaskStore.findByParent,
+                        id => IO.pure(tasksByParent.getOrElse(id, Nil)),
                         taskRows,
                         adopted,
                         externalLiveIds
@@ -3966,17 +3970,22 @@ private[gateway] object PresenceRoutes:
             // 用 NotFound(...).map(Left(_))——http4s DSL 构造器返回 IO[Response[IO]] 而
             // 非 Response[IO]，不能 IO.pure(Left(NotFound(...)))（compile 事故实录
             // 2026-12-13 23:25，handoff 补报为准）。
-            def providerQuotaResponse(name: String): IO[Response[IO]] =
+            // #5213：探测逻辑收口成 Json 级（Status, Json），单名与批量两条臂共用同一
+            // 缓存 / 单飞 / 搭车闸；批量臂（{names:[...]}）一次请求批量返回 results。
+            def providerQuotaJson(name: String): IO[(org.http4s.Status, Json)] =
               val now = System.currentTimeMillis()
               Option(quotaCache.get(name))
                 .collect { case (at, json, ok) if now - at < (if ok then QuotaOkTtlMs else QuotaFailTtlMs) => json }
-                .map(json => Ok(json))
+                .map(json => IO.pure((org.http4s.Status.Ok, json)))
                 .getOrElse {
                   val gate = quotaGates.computeIfAbsent(name, _ => new ProviderModelProbe.Gate)
                   // 先注册搭车票再抢闸（时序契约）：持闸者与撞闸者 computeIfAbsent
                   // 拿到的是同一个 Deferred——撞闸者挂起等它，持闸者完成时 complete，
                   // 不存在「等一张没人写的票」的窗口。
-                  val ride = quotaRides.computeIfAbsent(name, _ => Deferred.unsafe[IO, Response[IO]])
+                  val ride = quotaRides.computeIfAbsent(
+                    name,
+                    _ => Deferred.unsafe[IO, (org.http4s.Status, Json)]
+                  )
                   if !gate.tryAcquire() then
                     // 搭车腿（quota-swr 批）：等在途探测的共享结果；上游恒只被打一次。
                     // 25s 兜底 > 出站 15s 预算——complete 在 guarantee 必达，超时即
@@ -3985,8 +3994,10 @@ private[gateway] object PresenceRoutes:
                       .timeout(25.seconds)
                       .handleErrorWith(_ =>
                         IO.pure(
-                          Response[IO](org.http4s.Status.Conflict)
-                            .withEntity(Json.obj("error" -> "quota query wait timeout".asJson))
+                          (
+                            org.http4s.Status.Conflict,
+                            Json.obj("error" -> "quota query wait timeout".asJson)
+                          )
                         )
                       )
                   else
@@ -3994,7 +4005,12 @@ private[gateway] object PresenceRoutes:
                       .flatMap { cfg =>
                         cfg.llm.providers.get(name) match
                           case None =>
-                            NotFound(Json.obj("error" -> s"unknown provider '$name'".asJson)).map(resp => Left(resp))
+                            IO.pure(
+                              (
+                                org.http4s.Status.NotFound,
+                                Json.obj("error" -> s"unknown provider '$name'".asJson)
+                              )
+                            ): IO[(org.http4s.Status, Json)]
                           case Some(p) =>
                             // keyRef → 实体 key（ConfigCredentialStore 单点）；脱敏池同时
                             // 收解析出的 key 与 keyRef 字面（错误回显任一都抹掉）。
@@ -4002,47 +4018,62 @@ private[gateway] object PresenceRoutes:
                               val key = nebflow.core.secrets.ConfigCredentialStore
                                 .resolveManaged(nebflow.shared.PathUtil.dataRoot, p.apiKey, "provider-quota")
                               (ProviderQuotaProbe.call(p.baseUrl, key), List(key, p.apiKey))
-                            }.map { case (verdict, pool) => Right((verdict, pool)) }
-                      }
-                      .flatMap {
-                        case Left(resp) => IO.pure(resp): IO[Response[IO]]
-                        case Right((verdict, sanitizePool)) =>
-                          val out = verdict match
-                            case ProviderQuotaProbe.Verdict.Ok(snapshot) =>
-                              Json.obj("ok" -> true.asJson, "supported" -> true.asJson, "quota" -> snapshot)
-                            case ProviderQuotaProbe.Verdict.Unsupported =>
-                              Json.obj("ok" -> true.asJson, "supported" -> false.asJson)
-                            case ProviderQuotaProbe.Verdict.Failed(detail, authDenied) =>
-                              val detail2 =
-                                sanitizePool.foldLeft(detail)((acc, k) => ProviderModelProbe.sanitize(acc, k))
-                              val base = Json.obj("ok" -> false.asJson, "error" -> detail2.asJson)
-                              if authDenied then base.deepMerge(Json.obj("authDenied" -> true.asJson)) else base
-                          val cacheOk = verdict match
-                            case ProviderQuotaProbe.Verdict.Failed(_, _) => false
-                            case _ => true
-                          quotaCache.put(name, (System.currentTimeMillis(), out, cacheOk))
-                          Ok(out): IO[Response[IO]]
+                            }.map { case (verdict, sanitizePool) =>
+                              val out = verdict match
+                                case ProviderQuotaProbe.Verdict.Ok(snapshot) =>
+                                  Json.obj("ok" -> true.asJson, "supported" -> true.asJson, "quota" -> snapshot)
+                                case ProviderQuotaProbe.Verdict.Unsupported =>
+                                  Json.obj("ok" -> true.asJson, "supported" -> false.asJson)
+                                case ProviderQuotaProbe.Verdict.Failed(detail, authDenied) =>
+                                  val detail2 =
+                                    sanitizePool.foldLeft(detail)((acc, k) => ProviderModelProbe.sanitize(acc, k))
+                                  val base = Json.obj("ok" -> false.asJson, "error" -> detail2.asJson)
+                                  if authDenied then base.deepMerge(Json.obj("authDenied" -> true.asJson)) else base
+                              val cacheOk = verdict match
+                                case ProviderQuotaProbe.Verdict.Failed(_, _) => false
+                                case _ => true
+                              quotaCache.put(name, (System.currentTimeMillis(), out, cacheOk))
+                              (org.http4s.Status.Ok, out): (org.http4s.Status, Json)
+                            }
                       }
                       // 结果先写搭车票（attempt 保证异常路径也 complete——搭车者绝不永挂）
                       // 再回探测者自己；release + 撤票在 guarantee 收口。
                       .attempt
                       .flatMap {
-                        case Right(resp) => ride.complete(resp).as(resp)
-                        case Left(e) =>
-                          Response[IO](org.http4s.Status.InternalServerError)
-                            .withEntity(Json.obj("error" -> "quota probe internal error".asJson))
-                            .pure[IO]
-                            .flatMap(r => ride.complete(r)) *> IO.raiseError(e)
+                        case Right(res) => ride.complete(res).as(res)
+                        case Left(_) =>
+                          val res = (
+                            org.http4s.Status.InternalServerError,
+                            Json.obj("error" -> "quota probe internal error".asJson)
+                          )
+                          ride.complete(res).as(res)
                       }
                       .guarantee(
                         IO.blocking(gate.release()) *> IO(quotaRides.remove(name))
                       )
                 }
+            def providerQuotaResponse(name: String): IO[Response[IO]] =
+              providerQuotaJson(name).map((st, json) => Response[IO](st).withEntity(json))
             req
               .as[Json]
               .flatMap { body =>
                 val name = body.hcursor.downField("name").as[String].toOption.map(_.trim).getOrElse("")
-                if name.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: name".asJson))
+                val names = body.hcursor
+                  .downField("names")
+                  .as[List[String]]
+                  .toOption
+                  .map(_.map(_.trim).filter(_.nonEmpty).distinct)
+                  .getOrElse(Nil)
+                if names.nonEmpty then
+                  // 批内每 2 个一组并行（服务端单飞闸 + 缓存仍按 provider 去重），
+                  // 避免一次打开设置页对每个 provider 各打一条 HTTP。
+                  names
+                    .grouped(2)
+                    .toList
+                    .traverse(group => group.toList.parTraverse(n => providerQuotaJson(n).map((_, j) => n -> j)))
+                    .map(_.flatten)
+                    .flatMap(pairs => Ok(Json.obj("ok" -> true.asJson, "results" -> Json.fromFields(pairs))))
+                else if name.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: name".asJson))
                 else providerQuotaResponse(name)
               }
               .handleErrorWith {

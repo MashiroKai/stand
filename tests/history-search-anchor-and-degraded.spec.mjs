@@ -362,11 +362,20 @@ async function run() {
     mode = 'error503';
     await page.fill('#search-keyword', 'fail-503-502');
     await page.click('#search-go');
-    await page.waitForSelector('#search-status button', { timeout: 5000 });
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('#search-status');
+        const t = (el && el.textContent) || '';
+        return t.includes('失败') || t.includes('HTTP 502');
+      },
+      undefined,
+      { timeout: 8000 }
+    );
     const statusText = await page.locator('#search-status').textContent();
+    const retryCount = await page.locator('#search-status button').count();
     ok('503 + fallback 502 shows error + retry button instead of clean 0-hit',
-      (statusText || '').includes('HTTP 502') || (statusText || '').includes('失败'),
-      `status="${statusText}"`);
+      ((statusText || '').includes('HTTP 502') || (statusText || '').includes('失败')) && retryCount >= 1,
+      `status="${statusText}", retry=${retryCount}`);
 
     await context.close();
   }

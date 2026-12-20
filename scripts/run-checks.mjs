@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Shared checkout-only checks. Runtime, browser, JVM and installed-plugin gates stay separate.
 import { spawn, spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PYTHON = (() => {
@@ -20,6 +20,43 @@ const nodeCheck = (name, script, profiles = ['static', 'frontend'], options = {}
   name, argv: [process.execPath, `scripts/${script}.mjs`], profiles, timeoutMs: name === 'js-types' ? 150_000 : 120_000,
   ...options,
 });
+
+// ── Perf batch 2026-12-19: cold-start + heavy-quota diagnostics ──────────────
+// check:frontend keeps its exact pass/fail criteria; we only RECORD the browser
+// cold-start cost and the machine-level heavy-work quota snapshot into the log so
+// a timeout under concurrent sbt/build load can be attributed instead of guessed.
+// Best-effort: probe failures are logged and never fail the gate.
+const heavyQuotaDir = () => process.env.HEAVY_QUOTA_DIR || resolve(ROOT, '.stand/tmp/heavy-quota');
+function heavyQuotaSnapshot() {
+  try {
+    const raw = readFileSync(join(heavyQuotaDir(), 'state.json'), 'utf8');
+    const state = JSON.parse(raw);
+    const holders = Array.isArray(state.holders) ? state.holders : [];
+    const pending = Array.isArray(state.pending) ? state.pending : [];
+    const sbt = holders.filter(h => h.kind === 'sbt').length;
+    const full = holders.find(h => h.kind === 'full');
+    const pendingTxt = pending.map(r => `${r.kind}:${r.owner || '?'}`).join(',') || 'none';
+    return `sbt=${sbt} full=${full ? (full.owner || 'held') : 'none'} holders=${holders.length} pending=${pendingTxt}`;
+  } catch {
+    return 'unavailable';
+  }
+}
+let coldStartDiag = { launchMs: null, note: 'not-run' };
+async function probeColdStart(log = console.log) {
+  const t0 = performance.now();
+  try {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ headless: true, timeout: 120_000 });
+    await browser.close();
+    const launchMs = Math.round(performance.now() - t0);
+    coldStartDiag = { launchMs, note: 'ok' };
+    log(`COLD-START probe=chromium launchMs=${launchMs} heavy="${heavyQuotaSnapshot()}"`);
+  } catch (error) {
+    const launchMs = Math.round(performance.now() - t0);
+    coldStartDiag = { launchMs, note: `failed: ${error?.message || error}` };
+    log(`COLD-START probe=chromium failed launchMs=${launchMs} error="${error?.message || error}" heavy="${heavyQuotaSnapshot()}"`);
+  }
+}
 
 // 设计规范正文（毛玻璃 / 输入面 / 面板 / 按钮 / 披露 / 文案 六篇 + 几何刻度账本 + 令牌
 // 账本 css）单源在**本仓** `design-language/`，随提交分发；这些闸靠
@@ -47,6 +84,20 @@ export const CHECKS = [
     argv: [process.execPath, 'tests/appearance-baseline/panel.mjs', 'compare', 'all'] },
   { name: 'ask-option-highlight', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/ask-option-highlight.spec.mjs'] },
+  // md-render-surfaces 批（作者令 2026-12-19 14:36「用户可见范围内的文字都应该渲染md，
+  // 我看现在解释弹窗还是原md」）：解释弹窗（主会话选区解释 / Canvas 划词解释共用
+  // documentTermCard）标题/列表/表格/代码块/行内代码/粗体 DOM 断言 + 本批改到的每个
+  // 模型/markdown 源面各一条断言（词条卡 / 词条详情 / 委托卡 / 消息引用牌 / 提问卡 /
+  // 群提问卡 / 后台摘要条 / legacy ask 历史行）。真实前端模块 + 真 marked 管线。
+  { name: 'md-render-surfaces', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/md-render-surfaces.spec.mjs'] },
+  // #5505 补批（作者 2026-12-19 16:10「用户侧发的 Markdown 显示不清楚，特别是表格」）：
+  // 用户侧气泡（Bot 会话 / 好友 / 群聊 × 本人 / 对方 / 群成员 / 引用块）× 390/1440 ×
+  // 亮/暗的 Markdown 渲染断言：表格容器横向滚动 + ↔ 可滚提示 + 单元格 min-width/nowrap
+  // + 表头/边框/斑马纹层级、代码块 pre 横滚不裁切 + 工具条不被挤出、列表/任务列表/引用/
+  // 行内代码间距与 AI 气泡一致、用户实时发送走同一 md 管线。真实前端模块 + 真 marked。
+  { name: 'md-user-markdown', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/md-user-markdown.spec.mjs'] },
   // Ask 会话横轴锁定（作者令 2026-12-12「我们的 ask 会话也要做这种横向滚动的限制…
   // 要完全锁定横向滚动」）：与主会话 main-chat-overflow-matrix 同族判据的 Ask 面腿。
   // 需真 Chromium（触屏横拖/滚轮横滑 + 真实布局读数）⇒ frontend 闸，不随 static 跑。
@@ -297,6 +348,12 @@ export const CHECKS = [
   // 不登记 = 这条防线在 run-checks 里等于不存在。
   { name: 'conv-list-missing-preview', profiles: ['frontend'], timeoutMs: 180_000,
     argv: [process.execPath, 'tests/conv-list-missing-preview.spec.mjs'] },
+  // 临时会话草稿入消息列表（作者令 2026-12-19 16:27）+ 消息列表选中态（同日 16:29）：
+  // 草稿即出列表（不依赖 POST 响应）/ 清空隐藏 / 发首条消息常驻 / 刷新一致；选中态
+  // 三态底色互异（= --ds-row-active，无装饰，亮暗 × 桌面/手机）与点击/键盘/跳转同步。
+  // 不登记 = 这两条防线在 run-checks 里等于不存在。
+  { name: 'temp-draft-list-state', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/temp-draft-list-state.spec.mjs'] },
   // 远程档导航条入口可点闸（作者报障 2026-12-05 13:29 逐字：「怎么我从其他电脑设备上
   // 访问控制台，这几个按钮都点不开了」）：远程轻量档（非本机来源、LNA 未授权）下消息/
   // 联系人/手机接入/收藏四枚入口必须可点 **且点开看得见**（侧栏按需展开 + 目标面板
@@ -580,6 +637,10 @@ export const CHECKS = [
   nodeCheck('copy-budget', 'check-copy-budget', ['static', 'frontend']),
   nodeCheck('button-source', 'check-button-source', ['static', 'frontend']),
   nodeCheck('bot-identity-pill', 'check-bot-identity-pill', ['static', 'frontend']),
+  // 动态头像统一批（2026-12-19 作者令「宠物头像改名动态头像，所有展示面统一」）：
+  // Bot 头像只能经唯一解析器 resolveBotAvatar（js/botAvatar.js）取；静态形象 static.png 契约。
+  // 规范正文 = design-language/references/frontend/dynamic-avatar-spec.md。
+  nodeCheck('bot-avatar-source', 'check-bot-avatar-source', ['static', 'frontend']),
   // 陈旧面板行批（2026-11-18）：后台智能体面板「活跃行 ⊆ 引擎活跃快照」不变量——
   // durable store 的重启打断行（pending-recovery）曾被折成「进行中」+ 690h 时钟。
   nodeCheck('bg-panel-active-liveness', 'check-bg-panel-active-liveness'),
@@ -640,6 +701,11 @@ export const CHECKS = [
   // 审批卡三要素前端闸；负控验证断言有效。
   { name: 'perm-card-detail', profiles: ['frontend'], timeoutMs: 180_000,
     argv: [process.execPath, 'tests/perm-card-detail.spec.mjs'] },
+  // 动态头像解析器闸（2026-12-19）：真 Chromium + 桩验证唯一解析器 resolveBotAvatar ——
+  // 静态形象地址可取（static.png?v=）、旧 Bot 回落 idle 首帧、版本变缓存失效（声明重取 +
+  // 新 ?v= 探针不复用）、优先级（动态 > 上传图 > 身份标识）。取代旧 pet-avatar-cache.spec.mjs。
+  { name: 'bot-avatar-resolve', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/bot-avatar-resolve.spec.mjs'] },
   { name: 'tooling-lint', profiles: ['static'], timeoutMs: 120_000,
     argv: [process.execPath, 'node_modules/eslint/bin/eslint.js', 'eslint.config.mjs',
       'scripts/check-js-types.mjs', 'scripts/run-checks.mjs', 'scripts/check-sdd.mjs', 'scripts/check-openspec.mjs', 'scripts/check-message-item-unify.mjs',
@@ -658,6 +724,10 @@ export const CHECKS = [
     argv: [process.execPath, '--test', ...scriptTests] },
   { name: 'worktree-manifest', profiles: ['static'], timeoutMs: 120_000,
     argv: [PYTHON, '-B', 'scripts/check-delivery.py', '--manifest-only'] },
+  // Machine-level heavy-work quota (perf batch 2026-12-19): sbt ≤ 2 concurrent,
+  // full gate exclusive, pending full blocks new sbt, dead-pid holder recovery.
+  { name: 'heavy-quota-tests', profiles: ['static'], timeoutMs: 120_000,
+    argv: [PYTHON, '-B', 'scripts/tests/test_heavy_quota.py'] },
   // 合并即清树兜底闸（作者裁定 2026-11-19 20:31「合并就清树」；规范面 branch-governance
   // BG-REQ-003 / CONTRIBUTING「Landing rules」）。判据＝已并入整合线（main / feat/base）的
   // 分支仍挂着一棵工作树 ⇒ 红。**为什么单列 `worktree` 档而不是并入 static**：这条判的是
@@ -728,6 +798,11 @@ export const CHECKS = [
   // 模型/维度）；手机端工作台行/列表/详情/直录/项目选择器/说话人底卡。静态树桩零端口。
   { name: 'recording-panel-ui', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/recording-panel-ui.spec.mjs'] },
+  // 录音 UI 改版（作者 2026-12-19 样机验收 → B 批实现）：手机列表默认/左滑三钮/行内确认/
+  // 直录锁/文稿悬浮胶囊/底部卡动作区/长按原位菜单 + 桌面卡片盒/hover ⋯/右键菜单/重命名卡/
+  // 横拖三钮/删除确认卡/文稿转发 FAB；把样机 audit 口径（几何 + 对比度 ≥4.0）落成断言。
+  { name: 'recording-ui-redesign', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/recording-ui-redesign.spec.mjs'] },
   // provider-delete-feedback（#5213，2026-12-17）：真浏览器 + 路由拦截（投影 GET 拖慢 4s、
   // WS 回执晚到 1.2s）断言删除 provider 立刻可见消失 + 成功/失败均有反馈、拒绝时回滚，
   // 且 WS updateConfig 带 requestId；同时锁住「不得回到先等投影刷新才反馈」的老路。
@@ -828,7 +903,11 @@ export async function runCheck(check, { cwd = ROOT, log = console.log } = {}) {
     }
     child.once('error', error => { failure = error; });
     child.once('close', (code, signal) => { void finish(code, signal); });
-    timer = setTimeout(() => { timedOut = true; stop(); }, check.timeoutMs);
+    timer = setTimeout(() => {
+      timedOut = true;
+      log(`TIMEOUT-DIAG ${check.name} elapsedMs=${Math.round(performance.now() - start)} coldStartMs=${coldStartDiag.launchMs ?? 'n/a'} coldStartNote="${coldStartDiag.note}" heavy="${heavyQuotaSnapshot()}"`);
+      stop();
+    }, check.timeoutMs);
     heartbeat = setInterval(() => log(`RUNNING ${check.name} (${Math.round(performance.now() - start)}ms)`), 15_000);
   });
 }
@@ -853,6 +932,11 @@ export async function main(args = process.argv.slice(2)) {
   if (list) {
     for (const check of checks) console.log(`${check.name}: ${JSON.stringify(check.argv)} (timeout ${check.timeoutMs}ms)`);
     return 0;
+  }
+  // Record browser cold-start cost before the frontend gate starts (best-effort).
+  if (profile === 'frontend') {
+    await probeColdStart();
+    console.log(`COLD-START-BASELINE profile=frontend coldStartMs=${coldStartDiag.launchMs ?? 'n/a'} heavy="${heavyQuotaSnapshot()}"`);
   }
   let failures = 0;
   for (const check of checks) {

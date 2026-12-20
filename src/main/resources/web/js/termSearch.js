@@ -8,6 +8,8 @@ import { checkWikiSource, isMobileTermViewport } from './termTip.js';
 import { createUiCloseButton } from './uiKit.js';
 import { hardenSearchInput } from './searchFieldGuard.js';
 import { createToggle, setToggleState } from './toggle.js';
+import { renderMarkdownWithMath } from './utils.js';
+import { setHtmlTree } from './dom.js';
 
 const CACHE_TTL_MS = 300000;
 const STATS_THROTTLE_MS = 60000;
@@ -312,7 +314,9 @@ export function openTermSearch({ initialQuery = '', initialProject = '', initial
     const defEl = document.createElement('div');
     defEl.className = 'nf-term-detail-def';
     if (item.definition) {
-      defEl.textContent = item.definition;
+      // 词条定义 = vault markdown 源文本 ⇒ 共享 markdown 渲染腿（同 explain 弹窗）。
+      defEl.classList.add('md-body');
+      setHtmlTree(defEl, renderMarkdownWithMath(item.definition, true));
     } else {
       defEl.textContent = t('termPreview.empty');
       defEl.classList.add('is-empty');

@@ -42,6 +42,7 @@ def check(name, cond, detail=""):
 STATE = {
     "bots": {"bot-a": {"id": "bot-a", "name": "测试猫", "pet": None}},
     "sheets": {},
+    "statics": {},
     "imagegen": {"compiledIn": True, "configured": True, "enabled": True,
                  "defaultProvider": "p1", "providers": {"p1": {"type": "cogview", "keyConfigured": True}}},
     "seen_put_bodies": [],
@@ -121,6 +122,12 @@ class Handler(BaseHTTPRequestHandler):
             if not sheet:
                 return self._send(404, {"error": "Pet file not found"})
             return self._send(200, raw=sheet, ctype="image/png")
+        if path.startswith("/api/bots/") and path.endswith("/pet/static.png"):
+            bid = path.split("/")[3]
+            static = STATE["statics"].get(bid)
+            if not static:
+                return self._send(404, {"error": "Pet file not found"})
+            return self._send(200, raw=static, ctype="image/png")
         if path.startswith("/api/bots/"):
             b = STATE["bots"].get(path.split("/")[3])
             if not b:
@@ -134,10 +141,11 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if not self._auth_ok():
             return
-        if path.startswith("/api/bots/") and path.endswith("/pet/sheet.png"):
+        if path.startswith("/api/bots/") and (path.endswith("/pet/sheet.png") or path.endswith("/pet/static.png")):
             bid = path.split("/")[3]
             if bid not in STATE["bots"]:
                 return self._send(404, {"error": "Bot not found: " + bid})
+            is_static = path.endswith("/pet/static.png")
             du = body.get("dataUrl") or ""
             if not du.startswith("data:image/png;base64,"):
                 return self._send(400, {"error": "Pet sheet must be a base64 data:image/png URL"})
@@ -149,8 +157,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "Pet sheet must be PNG"})
             if len(raw) > 4 * 1024 * 1024:
                 return self._send(400, {"error": "Pet sheet exceeds 4MB limit"})
-            STATE["sheets"][bid] = raw
-            STATE["order"].append("sheet")
+            if is_static:
+                STATE["statics"][bid] = raw
+                STATE["order"].append("static")
+            else:
+                STATE["sheets"][bid] = raw
+                STATE["order"].append("sheet")
             return self._send(200, {"bot": STATE["bots"][bid]})
         if path.startswith("/api/bots/"):
             bid = path.split("/")[3]
@@ -191,6 +203,13 @@ def make_sheet(tmp, size=None):
     p = os.path.join(tmp, "sheet-%d.png" % len(os.listdir(tmp)))
     with open(p, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n" + b"0" * (size or 1024))
+    return p
+
+
+def make_static(tmp, size=None):
+    p = os.path.join(tmp, "static-%d.png" % len(os.listdir(tmp)))
+    with open(p, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + b"1" * (size or 512))
     return p
 
 
@@ -376,20 +395,28 @@ def main():
         check("rc=0", rc == 0, err)
         check("列出 bot-a", "bot-a" in out, out)
 
-        print("[5] apply 正常路径（pet.json + sheet.png）")
+        print("[5] apply 正常路径（pet.json + sheet.png + static.png）")
         pet = make_pet(tmp)
         sheet = make_sheet(tmp)
-        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", pet, "--sheet", sheet)
+        static = make_static(tmp)
+        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", pet,
+                                 "--sheet", sheet, "--static", static)
         print("  rc=%d\n  %s" % (rc, out.strip().replace("\n", "\n  ")))
         check("rc=0", rc == 0, err)
-        check("① 精灵表已写入（先写字节）", "① 精灵表已写入" in out, out)
-        check("② 形象声明已写入", "② 形象声明已写入" in out, out)
-        check("写回顺序 = sheet → bot（B1 契约）", STATE["order"] == ["sheet", "bot"], str(STATE["order"]))
-        check("③ 回读自证", "③ 回读自证" in out, out)
+        check("① 动态精灵表已写入（先写字节）", "① 动态精灵表已写入" in out, out)
+        check("② 静态形象已写入", "② 静态形象已写入" in out, out)
+        check("③ 形象声明已写入", "③ 形象声明已写入" in out, out)
+        check("写回顺序 = sheet → static → bot（同版本，声明最后）",
+              STATE["order"] == ["sheet", "static", "bot"], str(STATE["order"]))
+        check("④ 回读自证", "④ 回读自证" in out, out)
+        check("回读含 static.png", "static.png" in out, out)
         check("服务端存住了 pet", STATE["bots"]["bot-a"]["pet"] is not None)
         check("服务端存住了 sheet",
               len(STATE["sheets"].get("bot-a") or b"") == os.path.getsize(sheet),
               "%d vs %d" % (len(STATE["sheets"].get("bot-a") or b""), os.path.getsize(sheet)))
+        check("服务端存住了 static",
+              len(STATE["statics"].get("bot-a") or b"") == os.path.getsize(static),
+              "%d vs %d" % (len(STATE["statics"].get("bot-a") or b""), os.path.getsize(static)))
 
         sent = STATE["seen_put_bodies"][-1]["pet"]
         print("[6] 请求体字段逐字对账（B1 BotPetConfig）")
@@ -408,7 +435,7 @@ def main():
 
         print("[8] 本地校验：stateMap 指向未声明动作 → rc 1，不打扰引擎")
         bad = make_pet(tmp, stateMap={"idle": "nope"})
-        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", bad, "--sheet", sheet)
+        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", bad, "--sheet", sheet, "--static", static)
         print("  rc=%d %s" % (rc, err.strip()))
         check("rc=1", rc == 1, err)
         check("说明原因", "不在 actions 里" in err, err)
@@ -416,7 +443,7 @@ def main():
         print("[9] 引擎侧 400（row 越界）→ rc 3 且带引擎原因")
         bad2 = make_pet(tmp, actions=[{"name": "idle", "row": 99, "count": 8, "frameMs": 400, "once": False}],
                         stateMap={"idle": "idle"})
-        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", bad2, "--sheet", sheet)
+        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", bad2, "--sheet", sheet, "--static", static)
         print("  rc=%d %s" % (rc, err.strip()))
         check("rc=3", rc == 3, err)
         check("带出引擎原因", "out of range" in err, err)
@@ -433,13 +460,17 @@ def main():
         notpng = os.path.join(tmp, "notpng.png")
         with open(notpng, "wb") as f:
             f.write(b"not a png")
-        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", pet, "--sheet", notpng)
+        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", pet, "--sheet", notpng, "--static", static)
         check("非 PNG rc=1", rc == 1, err)
         check("说清不是 PNG", "不是 PNG" in err, err)
         big = make_sheet(tmp, size=4 * 1024 * 1024 + 10)
-        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", pet, "--sheet", big)
+        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", pet, "--sheet", big, "--static", static)
         check("超 4MB rc=1", rc == 1, err)
         check("说清超上限", "超过引擎上限" in err, err)
+        rc, out, err = run_apply(tmp, root, base, "apply", "--bot", "bot-a", "--pet", pet, "--sheet", sheet,
+                                 "--static", os.path.join(tmp, "no-such-static.png"))
+        check("缺静态形象 rc=1", rc == 1, err)
+        check("说清缺 static.png", "静态形象文件不存在" in err, err)
     finally:
         srv.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)

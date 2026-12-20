@@ -259,20 +259,26 @@ try {
     // Inspect WS frame sent to Bot
     const sentFrame = await page.evaluate(() => {
       const sent = window.__wsSent || [];
-      return sent.find((f) => f && f.sessionId === 'bot-sess-10' && Array.isArray(f.refs));
+      return sent.find((f) => f && f.sessionId === 'bot-sess-10' && typeof f.content === 'string')
+        || sent.find((f) => f && f.sessionId === 'bot-sess-10');
     });
     ok('desktop: Bot WS frame dispatched to bot-sess-10', !!sentFrame);
-    ok('desktop: Bot WS frame carries note content', sentFrame && sentFrame.content === '请帮我分析这条报错');
+    // 2026-12-19 作者裁定：转发内容按普通消息注入 —— 正文 = 可选举附言 + 原文 + 来源行，
+    // 不再挂 refs（后端不追加「[引用 · …]」包裹、不落 quote）；空 refs 时 wire 直接省略该键。
     ok(
-      'desktop: Bot WS frame carries canonical nfmsg:// locator',
-      sentFrame && sentFrame.refs[0] && sentFrame.refs[0].refType === 'friend-message' &&
-        sentFrame.refs[0].source && sentFrame.refs[0].source.locator === 'nfmsg://friend/c1?m=101'
+      'desktop: Bot WS frame carries note + verbatim text + source line (ordinary message)',
+      sentFrame && sentFrame.content === '请帮我分析这条报错\n\n线上服务出现 502，帮忙排查一下\n\n转发自 阿丽',
+      `got=${sentFrame && JSON.stringify(sentFrame.content)}`
     );
     ok(
-      'desktop: Bot ref display does not expose raw nfmsg:// URI',
-      sentFrame && sentFrame.refs[0] && sentFrame.refs[0].display &&
-        !String(sentFrame.refs[0].display.label || '').includes('nfmsg://') &&
-        !String(sentFrame.refs[0].display.preview || '').includes('nfmsg://')
+      'desktop: Bot WS frame carries no quote refs / locator URIs',
+      sentFrame && (!sentFrame.refs || sentFrame.refs.length === 0) && !sentFrame.locatorUris,
+      `refs=${JSON.stringify(sentFrame && sentFrame.refs)} locatorUris=${JSON.stringify(sentFrame && sentFrame.locatorUris)}`
+    );
+    ok(
+      'desktop: Bot WS frame content carries no quote wrapper or raw nfmsg:// URI',
+      sentFrame && !String(sentFrame.content || '').includes('[引用 ·')
+        && !String(sentFrame.content || '').includes('nfmsg://')
     );
 
     // Click jump button -> opens Bot session
@@ -447,10 +453,19 @@ try {
     const bar = page.locator('[data-testid="nf-select-bar"]');
     ok('multi-select: shared action bar is visible', await bar.isVisible());
     const barText = (await bar.textContent()) || '';
-    ok('multi-select: action bar is forward + exit only (D7 panel gone, merge moved to the confirm card)',
-      barText.includes('转发') && barText.includes('退出') && !barText.includes('逐条转发') && !barText.includes('合并转发'),
-      `got=${barText}`);
-    ok('multi-select: action bar has no raw i18n keys', !barText.includes('messages.'), `got=${barText}`);
+    const barAria = await bar.evaluate((el) => ({
+      buttons: el.querySelectorAll('button').length,
+      exitLabel: el.querySelector('[data-testid="nf-select-exit"]')?.getAttribute('aria-label') || '',
+      fwdLabel: el.querySelector('[data-testid="nf-select-forward"]')?.getAttribute('aria-label') || '',
+      fwdTitle: el.querySelector('[data-testid="nf-select-forward"]')?.title || '',
+    }));
+    ok('multi-select: action bar is floating exit + forward buttons only (D7 panel gone, merge moved to the confirm card)',
+      barAria.buttons === 2 && barAria.exitLabel === '退出' && barAria.fwdLabel.includes('转发')
+        && !barText.includes('逐条转发') && !barText.includes('合并转发'),
+      JSON.stringify({ barText, ...barAria }));
+    ok('multi-select: action bar has no raw i18n keys',
+      !barText.includes('messages.') && !barAria.exitLabel.includes('messages.') && !barAria.fwdLabel.includes('messages.'),
+      `got=${barText} aria=${JSON.stringify(barAria)}`);
 
     // ② 勾选两条（DOM 序 = 发送序）
     const checks = page.locator('[data-testid="nf-select-check"]');
@@ -553,7 +568,9 @@ try {
     await page.locator('[data-testid="nf-forward-note"]').fill('转给 Bob');
     await page.locator('[data-testid="nf-forward-confirm-send"]').click();
     await page.waitForTimeout(500);
-    ok('each mode: note + 2 messages = 3 outbound REST sends', posts.length === 3, `posts=${posts.length}`);
+    // 2026-12-19 裁定：转发内容合并成一条普通消息（原文逐字、条间空行、末尾来源行），
+    // 附言若非空仍单独先发 ⇒ 1 条附言 + 1 条转发正文 = 2 个 POST。
+    ok('each mode: note + merged forwarded message = 2 outbound REST sends', posts.length === 2, `posts=${posts.length}`);
     ok('each mode: picker closes after send', !(await picker.isVisible()));
     await shot(page, 'desktop-forward-multimessage-sent.png');
 

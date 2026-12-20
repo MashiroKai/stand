@@ -673,11 +673,31 @@ class OpenAiAdapter(
                             .as[Option[Int]]
                             .toOption
                             .flatten
+                        // D 项（2026-12-19）：reasoning_tokens 与 cache write 字段
+                        // （OpenAI / OpenAI-compatible 网关可上报；缺失 = None「未上报」）。
+                        val reasoningTokens =
+                          u.hcursor
+                            .downField("completion_tokens_details")
+                            .downField("reasoning_tokens")
+                            .as[Option[Int]]
+                            .toOption
+                            .flatten
+                        val cacheWriteTokens =
+                          u.hcursor
+                            .downField("prompt_tokens_details")
+                            .downField("cache_write_tokens")
+                            .as[Option[Int]]
+                            .toOption
+                            .flatten
+                            .orElse(
+                              u.hcursor.downField("cache_creation_input_tokens").as[Option[Int]].toOption.flatten
+                            )
                         TokenUsage(
                           inputTokens = u.hcursor.downField("prompt_tokens").as[Int].getOrElse(0),
                           outputTokens = u.hcursor.downField("completion_tokens").as[Int].getOrElse(0),
                           cacheReadTokens = cachedTokens,
-                          cacheWriteTokens = None
+                          cacheWriteTokens = cacheWriteTokens,
+                          reasoningTokens = reasoningTokens
                         )
                       }
                       // cache-hit 批（2026-11-06）：聚合读数的 record 单点在
@@ -928,11 +948,27 @@ class OpenAiAdapter(
           val promptTokens = u.hcursor.downField("prompt_tokens").as[Int].getOrElse(0)
           val cachedTokens =
             u.hcursor.downField("prompt_tokens_details").downField("cached_tokens").as[Option[Int]].toOption.flatten
+          val reasoningTokens =
+            u.hcursor
+              .downField("completion_tokens_details")
+              .downField("reasoning_tokens")
+              .as[Option[Int]]
+              .toOption
+              .flatten
+          val cacheWriteTokens =
+            u.hcursor
+              .downField("prompt_tokens_details")
+              .downField("cache_write_tokens")
+              .as[Option[Int]]
+              .toOption
+              .flatten
+              .orElse(u.hcursor.downField("cache_creation_input_tokens").as[Option[Int]].toOption.flatten)
           TokenUsage(
             inputTokens = promptTokens,
             outputTokens = u.hcursor.downField("completion_tokens").as[Int].getOrElse(0),
             cacheReadTokens = cachedTokens,
-            cacheWriteTokens = None
+            cacheWriteTokens = cacheWriteTokens,
+            reasoningTokens = reasoningTokens
           )
         }
         val choicesEmpty = json.hcursor.downField("choices").as[List[Json]].toOption.exists(_.isEmpty)

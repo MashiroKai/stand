@@ -26,7 +26,8 @@ import { enhanceConvRowSwipe } from './components/convSwipeActions.js';
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
 import { setSearchValue } from './searchFieldGuard.js';
-import { deleteBot, renderBotAvatarNode, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots, seedBotsFromCache, ensureBotsLoaded, getCachedBots } from './botMode.js';
+import { deleteBot, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots, seedBotsFromCache, ensureBotsLoaded, getCachedBots } from './botMode.js';
+import { resolveBotAvatar } from './botAvatar.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 // bot 段发布隐藏（bot-release-hide 批，作者 2026-12-03 13:01）：配置通道开关，缺省封存。
@@ -399,7 +400,7 @@ function botContactRow(bot) {
   avatarWrap.setAttribute('role', 'button');
   avatarWrap.setAttribute('tabindex', '0');
   avatarWrap.setAttribute('aria-label', `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`);
-  avatarWrap.appendChild(renderBotAvatarNode(bot, 36));
+  avatarWrap.appendChild(resolveBotAvatar(bot, { mode: 'auto', size: 36, surface: 'contacts-bot-list' }));
   const openProfile = (e) => {
     e.stopPropagation();
     openBotProfileModal(bot);

@@ -2735,6 +2735,8 @@ function menuButton(action, label, opts = {}) {
   const btn = document.createElement('button');
   btn.className = `ctm-item${opts.danger ? ' danger' : ''}`;
   btn.dataset.action = action;
+  // 面板 max-width(280px) 下超长标签省略号收口，完整文案靠 title。
+  btn.title = opts.reason ? `${label} — ${opts.reason}` : label;
   const row = document.createElement('span');
   row.className = 'fm-menu-row';
   const lab = document.createElement('span');

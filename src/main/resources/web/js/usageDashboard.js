@@ -24,6 +24,7 @@ import { t, getLocale } from './i18n.js';
 import state from './state.js';
 import { authHeaders } from './flowHelpers.js';
 import { createIconsIn } from './utils.js';
+import { resolveBotAvatar } from './botAvatar.js';
 import { withFocusKey } from './focusTrap.js';
 import { createUiSegmentedBar } from './uiKit.js';
 import { createStandSelect } from './components/standSelect.js';
@@ -47,6 +48,8 @@ let heatDim = 'total'; // 'total' | 'model' | 'agent'
 let heatDimValue = '';
 /** @type {{provider: string, model: string, agent: string}} */
 let filters = { provider: '', model: '', agent: '' };
+/** 「只看实测」开关（token 记账完整性批 2026-12-19）：开 ⇒ 总计卡数字扣除估算部分。 */
+let measuredOnly = false;
 /** 模型筛选二级选择（provider → 模型，复用 standSelect cascaded）。 */
 /** @type {ReturnType<typeof createStandSelect>|null} */
 let modelPicker = null;
@@ -115,15 +118,33 @@ function statWindow() {
 }
 
 // ── formatting (spec §5.4) ──────────────────────────────────────────
-function fmtTokens(v) {
-  const loc = getLocale() === 'en' ? 'en-US' : 'zh-CN';
+export function fmtTokens(v) {
+  const isEn = getLocale() === 'en';
+  const loc = isEn ? 'en-US' : 'zh-CN';
+  if (isEn) {
+    // English units are 1e9/1e6/1e3 (never the zh 亿/万 thresholds):
+    // fmtTokens(1e8) === "100M" (was "10000M" — 2026-12-19 fix).
+    if (v >= 1e9) {
+      const n = v / 1e9;
+      return n.toFixed(1).replace(/\.0$/, '') + 'B';
+    }
+    if (v >= 1e6) {
+      const n = v / 1e6;
+      return n.toFixed(1).replace(/\.0$/, '') + 'M';
+    }
+    if (v >= 1e3) {
+      const n = v / 1e3;
+      return n.toFixed(1).replace(/\.0$/, '') + 'K';
+    }
+    return new Intl.NumberFormat(loc).format(Math.round(v));
+  }
   if (v >= 1e8) {
     const n = (v / 1e8).toFixed(1);
-    return loc === 'zh-CN' ? n + ' ' + t('usage.unit.billion') : n + t('usage.unit.billion');
+    return n + ' ' + t('usage.unit.billion');
   }
   if (v >= 1e4) {
     const n = (v / 1e4).toFixed(1);
-    return loc === 'zh-CN' ? n + ' ' + t('usage.unit.million') : n + t('usage.unit.million');
+    return n + ' ' + t('usage.unit.million');
   }
   return new Intl.NumberFormat(loc).format(Math.round(v));
 }
@@ -191,51 +212,20 @@ function botRecordOf(botId) {
 }
 
 const BOT_DEFAULT_ID = 'bot-default';
-const HEX_COLOR_RE = /^#([0-9a-f]{3,8})$/i;
 
 /**
- * Bot 头像节点（按 Bot 拆分批，2026-12-11）：有上传头像 ⇒
- * `<img src="/api/bots/:id/avatar">`；无头像 ⇒ `/api/bots` 的 `avatar` color/pattern
- * 首字块兜底（色块 + Bot 名首字），绝不留空位。
+ * Bot 头像节点（用量面板「按 Bot 拆分」）：走唯一解析器 `resolveBotAvatar`（静态场景，
+ * 动态头像取静态形象；无形象走上传图；最终回落 Bot 身份标识像素 SVG，不回落首字母）。
  */
 function botAvatarNode(botId, size = 20) {
   const id = String(botId || '');
-  const bot = botRecordOf(id);
+  const bot = botRecordOf(id) || { id, name: id };
   const wrap = el('span', 'ud-bot-avatar');
   wrap.style.width = size + 'px';
   wrap.style.height = size + 'px';
   wrap.style.flex = '0 0 ' + size + 'px';
-  const url = bot && typeof bot.avatarUrl === 'string' ? bot.avatarUrl.trim() : '';
-  if (url) {
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = (bot && bot.name) ? String(bot.name) : id;
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    img.width = size;
-    img.height = size;
-    img.addEventListener('error', () => {
-      img.replaceWith(botInitialBlock(bot, id, size));
-    }, { once: true });
-    wrap.appendChild(img);
-    return wrap;
-  }
-  wrap.appendChild(botInitialBlock(bot, id, size));
+  wrap.appendChild(resolveBotAvatar(bot, { mode: 'static', size, surface: 'usage-dashboard' }));
   return wrap;
-}
-
-/** 无上传头像时的首字块（颜色取自 `/api/bots` 的 `avatar.color`）。 */
-function botInitialBlock(bot, botId, size) {
-  const block = el('span', 'ud-bot-initial');
-  const raw = bot && bot.avatar && typeof bot.avatar.color === 'string' ? bot.avatar.color.trim() : '';
-  const color = HEX_COLOR_RE.test(raw) ? raw : '';
-  if (color) block.style.background = color;
-  block.style.width = size + 'px';
-  block.style.height = size + 'px';
-  block.style.fontSize = Math.max(9, Math.round(size * 0.5)) + 'px';
-  const name = (bot && bot.name) ? String(bot.name).trim() : String(botId || '');
-  block.textContent = (name.replace(/^bot:/, '').charAt(0) || 'B').toUpperCase();
-  return block;
 }
 
 /** 用量类别（第二维）显示名。 */
@@ -437,7 +427,17 @@ function buildShell() {
       loadSummary(); // heatmap untouched (zero coupling, ruling ④)
     },
   });
-  statsRow.append(statsLabel, ranges);
+  // 「只看实测」开关（作者裁定：默认含估算；开 ⇒ 总计扣掉估算部分）
+  const measuredBtn = el('button', 'ud-measured-toggle glass-control cfg-btn cfg-btn-sm', t('usage.measuredOnly'));
+  measuredBtn.type = 'button';
+  measuredBtn.setAttribute('aria-pressed', 'false');
+  measuredBtn.addEventListener('click', () => {
+    measuredOnly = !measuredOnly;
+    measuredBtn.setAttribute('aria-pressed', measuredOnly ? 'true' : 'false');
+    measuredBtn.classList.toggle('active', measuredOnly);
+    renderSummary();
+  });
+  statsRow.append(statsLabel, ranges, measuredBtn);
   const summary = el('div', '');
   summary.id = 'usage-summary';
   summary.setAttribute('role', 'group');
@@ -892,6 +892,10 @@ function renderSummaryCards() {
   const tot = lastTotals;
   const total = (tot.totalInput || 0) + (tot.totalOutput || 0);
   const hit = (tot.totalInput || 0) > 0 ? (tot.totalCacheRead || 0) / tot.totalInput * 100 : null;
+  const estimatedTotal = (tot.estimatedInput || 0) + (tot.estimatedOutput || 0);
+  const failedTotal = (tot.failedInput || 0) + (tot.failedOutput || 0);
+  // 默认含估算；「只看实测」开启时总计卡扣掉估算部分（失败尝试始终不计入总计）。
+  const shownTotal = measuredOnly ? Math.max(0, total - estimatedTotal) : total;
 
   const cards = [];
   // total card: sub = "<cost> · 计费等效" — "· 计费等效" kept unbreakable so a
@@ -900,9 +904,32 @@ function renderSummaryCards() {
   costFrag.append(el('span', 'ud-sub-num', fmtTokens(tot.costEquivalent || 0)),
     document.createTextNode(' '),
     el('span', 'ud-sub-tag', '· ' + t('usage.costEquivalent')));
-  const totalCard = card(t('usage.total'), fmtTokens(total), String(total), costFrag);
+  const totalCard = card(t('usage.total'), fmtTokens(shownTotal), String(shownTotal), costFrag);
+  totalCard.dataset.rawTotal = String(total);
+  totalCard.dataset.estimatedTotal = String(estimatedTotal);
+  totalCard.dataset.failedTotal = String(failedTotal);
+  totalCard.dataset.measuredOnly = measuredOnly ? '1' : '0';
   const totalSub = totalCard.querySelector('.ud-card-sub');
   if (totalSub) totalSub.title = t('usage.costEquivalentHint');
+  // 口径提示 + 估算/失败尝试分列（失败尝试默认不计入总计）
+  const formulaTitle = [
+    t('usage.totalFormula'),
+    `${t('usage.estimated')} ${estimatedTotal}`,
+    `${t('usage.failedAttempts')} ${failedTotal}`,
+  ].join(' · ');
+  totalCard.title = formulaTitle;
+  if ((tot.estimatedCount || 0) > 0) {
+    const estLine = el('div', 'ud-card-extra ud-card-est');
+    estLine.textContent = `${t('usage.estimated')} ${fmtTokens(estimatedTotal)}`;
+    estLine.title = `${t('usage.estimated')} ${estimatedTotal}`;
+    totalCard.appendChild(estLine);
+  }
+  if ((tot.failedCount || 0) > 0) {
+    const failLine = el('div', 'ud-card-extra ud-card-failed');
+    failLine.textContent = `${t('usage.failedAttempts')} ${fmtTokens(failedTotal)}`;
+    failLine.title = `${t('usage.failedAttempts')} ${failedTotal}`;
+    totalCard.appendChild(failLine);
+  }
   cards.push(totalCard);
 
   // today + trend vs yesterday same time
@@ -1492,6 +1519,7 @@ function renderTable(drill, buckets) {
     th.setAttribute('role', 'columnheader');
     th.textContent = c;
     if (c !== 'key') th.className = 'num';
+    if (c === t('usage.total')) th.title = t('usage.totalFormula');
     hr.appendChild(th);
   }
   thead.appendChild(hr);
@@ -1516,12 +1544,29 @@ function renderTable(drill, buckets) {
       tdKey.textContent = providerDisplayLabel(b.key);
     } else tdKey.textContent = b.key;
     if (NO_CACHE_PROVIDERS.includes(String(b.key)) && drillDim === 'provider' && !hasCacheData(b)) tdKey.title = t('usage.noCacheReported');
+    // 估算标记（该桶含 usageSource=estimated 的成功调用）+ 推理 token（未上报 = 未上报，不写 0）
+    if ((b.estimatedCount || 0) > 0) {
+      const badge = el('span', 'ud-est-badge', t('usage.badge.estimated'));
+      badge.title = `${t('usage.estimated')} ${(b.estimatedInputTokens || 0) + (b.estimatedOutputTokens || 0)}`;
+      tdKey.appendChild(badge);
+    }
+    const reasoningTitle = b.reasoningTokens === null || b.reasoningTokens === undefined
+      ? `${t('usage.reasoning')} ${t('usage.unreported')}`
+      : `${t('usage.reasoning')} ${Number(b.reasoningTokens).toLocaleString('en-US')}`;
+    tdKey.title = tdKey.title ? `${tdKey.title} · ${reasoningTitle}` : reasoningTitle;
     tr.appendChild(tdKey);
     const vals = [b.count || 0, b.inputTokens || 0, b.outputTokens || 0, b.cacheReadTokens || 0, b.cacheWriteTokens || 0, totalOf(b)];
-    for (const v of vals) {
+    for (let vi = 0; vi < vals.length; vi++) {
       const td = document.createElement('td');
       td.className = 'num';
-      td.textContent = fmtTokens(v);
+      // cacheWrite 列：供应商未上报（cacheWriteReported === false）⇒ 显示「未上报」而不是 0
+      if (vi === 4 && b.cacheWriteReported === false) {
+        td.textContent = t('usage.unreported');
+        td.classList.add('ud-unreported');
+        td.title = t('usage.unreported');
+      } else {
+        td.textContent = fmtTokens(vals[vi]);
+      }
       tr.appendChild(td);
     }
     const tdH = document.createElement('td');
@@ -1648,6 +1693,8 @@ function refreshLocale() {
   });
   const statsLabels = overlay.querySelectorAll('.ud-stats-label');
   statsLabels.forEach((n) => { /** @type {HTMLElement} */ (n).textContent = t('usage.statsRangeLabel'); });
+  const measuredBtn = overlay.querySelector('.ud-measured-toggle');
+  if (measuredBtn) /** @type {HTMLElement} */ (measuredBtn).textContent = t('usage.measuredOnly');
   overlay.querySelectorAll('.ud-hdim').forEach((b) => {
     const d = /** @type {HTMLElement} */ (b).dataset.dim || 'total';
     /** @type {HTMLElement} */ (b).textContent = t('usage.heatDim.' + d);

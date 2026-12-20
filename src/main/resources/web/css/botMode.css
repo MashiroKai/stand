@@ -211,27 +211,27 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   object-fit: cover;
 }
 
-/* 头像面宠物（#4868）：js/petAvatar.js 只在两个头像面（对话窗头 #bot-header-avatar /
-   消息列表 Bot 会话行）且「有合法 pet 且表 200」时把可回落头像节点换成这枚单帧盒；
-   帧位移/表总尺寸在 JS（列数/行号来自 pet 数据），这里管盒子与像素风渲染。无 pet /
-   表失败时节点不存在，原像素/图片头像原样保留。
+/* 头像面宠物（#4868）：js/botAvatar.js 唯一解析器 resolveBotAvatar 在「有合法 pet 且
+   资源 200」时把可回落头像节点换成这枚单帧盒（动态场景）/ 静态形象（静态场景，见
+   `.bot-avatar-static-img`）；帧位移/表总尺寸在 JS（列数/行号来自 pet 数据），这里管
+   盒子与像素风渲染。无 pet / 资源失败时节点不存在，原像素/图片头像原样保留。
 
    样式口径 H1「落地柔影」（#5465，作者 2026-12-19 12:00 选定）+ 尺寸分档（#5512，
    作者 2026-12-20 11:12 裁定）：无边框（透明底、圆角 0、无可见边界）+ 宠物轻浮起 +
    贴身两层 drop-shadow（接触影 + 柔影）+ 脚下一枚椭圆径向柔影；影的剂量按挂载槽位
    尺寸分四档（≥40 全参 = H1 同参 / 28–39 单层 / 24–27 极淡单层 / ≤23 不画影），档位由
-   js/petAvatar.js 写在 data-pet-shadow 属性上，本文件是唯一分档规则落点。
+   js/botAvatar.js 写在 data-pet-shadow 属性上，本文件是唯一分档规则落点。
 
    影恒定（#5512）：贴身影不画在动画帧上——节点内分两层子元素：.bot-avatar-pet-shadow
    （静态 idle 首帧剪影，brightness(0) 染黑 + drop-shadow 均在本文件滤镜链，影恒定
    不随帧抖）与 .bot-avatar-pet-frame（动画帧层，paint() 唯一写点，零 filter）。
    40px 档渲染结果与 H1 单独生效时同参（transform 同值、drop-shadow 同参、椭圆同渐变）。
 
-   作用面三处且仅限宠物头像：消息列表 Bot 行、对话窗头/顶栏宠物位
-   #bot-header-avatar、Bot 资料卡头部头像环（.bot-profile-avatar-ring--pet，由
-   js/botMode.js 在 Bot 有合法宠物形象且头像为图片时加标记类）。普通头像 / 其它 Bot
-   圆框 / Lean 行一律不变；精灵映射沿用 inline（background-size/position 不动），
-   不写死像素裁切。 */
+   作用面（2026-12-19 动态头像统一后）：全部 Bot 头像面（会话窗头/顶栏宠物位
+   #bot-header-avatar、消息列表 Bot 行、资料卡头像环 .bot-profile-avatar-ring--pet、
+   群聊/联系人/胶囊/@提及/转发等，清单见 design-language/references/frontend/
+   dynamic-avatar-spec.md）。普通头像 / 其它 Bot 圆框 / Lean 行一律不变；精灵映射
+   沿用 inline（background-size/position 不动），不写死像素裁切。 */
 .bot-avatar-pet {
   box-sizing: border-box;
   position: relative;
@@ -275,7 +275,7 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
     drop-shadow(0 2.2px 1.8px var(--pet-avatar-soft));
 }
 
-/* ── 尺寸分档（#5512，唯一分档落点；档位属性由 js/petAvatar.js petShadowTier 写）──
+/* ── 尺寸分档（#5512，唯一分档落点；档位属性由 js/botAvatar.js petShadowTier 写）──
    full（≥40 槽位）= 上面默认规则，与 H1 同参；single（28–39）单层贴身影；faint（24–27）
    极淡单层（作者裁定：24 是极淡影，不是无影）；none（≤23，产品面即 ≤20 胶囊/@提及）
    不画影。低档一律不浮起（transform 归零），宿主椭圆在下方关停。 */
@@ -2174,6 +2174,19 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 .nf-dc-tokens {
   color: var(--color-text-muted);
   white-space: nowrap;
+}
+
+/* Delegate 回执卡用量副行（作者裁定 A，2026-12-19）：统计窗口 + 缓存命中（占比）· 净消耗 */
+.nf-dc-usage-sub {
+  padding-left: 14px;
+  margin-top: 1px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nf-dc-flip-char {

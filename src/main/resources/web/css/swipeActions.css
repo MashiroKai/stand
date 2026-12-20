@@ -1,0 +1,352 @@
+/* swipeActions.css — generic horizontal swipe-action row layer + generic confirm modal.
+ *
+ * Generic class names are `.swipe-*` (`.swipe-item`, `.swipe-content`, `.swipe-actions`,
+ * `.swipe-btn`, `.swipe-confirm-*`). `.conv-swipe-*` and `.conv-delete-confirm-*` are kept
+ * in the same selector lists as compatibility aliases for existing conversation rows.
+ * All colours/sizes consume tokens (no `#ffffff` literal, no handwritten theme branches);
+ * motion respects `prefers-reduced-motion` below. */
+
+.swipe-item,
+.conv-swipe-item {
+  position: relative;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body.mobile-layer .swipe-item,
+body.mobile-layer .conv-swipe-item {
+  padding: 0;
+}
+
+.swipe-content,
+.conv-swipe-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-inline-gap);
+  padding: var(--ds-space-2) var(--ds-space-inline-x);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border-radius: inherit;
+  background: transparent;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+
+body.mobile-layer .swipe-content,
+body.mobile-layer .conv-swipe-content {
+  padding: var(--ds-space-2) var(--ds-space-inline-x);
+}
+
+:is(.fm-conv-row, .fm-row).swipe-item > .swipe-content,
+:is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-content,
+body.mobile-layer :is(.fm-conv-row, .fm-row).swipe-item > .swipe-content,
+body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-content {
+  gap: var(--conv-row-gap);
+  padding: var(--conv-row-pad-y) var(--conv-row-pad-x) var(--conv-row-pad-y) var(--conv-row-pad-left);
+}
+
+.swipe-item.is-swiping > .swipe-content,
+.swipe-item.is-open > .swipe-content,
+.conv-swipe-item.is-swiping > .conv-swipe-content,
+.conv-swipe-item.is-open > .conv-swipe-content {
+  border-radius: inherit;
+  background: var(--color-bg);
+  border-top-right-radius: var(--ds-radius-none);
+  border-bottom-right-radius: var(--ds-radius-none);
+}
+
+.swipe-item.is-animating > .swipe-content,
+.conv-swipe-item.is-animating > .conv-swipe-content {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Margin-reveal mode (recording list / desktop card rows): content column keeps
+ * its left edge and narrows by margin-right; no full-row translate. */
+.swipe-item--margin > .swipe-content {
+  will-change: auto;
+  transition: none;
+}
+.swipe-item--margin.is-animating > .swipe-content {
+  transition: margin-right 0.2s ease;
+}
+
+.swipe-actions,
+.conv-swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: stretch;
+  visibility: hidden;
+  pointer-events: none;
+  border-radius: 0 var(--ds-radius-button) var(--ds-radius-button) 0;
+  /* 浮层不截断（铁律 9，reland 语义并入）：横向仍按圆角硬裁（与原 overflow:hidden 同效，不引入横条），
+     纵向给显式可滚轴。 */
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.swipe-item.is-swiping > .swipe-actions,
+.swipe-item.is-open > .swipe-actions,
+.conv-swipe-item.is-swiping > .conv-swipe-actions,
+.conv-swipe-item.is-open > .conv-swipe-actions {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.swipe-btn,
+.conv-swipe-btn {
+  border: 0;
+  margin: 0;
+  padding: 0 14px;
+  min-width: 68px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--ds-fs-body);
+  font-weight: var(--ds-fw-btn);
+  line-height: 1.2;
+  color: var(--ds-ink-inverse);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 0.14s ease, opacity 0.14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.swipe-btn[hidden],
+.conv-swipe-btn[hidden] {
+  display: none;
+}
+
+.swipe-btn:active,
+.conv-swipe-btn:active {
+  filter: brightness(0.9);
+}
+
+.swipe-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: var(--ds-space-1);
+}
+
+/* Generic N-button equal-width action bar (author 2026-12-19 14:22): N equal
+ * buttons in a row; exposed width follows button count with a hard cap. Legacy
+ * conversation rows omit `.swipe-actions--equal` and keep their fixed widths. */
+.swipe-actions--equal {
+  width: min(calc(var(--swipe-action-count, 1) * var(--swipe-action-btn-width, 84px)), var(--swipe-action-max-width, 260px), 82vw);
+}
+
+.swipe-actions--equal > .swipe-btn {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  padding: 0 var(--ds-space-2);
+  flex-direction: column;
+  gap: var(--ds-space-1);
+}
+
+.swipe-actions--equal > .swipe-btn > .swipe-btn-icon {
+  margin-right: 0;
+}
+
+.swipe-actions--equal > .swipe-btn > .swipe-btn-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Generic tone variants (new consumers). */
+.swipe-btn--accent {
+  border-radius: var(--ds-radius-none);
+  background: rgb(var(--accent-agent-light));
+  box-shadow: var(--btn-shadow);
+}
+
+.swipe-btn--neutral {
+  border-radius: var(--ds-radius-none);
+  background: color-mix(in srgb, var(--ds-text-muted) 80%, black);
+  box-shadow: var(--btn-shadow);
+}
+
+.swipe-btn--danger {
+  border-radius: var(--ds-radius-none);
+  background: var(--color-danger);
+  box-shadow: var(--btn-shadow);
+}
+
+html[data-theme="dark"] .swipe-btn--danger {
+  background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .swipe-btn--danger {
+    background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
+  }
+}
+
+.swipe-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* Legacy conversation-row button aliases. */
+.conv-swipe-btn-read {
+  border-radius: var(--ds-radius-none);
+  background: rgb(var(--accent-agent-light));
+  min-width: 82px;
+}
+
+.conv-swipe-btn-hide {
+  border-radius: var(--ds-radius-none);
+  background: var(--color-text-dim);
+  min-width: 72px;
+}
+
+.conv-swipe-btn-restore {
+  border-radius: var(--ds-radius-none);
+  background: rgb(var(--accent-agent-light));
+  min-width: 72px;
+}
+
+.conv-swipe-btn-delete {
+  border-radius: var(--ds-radius-none);
+  background: var(--color-danger);
+  min-width: 68px;
+}
+
+.conv-swipe-btn-cancel {
+  border-radius: var(--ds-radius-none);
+  background: var(--color-text-dim);
+  min-width: 72px;
+}
+
+.conv-swipe-btn-confirm-del {
+  border-radius: var(--ds-radius-none);
+  background: var(--color-danger);
+  min-width: 112px;
+  font-weight: var(--ds-fw-title);
+}
+
+/* Generic confirm modal (plus legacy conv-delete-confirm-* aliases). */
+.swipe-confirm-overlay,
+.conv-delete-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  border-radius: var(--ds-radius-none);
+  z-index: 12000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ds-space-4);
+  background: var(--nf-glass-scrim);
+}
+
+.swipe-confirm-card,
+.conv-delete-confirm-card {
+  width: 100%;
+  max-width: 340px;
+  padding: var(--ds-space-5);
+  border-radius: var(--ds-radius-card-lg);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-float);
+  color: var(--ds-text);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+}
+
+.swipe-confirm-title,
+.conv-delete-confirm-title {
+  margin: 0;
+  font-size: var(--ds-fs-callout);
+  font-weight: var(--ds-fw-title);
+  line-height: 1.35;
+}
+
+.swipe-confirm-desc,
+.conv-delete-confirm-desc {
+  margin: 0;
+  font-size: var(--ds-fs-body);
+  line-height: var(--ds-lh-body);
+  /* 确认卡正文按样机 11/03 口径用 muted（dim 在亮底仅 2.27:1，读不清也过不了 4.0 闸） */
+  color: var(--ds-text-muted);
+}
+
+.swipe-confirm-actions,
+.conv-delete-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ds-space-inline-gap);
+  margin-top: var(--ds-space-1h);
+}
+
+.swipe-confirm-btn,
+.conv-delete-confirm-btn {
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-button);
+  padding: 7px 14px;
+  font-size: var(--ds-fs-body);
+  font-weight: var(--ds-fw-btn);
+  cursor: pointer;
+}
+
+.swipe-confirm-btn-cancel,
+.conv-delete-confirm-btn-cancel {
+  border-radius: var(--ds-radius-button);
+  background: var(--glass-control-bg);
+  border-color: var(--glass-control-border);
+  color: var(--ds-text);
+  box-shadow: var(--btn-shadow);
+}
+
+.swipe-confirm-btn-danger,
+.conv-delete-confirm-btn-danger {
+  border-radius: var(--ds-radius-button);
+  background: var(--color-danger);
+  color: var(--ds-ink-inverse);
+  box-shadow: var(--btn-shadow);
+}
+/* 暗色危险确认键与 .swipe-btn--danger 同口径压暗（纯亮红 + 白字只有 2.96:1） */
+html[data-theme="dark"] .swipe-confirm-btn-danger,
+html[data-theme="dark"] .conv-delete-confirm-btn-danger {
+  background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .swipe-confirm-btn-danger,
+  html:not([data-theme="light"]) .conv-delete-confirm-btn-danger {
+    background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
+  }
+}
+
+.swipe-confirm-btn-primary {
+  border-radius: var(--ds-radius-button);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  box-shadow: var(--btn-shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-item.is-animating > .swipe-content,
+  .conv-swipe-item.is-animating > .conv-swipe-content,
+  .swipe-item--margin.is-animating > .swipe-content {
+    transition: none;
+  }
+
+  .swipe-btn,
+  .conv-swipe-btn {
+    transition: none;
+  }
+}

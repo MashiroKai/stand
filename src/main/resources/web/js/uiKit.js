@@ -2,6 +2,7 @@
 // 零重型框架依赖，供全站面板、弹窗、抽屉与手机端 Sheet 直接复用。
 import { createStandSelect, placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
 import { createIconsIn } from './utils.js';
+import { setHtmlTree } from './dom.js';
 
 export {
   createStandSelect as createUiSelect,
@@ -10,11 +11,12 @@ export {
 };
 
 /**
- * 构建统一规范按钮（支持 primary / secondary / glass / danger / icon / pill）。
+ * 构建统一规范按钮（支持 primary / secondary / glass / danger / icon / pill / menu）。
  * @param {{
  *   label?: string,
- *   variant?: 'primary'|'secondary'|'glass'|'danger'|'icon'|'pill',
+ *   variant?: 'primary'|'secondary'|'glass'|'danger'|'icon'|'pill'|'menu',
  *   icon?: string,
+ *   iconSvg?: string,
  *   iconOnly?: boolean,
  *   ariaLabel?: string,
  *   title?: string,
@@ -46,11 +48,29 @@ export function createUiButton(opts = {}) {
   if (opts.className) classes.push(opts.className);
   btn.className = classes.join(' ');
 
-  if (opts.icon) {
-    const ic = document.createElement('i');
-    ic.setAttribute('data-lucide', opts.icon);
-    ic.setAttribute('aria-hidden', 'true');
-    btn.appendChild(ic);
+  if (opts.iconSvg) {
+    // 共享 SVG 单源（如 forwardIcon.js）：与原样 lucide 图标一样进图标槽。
+    const slot = document.createElement('span');
+    slot.className = 'ui-btn-ic';
+    slot.setAttribute('aria-hidden', 'true');
+    setHtmlTree(slot, opts.iconSvg);
+    btn.appendChild(slot);
+  } else if (opts.icon) {
+    if (variant === 'menu') {
+      const slot = document.createElement('span');
+      slot.className = 'ui-btn-ic';
+      slot.setAttribute('aria-hidden', 'true');
+      const ic = document.createElement('i');
+      ic.setAttribute('data-lucide', opts.icon);
+      ic.setAttribute('aria-hidden', 'true');
+      slot.appendChild(ic);
+      btn.appendChild(slot);
+    } else {
+      const ic = document.createElement('i');
+      ic.setAttribute('data-lucide', opts.icon);
+      ic.setAttribute('aria-hidden', 'true');
+      btn.appendChild(ic);
+    }
   }
   if (!iconOnly && opts.label) {
     const span = document.createElement('span');

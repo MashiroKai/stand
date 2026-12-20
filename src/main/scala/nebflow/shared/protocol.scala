@@ -153,14 +153,29 @@ case class LlmRequest(
   /** Internal post-inheritance budget ceiling for derived sessions. */
   subagentThinkingBudgetCap: Option[Int] = None,
   ruleContext: Option[(String, Option[String], String)] = None,
-  rulePinned: Boolean = false
+  rulePinned: Boolean = false,
+  /**
+   * Usage attribution for non-stream auxiliary legs (`LlmHandle.send`):
+   * maps to `LlmUsageRecord.usageClass` / `siteId` (token 用量记账完整性批
+   * 2026-12-19). None = caller did not declare a site (aggregation falls back
+   * to the existing agent/session inference).
+   */
+  usageClass: Option[String] = None,
+  usageSiteId: Option[String] = None
 )
 
 case class TokenUsage(
   inputTokens: Int,
   outputTokens: Int,
   cacheReadTokens: Option[Int] = None,
-  cacheWriteTokens: Option[Int] = None
+  cacheWriteTokens: Option[Int] = None,
+  /**
+   * Reasoning / thinking tokens reported by the provider (already included in
+   * `outputTokens` when the provider reports it that way) — single-listed,
+   * never added again to total. None = provider did not report the field
+   * (rendered as "未上报", never as 0).
+   */
+  reasoningTokens: Option[Int] = None
 )
 
 case class LlmMeta(

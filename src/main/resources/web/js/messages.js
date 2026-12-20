@@ -15,11 +15,12 @@ import { copyToClipboard } from './clipboard.js';
 import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
+import { FORWARD_ICON } from './forwardIcon.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
-import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
+import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
+import { resolveBotAvatar } from './botAvatar.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
-// 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（Bot 会话行头像）。
-import { attachPetAvatar } from './petAvatar.js';
+// 动态头像（作者 2026-12-16 / 2026-12-19 改名统一）：头像面之一 =「消息列表头像」（Bot 会话行头像），经 resolveBotAvatar。
 // 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
 // 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
 import { extractBotMentions } from './composerBotChips.js';
@@ -62,7 +63,7 @@ import { onMessage, onReconnect, onDisconnect, sendWs } from './ws.js';
 // 在途请求设备守卫（2026-12-13 设备切换稳定性批）：切设备瞬间发出的 HTTP 请求带的是
 // 旧设备的 `X-Neblink-Device-Id`，响应回来时渲染面已是新作用域 ⇒ 过期响应必须丢弃。
 import { getDeviceScopeEpoch, isDeviceScopeCurrent, onDeviceSwitch } from './deviceScope.js';
-import { scheduleSessionPrefetch } from './chat/sessionPrefetch.js';
+import { scheduleSessionPrefetch, prefetchSessionOnIntent } from './chat/sessionPrefetch.js';
 // P12 阶段 2：conv ↔ ChatView 一等公民 + chat.js 渲染栈单一实现。
 import { syncFmViews, mountFmChatView, unmountFmChatView } from './messages/fmChatBridge.js';
 import { fmTextNode } from './chat.js';
@@ -579,6 +580,36 @@ function botSessionFallbackSummary(s, botMatch) {
   return normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'));
 }
 
+/** 会话行标题：Bot 名/正式标题优先；临时会话无正式标题（占位名）且有草稿 ⇒ 草稿首行截断。 */
+function sessionRowTitleInfo(s, botMatch) {
+  const explicit = (botMatch && botMatch.name) || s.name || '';
+  const trimmed = String(explicit).trim();
+  if (s.sessionKind === 'temp' && !botMatch && !s.botId && TEMP_SESSION_DEFAULT_NAMES.has(trimmed)) {
+    const draftTitle = tempDraftTitle(s.id);
+    if (draftTitle) return { text: draftTitle, fromDraft: true };
+  }
+  return { text: trimmed || '新对话', fromDraft: false };
+}
+
+/** 会话行副行草稿：标题已经取草稿首行时副行不重复同一草稿（走回落文案）。 */
+function sessionRowDraftText(s, titleInfo) {
+  if (titleInfo && titleInfo.fromDraft) return '';
+  return visibleDraftForKey(draftKeyForSession(s.id));
+}
+
+/** 消息列表选中态单点判据（任务二）：会话窗开着（openConvId）⇒ 仅对应会话行选中；
+ *  否则仅当前 activeSessionId 的 Bot/临时会话行选中 —— 两族互斥，杜绝双选中。 */
+function isSessionRowSelected(s, isDeleted) {
+  if (!s || isDeleted) return false;
+  if (openConvId) return false;
+  return s.id === state.activeSessionId;
+}
+
+function isConvRowSelected(conv) {
+  if (!conv || !openConvId) return false;
+  return conv.conversationId === openConvId;
+}
+
 function getActiveDraftKey() {
   if (modalEls && modalEls.conv) return convDraftKey(modalEls.conv);
   // b88ba9d92 起活跃会话的 [草稿] 标签隐藏（草稿已在输入框里可见）；原写
@@ -606,21 +637,32 @@ function renderSummaryContent(targetEl, draftText, fallbackText) {
   }
 }
 
+/** 会话草稿变化 ⇒ 消息列表同步（任务一）：
+ *  · 行缺席但会话现在应出列表（pending 假壳首字草稿 / 空临时会话重新有草稿）⇒ 重渲；
+ *  · 行在但会话不再应出列表（清空草稿且无标题无消息）⇒ 重渲摘掉；
+ *  · 行在且仍应显示 ⇒ 就地换标题（无正式标题时 = 草稿首行）/副行，不重建整表。 */
+function syncSessionDraftRow(sid) {
+  const box = document.getElementById('fm-conversations');
+  if (!box || !sid) return;
+  const row = box.querySelector(`.bot-conv-row[data-session-id="${CSS.escape(sid)}"]`);
+  const s = getBotAndTempSessions().find((item) => item && item.id === sid);
+  if (!s) {
+    if (row) renderListIfChanged();
+    return;
+  }
+  if (!row) {
+    renderListIfChanged();
+    return;
+  }
+  updateBotSessionRowInPlace(row, s);
+}
+
 subscribeDrafts((key, draftText) => {
   const box = document.getElementById('fm-conversations');
   if (!box) return;
   const effectiveDraft = (key && key === getActiveDraftKey()) ? '' : draftText;
   if (key.startsWith('sess:')) {
-    const sid = key.slice(5);
-    const row = box.querySelector(`.bot-conv-row[data-session-id="${CSS.escape(sid)}"]`);
-    if (!row) return;
-    const subEl = row.querySelector('.fm-conv-summary');
-    if (!subEl) return;
-    const s = getBotAndTempSessions().find((item) => item && item.id === sid);
-    const bots = getCachedBots();
-    const botMatch = s ? bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id) : null;
-    const fallback = s ? botSessionFallbackSummary(s, botMatch) : '';
-    renderSummaryContent(subEl, effectiveDraft, fallback);
+    syncSessionDraftRow(key.slice(5));
     return;
   }
   if (key.startsWith('conv:')) {
@@ -1284,6 +1326,8 @@ function rosterSignature(list) {
   }
   parts.push(`swipe:${swipeStateSignature()}`);
   parts.push(`open:${openConvId || ''}`);
+  // 任务二：Bot/临时会话行选中态取决于 activeSessionId（与 openConvId 互斥）⇒ 入签名。
+  parts.push(`active:${state.activeSessionId || ''}`);
   parts.push(`activeDraft:${getActiveDraftKey()}`);
   parts.push(`err:${convListError || ''}`);
   // #5156：加载态是渲染输入（切换/冷启动加载中 ⇄ 列表/空态/错误态翻转必须重建 DOM）。
@@ -1319,7 +1363,10 @@ function rosterSignature(list) {
         getBotSessionUnreadCount(s.id),
         st.state,
         st.count,
-        visibleDraftForKey(draftKeyForSession(s.id))
+        visibleDraftForKey(draftKeyForSession(s.id)),
+        // 任务一：无正式标题的临时会话标题取草稿首行（不随「当前激活」隐藏）⇒ 原始草稿入签名。
+        rawSessionDraftText(s.id),
+        sessionHasAttachmentDraft(s.id) ? 1 : 0
       );
     }
     for (const b of getCachedBots()) {
@@ -1387,7 +1434,8 @@ function renderList() {
   // `data-focus-key="conv:<id>"`（本批补上的生产者），重渲前后按 key 回焦 ——
   // 键盘用户在名册刷新 / 收到消息时不再被踢回 body。
   const res = withFocusKey(document.getElementById('fm-conversations'), renderListInner);
-  const topIds = getBotAndTempSessions().slice(0, 6).map((s) => s && s.id).filter(Boolean);
+  const topIds = getBotAndTempSessions().slice(0, 6).map((s) => s && s.id)
+    .filter((id) => id && !isPendingTempSessionId(id));
   if (topIds.length) scheduleSessionPrefetch(topIds);
   return res;
 }
@@ -1575,6 +1623,67 @@ async function restoreDeletedSession(sessionId) {
   }
 }
 
+/** 临时会话「尚未正式命名」的占位名集合（与引擎 SessionAutoTitleLeg.DefaultTempNames
+ *  同口径：只有占位名 ⇒ 视为无正式标题，列表标题取草稿首行；有正式标题后换正式标题）。 */
+const TEMP_SESSION_DEFAULT_NAMES = new Set(['', '新对话', 'New Session', 'New Chat', '新临时会话', '临时会话']);
+const TEMP_DRAFT_TITLE_MAX = 40;
+
+/** 会话草稿的原始文本（不按「当前激活会话」隐藏 —— 标题需要它）。 */
+function rawSessionDraftText(sid) {
+  return sid ? getDraft(draftKeyForSession(sid)) : '';
+}
+
+/** 待发送附件同样算草稿（与 sidebar.saveInputDraft 的「文字/附件」口径一致）。 */
+function sessionHasAttachmentDraft(sid) {
+  const d = sid && state.sessionInputDrafts ? state.sessionInputDrafts[sid] : null;
+  return !!(d && Array.isArray(d.attachments) && d.attachments.length > 0);
+}
+
+/** 草稿首行截断（无正式标题时的列表项标题）：取首个非空行 → 空白折叠 → 超长截断。 */
+function tempDraftTitle(sid) {
+  const raw = rawSessionDraftText(sid);
+  if (!raw) return '';
+  let first = '';
+  for (const line of String(raw).split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed) { first = trimmed; break; }
+  }
+  if (!first) return '';
+  const normalized = normalizePreviewText(first);
+  if (!normalized) return '';
+  return normalized.length > TEMP_DRAFT_TITLE_MAX ? normalized.slice(0, TEMP_DRAFT_TITLE_MAX) + '…' : normalized;
+}
+
+/** 该会话当前是否有草稿（文字去首尾空白后非空，或带待发送附件）。 */
+function sessionHasDraft(sid) {
+  if (!sid) return false;
+  if (sessionHasAttachmentDraft(sid)) return true;
+  return !!rawSessionDraftText(sid).trim();
+}
+
+/** 临时会话是否有正式标题（非占位名）。 */
+function tempSessionHasOfficialTitle(s) {
+  return !!s && !TEMP_SESSION_DEFAULT_NAMES.has(String(s.name || '').trim());
+}
+
+/** 临时会话是否已有消息迹象（预览/末条时间/未读 —— 后端空会话不写 .ui.json ⇒ 无预览）。 */
+function tempSessionHasMessages(s) {
+  if (!s) return false;
+  if (s.lastMessageAt || s.hasUnread) return true;
+  return typeof s.lastPreview === 'string' && s.lastPreview.trim() !== '';
+}
+
+/** 临时会话是否出列表行（草稿即显示；清空草稿且无正式标题、无消息 ⇒ 隐藏回「未创建」观感）。
+ *  绑定临时会话（BTS-SCN-007 / bound-temp-session-spec §5）始终不入主列表。 */
+function isTempSessionListVisible(s) {
+  if (!s) return false;
+  if (s.boundTarget) return false;
+  if (s._pending) return sessionHasDraft(s.id);
+  if (tempSessionHasOfficialTitle(s)) return true;
+  if (tempSessionHasMessages(s)) return true;
+  return sessionHasDraft(s.id);
+}
+
 function getBotAndTempSessions() {
   // 封存（bot-release-hide 批）：bot/临时会话行整段不入列表 —— 列表里既无行可点，
   // 「忙碌空态」判据（conversations.length + 本返回值）也随之不被 bot 行占位。
@@ -1635,10 +1744,14 @@ function getBotAndTempSessions() {
       // #5161: 预览缺席（后端没补出来/无 .ui.json）绝不能把会话整条藏掉——
       // 会话在索引里健在就必须出列表行（摘要回落 botSessionFallbackSummary，
       // 排序回落 updatedAt/createdAt；会话是否可见与预览有无脱钩）。
-      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')
-        && !s._pending
-        && !s.deletedAt
-        && !(s.sessionKind === 'temp' && s.boundTarget)) {
+      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.deletedAt) {
+        // 临时会话（含 pending 假壳）：草稿即入列表；正式标题/消息/草稿皆无 ⇒ 隐藏。
+        // Bot 会话与既有条件逐字同效（_pending 只可能是临时假壳，防御性排除）。
+        if (s.sessionKind === 'temp') {
+          if (!isTempSessionListVisible(s)) continue;
+        } else if (s._pending) {
+          continue;
+        }
         map.set(s.id, s);
       }
     }
@@ -1780,7 +1893,7 @@ function sessionRow(s, opts = {}) {
   const row = el('div', `fm-row fm-conv-row bot-conv-row${isDeleted ? ' fm-deleted-row' : ''}${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
-  row.setAttribute('aria-selected', String(!isDeleted && s.id === state.activeSessionId));
+  row.setAttribute('aria-selected', String(isSessionRowSelected(s, isDeleted)));
   row.dataset.sessionId = s.id;
   row.dataset.sessionKind = s.sessionKind || 'temp';
   row.dataset.focusKey = isDeleted ? `deleted:${s.id}` : `sess:${s.id}`;
@@ -1798,14 +1911,14 @@ function sessionRow(s, opts = {}) {
   const avatarCol = el('div', 'fm-conv-avatar-col bot-conv-avatar-col');
   const av = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
-    const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
-    av.appendChild(fallbackAvatar);
+    // 动态头像（作者 2026-12-19）：本行 Bot 头像走唯一解析器 `resolveBotAvatar`。
+    av.appendChild(resolveBotAvatar(botMatch, {
+      mode: 'auto',
+      size: 40,
+      surface: 'session-list-row',
+      getStateKey: () => petStateKeyForSession(s.id),
+    }));
     if (botMatch && !isDeleted) {
-      // 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（本行 Bot 头像）。
-      attachPetAvatar(fallbackAvatar, botMatch, {
-        size: 40,
-        getStateKey: () => petStateKeyForSession(s.id),
-      });
       av.classList.add('bot-avatar-clickable');
       av.title = '查看 / 编辑 Bot 资料与 Soul';
       av.addEventListener('click', (e) => {
@@ -1826,7 +1939,8 @@ function sessionRow(s, opts = {}) {
 
   const main = el('div', 'fm-row-meta bot-conv-main');
   const top = el('div', 'fm-conv-top bot-conv-top');
-  top.appendChild(el('span', 'fm-row-name bot-conv-name', (botMatch && botMatch.name) || s.name || '新对话'));
+  const titleInfo = sessionRowTitleInfo(s, botMatch);
+  top.appendChild(el('span', 'fm-row-name bot-conv-name', titleInfo.text));
   const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
   if (isPinned) {
@@ -1844,7 +1958,7 @@ function sessionRow(s, opts = {}) {
     // #5260: category-specific sub line = 7-day TTL countdown.
     subEl.textContent = trashRemainingLabel(s.deletedAt);
   } else {
-    renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+    renderSummaryContent(subEl, sessionRowDraftText(s, titleInfo), botSessionFallbackSummary(s, botMatch));
   }
   subRow.appendChild(subEl);
   if (!isDeleted) syncBotStateWord(subRow, st);
@@ -1861,16 +1975,21 @@ function sessionRow(s, opts = {}) {
   // the row enhancer turns Enter/Space into the restore action panel instead).
   const open = () => openSessionInMainWindow(row.__session || s);
   if (!isDeleted) {
+    row.__openRow = open;
     row.addEventListener('click', open);
     row.addEventListener('keydown', (e) => {
+      if (handleListRowArrowNav(e, row)) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         open();
       }
     });
+    // 「点开即见」批 1：悬停/聚焦预取该会话最近一屏（命中缓存/当前会话自动跳过）。
+    row.addEventListener('pointerenter', () => prefetchSessionOnIntent(s.id));
+    row.addEventListener('focus', () => prefetchSessionOnIntent(s.id));
   }
   row.append(avatarCol, main);
-  const titleText = (botMatch && botMatch.name) || s.name || '新对话';
+  const titleText = titleInfo.text;
   const sessKey = convItemKey('sess', s.id);
   const locked = archived || isDeleted;
   enhanceConvRowSwipe(row, {
@@ -2044,7 +2163,7 @@ function updateBotSessionRowInPlace(row, s) {
   row.__session = s;
   const isPinned = sessionPinned(s);
   row.classList.toggle('is-pinned', isPinned);
-  row.setAttribute('aria-selected', String(s.id === state.activeSessionId));
+  row.setAttribute('aria-selected', String(isSessionRowSelected(s, row.dataset.category === 'deleted')));
   row.dataset.sessionKind = s.sessionKind || 'temp';
   if (isPinned) row.dataset.pinned = '1';
   else delete row.dataset.pinned;
@@ -2056,7 +2175,8 @@ function updateBotSessionRowInPlace(row, s) {
   applyBotStatusCorner(row.querySelector('.bot-conv-status'), st);
   syncBotStateWord(row.querySelector('.bot-conv-sub-row'), st);
 
-  const titleText = (botMatch && botMatch.name) || s.name || '新对话';
+  const titleInfo = sessionRowTitleInfo(s, botMatch);
+  const titleText = titleInfo.text;
   const nameEl = row.querySelector('.bot-conv-name');
   if (nameEl && nameEl.textContent !== titleText) nameEl.textContent = titleText;
 
@@ -2065,7 +2185,7 @@ function updateBotSessionRowInPlace(row, s) {
 
   const subEl = row.querySelector('.bot-conv-sub');
   if (subEl) {
-    renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+    renderSummaryContent(subEl, sessionRowDraftText(s, titleInfo), botSessionFallbackSummary(s, botMatch));
   }
 
   const unread = getBotSessionUnreadCount(s.id);
@@ -2120,7 +2240,7 @@ function updateConvRowInPlace(row, conv) {
   const isDevice = conv.kind === 'device';
   const isPinned = convPinned(conv);
   row.classList.toggle('is-pinned', isPinned);
-  row.setAttribute('aria-selected', String(conv.conversationId === openConvId));
+  row.setAttribute('aria-selected', String(isConvRowSelected(conv)));
   if (isPinned) row.dataset.pinned = '1';
   else delete row.dataset.pinned;
 
@@ -2372,7 +2492,7 @@ function convRow(conv) {
   const row = el('div', `fm-row fm-conv-row${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
-  row.setAttribute('aria-selected', String(conv.conversationId === openConvId));
+  row.setAttribute('aria-selected', String(isConvRowSelected(conv)));
   row.dataset.conversationId = conv.conversationId;
   row.__conv = conv;
   if (isPinned) row.dataset.pinned = '1';
@@ -2440,17 +2560,11 @@ function convRow(conv) {
   row.appendChild(meta);
 
   const open = () => openConversation(conv.conversationId, row);
+  row.__openRow = open;
   row.addEventListener('click', open);
   row.addEventListener('keydown', (e) => {
+    if (handleListRowArrowNav(e, row)) return;
     if (e.key === 'Enter') { e.preventDefault(); open(); }
-    // R5 listbox nav
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const rows = [...box_rows()];
-      const i = rows.indexOf(row);
-      const next = rows[i + (e.key === 'ArrowDown' ? 1 : -1)];
-      if (next) /** @type {HTMLElement} */ (next).focus();
-    }
   });
   if (conv.conversationId) {
     const convKey = convItemKey('conv', conv.conversationId);
@@ -2526,6 +2640,40 @@ function convRow(conv) {
 
 function box_rows() {
   return document.querySelectorAll('#fm-conversations .fm-conv-row');
+}
+
+/** 消息列表键盘上下导航（任务二：selection follows focus）：移动焦点并打开/切换该行会话，
+ *  选中态随 activeSessionId / openConvId 由统一判据 + 签名闸同步。跳过已删除行。 */
+function handleListRowArrowNav(e, row) {
+  const key = e && e.key;
+  if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return false;
+  const rows = [...box_rows()].filter((r) => !r.classList.contains('fm-deleted-row'));
+  const i = rows.indexOf(row);
+  if (i < 0 || rows.length === 0) return false;
+  e.preventDefault();
+  let nextIdx = i;
+  if (key === 'Home') nextIdx = 0;
+  else if (key === 'End') nextIdx = rows.length - 1;
+  else nextIdx = i + (key === 'ArrowDown' ? 1 : -1);
+  if (nextIdx < 0 || nextIdx >= rows.length || nextIdx === i) return true;
+  const next = /** @type {any} */ (rows[nextIdx]);
+  next.focus();
+  if (typeof next.__openRow === 'function') next.__openRow();
+  // 打开动作会按既有行为把焦点移到输入框（resetChatForActiveSession/会话窗输入框）——
+  // 键盘列表导航要能连续上下切换，这里把焦点收回到目标行（行节点可能已随重渲换新，
+  // 按 data-focus-key 重新定位）。
+  const focusKey = next.dataset.focusKey;
+  if (focusKey) {
+    const refocusRow = () => {
+      const rowEl = document.querySelector(
+        `#fm-conversations .fm-conv-row[data-focus-key="${CSS.escape(focusKey)}"]`
+      );
+      if (rowEl instanceof HTMLElement && document.activeElement !== rowEl) rowEl.focus();
+    };
+    refocusRow();
+    for (const ms of [0, 40, 160]) setTimeout(refocusRow, ms);
+  }
+  return true;
 }
 
 // ── 「N 条未读 · 一键跳到最早未读」跨会话入口（unreadjump 批 2026-12-05）──────
@@ -3437,6 +3585,12 @@ function renderChatModal(conv) {
   // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
   // 禁跨窗残留；文本草稿的保留腿不受影响 —— 队列本就不进草稿）。
   if (modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
+  // 换会话重渲染窗口：旧多选态必须就地结束并清空选择集（转发态与选择按会话隔离，
+  // 切换会话后重新进入是普通态）。旧窗节点即将移除，先摘勾选面/隐藏动作条。
+  if (msgSelect) {
+    exitSelection();
+    msgSelect = null;
+  }
   document.getElementById('fm-chat-overlay')?.remove();
 
   // Desktop shows the conversation in the main chat area; the mobile layer keeps the dialog shell that its page
@@ -6108,7 +6262,7 @@ function buildInboundMessageAvatar(m, conv) {
   const bots = getCachedBots();
   const bot = bots.find((b) => b && (String(b.id) === sid || `bot:${b.id}` === sid));
   if (bot) {
-    avWrap.appendChild(renderBotAvatarNode(bot, 28));
+    avWrap.appendChild(resolveBotAvatar(bot, { mode: 'auto', size: 28, surface: 'group-message-row' }));
     bindClickableAvatar(avWrap, `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`, () => openBotProfileModal(bot));
     return avWrap;
   }
@@ -6180,7 +6334,7 @@ function fmAuthorSpec(m, conv, out) {
 function groupBotAuthorSpec(m, conv, bot) {
   const resolved = resolveBotIdentity(bot.id, { name: bot.name || 'Bot' });
   const avWrap = el('span', 'fm-msg-avatar');
-  avWrap.appendChild(renderBotAvatarNode(resolved, 28));
+  avWrap.appendChild(resolveBotAvatar(resolved, { mode: 'auto', size: 28, surface: 'group-sender-row' }));
   const line = el('div', 'fm-msg-sender fm-msg-sender-bot');
   line.appendChild(el('span', 'fm-msg-bot-name', resolved.displayName));
   line.appendChild(el('span', 'fm-msg-bot-tag', t('messages.groupBotBadge')));
@@ -6234,7 +6388,8 @@ function fmRowActions(getWrap, conv, m) {
   // 11px 灰键 / hover / copied / 移动端热区全在 chat.css+mobileLayer.css 既有规则）；
   // `.fm-msg-act` 降为语义标记类，视觉零第二份。
   const fwd = el('button', 'fm-msg-act msg-copy');
-  setHtmlTree(fwd, '<i data-lucide="forward"></i>');
+  // 统一转发图标（forwardIcon.js 单源；作者 2026-12-19 14:22 裁定）：图标-only，无可见文字。
+  setHtmlTree(fwd, FORWARD_ICON);
   fwd.title = t('messages.forwardToAgent');
   fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
   fwd.addEventListener('click', () => forwardBubble(getWrap(), conv));
@@ -6366,7 +6521,7 @@ export function bubbleEl(m, conv) {
   const openBubbleMenu = (x, y) => {
     const items = [
       { icon: 'copy', label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
-      { icon: 'forward', label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
+      { iconSvg: FORWARD_ICON, label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
       { icon: 'quote', label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
       { icon: 'list-checks', label: t('messages.multiSelect'), onClick: () => enterSelection() },
     ];
@@ -9426,6 +9581,11 @@ export function initMessages() {
     renderListIfChanged();
   });
   window.addEventListener('bot-temp-session-created', () => renderList());
+  // 任务一：附件草稿（无文字）变化不走 draftStore notify ⇒ 经此信号同步列表行在场。
+  window.addEventListener('nf-session-draft-attachments-changed', (ev) => {
+    const sid = /** @type {CustomEvent} */ (ev)?.detail?.sessionId;
+    if (sid) syncSessionDraftRow(sid);
+  });
   window.addEventListener('fm-conv-pinned-changed', (ev) => {
     const detail = ev && /** @type {CustomEvent} */ (ev).detail;
     if (detail && detail.friendUserId) {

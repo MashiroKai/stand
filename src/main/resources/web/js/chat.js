@@ -24,7 +24,7 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, markdownRenderEnvKey, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, markdownRenderEnvKey, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, renderUserTextNode, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
 import { splitStreamBlocks, STREAM_TAIL_BLOCKS } from './chat/streamBlocks.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
@@ -53,6 +53,7 @@ import { composerStrip, removeQuoteAttachment, isMessageQuoteRef } from './input
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
 import { createMessageSelect, registerPrimaryMessageSelect, registerPrimaryMessageSelectFactory } from './messageSelect.js';
 import { watchComposerFootprint } from './mobile/bottomChrome.js';
+import { tagRowMid } from './messageIdentity.js';
 // 图标眼单源（设计语言批 2026-10-21）：AskUser 密钥题的「显示」眼与设置页
 // provider 密码域（sidebar.js）同一份 SVG——providersUi.js 单向提供，无环。
 import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
@@ -161,9 +162,13 @@ function chatForwardSourceOfRow(row) {
   const attachments = d && Array.isArray(d.attachments) ? d.attachments : [];
   // 无正文且无附件的行（工作线/系统行）不参与多选：没有可转的内容。
   if (!text.trim() && attachments.length === 0) return null;
+  const sid = (d && d.sessionId) || state.activeSessionId || '';
+  const sess = Array.isArray(state.sessions) ? state.sessions.find((s) => s && s.id === sid) : null;
+  const conversationName = (sess && sess.name) || (document.getElementById('session-name')?.textContent || '').trim() || '';
   return {
     kind: 'bot',
-    sessionId: (d && d.sessionId) || state.activeSessionId || '',
+    sessionId: sid,
+    conversationName,
     messageId,
     senderName: (d && d.senderName) || '',
     direction: d && d.role === 'user' ? 'out' : 'in',
@@ -638,14 +643,15 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
   // 「引用块 ≤ 100% 行宽」与气泡 80% 帽的错位。仅引用无气泡（纯引用帧被
   // isRefOnlyFrame 闸拦截；此处防御性兜底）不包裹，保持整行形态零回归。
   // 多块同盒：复合盒是 flex column（chat.css），N 块按顺序纵向叠放，宽度同一支尺。
-  // 文本节点（数据）：Plain-text face with mention spans (mention-render batch)：
-  // identical single-text-node output when nothing matches — user text never enters
-  // markdown. rich-render 批（2026-11-05）：唯一放行的结构是**已闭合的图围栏**。
+  // 文本节点（数据）：#5505 补批（作者 2026-12-19 16:10「用户侧发的 Markdown 显示
+  // 不清楚，尤其是表格」）：有 markdown 语法的用户正文走共享管线并挂 .md-body；
+  // 无语法纯文本仍走旧面（提及/引用牌 + 图围栏），形态逐字不变。单点 =
+  // utils.renderUserTextNode（live 腿与两条历史恢复腿同源）。
   // 引用块摆放（复合盒）与气泡装配 = messageRow 单点（批3 2026-12-12）。
   let textNode = null;
   if (text) {
     textNode = document.createElement('div');
-    appendUserTextWithFences(textNode, text);
+    renderUserTextNode(textNode, text);
   }
 
   // Attachment faces. #491 主题三 (author 2026-10-05 12:14, 【已裁决】#1):
@@ -696,6 +702,7 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
     dataset: midTurn ? { nfMidTurn: '1' } : null,
   });
   const rowBubble = bubbleOfRow(row);
+  tagRowMid(row, { type: 'user', timestamp: ts, text });
   // 入场动画类（motionEnabled 时）——动画态不是结构，装配后按既有权重补类。
   if (rowBubble && activeView.motionEnabled()) rowBubble.classList.add('nf-pop');
   // f1-send-queue：待送达小标前置（badge 为 inline-flex gap:6px，前置即有自然间距，
@@ -1070,6 +1077,7 @@ export function finishAi(durationMs, model) {
           kind: 'text', text: activeView.stream.aiText || '',
           senderRole: 'ai', senderName: rootDisplayName(), ts,
         });
+        tagRowMid(aiRow, { type: 'ai', timestamp: ts, text: activeView.stream.aiText || '' });
       }
     }
     let hasBadge = false;
@@ -1218,7 +1226,11 @@ export function finishAgent(agentId) {
       void enhanceChatMarkdownImages(a.bubble);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
       // footer 落位 = messageRow 的归属实现（单点；与首帧同一条装配路径）。
-      if (a.row) applyRowFooter(a.row, { variant: 'bot', ts: Date.now(), footer: { copyText: a.text } });
+      if (a.row) {
+        const ts = Date.now();
+        applyRowFooter(a.row, { variant: 'bot', ts, footer: { copyText: a.text } });
+        tagRowMid(a.row, { type: 'agent', timestamp: ts, text: a.text });
+      }
       // 跟随钉底（2026-10-08，与 finishAi 同族同修）：agent 流式帧经
       // scheduleStreamRender→rafScrollChat 跟随，终态 final render（含 footer
       // 行）是一次原地长高，旧腿不覆盖此处 ⇒ 同一判据补回；已上翻不打扰。
@@ -2510,8 +2522,9 @@ function fillOptionText(host, label, desc, wrapInSpan) {
   appendTextWithRefs(target, label);
   if (desc) {
     const d = document.createElement('div');
-    d.className = 'option-desc';
-    appendTextWithRefs(d, desc);
+    d.className = 'option-desc md-body';
+    // 选项说明 = 模型生成 markdown ⇒ 共享渲染腿（含净化 / 引用牌），与提问正文同源。
+    setHtmlTree(d, renderMarkdownWithMath(desc, true));
     target.appendChild(d);
   }
   if (wrapInSpan) host.appendChild(target);
@@ -2762,8 +2775,9 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
     visibility.register(wrapper);
 
     const q = document.createElement('div');
-    q.className = 'option-q';
-    setHtmlTree(q, item.question);
+    q.className = 'option-q md-body';
+    // 提问正文 = 模型生成（可能含 markdown）⇒ 走共享渲染腿，不再把原文当 HTML 裸塞。
+    setHtmlTree(q, renderMarkdownWithMath(item.question || '', true));
     hydrateRefsInElement(q);
     wrapper.appendChild(q);
 

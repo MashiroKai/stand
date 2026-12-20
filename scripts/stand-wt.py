@@ -1450,7 +1450,18 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
                 raise ValueError(f'merge conflict landing {branch} into {target_branch}: {merge_proc.stdout.strip()}')
 
             if gate_cmd:
-                gate_proc = subprocess.run(gate_cmd, shell=True, cwd=merge_wt)
+                # Perf batch 2026-12-19: a land gate holds the machine-level exclusive
+                # heavy-work ticket (scripts/heavy-quota.py) so a land gate and a
+                # concurrent frontend/sbt run cannot starve each other.  The quota
+                # tool is re-entrant (HEAVY_QUOTA_HELD=full passes nested gates through).
+                quota_tool = SCRIPTS_DIR / 'heavy-quota.py'
+                gate_argv = gate_cmd
+                gate_shell = True
+                if quota_tool.is_file():
+                    gate_argv = [sys.executable, str(quota_tool), 'run', '--kind', 'full',
+                                 '--timeout', '7200', '--owner', f'land-{wt}', '--shell', gate_cmd]
+                    gate_shell = False
+                gate_proc = subprocess.run(gate_argv, shell=gate_shell, cwd=merge_wt)
                 if gate_proc.returncode != 0:
                     raise ValueError(f'merge gate failed with exit {gate_proc.returncode}; worktree and branch retained')
 

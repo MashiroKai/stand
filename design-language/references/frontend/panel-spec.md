@@ -101,6 +101,11 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
    - 同角位出现 **≥ 2 枚**可见按钮时，自动收口合成为一个清透毛玻璃**组合胶囊**（`.stand-fab-group.is-pill.action-pill-group.stand-fab-group--<corner>` / `.ui-pill-group.nf-glass.action-pill-group`），最多 3 枚，胶囊内子按钮（`.stand-fab-pill-btn` / `.ui-pill-btn`）常态必须 `border: 0; background: transparent; box-shadow: none;`，严禁出现多余独立圆形边框或背景边缘；
    - 动态增减按钮时可通过 `setCorner(corner, nextItems)` 自动在单圆钮与组合胶囊之间切换。
 3. **三端防遮挡与安全区**：桌面亮色、桌面暗色与手机端（390×844）均通过 `--fab-corner-top/right/bottom/left`（手机端底角自动避让 `#mobile-dock` `--mobile-dock-top` 与 `env(safe-area-inset-bottom)`）及滚动体底部净空（`padding-bottom` / `--mobile-scroll-end`）保证零遮挡、零溢出。
+4. **底中悬浮例外（`bc` 角位，2026-12-19 作者裁定「居中悬浮吧」）**：整页唯一的主行动按钮（典型 = 手机端录音列表「开始录音」）允许挂在底缘**水平居中**的 `bc` 角位（`.stand-fab--bc` / `.stand-fab-group--bc`，`js/components/viewportFabs.js` 与 `css/glass.css` 同源），作为四角之外的唯一例外：
+   - 几何：水平居中于视口（左右对称，中心偏差 ≤ 1px），左右两侧各留 ≥ 16px；纵位取 `--fab-corner-bottom` 的底中派生式，**必须避让 `#mobile-dock`**（FAB 底缘与 dock 顶缘净空 ≥ 8px），不得贴视口底；
+   - 滚动体底部净空 ≥ 80px（列表末行可完整滚出 FAB 上方），需要时可启用 §3.3 同款透明渐隐遮罩（`.mobile-page:has(<FAB 选择器>:not([hidden]))::after`，仅 FAB 可见时生效，不设实底横带）；
+   - 禁止：同一面出现多个 `bc` FAB；把底中 FAB 用于可从顶栏/行内自然承载的次操作；录音直录进行中必须隐藏该 FAB（由捕获条接替主操作）；
+   - 机检：`tests/recording-ui-redesign.spec.mjs` 断言居中偏差、左右 ≥ 16、与 dock gap ≥ 8、body 底净空 ≥ 80。
 
 ### 3.3 Canvas 悬浮按钮（2026-12-18 作者回滚令：按钮浮在内容上方、内容从按钮下方穿过）
 
@@ -108,7 +113,7 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 
 1. **悬浮件是浮层，不占位**：Canvas 查看器顶部胶囊/关闭钮与底部工具条/页码点/dock 一律 `position: fixed/absolute` 浮在内容之上，**绝不**在内容容器（`.canvas-tab-pane`）上加 `padding-top` / `padding-bottom` 留出实底占位带，**绝不**用容器裁切（iframe/pane 被垫高缩短成上下两条分界带 = 回归）。内容容器必须**全幅铺满**到视口/面板上下缘，与悬浮件 bbox 重叠，滚动时正文从按钮**下方穿过**。
 2. **初态让位与首尾可达写进滚动容器自己的内边距**：让位随内容一起滚动，而不是由外层容器永久预留。顶部初态让位 = 滚动容器（或 iframe 文档 `body`）的 `padding-top` + `scroll-padding-top`，值取单一来源令牌（桌面 `--cv-safe-top` / 两行返回钮 `--cv-head-2row`；手机 `--mf-strip-h` / `--cv-safe-top`）；底部净空 = `padding-bottom` + `scroll-padding-bottom`，取 `max(--canvas-bottom-clearance, --mobile-scroll-end)`（桌面无 `--mobile-scroll-end` 即 0）。**禁写死像素**。HTML 查看器的滚动在 iframe 文档内部，故让位必须注入文档内（`<style id="nf-mobile-clearance">` 的 `html body{padding-top/bottom; scroll-padding-top/bottom}`，由 `htmlSafeAreaCSS` + `readCanvasSafeAreaInsets` + `observeCanvasSafeArea` 生成/跟随；pane 本身零垫）。
-3. **可读性只许渐变遮罩，不许实底带**：需要保证按钮下文字可读时可用透明→底色渐变 scrim；不得用不透明实底横带把上下切出「分界框」。
+3. **可读性只许渐变遮罩，不许实底带**：需要保证按钮下文字可读时可用透明→底色渐变 scrim；不得用不透明实底横带把上下切出「分界框」。既有登记：手机端录音列表底中悬浮 FAB 下方列表渐隐遮罩 `body.mobile-layer .mobile-page:has(.rm-fab-primary.stand-fab--bc:not([hidden]))::after`（扁平按钮门禁已在 `flat-button-spec.md` 例外清单登记，遮罩是页面伪元素而非按钮面，仅在 FAB 可见时生效）。
 4. **适用范围 = 全部 Canvas 查看器文档格式，手机与桌面同一规则**：HTML（iframe 文档，首要受验面）、Markdown、纯文本、代码（Monaco）、PDF（`.pdf-pages` 自滚容器）、EPUB（`.epub-reader-viewport`）、YAML/可自滚 pane（`.canvas-tab-pane.scrollable`）、图片/视频等舞台型 fit 查看器（在视口内按可用区 fit，不产生可滚占位带）、URL 内置浏览器流与降级卡（`.takeover-viewport` / `.canvas-url-body` 自持滚动内边距）、Office/大文本壳层（壳内自带流内工具条者，由各自滚动区承担）。**HTML 必须在三层检查中各至少一例**。
 5. **禁止形（机器判据，`scripts/check-canvas-viewer-floating.mjs`）**：
    - **F1**：JS 给 `pane` 挂 `.canvas-viewer-safe-top` / `.canvas-viewer-safe-bottom` 必须同一次 `classList.add()` 带 `'scrollable'`（pane 自身即滚动容器）——HTML/URL 这类内容在内层滚动的 pane 禁挂。
@@ -141,6 +146,17 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 4. 实测读数（`tests/panel-language.spec.mjs` W2/W3）：`.pf-modal` 宽度 = 所在容器
    （`#profile-face-overlay`）宽度——375 档 375/375、1440 档 1440/1440；
    改前读数 = 420/1440（窄卡）与 375/375（手机层 A 族既有）。
+
+### 5.1 桌面右键/上下文弹层（非面板面）宽度随内容自适应
+
+桌面右键/上下文动作弹层（`.fm-context-menu` / `.explorer-context-menu` /
+`.canvas-tab-context-menu`，单源 `css/split.css`）**不是面板、不套用本节铺满口径，也
+不得写死宽度**：面板 `display:flex; flex-direction:column; align-items:stretch;
+width:max-content; min-width:140px; max-width:280px` ⇒ 面板宽 = 最长一项（图标 + 间距
++ 文字实宽）+ 左右内边距，同一面板内各项等宽，面板右内缘 − 最长标签右缘 ≤ 24px；
+超长标签省略号 + `title`。菜单子按钮不得写 `width:100%`（`position:fixed`
+shrink-to-fit 块会把多个百分比子项的 max-content 相加，撑出大片空白）。手机锚定浮层
+（`.nf-anchor-menu`）与手机全屏动作表是紧凑手机档，不在此列。
 
 ## 6. 滚动与吸顶
 
@@ -176,7 +192,7 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 | 搜索面板 | `js/chatSearch.js` | 页壳返回（收编页） | `search-modal-close` | css-hide | 手机层：页壳返回 ✓ / Esc ✓（X 由 2026-10-30 批隐藏；搜索面归后续节点，本批不动） |
 | 设置面板（设置模态） | `index.html` 壳 + `js/sidebar.js`（关闭接线） | 页壳返回（收编页） | `settings-modal-close` | css-hide | 手机层：页壳返回 ✓ / Esc ✓（X 由 2026-10-30 批隐藏） |
 | 消息多选动作条（共享骨架 · 两窗同一实现） | `js/messageSelect.js` | 无（**态**而非浮层：动作条嵌在窗内/输入条上方） | 无 X | record | 出口 = 「退出」键（`nf-select-exit`）✓ / Esc 由宿主 `escClose` 承接 ✓ / 转发完成自动退出 ✓ / 关窗随宿主收口 ✓；零遮罩、零浮层 ⇒ 无重复出口。旧 D7「转发窗」（`js/messages.js` 的 `fm-fwd-modal`）已随本批退役（裁定 3），本行为其继任登记 |
-| 转发目标选择器（C-2） | `js/forwardPicker.js` | mobileSheetBack（手机层共享返回钮，挂 `nf-forward-cancel`；确认卡开着先关确认卡） | 无 X（手机层无实底顶栏；桌面层顶栏 `nf-fwd-header-cancel` + 确认卡 `nf-fwd-btn-cancel`） | record | 桌面层：取消键 ✓ / 点遮罩外 ✓ / Esc ✓；手机层：共享返回键 ✓ / Esc ✓ / 右滑返回 ✓（返回栈 `sheet:nf-forward-picker-overlay`，确认卡打开先关确认卡）；一面一出口，无重复 X |
+| 转发目标选择器（C-2） | `js/forwardPicker.js` | mobileSheetBack（手机层共享返回钮，挂 `nf-forward-cancel`；确认卡开着先关确认卡） | 无 X（手机层无实底顶栏；桌面层顶栏 `nf-fwd-header-cancel`（UI Kit 标准次级按钮 `ui-btn ui-btn-secondary`）+ 确认卡 `nf-fwd-btn-cancel`（同标准）） | record | 桌面层：取消键 ✓ / 点遮罩外 ✓ / Esc ✓；手机层：共享返回键 ✓ / Esc ✓ / 右滑返回 ✓（返回栈 `sheet:nf-forward-picker-overlay`，确认卡打开先关确认卡）；一面一出口，无重复 X |
 | 邮件编辑面板（感知草稿 · 画布页签 pane） | `js/perception.js`（`openMailEditor` 画布 pane） | 无（页签切换） | 页签 ×（canvas 页签条） | record | 页签 × 关页签即出口；面内「放弃」是**放弃草稿**（服务端业务动作，不动页签），非第二关闭键；面的动作钮走视角悬浮按钮胶囊（§3.2），胶囊内无 X |
 
 ## 8. 例外清单（豁免必须有理由；陈旧例外 = 红）
@@ -211,3 +227,24 @@ node scripts/check-canvas-viewer-floating.mjs --root=<dir>  # 改前/改后对�
   `isMobileLayer(` 守卫）；**改后 = 0 红**（5 槽 + 9 面 + 3 例外全绿）。真渲染读数 =
   `tests/panel-language.spec.mjs`（四面板标题 computed 读数 + 375/1440 宽度 +
   手机层无 `.pf-close`）。
+
+## 10. 列表选中态（消息列表与同族会话行）
+
+作者令（2026-12-19）：「侧边栏的消息列表，应该要有选中态的显示，就是较深一点的灰色就行」。
+
+- **判据单源**：`role="option"` 的列表行（`#fm-conversations` 内的消息列表行：
+  Bot 会话、临时会话、好友单聊、群聊、设备会话；转发目标选择器复用同一行族
+  `.fm-row.fm-conv-row` 一并生效）当前打开/激活的那一条 `aria-selected="true"`。
+- **底色令牌**：`var(--ds-row-active)`（`css/design-system.css` §⑪ 行激活洗选槽
+  = `--color-frame-active` 一跳别名；亮 `#d8d9dd` / 暗 `#2a2d36`，比列表/面板底
+  深一档的灰，亮暗各自成立）。禁止在组件里写裸灰度值；换色只改令牌层。
+- **形态红线**：只换底色——**无边框、无加粗、无内阴影/外发光等任何装饰**；
+  行高、圆角、内距、字阶不随选中态变化。
+- **三态可区分**：静息（透明/行底）< `:hover`（`--glass-control-bg-hover`）<
+  `[aria-selected="true"]`（`--ds-row-active`）；置顶行选中同样取
+  `--ds-row-active`（压过 `--conv-pinned-bg` 与 hover）。
+- **互斥**：会话窗（好友/群/设备）开着时仅该会话行选中；否则仅当前
+  `activeSessionId` 的 Bot/临时会话行选中；已删除（回收站）行永不选中。
+- **同步**：点击、键盘上下（`ArrowUp`/`ArrowDown`/`Home`/`End`，选中随焦点切换）
+  与从别处跳转会话（切换会话 / 打开 Bot 会话 / 搜索跳转 / 恢复会话）都经统一
+  判据与内容签名闸刷新选中态。

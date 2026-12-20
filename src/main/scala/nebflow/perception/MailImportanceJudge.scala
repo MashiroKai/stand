@@ -61,7 +61,9 @@ $clipped"""
       sessionId = JudgeSessionId,
       agentId = JudgeAgentId,
       systemStable = Some(SystemPrompt),
-      searchAllowed = false
+      searchAllowed = false,
+      usageClass = Some(nebflow.core.ModelRoles.SmallLlmWire),
+      usageSiteId = Some("mail-importance-judge")
     )
 
   /**

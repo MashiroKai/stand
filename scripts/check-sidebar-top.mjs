@@ -37,7 +37,7 @@ const baseline = [
   { file: 'split.css', line: 385, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 10px var(--ds-space-1)', reason: '48d0689ac 侧栏头部窄宽防截断，旧水平间距 14→10px（2026-12-20 reland 合并随 split.css 截断删除重钉行号）' },
   { file: 'split.css', line: 428, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'padding', value: '2px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）（2026-12-20 reland 重钉）' },
   { file: 'split.css', line: 428, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'gap', value: '1px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）（2026-12-20 reland 重钉）' },
-  { file: 'split.css', line: 939, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距（2026-12-20 reland 重钉）' },
+  { file: 'split.css', line: 951, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距（2026-12-20 reland 重钉；20261220c 列车重钉 939→951（闸行号按去注释文本计），#5454/#5505 上方增删行使之下移，值未动）' },
 ];
 const seen = new Set();
 const dir = join(web, 'css');

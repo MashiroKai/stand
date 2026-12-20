@@ -138,6 +138,7 @@ export function setHtmlTree(node, html) {
     );
     const svg = parsed.body.firstElementChild;
     node.replaceChildren(...Array.from(svg ? svg.childNodes : [], (n) => document.importNode(n, true)));
+    markHScrollTree(node);
     return;
   }
   // `<template>` 的内容落在 .content（DocumentFragment），不是子节点。
@@ -164,8 +165,82 @@ export function setHtmlTree(node, html) {
     const parsed = new DOMParser().parseFromString('<body>' + wrap[0] + raw + wrap[1], 'text/html');
     const host = parsed.body.querySelector(wrap[2]);
     node.replaceChildren(...Array.from(host ? host.childNodes : [], (n) => document.importNode(n, true)));
+    markHScrollTree(node);
     return;
   }
   const parsed = new DOMParser().parseFromString('<body>' + raw, 'text/html');
   node.replaceChildren(...Array.from(parsed.body.childNodes, (n) => document.importNode(n, true)));
+  markHScrollTree(node);
+}
+
+// ── 横向滚动提示（#5505 补批 2026-12-19）────────────────────────────────
+// 用户侧 Markdown 的表格/代码块在 390 宽必须「看起来能横滑」——手机 overlay
+// 滚动条不占布局、常驻不可见，只靠 overflow-x:auto 等于没有提示。渲染树落 DOM
+// 后给真正溢出的 `.md-table-wrap` / `pre` 打 `nf-hscroll`，并在宿主（表格块 /
+// 代码块包裹）打 `nf-has-xscroll`，由 chat.css 的 ::before 徽标（↔）给出常显
+// 视觉提示；不改变滚动容器本身的滚动语义，也不给未溢出块加提示。
+/** @type {WeakSet<Element>} */
+const _hscrollObserved = new WeakSet();
+/** @type {ResizeObserver|null} */
+let _hscrollRO = null;
+
+/** @param {Element} el */
+function syncHScroll(el) {
+  if (!el || !el.isConnected) return;
+  const overflow = el.scrollWidth > el.clientWidth + 1;
+  el.classList.toggle('nf-hscroll', overflow);
+  const host = typeof el.closest === 'function'
+    ? el.closest('.md-table-block, .code-block-wrap')
+    : null;
+  if (host) host.classList.toggle('nf-has-xscroll', overflow);
+}
+
+/** 已排队等待 rAF 复测的容器。 @type {Set<Element>} */
+const _hscrollPending = new Set();
+let _hscrollRaf = 0;
+function _flushHScroll() {
+  _hscrollRaf = 0;
+  const list = Array.from(_hscrollPending);
+  _hscrollPending.clear();
+  for (const el of list) syncHScroll(el);
+}
+function _queueHScroll(el) {
+  _hscrollPending.add(el);
+  if (_hscrollRaf || typeof requestAnimationFrame !== 'function') return;
+  _hscrollRaf = requestAnimationFrame(_flushHScroll);
+}
+
+/** 重新测量某棵子树（换行开关等类名切换改变溢出量后调用）。 */
+export function refreshHScroll(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  /** @type {Element[]} */
+  const list = [];
+  if (typeof root.matches === 'function' && root.matches('.md-table-wrap, pre')) list.push(root);
+  for (const el of root.querySelectorAll('.md-table-wrap, pre')) list.push(el);
+  for (const el of list) syncHScroll(el);
+}
+
+/** 给新落 DOM 的 markdown 横滚容器挂测量（rAF + ResizeObserver 复测）。 */
+function markHScrollTree(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  /** @type {Element[]} */
+  const list = [];
+  if (typeof root.matches === 'function' && root.matches('.md-table-wrap, pre')) list.push(root);
+  for (const el of root.querySelectorAll('.md-table-wrap, pre')) list.push(el);
+  if (!list.length) return;
+  if (typeof ResizeObserver === 'function' && !_hscrollRO) {
+    // RO 回调只排队，真正的 class 切换放到 rAF（避免在 RO 投递期改布局触发
+    // 「ResizeObserver loop completed with undelivered notifications」）。
+    _hscrollRO = new ResizeObserver((entries) => {
+      for (const entry of entries) _queueHScroll(/** @type {Element} */ (entry.target));
+    });
+  }
+  for (const el of list) {
+    if (_hscrollRO && !_hscrollObserved.has(el)) {
+      _hscrollObserved.add(el);
+      _hscrollRO.observe(el);
+    }
+    syncHScroll(el);
+    if (typeof requestAnimationFrame === 'function') _queueHScroll(el);
+  }
 }

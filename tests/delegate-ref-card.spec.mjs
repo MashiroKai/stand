@@ -249,7 +249,18 @@ async function runSuite(engineName, browser) {
     await page.click('.delegate-ref-pop-toggle');
     const expanded = await page.evaluate(() => window.__card());
     ok(!expanded.briefClamped && expanded.toggleText === '收起', 'T1 展开后不夹取 + 按钮转「收起」');
-    eq(expanded.brief, RUN_BRIEF, 'T1 展开后 brief = 任务原文逐字（全文）');
+    // md-render-surfaces 批（2026-12-19）：brief 改走共享 markdown 渲染腿 ⇒ 原文全文语义
+    // 不丢，但 list 标记由 DOM 承担（textContent 不再含「1. / -」且 sanitize 剥 `<id>`）。
+    const expandedPlain = RUN_BRIEF
+      .replace(/<id>/g, '')
+      .replace(/^\s*(?:\d+\.|-)\s+/gm, '')
+      .replace(/\s+/g, ' ').trim();
+    eq(expanded.brief.replace(/\s+/g, ' ').trim(), expandedPlain, 'T1 展开后 brief 全文内容完整（markdown 渲染后可读）');
+    const expandedHtml = await page.evaluate(() => {
+      const el = document.querySelector('.delegate-ref-pop-brief');
+      return el ? el.innerHTML : '';
+    });
+    ok(expandedHtml.includes('<ol') && expandedHtml.includes('<li'), 'T1 展开后 brief 渲染为 markdown 列表（非原 md 纯文本）');
     eq(card.foot, RUN_TOKEN, 'T1 卡片页脚 = 原始牌面（可复制）');
     eq(errors.length, 0, 'T1 零 console/page error');
     await ctx.close();

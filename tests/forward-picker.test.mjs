@@ -8,6 +8,9 @@ import {
   buildSourceLocator,
   buildSourcePreviewSummary,
   buildForwardPreviewSummary,
+  buildForwardSourceLabel,
+  buildForwardMessageText,
+  collectForwardAttachments,
   buildBotForwardPayload,
   buildSocialForwardPlan,
   normalizeForwardSources,
@@ -95,7 +98,7 @@ test('buildSourceLocator constructs canonical nfmsg:// URI for friend/group/devi
   assert.equal(b.ok, false);
 });
 
-test('buildBotForwardPayload includes nfmsg:// locator in ref.source without exposing it in display', () => {
+test('buildBotForwardPayload builds an ordinary user message: verbatim body + source line, no refs, attachments carried', () => {
   const payload = buildBotForwardPayload({
     sources: [{
       kind: 'friend',
@@ -107,6 +110,7 @@ test('buildBotForwardPayload includes nfmsg:// locator in ref.source without exp
       direction: 'in',
       date: '2026-12-09 22:30',
       body: '帮我查一下这个报错',
+      attachments: [{ id: 'att-1', name: 'a.png', mime: 'image/png' }],
     }],
     target: {
       targetKind: 'bot',
@@ -115,55 +119,70 @@ test('buildBotForwardPayload includes nfmsg:// locator in ref.source without exp
     },
     note: '',
     defaultPrompt: '请查看转发的消息',
+    labels: { forwardedFrom: '转发自 {name}' },
   });
 
   assert.equal(payload.sessionId, 'bot-sess-7');
-  assert.equal(payload.content, '请查看转发的消息');
-  assert.deepEqual(payload.locatorUris, ['nfmsg://friend/conv-88?m=456']);
-  assert.equal(payload.refs.length, 1);
-  const ref = payload.refs[0];
-  assert.equal(ref.refType, 'friend-message');
-  assert.equal(ref.source.locator, 'nfmsg://friend/conv-88?m=456');
-  assert.equal(ref.source.sourceKind, 'friend');
-  assert.ok(!ref.display.label.includes('nfmsg://'));
-  assert.ok(!ref.display.preview.includes('nfmsg://'));
+  assert.equal(payload.content, '帮我查一下这个报错\n\n转发自 胜意');
+  assert.equal(payload.content.includes('[引用'), false);
+  assert.deepEqual(payload.refs, []);
+  assert.deepEqual(payload.locatorUris, []);
+  assert.equal(payload.attachments.length, 1);
+  assert.equal(payload.attachments[0].id, 'att-1');
 });
 
-test('buildBotForwardPayload packs a message SET into one frame with N refs in order', () => {
+test('buildBotForwardPayload packs a message SET into one message: blank line between bodies, one source line, note first', () => {
   const payload = buildBotForwardPayload({
     sources: [
-      { kind: 'friend', conversationId: 'c1', messageId: 1, body: '第一条', date: 'd1' },
-      { kind: 'friend', conversationId: 'c1', messageId: 2, body: '第二条', date: 'd2' },
-      { kind: 'friend', conversationId: 'c1', messageId: 3, body: '第三条', date: 'd3' },
+      { kind: 'friend', conversationId: 'c1', conversationName: '原会话', messageId: 1, body: '第一条', date: 'd1' },
+      { kind: 'friend', conversationId: 'c1', conversationName: '原会话', messageId: 2, body: '第二条', date: 'd2' },
+      { kind: 'friend', conversationId: 'c1', conversationName: '原会话', messageId: 3, body: '第三条', date: 'd3' },
     ],
     target: { targetKind: 'bot', sessionId: 'bot-sess-9' },
     note: '看这三条',
+    labels: { forwardedFrom: '转发自 {name}' },
   });
-  assert.equal(payload.content, '看这三条');
-  assert.equal(payload.refs.length, 3);
-  assert.deepEqual(
-    payload.refs.map((r) => r.source.messageId),
-    ['1', '2', '3'],
-  );
-  assert.deepEqual(payload.locatorUris, [
-    'nfmsg://friend/c1?m=1', 'nfmsg://friend/c1?m=2', 'nfmsg://friend/c1?m=3',
-  ]);
+  assert.equal(payload.content, '看这三条\n\n第一条\n\n第二条\n\n第三条\n\n转发自 原会话');
+  assert.deepEqual(payload.refs, []);
 });
 
-test('buildSocialForwardPlan puts the note first, then one message per source in order', () => {
+test('buildForwardMessageText preserves verbatim bodies in order and dedupes source names', () => {
+  const text = buildForwardMessageText([
+    { kind: 'friend', conversationId: 'c1', conversationName: '会话甲', messageId: 1, body: '  保留首尾空格  ' },
+    { kind: 'friend', conversationId: 'c2', conversationName: '会话乙', messageId: 2, body: '第二段' },
+    { kind: 'friend', conversationId: 'c1', conversationName: '会话甲', messageId: 3, body: '第三段' },
+  ], { forwardedFrom: '转发自 {name}' });
+  assert.equal(text, '  保留首尾空格  \n\n第二段\n\n第三段\n\n转发自 会话甲、会话乙');
+  assert.equal(buildForwardSourceLabel([
+    { kind: 'friend', conversationId: 'c1', messageId: 1, body: '内容', conversationName: '', senderName: '阿丽' },
+  ], { forwardedFrom: '转发自 {name}' }), '转发自 阿丽');
+});
+
+test('collectForwardAttachments aggregates attachments in selection order and skips non-forwardable rows', () => {
+  const atts = collectForwardAttachments([
+    { kind: 'friend', conversationId: 'c1', messageId: 1, body: '文字', attachments: [{ id: 'att-1', name: 'a.png' }] },
+    { kind: 'friend', conversationId: 'c1', messageId: 'fm-tmp-1', body: '未落行', attachments: [{ id: 'att-x' }] },
+    { kind: 'friend', conversationId: 'c1', messageId: 2, body: '', attachments: [{ attachmentId: 'att-2', name: 'b.pdf' }] },
+  ]);
+  assert.deepEqual(atts.map((a) => a.id || a.attachmentId), ['att-1', 'att-2']);
+});
+
+test('buildSocialForwardPlan puts the note first, then ONE ordinary message with all bodies + source line + attachment ids', () => {
   const res = buildSocialForwardPlan({
     sources: [
-      { kind: 'friend', conversationId: 'c1', messageId: 1, body: '合同已确认', attachments: [{ attachmentId: 'att-1', type: 'file', name: 'a.pdf' }] },
-      { kind: 'friend', conversationId: 'c1', messageId: 2, body: '第二条' },
+      { kind: 'friend', conversationId: 'c1', conversationName: '甲乙群', messageId: 1, body: '合同已确认', attachments: [{ attachmentId: 'att-1', type: 'file', name: 'a.pdf' }] },
+      { kind: 'friend', conversationId: 'c1', conversationName: '甲乙群', messageId: 2, body: '第二条' },
     ],
     target: { targetKind: 'group', conversationId: 'grp-1' },
     note: '请大家查收',
+    labels: { forwardedFrom: '转发自 {name}' },
   });
   assert.equal(res.targetKind, 'group');
-  assert.equal(res.messages.length, 3);
+  assert.equal(res.messages.length, 2);
   assert.deepEqual(res.messages[0], { text: '请大家查收', summary: '请大家查收', attachmentIds: [], isNote: true });
-  assert.deepEqual(res.messages[1], { text: '合同已确认', summary: '合同已确认', attachmentIds: ['att-1'], isNote: false });
-  assert.deepEqual(res.messages[2].text, '第二条');
+  assert.equal(res.messages[1].text, '合同已确认\n\n第二条\n\n转发自 甲乙群');
+  assert.deepEqual(res.messages[1].attachmentIds, ['att-1']);
+  assert.equal(res.messages[1].isNote, false);
   assert.deepEqual(res.skipped, []);
 
   const summary = buildSourcePreviewSummary({
@@ -205,22 +224,23 @@ test('planForward is the single mode switch: each works end to end, merge report
     { kind: 'friend', conversationId: 'c1', messageId: 1, body: '一' },
     { kind: 'friend', conversationId: 'c1', messageId: 2, body: '二' },
   ];
-  // each 模式（本批唯一可执行）+ 好友目标 ⇒ REST 腿，两条独立消息。
+  // each 模式（本批唯一可执行）+ 好友目标 ⇒ REST 腿，附言一条 + 合并普通消息一条。
   const each = planForward({ sources, target: { targetKind: 'friend', friendUserId: 'u-1', conversationId: 'c2' }, note: 'n', mode: FORWARD_MODE_EACH });
   assert.equal(each.ok, true);
   assert.equal(each.transport, 'social-rest');
-  assert.deepEqual(each.payload.messages.map((m) => m.text), ['n', '一', '二']);
+  assert.deepEqual(each.payload.messages.map((m) => m.text), ['n', '一\n\n二']);
 
   // 设备目标 ⇒ dropbox 腿（同一条载荷）。
   const dev = planForward({ sources, target: { targetKind: 'device', conversationId: 'device:dev-1', deviceId: 'dev-1' } });
   assert.equal(dev.ok, true);
   assert.equal(dev.transport, 'device-dropbox');
 
-  // Bot 目标 ⇒ 一帧 N refs（不合并、保持 refs 机制）。
+  // Bot 目标 ⇒ 一条普通消息（无 refs）。
   const bot = planForward({ sources, target: { targetKind: 'bot', sessionId: 'bot-sess-1' } });
   assert.equal(bot.ok, true);
   assert.equal(bot.transport, 'bot-ws');
-  assert.equal(bot.payload.refs.length, 2);
+  assert.equal(bot.payload.content, '一\n\n二');
+  assert.equal(bot.payload.refs.length, 0);
 
   // merge 模式 = 批 2 的切换位：在册、可寻址、**明说不可用**（禁静默降级）。
   assert.deepEqual(planForward({ sources, target: { targetKind: 'friend', friendUserId: 'u-1' }, mode: FORWARD_MODE_MERGE }), {
