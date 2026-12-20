@@ -1196,12 +1196,14 @@ class PromptSectionsSpec extends munit.FunSuite:
     assert(sec.contains("chart >8 labels / >3 series"), sec)
     assert(sec.contains("the whole block stays as a code block"), sec)
 
-  test("#5210 presentation section covers all nine scenarios"):
+  test("#5210 presentation section covers all eleven scenarios (2026-12-20 media-delivery order adds 2)"):
     val sec = PromptSections.uiCardSelectionSection
     List(
       "流程/层级/对比/指标/数据图表",
       "复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）",
-      "要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）",
+      "图片/视频交付（默认图文并茂 Markdown）",
+      "选型/方案对比（需要作者拍板选一个）",
+      "要留存的交付物（报告/文档/数据/图文并茂 Markdown/可复用 HTML 工具）",
       "文件树/握手图",
       "少量多维数据",
       "真实截图/生成示意图",
@@ -1216,6 +1218,14 @@ class PromptSectionsSpec extends munit.FunSuite:
       sec.contains("Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`"),
       sec
     )
+    // 2026-12-20 13:33 作者令：媒体默认图文并茂 md、选型对比可视化 askuser、豁免裸 Pop。
+    assert(sec.contains("不再默认把裸图片/视频文件直接 `Pop`"), sec)
+    assert(sec.contains("帮我找一张配图"), sec)
+    assert(sec.contains("选项带内嵌预览"), sec)
+    assert(
+      !sec.contains("Images/videos/audio render directly in chat"),
+      "old bare-media default sentence must be reworded into the item-3 exemption"
+    )
 
   test("temp session conditional block carries Default Plain Visual Output requirement"):
     withIsolatedDataRoot {
@@ -1226,6 +1236,10 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(tempBlocks.contains("Markdown tables"), tempBlocks)
       assert(tempBlocks.contains("plain, simple"), tempBlocks)
       assert(tempBlocks.contains("说人话"), tempBlocks)
+      // 2026-12-20 13:33 作者令：temp 段 + 共享展示节都带「选型对比 → 可视化 AskUserQuestion」。
+      assert(tempBlocks.contains("选型/拍板类对比走可视化 `AskUserQuestion`"), tempBlocks)
+      assert(tempBlocks.contains("选型/方案对比（需要作者拍板选一个）"), tempBlocks)
+      assert(tempBlocks.contains("不再默认把裸图片/视频文件直接 `Pop`"), tempBlocks)
     }
 
 end PromptSectionsSpec

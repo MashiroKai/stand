@@ -231,8 +231,12 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
     assert(!sec.contains("(or `Card` in Ask)"), "stale '(or `Card` in Ask)' must be removed")
     assert(sec.contains("复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）"), "new Card demo rule must be present")
     assert(
-      sec.contains("要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）"),
+      sec.contains("要留存的交付物（报告/文档/数据/图文并茂 Markdown/可复用 HTML 工具）"),
       "new Pop delivery rule must be present"
+    )
+    assert(
+      sec.contains("不再默认把裸图片/视频文件直接 `Pop`"),
+      "2026-12-20 media-delivery default (图文并茂 md, not bare Pop) must be present"
     )
     assert(sec.contains("delegate/subagent"), "secondary agent exclusion must be stated")
 

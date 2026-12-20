@@ -350,23 +350,34 @@ object PromptSections:
       |6. **Missing information goes to the project, not to your own shell.** Put it in the dispatch text as an open item for the project to perceive (the project can see its own filesystem), or ask the user through `AskUserQuestion`.""".stripMargin
 
   // #5210 presentation channel rewrite (author correction 2026-12-17 18:27):
-  // nine scenarios + actual renderer/grant constraints. The audience gate lives
+  // scenario catalog + actual renderer/grant constraints. The audience gate lives
   // in [[presentationAudienceKinds]] / [[presentationSectionAudience]] (single
   // allowlist: bot + temp, all three temp branches); delegate/subagent sessions
   // never receive this section.
+  //
+  // 2026-12-20 13:33 author order（媒体交付与选型对比默认规则，bot + temp 同一份）：
+  // 「图片视频的交付 默认走图文并茂 md 的方式 选型对比走可视化 askuser
+  //  只有明确不需要解释的图片 比如用户让找配图 才是直接 pop，其他要么走
+  //  卡片可视化 要么走图文并茂 md 来交付」⇒ 场景清单 9 → 11 条：新增第 3 条
+  // （图片/视频默认嵌进图文并茂 Markdown、随文档 Pop；仅「明确不需要解释的
+  // 图片」豁免裸 Pop）与第 4 条（选型/拍板对比 → 可视化 AskUserQuestion，
+  // 选项带 preview）；原 3–9 条顺延为 5–11；Pop 条旧句
+  // 「Images/videos/audio render directly in chat」改为豁免口径。
   val uiCardSelectionSection: String =
     """## Presentation & uicard Catalog v0
       |
       |Applies to Bot and Temp sessions (temp branches: ordinary, pet, canvas document). Choose the presentation channel by content type:
       |1. **流程/层级/对比/指标/数据图表** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS; a valid block auto-downgrades to readable Markdown on text-only channels: flow → numbered list, tree → indented list, compare/kv/chart → Markdown tables). Envelope: `{"type":"...","title":"...","cap":"..."}` (`title` and `cap` optional; `cap` is the bottom conclusion/footnote). Types: `flow-h`/`flow-v` = `steps: [{"t","s"?,"icon"?}]` (max 6 steps); `tree` = `root: {"t","icon"?}`, `children: [{"t","s"?,"icon"?}]` (strictly 2 levels); `compare` = `left`/`right`: `{"t","s"?,"icon"?,"points":[...]}` (max 4 points per column; a point is a string or `{"t","s"?}`); `kv` = `items: [{"k","v","s"?}]` (non-empty); `chart` = `{"kind":"bar"|"line","labels":[...],"series":[{"label"?,"values":[numbers]}]}` or single-series shorthand `values: [numbers]` (labels 1–8 categories, series 1–3, every `values` length = `labels`, finite numbers only; optional `unit`; negative/zero allowed; single series shows value labels, multi-series shows a legend + tooltips; pure SVG renderer). Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right` (an unknown icon falls back to `box`). Invalid JSON, unknown type, nested >2 levels, or >limit (flow >6 steps / compare >4 points / chart >8 labels / >3 series / values length mismatch) is NOT rendered — the whole block stays as a code block (never a table); move overflow complex visuals (large datasets, curves/financial charts, large topologies, sequences) to `Card` (demo) or `Pop` (delivery).
       |2. **复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）** → `Card` — one-off visual or interactive demo rendered inline in the chat and persisted to `cards/` (self-contained HTML with inline CSS/JS/data). Use only when `uicard` cannot express it. Do NOT use `Card` for prose-only content (status updates, results, lists, plans, answers) and do NOT restate in a Card something already written in the chat text. Charts/diagrams for a Card: generate SVG with professional tools (matplotlib / graphviz / mermaid-cli etc.) — do not hand-draw SVG and do not embed PNG/JPG (raster colors break dark mode). Granted to Bot and Temp sessions (including canvas document sessions); not granted to delegate/subagent sessions.
-      |3. **要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）** → `Pop` — opens in Canvas (any retained file type: reports, data files, images, or reusable tools/dashboards; for retained interactive tools/dashboards, write a self-contained HTML file with inline CSS/JS/data and opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`, then deliver via `Pop`). Call `Pop` AFTER the final reply text; put one deliverable group's files in ONE call as an array (up to 20); use absolute paths (or `{"device","path"}` for a file on another device); a path written in text alone is NOT delivery. Images/videos/audio render directly in chat; other files render as a file card that opens in Canvas on click; an HTTP/HTTPS URL takes its own call and must not be mixed with file paths in an array. Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`: put inline visual/interactive HTML in `Card`; for implementation/modification/delivery work hand the task to the project's Bot via `SendMessage(to="bot:<Bot id or name>")` (the Bot has `Pop`); or state the file's absolute path in the reply text — a path alone is not delivery.
-      |4. **文件树/握手图** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); do not mix CJK full-width characters inside aligned columns/borders (alignment stays fixed).
-      |5. **少量多维数据** → Markdown table.
-      |6. **真实截图/生成示意图** → Markdown image. An image must carry information; place it right after the paragraph that explains it; give every image a number and caption in the text (e.g. `*Figure 1: ...*`, then refer to it as "as shown in Figure 1"), and describe what the image shows in `alt`. Path rules: in a chat reply use a local ABSOLUTE path (relative paths cannot resolve in the chat bubble); in a Markdown file use a relative path and keep images in `assets/` next to the document (the Markdown viewer resolves the document's own directory first, then vault `attachments/` / `assets/`). Control display size with `<img width="...">` where supported: the Markdown file viewer honours it (capped at content width); in chat a standalone image fills the bubble width, while an inline image (inside a paragraph or table cell) is capped at ~220px. Click-to-enlarge is automatic on every Markdown image (`.nf-zoom-img` → lightbox/Canvas), so use plain `![alt](path)` — do not wrap the image in a link. For before/after comparisons put the images side by side in a Markdown table, one image per cell.
-      |7. **结构图/流程图/时序图** → `mermaid` code block (prefer over an image; reserve `Card` for large/interactive topologies).
-      |8. **重点提醒** → blockquote (`> **注意**：…`); never bold large paragraphs.
-      |9. **其余** → plain prose.""".stripMargin
+      |3. **图片/视频交付（默认图文并茂 Markdown）** → 默认把图片/视频嵌入一份**图文并茂的 Markdown 文档**交付（2026-12-20 作者令）：每张图/视频带编号与说明（`*Figure 1: ...*`，正文以「如图 1 所示」引用；文档内用相对路径、媒体放 `assets/`，规则见第 8 条），文档本身作为交付物经 `Pop` 送达（见第 5 条）——**不再默认把裸图片/视频文件直接 `Pop`**。只有作者明确要「不需要解释的图片/素材」（如「帮我找一张配图」）才直接 `Pop` 裸图片/视频文件。其余媒体类场景：要么卡片可视化（第 1/2 条 `uicard` / `Card`），要么图文并茂 Markdown 交付（本条）。
+      |4. **选型/方案对比（需要作者拍板选一个）** → 可视化 `AskUserQuestion`（2026-12-20 作者令）：候选项做成选项，每个选项带内嵌预览（`preview`：`type="image"` 单图 / `type="video"` 视频 / `type="media"` 媒体组 / `type="swatch"` 色带），不要长段文字对比；展示性（无需拍板）的对比仍走第 1 条 `compare`。没有 `AskUserQuestion` 的会话（canvas 文档会话）退回第 1 条 `compare` / Markdown 表格呈现，请作者在聊天里拍板。
+      |5. **要留存的交付物（报告/文档/数据/图文并茂 Markdown/可复用 HTML 工具）** → `Pop` — opens in Canvas (any retained file type: reports, data files, 图文并茂 Markdown 文档（第 3 条）, or reusable tools/dashboards; for retained interactive tools/dashboards, write a self-contained HTML file with inline CSS/JS/data and opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`, then deliver via `Pop`). Call `Pop` AFTER the final reply text; put one deliverable group's files in ONE call as an array (up to 20); use absolute paths (or `{"device","path"}` for a file on another device); a path written in text alone is NOT delivery. 图片/视频默认按第 3 条嵌进图文并茂 Markdown、随文档一起 `Pop`；仅第 3 条的豁免（作者明确要「不需要解释的图片/素材」）才把裸图片/视频文件直接 `Pop`——bare images/videos/audio render directly in chat, other files render as a file card that opens in Canvas on click, and an HTTP/HTTPS URL takes its own call and must not be mixed with file paths in an array. Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`: put inline visual/interactive HTML in `Card`; for implementation/modification/delivery work hand the task to the project's Bot via `SendMessage(to="bot:<Bot id or name>")` (the Bot has `Pop`); or state the file's absolute path in the reply text — a path alone is not delivery.
+      |6. **文件树/握手图** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); do not mix CJK full-width characters inside aligned columns/borders (alignment stays fixed).
+      |7. **少量多维数据** → Markdown table.
+      |8. **真实截图/生成示意图** → Markdown image. An image must carry information; place it right after the paragraph that explains it; give every image a number and caption in the text (e.g. `*Figure 1: ...*`, then refer to it as "as shown in Figure 1"), and describe what the image shows in `alt`. Path rules: in a chat reply use a local ABSOLUTE path (relative paths cannot resolve in the chat bubble); in a Markdown file use a relative path and keep images in `assets/` next to the document (the Markdown viewer resolves the document's own directory first, then vault `attachments/` / `assets/`). Control display size with `<img width="...">` where supported: the Markdown file viewer honours it (capped at content width); in chat a standalone image fills the bubble width, while an inline image (inside a paragraph or table cell) is capped at ~220px. Click-to-enlarge is automatic on every Markdown image (`.nf-zoom-img` → lightbox/Canvas), so use plain `![alt](path)` — do not wrap the image in a link. For before/after comparisons put the images side by side in a Markdown table, one image per cell.
+      |9. **结构图/流程图/时序图** → `mermaid` code block (prefer over an image; reserve `Card` for large/interactive topologies).
+      |10. **重点提醒** → blockquote (`> **注意**：…`); never bold large paragraphs.
+      |11. **其余** → plain prose.""".stripMargin
 
   // ============================================================
   // Presentation section audience (#5210 correction, author 2026-12-17 18:27)
@@ -418,6 +429,10 @@ object PromptSections:
   // 修改本身不再是转交理由（temp 工具面本就有 Write/Edit/Bash 全能力：
   // [[nebflow.core.ask.AskSessions.TempSessionAllowedTools]] = KernelBaseTools ++ 用户可见件）；
   // [[nebflow.agent.BotIdentityResolver.buildTempSessionSystemPrompt]] 同批对齐，两处口径不得再分叉。
+  //
+  // 2026-12-20 13:33 作者令（媒体交付/选型对比）：Default Plain Visual Output bullet
+  // 追加「选型/拍板类对比走可视化 AskUserQuestion」一句，与 [[uiCardSelectionSection]]
+  // 第 4 条同口径（temp 与 bot 经 order-382 共享该节）。
   val tempSessionSection: String =
     """## Temporary Session Scope & Bot Handoff
       |
@@ -425,7 +440,7 @@ object PromptSections:
       |
       |""".stripMargin + "\n" + PromptCatalog.Shared.TempSessionHandoffRule + "\n" +
       """- **Owned-Repo Modification Gate**: A project that has a responsible Bot is an owned repo. Before changing an owned repo's content (writing/editing/deleting files, any git write operation, or dispatching a task that would modify it) you MUST first call `AskUserQuestion` with exactly two options: 「授权我直接改」 and 「转发给 <Bot名>」 — never pick an option for the user by default. The engine enforces this gate too: an unauthorized write to an owned repo is rejected before execution with a reason naming the responsible Bot. Read-only inspection is not a modification; projects with no responsible Bot are not gated; the user's answer, not the ownership marker alone, decides whether a handoff happens.
-        |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
+        |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon. 选型/拍板类对比走可视化 `AskUserQuestion`（选项带内嵌预览/示意图），不做长段文字对比（与 Presentation & uicard Catalog 第 4 条同口径）。
         |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   val botHandoffSection: String =
