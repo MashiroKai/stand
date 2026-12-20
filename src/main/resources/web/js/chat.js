@@ -53,6 +53,7 @@ import { composerStrip, removeQuoteAttachment, isMessageQuoteRef } from './input
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
 import { createMessageSelect, registerPrimaryMessageSelect, registerPrimaryMessageSelectFactory } from './messageSelect.js';
 import { watchComposerFootprint } from './mobile/bottomChrome.js';
+import { tagRowMid } from './messageIdentity.js';
 // 图标眼单源（设计语言批 2026-10-21）：AskUser 密钥题的「显示」眼与设置页
 // provider 密码域（sidebar.js）同一份 SVG——providersUi.js 单向提供，无环。
 import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
@@ -696,6 +697,7 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
     dataset: midTurn ? { nfMidTurn: '1' } : null,
   });
   const rowBubble = bubbleOfRow(row);
+  tagRowMid(row, { type: 'user', timestamp: ts, text });
   // 入场动画类（motionEnabled 时）——动画态不是结构，装配后按既有权重补类。
   if (rowBubble && activeView.motionEnabled()) rowBubble.classList.add('nf-pop');
   // f1-send-queue：待送达小标前置（badge 为 inline-flex gap:6px，前置即有自然间距，
@@ -1070,6 +1072,7 @@ export function finishAi(durationMs, model) {
           kind: 'text', text: activeView.stream.aiText || '',
           senderRole: 'ai', senderName: rootDisplayName(), ts,
         });
+        tagRowMid(aiRow, { type: 'ai', timestamp: ts, text: activeView.stream.aiText || '' });
       }
     }
     let hasBadge = false;
@@ -1218,7 +1221,11 @@ export function finishAgent(agentId) {
       void enhanceChatMarkdownImages(a.bubble);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
       // footer 落位 = messageRow 的归属实现（单点；与首帧同一条装配路径）。
-      if (a.row) applyRowFooter(a.row, { variant: 'bot', ts: Date.now(), footer: { copyText: a.text } });
+      if (a.row) {
+        const ts = Date.now();
+        applyRowFooter(a.row, { variant: 'bot', ts, footer: { copyText: a.text } });
+        tagRowMid(a.row, { type: 'agent', timestamp: ts, text: a.text });
+      }
       // 跟随钉底（2026-10-08，与 finishAi 同族同修）：agent 流式帧经
       // scheduleStreamRender→rafScrollChat 跟随，终态 final render（含 footer
       // 行）是一次原地长高，旧腿不覆盖此处 ⇒ 同一判据补回；已上翻不打扰。

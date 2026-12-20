@@ -85,6 +85,7 @@ import { openDate as openDateWheel, close as closeWheel } from './timeWheel.js';
 import { captureReturnAnchor, armReturnPill } from './searchReturnPill.js';
 import { mountSearchSourceChips } from './searchSourceChips.js';
 import { activeSocialScope } from './messages/mainHost.js';
+import { buildChatSearchUrl, parseChatSearchBody, normalizeChatHit } from './searchQuery.js';
 
 // 检索全覆盖批（2026-11-07，作者报障「搜索为什么不是搜全部的内容，可以分段显示
 // 但是我要能查看」）：**取消「前 200 条」硬顶**。搜索模式改为「首屏一页 + 滚到底
@@ -1945,13 +1946,9 @@ async function loadAfterPages() {
  * @returns {string}
  */
 function indexPageUrl(base, cursor) {
-  const params = new URLSearchParams({
-    q: base.q, kinds: base.kinds.join(','), limit: String(SEARCH_PAGE),
+  return buildChatSearchUrl({
+    q: base.q, kinds: base.kinds, sid: base.sid, until: base.until, cursor, limit: SEARCH_PAGE,
   });
-  if (cursor) params.set('cursor', cursor);
-  if (base.sid) params.set('sid', base.sid);
-  if (base.until) params.set('until', String(base.until));
-  return `/api/search/chat?${params.toString()}`;
 }
 
 async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsEl, until = null) {
@@ -2010,10 +2007,8 @@ async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsE
     }
     if (!resp.ok) return false;          // 503 降级面 / 5xx ⇒ 回落旧全扫
     const etag = resp.headers.get('ETag') || '';
-    const body = await resp.json();
-    // 形状把关：夹具/代理误答的 200（hits/total 缺字段）不得吞掉结果——
-    // 不是合法索引响应 ⇒ 回落旧全扫（与 fetchHistory 的 malformed 同律）。
-    if (!body || !Array.isArray(body.hits) || typeof body.total !== 'number' || typeof body.indexGeneration !== 'string') return false;
+    const body = parseChatSearchBody(await resp.json());
+    if (!body) return false;
     if (!body.degraded) {
       indexDegraded = false;
       searchPageMemCache.set(url, body);
@@ -2107,37 +2102,38 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
   const rows = [];
   for (const h of hits) {
     if (hasAgentSel && !sessionNameById.has(h.sid)) continue;
+    const nh = normalizeChatHit(h);
     // kind 词汇对齐前端 messageKind（user|agent|ai|tool）——索引片只有
-    // message|tool 两档，message 的角色由 extra.role 投影（adapter 同源）。
-    const kind = h.kind === 'tool' ? 'tool' : ((h.extra && h.extra.role) || 'ai');
-    const m = { kind, tool: (h.extra && h.extra.tool) || '' };
+    // message|tool 两档，message 的角色由 `role` 投影（adapter 同源）。
+    const kind = nh.kind === 'tool' ? 'tool' : (nh.role || 'ai');
+    const m = { kind, tool: (nh.extra && nh.extra.tool) || '' };
     if (!matchesTool(m, toolSel)) continue;
     if (!matchesSource(m)) continue; // 来源 chips 筛选（chips 不在场时恒真）
     rows.push({
-      sessionId: h.sid,
-      sessionName: nameOf(h.sid),
+      sessionId: nh.sid,
+      sessionName: nameOf(nh.sid),
       kind,
       tool: m.tool,
       input: '',
-      text: h.snippet || '',
+      text: nh.snippet,
       // 索引行不投影原始 segments——跳转定位按 (sid, ord, kind) 直查 +
       // 文本/时间戳兜底（chatSearch.js#scrollToMessage，C3 兼容面）。
       summary: '',
       content: '',
-      ts: h.ts,
-      ord: h.ord,
+      ts: nh.ts,
+      ord: nh.ord,
       // 压缩前归档段（adapter 的 origin='archive'）：回放窗口外的老消息，命中
       // 行照常出结果与排序，跳转退化为「归档提示」（见 jumpToResult 注释）。
-      origin: (h.extra && h.extra.origin) || '',
+      origin: nh.origin,
       // 回放可定位性（批0）：仅有归档段这一处**构造事实**（adapter 的
       // origin='archive'）会带 false；生产路径不再预判（批1）。
-      replayable: !(h.extra && h.extra.replayable === false),
+      replayable: nh.replayable,
       // 消息身份与完整原文（批1）：`mid` 是定位腿的唯一锚（贯穿索引行 → 命中 →
       // locateHistoryAnchor → DOM data-mid）；`full` 是未压平原文，定位腿判定
       // 不可回放时就地摊开它。缺字段 = 旧索引体 ⇒ 走旧 textPrefix 兼容腿。
-      mid: (h.extra && typeof h.extra.mid === 'string') ? h.extra.mid : '',
-      full: (h.extra && typeof h.extra.full === 'string') ? h.extra.full : '',
-      fullCapped: !!(h.extra && h.extra.fullCapped === true),
+      mid: nh.mid,
+      full: nh.full,
+      fullCapped: nh.fullCapped,
       attachments: [],
     });
   }
@@ -2321,13 +2317,13 @@ async function loadMoreSearch() {
     if (resp.status === 304 && cached) {
       body = cached.body;
     } else if (resp.ok) {
-      body = await resp.json();
+      body = parseChatSearchBody(await resp.json());
       const etag = resp.headers.get('ETag') || '';
       if (body && !body.degraded && etag) {
         searchEtagCache.set(url, { etag, body });
       }
     }
-    if (body && !body.degraded && Array.isArray(body.hits) && typeof body.total === 'number') {
+    if (body && !body.degraded) {
       searchPageMemCache.set(url, body);
     } else if (body && body.degraded) {
       indexDegraded = true;
@@ -2336,7 +2332,7 @@ async function loadMoreSearch() {
       searchEtagCache.delete(url);
     }
     if (mySeq !== searchSeq) return;
-    if (!body || !Array.isArray(body.hits) || typeof body.total !== 'number') {
+    if (!body) {
       p.failed = true;
       return;
     }

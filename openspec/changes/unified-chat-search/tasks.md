@@ -99,14 +99,23 @@
 
 ### 批1 未做（诚实清单）
 
-- [ ] `sessions` 表回放水位列（`ui_first_ts`）与批量筛选：本批改用「按下标定位时实测」，
-  未加列（列只用于**批量**预判，属批2 检索面统一的性能项）。
+- [x] ~~`sessions` 表回放水位列（`ui_first_ts`）与批量筛选~~ —— **已被 2026-12-18 裁定⑥取代**；
+  分段历史归档下不能只按 `.ui.json` 窗口地板排除命中，留待 B2/B3 以分段边界重新设计。
 - [ ] `RecallEngine` 清理回放面已不存在的索引行：语义仍是「只增不删」，本批不改 schema/删除路径。
 
-## 批2（统一检索面，未开始）
+## 批2（统一检索面，2026-12-20 最小重放）
 
-- [ ] 社交会话腿与 Bot 腿、聊天页放大镜、`stand recall` 共用同一查询构造与结果形状。
-- [ ] 手机搜索页/桌面消息面板的检索腿收敛到同一入口（禁各写一套引擎）。
+- [x] 前端查询构造与命中形状收成单一出口 `web/js/searchQuery.js`：聊天页放大镜
+  （`chatSearch.js`）与消息页 Bot 腿（`socialSearchCore.js`）共用参数构造、应答判据和命中归一化。
+- [x] 服务端 `ChatSearchSurface` 统一参数面、游标编解码与结果形状；`ChatSearchRoutes` 改为纯编排，
+  `ChatHistorySearchCore.parseTimeBound` 委托同一时间界解析。
+- [x] ~~`stand recall --chat`~~ —— **已被 2026-12-18 裁定③取代**，本次最小重放不实施 CLI 检索面。
+- [x] 手机搜索页 / 桌面消息面板继续共用 `createSocialMessageSearch`，其 Bot 检索腿统一走
+  `searchQuery.js`；`chat-search-unified-b2.spec.mjs` 比对两端查询串。
+- [x] 实时用户行、助手行、agent 行分别经 `messageIdentity.js#tagRowMid` 打 `data-mid`；非承载行不打标。
+- [x] ~~`sessions.ui_first_ts` 回放水位列与 `ReplayFloorSpec`~~ —— **已被 2026-12-18 裁定⑥取代**，
+  本次不改 `SessionStore` / `RecallEngine`，留待 B2/B3 与分段归档共同设计。
+- [x] `history-search-anchor-and-degraded.spec.mjs` 第 4 项改等终态状态文字，再同时判失败文案与重试钮。
 
 ## 批3（体验与归档可读性，未开始）
 
