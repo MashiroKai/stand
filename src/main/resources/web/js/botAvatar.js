@@ -47,6 +47,9 @@ import { appendDeviceRouteQuery } from './deviceScope.js';
  * @property {number} [tierSize]            分档输入（#5512）= 挂载槽位外径；缺省用 size 回落
  * @property {() => string} [getStateKey]   动态面九态键来源（缺省恒 'idle'）
  * @property {string} [surface]             展示面标识（写入 data-bot-avatar-surface，供盘点/门禁）
+ * @property {boolean} [keepImgFallback]    静态腿精灵回退时**保留既有 <img> 兜底**（资料卡头像环
+ *                                          等以 img 为契约的面：#5465 H1 标记走 img 清圆角；
+ *                                          缺省 false = 换成精灵表 idle 首帧 span）
  * @property {string} [alt]                 图片 alt（缺省取 bot.name）
  */
 
@@ -392,8 +395,11 @@ function buildStaticFrameEl(pet, sheetUrl, idle, size) {
 function shouldAnimate(mode, size) {
   if (mode === 'animated') return true;
   if (mode === 'static') return false;
-  // auto：小尺寸行内头像与 reduce-motion 走静态形象。
-  return size >= AUTO_ANIMATE_MIN_SIZE && !REDUCED.matches;
+  // auto：≥24 走精灵表三件套——reduce-motion 时帧层停在 idle 首帧、不进循环（upgrade
+  // 内部已处理），但剪影层的 H1 落地柔影是**静态装饰**，不能因 reduce 而消失
+  // （#5512/H1 口径；pet-avatar-h1-shadow.spec 的 reduce 用例即此契约）。更小尺寸
+  // 行内头像（≤23，档位 none）与显式 mode:'static' 走静态形象。
+  return size >= AUTO_ANIMATE_MIN_SIZE;
 }
 
 /**
@@ -469,6 +475,9 @@ async function upgrade(holder, bot, id, size, mode, opts) {
   const okSheet = await probePetSheetShared(sheetUrl);
   const node2 = holder.node;
   if (!okSheet || !node2.isConnected) return;
+  // keepImgFallback（资料卡头像环等 img 契约面）：既有 <img>（上传头像）本身就是合格
+  // 的静态形象——不换成精灵表 span，保住 #5465 H1「img 清圆角 + 环 --pet 标记」契约。
+  if (opts.keepImgFallback && node2.tagName === 'IMG') return;
   const frameEl = buildStaticFrameEl(entry.pet, sheetUrl, idle, size);
   node2.replaceWith(frameEl);
   holder.node = frameEl;

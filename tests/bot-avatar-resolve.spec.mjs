@@ -101,7 +101,10 @@ const HARNESS_HTML = `<!doctype html>
       staticTitle: imgs.map((i) => i.getAttribute('src') || '').filter((s) => /\\/pet\\/static\\.png/.test(s)),
       uploadedImg: imgs.map((i) => i.getAttribute('src') || '').filter((s) => !/\\/pet\\//.test(s)),
       identityMark: svgs.length,
-      bg: pets.map((e) => e.getAttribute('style') || '').join('|'),
+      // #5512 三件套后精灵 URL 移至子层（剪影/帧层 inline style）——容器+子层联合读取
+      // （b0f2a17e9 在 pet-avatar-cache.spec 的同款改法；被测语义 = URL 带版本，不变）。
+      bg: pets.map((e) => [e, ...e.querySelectorAll('.bot-avatar-pet-shadow, .bot-avatar-pet-frame')]
+        .map((n) => n.getAttribute('style') || '').join(' ')).join('|'),
       hostHtml: document.getElementById('host').innerHTML,
     };
   };

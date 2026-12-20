@@ -1398,7 +1398,7 @@ export function openBotProfileModal(bot) {
   const renderAvatar = () => {
     const ring = document.createElement('span');
     ring.className = 'bot-profile-avatar-ring';
-    ring.appendChild(resolveBotAvatar(currentBot, { mode: 'auto', size: 72, surface: 'bot-profile-card' }));
+    ring.appendChild(resolveBotAvatar(currentBot, { mode: 'static', size: 72, surface: 'bot-profile-card', keepImgFallback: true }));
     const badge = document.createElement('span');
     badge.className = 'bot-profile-avatar-badge';
     badge.setAttribute('aria-hidden', 'true');
