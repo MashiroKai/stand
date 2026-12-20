@@ -3,6 +3,12 @@
 
 import { deviceScopedKey } from '../deviceScope.js';
 import { pickHistoryMeta } from './historyArchive.js';
+import { getCacheAccount } from '../fmMessageCache.js';
+import {
+  isSnapshotUsableForAccount,
+  trimTailToBudget,
+  utf8ByteLength,
+} from './sessionOpenInstant.js';
 
 const MEMORY_LRU_CAP = 32;
 const MAX_CACHED_MESSAGES = 200;
@@ -20,6 +26,7 @@ const IDB_ENTRY_MAX_BYTES = 512 * 1024;
 
 /** @type {Map<string, {
  *   sessionId: string,
+ *   acct?: string,
  *   messages: any[],
  *   total: number,
  *   offset: number,
@@ -28,6 +35,32 @@ const IDB_ENTRY_MAX_BYTES = 512 * 1024;
  *   updatedAt: number,
  * }>} */
 const memoryCache = new Map();
+
+/** 账号分区键（唯一来源 = fmMessageCache.getCacheAccount()，与 localStore 同源）。
+ *  每次读写前核对一次：账号变化 ⇒ 清内存副本，持久层按条目 `acct` 标签过滤/收敛
+ *  （绝不跨账号串消息）。`null` = 尚未取过（惰性初始化，零顶层副作用）。 */
+let memoryCacheAccount = /** @type {string | null} */ (null);
+
+function currentCacheAccount() {
+  try {
+    return String(getCacheAccount() || '');
+  } catch {
+    return '';
+  }
+}
+
+function ensureCacheAccount() {
+  const acct = currentCacheAccount();
+  if (memoryCacheAccount === null) {
+    memoryCacheAccount = acct;
+    return acct;
+  }
+  if (memoryCacheAccount !== acct) {
+    memoryCache.clear();
+    memoryCacheAccount = acct;
+  }
+  return acct;
+}
 
 let idbPromise = null;
 
@@ -63,6 +96,7 @@ function hydrateEntryFromSnap(sessionId, snap) {
     pageFingerprint: snap.pageFingerprint || null,
     ...pickHistoryMeta(snap),
     updatedAt: snap.updatedAt || Date.now(),
+    acct: typeof snap.acct === 'string' ? snap.acct : '',
   };
 }
 
@@ -71,22 +105,33 @@ async function persistIdbSnapshot(sessionId, entry) {
   const db = await openHistoryIdb();
   if (!db) return;
   try {
-    const tail = entry.messages.length > IDB_TAIL_MESSAGES
+    const acct = ensureCacheAccount();
+    // 先按条数夹尾，再按体积预算裁尾（旧实现整条超 512KB 直接跳过落盘 ⇒ 大工具
+    // 输出会话刷新后永久冷启动；现裁到预算内仍落最后一条，保证「最近一屏」）。
+    const countTail = entry.messages.length > IDB_TAIL_MESSAGES
       ? entry.messages.slice(-IDB_TAIL_MESSAGES)
       : entry.messages;
-    const tailOffset = entry.offset + (entry.messages.length - tail.length);
+    const countOffset = entry.offset + (entry.messages.length - countTail.length);
+    const budgetTail = trimTailToBudget(
+      countTail,
+      countOffset,
+      IDB_ENTRY_MAX_BYTES - 1024,
+      (m) => utf8ByteLength(JSON.stringify(m)) + 1
+    );
+    if (!budgetTail.messages.length) return;
+    const tailOffset = budgetTail.offset;
     const compact = {
       key: deviceScopedKey(sessionId),
       sessionId,
-      messages: tail,
+      acct,
+      messages: budgetTail.messages,
       total: entry.total,
       offset: tailOffset,
       hasMore: tailOffset > 0 || entry.hasMore,
       pageFingerprint: entry.pageFingerprint || null,
-      ...pickHistoryMeta(entry),
       updatedAt: entry.updatedAt || Date.now(),
     };
-    const approxBytes = JSON.stringify(compact).length;
+    const approxBytes = utf8ByteLength(JSON.stringify(compact));
     if (approxBytes > IDB_ENTRY_MAX_BYTES) return;
     const tx = db.transaction(IDB_STORE, 'readwrite');
     const store = tx.objectStore(IDB_STORE);
@@ -114,15 +159,20 @@ async function readIdbSnapshot(sessionId) {
   if (!sessionId) return null;
   const db = await openHistoryIdb();
   if (!db) return null;
+  const acct = ensureCacheAccount();
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const req = tx.objectStore(IDB_STORE).get(deviceScopedKey(sessionId));
       req.onsuccess = () => {
         const snap = req.result;
-        if (snap && Array.isArray(snap.messages)) {
+        if (snap && isSnapshotUsableForAccount(snap, acct)) {
           resolve(hydrateEntryFromSnap(sessionId, snap));
         } else {
+          if (snap) {
+            // 旧账号/过期格式条目：读侧拒绝的同时顺手清掉，避免残留（收敛）。
+            try { tx.objectStore(IDB_STORE).delete(deviceScopedKey(sessionId)); } catch { /* ignore */ }
+          }
           resolve(null);
         }
       };
@@ -174,24 +224,42 @@ function writeStorageStore(store) {
 function persistCompactSnapshot(sessionId, entry) {
   if (!sessionId || !entry || !Array.isArray(entry.messages)) return;
   try {
-    const tail = entry.messages.length > STORAGE_TAIL_MESSAGES
+    const acct = ensureCacheAccount();
+    // 按条数夹尾 + 按字符预算裁尾（旧实现整条超 48KB 直接跳过 ⇒ 大消息会话刷新后
+    // 无同步缓存可出；现在至少保留预算内最后几条，首屏缓存仍可秒出）。
+    const countTail = entry.messages.length > STORAGE_TAIL_MESSAGES
       ? entry.messages.slice(-STORAGE_TAIL_MESSAGES)
       : entry.messages;
-    const tailOffset = entry.offset + (entry.messages.length - tail.length);
+    const countOffset = entry.offset + (entry.messages.length - countTail.length);
+    const budgetTail = trimTailToBudget(
+      countTail,
+      countOffset,
+      STORAGE_ENTRY_MAX_CHARS - 512,
+      (m) => JSON.stringify(m).length + 1
+    );
+    if (!budgetTail.messages.length) return;
+    const tailOffset = budgetTail.offset;
     const compact = {
       sessionId,
-      messages: tail,
+      acct,
+      messages: budgetTail.messages,
       total: entry.total,
       offset: tailOffset,
       hasMore: tailOffset > 0 || entry.hasMore,
       pageFingerprint: entry.pageFingerprint || null,
-      ...pickHistoryMeta(entry),
       updatedAt: entry.updatedAt,
     };
     const serialized = JSON.stringify(compact);
     if (serialized.length > STORAGE_ENTRY_MAX_CHARS) return;
 
     const store = readStorageStore();
+    // 账号收敛：写入时顺手剔除其它账号/无标签的旧条目（不跨账号留存）。
+    for (const sid of Object.keys(store.entries)) {
+      if (!isSnapshotUsableForAccount(store.entries[sid], acct)) {
+        delete store.entries[sid];
+        store.order = store.order.filter((id) => id !== sid);
+      }
+    }
     const idx = store.order.indexOf(sessionId);
     if (idx >= 0) store.order.splice(idx, 1);
     store.order.push(sessionId);
@@ -210,24 +278,17 @@ function persistCompactSnapshot(sessionId, entry) {
  */
 export function getCachedSessionHistory(sessionId) {
   if (!sessionId) return null;
+  const acct = ensureCacheAccount();
   const mem = memoryCache.get(sessionId);
-  if (mem) {
+  if (mem && isSnapshotUsableForAccount(mem, acct)) {
     touchLru(sessionId, mem);
     return mem;
   }
+  if (mem) memoryCache.delete(sessionId);
   const store = readStorageStore();
   const snap = store.entries[sessionId];
-  if (snap && Array.isArray(snap.messages)) {
-    const hydrated = {
-      sessionId,
-      messages: snap.messages,
-      total: snap.total || snap.messages.length,
-      offset: snap.offset || 0,
-      hasMore: !!snap.hasMore,
-      pageFingerprint: snap.pageFingerprint || null,
-      ...pickHistoryMeta(snap),
-      updatedAt: snap.updatedAt || Date.now(),
-    };
+  if (snap && isSnapshotUsableForAccount(snap, acct)) {
+    const hydrated = hydrateEntryFromSnap(sessionId, snap);
     touchLru(sessionId, hydrated);
     return hydrated;
   }
@@ -241,6 +302,7 @@ export function getCachedSessionHistory(sessionId) {
  */
 export function setCachedSessionHistory(sessionId, page) {
   if (!sessionId || !page || !Array.isArray(page.messages)) return;
+  const acct = ensureCacheAccount();
   const prev = memoryCache.get(sessionId);
   const msgs = page.messages.length > MAX_CACHED_MESSAGES
     ? page.messages.slice(-MAX_CACHED_MESSAGES)
@@ -249,12 +311,12 @@ export function setCachedSessionHistory(sessionId, page) {
   const offset = (page.offset || 0) + trimmedHead;
   const entry = {
     sessionId,
+    acct,
     messages: msgs,
     total: page.total ?? msgs.length,
     offset,
     hasMore: offset > 0 || !!page.hasMore,
     pageFingerprint: page.pageFingerprint ?? prev?.pageFingerprint ?? null,
-    ...pickHistoryMeta(page),
     updatedAt: Date.now(),
   };
   touchLru(sessionId, entry);
@@ -278,8 +340,11 @@ export function setCachedSessionHistory(sessionId, page) {
 
 export function appendCachedSessionHistory(sessionId, newMessages, newTotal, newFingerprint, metaFrame) {
   if (!sessionId || !Array.isArray(newMessages) || !newMessages.length) return null;
+  const acct = ensureCacheAccount();
   const entry = getCachedSessionHistory(sessionId);
   if (!entry) return null;
+  entry.acct = acct;
+  // 分段历史归档元数据（base B2 批语义并入）：增量落账帧顺带刷新归档 meta。
   if (metaFrame && typeof metaFrame === 'object') Object.assign(entry, pickHistoryMeta(metaFrame));
   const combined = [...entry.messages, ...newMessages];
   if (combined.length > MAX_CACHED_MESSAGES) {
@@ -324,6 +389,7 @@ export async function getLocalBotHistoryPage(sessionId, pageKey = 'tail') {
     if (p && Array.isArray(p.messages)) {
       if (pageKey === 'tail') {
         const hydrated = hydrateEntryFromSnap(sessionId, p);
+        hydrated.acct = ensureCacheAccount();
         touchLru(sessionId, hydrated);
         persistCompactSnapshot(sessionId, hydrated);
         return hydrated;

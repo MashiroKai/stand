@@ -8303,3 +8303,58 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 .delegate-ref-pop-brief.md-body,
 .delegate-ref-result-text.md-body,
 .delegate-ref-pop-digest-summary.md-body { white-space: normal; }
+
+  /* ── 会话点开即见（#5556 session-open-instant 批，列车 20261220c 并集追加；
+     规则级三方并集：以下选择器在 base 缺席，按 theirs 文件序追加。 ── */
+
+
+.wsp-cancel, .wsp-pick, .wsp-mkdir {
+  font-size: var(--ds-fs-hint);
+  padding: var(--ds-space-1h) var(--ds-space-4);
+  border-radius: var(--ds-radius-input);
+  cursor: pointer;
+  font-family: inherit;
+  border: 1px solid var(--glass-border);
+  background: rgba(91, 127, 191, 0.03);
+  color: var(--color-frame-text-dim);
+  /* 手机面板卡顿诊断批（2026-11-21）：显式白名单（同 .wsp-mkdir-ok 档：
+     hover 只动 background/border-color/color/box-shadow，见 :4650 块）。 */
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.wsp-cancel:hover, .wsp-pick:hover, .wsp-mkdir:hover {
+  background: rgba(91, 127, 191, 0.08);
+  border-color: var(--sapphire-edge-strong);
+  color: var(--color-frame-text-bright);
+  box-shadow:
+    0 0 8px rgba(120, 160, 220, 0.08),
+    0 0 20px rgba(120, 160, 220, 0.04);
+}
+
+/* Primary button — sapphire outline family */
+.wsp-pick {
+  border-color: rgba(91, 127, 191, 0.35);
+  color: rgb(91, 127, 191);
+  background: rgba(91, 127, 191, 0.06);
+}
+
+.wsp-pick:hover {
+  background: rgba(91, 127, 191, 0.14);
+  border-color: rgba(91, 127, 191, 0.55);
+  box-shadow:
+    0 0 12px rgba(120, 160, 220, 0.15),
+    0 0 24px rgba(120, 160, 220, 0.08);
+  color: rgb(91, 127, 191);
+}
+
+
+/* ── 「点开即见」批 1：列表摘要占位（2026-12-19）───────────────────────
+   点开会话首帧用列表最后一条摘要占位（真历史/缓存重放到达即被替换）；加载态复用
+   既有 .history-loader，不新增第二套加载视觉；占位行沿用 .row/.bubble 形态族。 */
+.row.session-open-placeholder { opacity: 0.72; }
+
+.session-open-placeholder-text { white-space: pre-wrap; word-break: break-word; }

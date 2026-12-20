@@ -63,7 +63,7 @@ import { onMessage, onReconnect, onDisconnect, sendWs } from './ws.js';
 // 在途请求设备守卫（2026-12-13 设备切换稳定性批）：切设备瞬间发出的 HTTP 请求带的是
 // 旧设备的 `X-Neblink-Device-Id`，响应回来时渲染面已是新作用域 ⇒ 过期响应必须丢弃。
 import { getDeviceScopeEpoch, isDeviceScopeCurrent, onDeviceSwitch } from './deviceScope.js';
-import { scheduleSessionPrefetch } from './chat/sessionPrefetch.js';
+import { scheduleSessionPrefetch, prefetchSessionOnIntent } from './chat/sessionPrefetch.js';
 // P12 阶段 2：conv ↔ ChatView 一等公民 + chat.js 渲染栈单一实现。
 import { syncFmViews, mountFmChatView, unmountFmChatView } from './messages/fmChatBridge.js';
 import { fmTextNode } from './chat.js';
@@ -1984,6 +1984,9 @@ function sessionRow(s, opts = {}) {
         open();
       }
     });
+    // 「点开即见」批 1：悬停/聚焦预取该会话最近一屏（命中缓存/当前会话自动跳过）。
+    row.addEventListener('pointerenter', () => prefetchSessionOnIntent(s.id));
+    row.addEventListener('focus', () => prefetchSessionOnIntent(s.id));
   }
   row.append(avatarCol, main);
   const titleText = titleInfo.text;

@@ -18,6 +18,10 @@ let runGeneration = 0;
 let inFlightSid = null;
 let inFlightResolve = null;
 let inFlightTimer = null;
+/** 悬停/聚焦预取的防抖定时器（批 1；与后台空闲预取共用单飞队列）。 */
+let intentTimer = null;
+let intentSid = '';
+const INTENT_PREFETCH_DELAY_MS = 120;
 
 function clearIdleSchedule() {
   if (idleHandle == null) return;
@@ -47,6 +51,32 @@ export function pauseSessionPrefetch() {
   runGeneration++;
   clearIdleSchedule();
   clearInFlightWaiter();
+  if (intentTimer) {
+    clearTimeout(intentTimer);
+    intentTimer = null;
+  }
+  intentSid = '';
+}
+
+/**
+ * 悬停/聚焦预取（批 1 · 可选腿）：会话行 pointerenter/focus 时调用；120ms 防抖，
+ * 命中缓存或当前会话直接跳过，不新增并发（抢占后台空闲队列后仍单飞）。
+ * @param {string} sessionId
+ */
+export function prefetchSessionOnIntent(sessionId) {
+  if (!sessionId || sessionId === state.activeSessionId) return;
+  if (getCachedSessionHistory(sessionId)) return;
+  intentSid = sessionId;
+  if (intentTimer) clearTimeout(intentTimer);
+  intentTimer = setTimeout(() => {
+    intentTimer = null;
+    const sid = intentSid;
+    intentSid = '';
+    if (!sid || sid === state.activeSessionId || getCachedSessionHistory(sid)) return;
+    pauseSessionPrefetch();
+    const gen = runGeneration;
+    void runPrefetchQueue([sid], gen);
+  }, INTENT_PREFETCH_DELAY_MS);
 }
 
 export function notifyPrefetchResponse(sessionId) {

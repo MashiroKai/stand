@@ -69,6 +69,7 @@ import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 import { applyHistoryMeta, pickHistoryMeta } from './chat/historyArchive.js';
 import { getCachedSessionHistory, getCachedSessionHistoryAsync, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
+import { isSessionOpenInstantEnabled, planSessionOpen, renderInstantPlaceholder } from './chat/sessionOpenInstant.js';
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 import { hideHistoryLoader, showInitialHistoryLoadingIn } from './main/historyIndicators.js';
 import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
@@ -2380,6 +2381,22 @@ export function resetChatForActiveSession() {
     const activeMeta = sid && Array.isArray(state.sessions)
       ? state.sessions.find((s) => s && s.id === sid)
       : null;
+    // 「点开即见」批 1（2026-12-19）：列表已有摘要（lastPreview）⇒ 立刻渲染最后一条
+    // 占位并挂既有 `.history-loader` 加载态，不再白屏等 getHistory 往返；开关
+    // features.sessionOpenInstant 默认开，关闭回退旧行为（空线程 + 顶部细加载行）。
+    // 真历史帧/IDB 缓存到达时 replayHistoryPageInitialLoad 清空聊天流 ⇒ 占位退场。
+    const openPlan = planSessionOpen({
+      sessionId: sid,
+      meta: activeMeta,
+      hasCache: false,
+      pending: !!(activeMeta && (activeMeta._pending || activeMeta._justCreated)),
+      enabled: isSessionOpenInstantEnabled(state.parsedConfig),
+    });
+    if (openPlan.mode === 'placeholder' && openPlan.placeholder) {
+      renderInstantPlaceholder(pv.dom.chat, openPlan.placeholder);
+      showInitialHistoryLoadingIn(pv.dom.chat);
+      pinChatToBottom(pv, pv.dom.chat);
+    }
     if (activeMeta && (activeMeta._pending || activeMeta._justCreated)) {
       activeMeta._justCreated = false;
       pv.pagination.pendingInitialLoad = false;
