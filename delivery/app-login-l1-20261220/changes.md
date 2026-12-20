@@ -36,7 +36,7 @@
   - 首跑 131/136（`static-first-run.log`）：`js-types`/`tooling-lint`（worktree 全新缺 node_modules）+ `script-tests` 3 子用例 `spawnSync ETIMEDOUT`（与 sbt 并跑的机器争用）+ `selection-ask-multi-live`（自带 sbt assembly 腿撞另一 sbt 进程）+ `worktree-manifest`（MANIFEST 未生成）。
   - 整改：`npm ci` 后 js-types/tooling-lint 复跑绿；空闲串行复跑 script-tests **636/636 全绿 exit 0**（`script-tests-rerun.log`）、selection-ask `VERDICT=PASS`（`static-rerun-selection.log`）。
   - 末跑（全量闸空闲复跑，`static-final-run.log`）：**134/136**。残余 2 个均为环境项，与本批 diff 无关（本批零 web/、零 scripts/ 改动）：①`script-tests` 的 stale-guards 3 子用例在全量闸上下文里再次 `spawnSync ETIMEDOUT`（同一子用例单跑 3/3 绿 exit 0——计时敏感型 flake）；②`worktree-manifest`（全量闸内的 selection-ask 在 audit 之后改写了 evidence 文件 mtime ⇒ 清单失配；audit 重跑后 `npm run check:wt` 绿，见下）。
-- **交付清单校验**：`python3 scripts/stand-wt.py audit app-login-l1-20261220` 生成 MANIFEST（17 文件，delivery/changes.md 入库绑定 `87415be4e`）；`npm run check:wt` ⇒ `Temporary delivery and manifest checked`（绿）。
+- **交付清单校验**：`python3 scripts/stand-wt.py audit app-login-l1-20261220` 生成 MANIFEST（18 文件，`delivery/changes.md` 入库绑定 = 本路径在分支上的最新提交，audit 时点核验）；`npm run check:wt` ⇒ `Temporary delivery and manifest checked`（绿）。
 - **前端 web/ 树零改动**（`git diff feat/base --stat` 仅 2 个 Scala 文件 + 1 个新 spec + 1 个交付说明）；`check:static` 其余 134 项绿，证明零前端回归。
 
 
