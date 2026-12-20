@@ -88,6 +88,13 @@ object SystemReminders:
      * （renderIdentityChange 产物）；空 = 无变化 = 零注入。
      */
     identityDelta: String = "",
+    /**
+     * allo-no-confirm 批（2026-12-20）：权限档位变更的预渲染差量文本
+     * （renderSafetyModeChange 产物）；空 = 无变化 = 零注入。devices/identity
+     * 同款：stable 前缀在下一个生命周期节点拾取新值，本提醒是会话中段切档的
+     * 活性通道。
+     */
+    safetyModeDelta: String = "",
     /** F-2：true = 本轮的请求级提醒注定不被注入（compact / ask）⇒ 不产生对象、不计数。 */
     suppressContextReminders: Boolean = false,
     /** F-2：device 变化的计数键（成员集合，deviceId 面）；空 = 不参与去重（旧行为）。 */
@@ -131,7 +138,8 @@ object SystemReminders:
               // order 630 gated on isMainBot); the delta reminder must follow the same
               // role gate and never reach temp / delegate / subagent sessions (#5138).
               if isMainBot then projectsReminder(mountedProjectsDelta) else None,
-              identityReminder(identityDelta)
+              identityReminder(identityDelta),
+              safetyModeReminder(safetyModeDelta)
             ).flatten
         reminders = contextReminders ++ pluginSurfaceReminder(pluginSurfaceChange)
       yield reminders
@@ -240,6 +248,48 @@ object SystemReminders:
     sb += "Earlier mentions of your name or avatar in this conversation are superseded."
     sb.mkString("\n")
   end renderIdentityChange
+
+  // ------------------------------------------------------------------
+  // Safety-mode (approval mode) change channel — allo-no-confirm 批 2026-12-20
+  // ------------------------------------------------------------------
+
+  /** Reminder category for the safety-mode (approval mode) delta. */
+  val SafetyModeCategory: String = "safety-mode"
+
+  /**
+   * 权限档位变更提醒（devices/identity 同款差量通道；caller 供给预渲染差量文本）。
+   * 空 = 无变化 ⇒ 零注入。stable 前缀在下一个生命周期节点拾取新值，本提醒是
+   * 会话中段切档（顶栏盾牌 / 权限卡升级）的活性通道——全部放行档切换必须当轮
+   * 可见，否则「切了档会话还在弹确认卡」。
+   */
+  private def safetyModeReminder(deltaText: String): Option[SystemReminder] =
+    if deltaText.isEmpty then None
+    else Some(SystemReminder(SafetyModeCategory, deltaText))
+
+  /**
+   * Render the authoritative approval-mode-change reminder body (pure —
+   * spec-testable; public — the caller is AgentSessionExecution, nebflow.agent).
+   * `current` = freshly resolved effective mode wire value (authoritative);
+   * `previous` = what the session last saw (None = no earlier statement).
+   * auto-all body carries the no-confirmation-cards directive (single source =
+   * Defaults.AutoAllNoConfirmRule body, header dropped for the reminder frame).
+   */
+  def renderSafetyModeChange(previous: Option[String], current: Option[String]): String =
+    val cur = current.map(_.trim).filter(_.nonEmpty).getOrElse("confirm-edits")
+    val prev = previous.map(_.trim).filter(_.nonEmpty).getOrElse("(none)")
+    val sb = scala.collection.mutable.ListBuffer.empty[String]
+    sb += s"Approval mode changed: the session's effective approval mode is now \"$cur\" — this is the authoritative value, superseding any earlier statement of it in this conversation."
+    sb += (cur match
+      case "auto-all" =>
+        // 正文逐字复用 Defaults.AutoAllNoConfirmRule（跳过段头两行——提醒语境
+        // 自带「档位变更」头行），单源纪律：文案只活在一处。
+        nebflow.shared.Defaults.AutoAllNoConfirmRule.linesIterator.drop(2).mkString("\n")
+      case _ =>
+        "- Confirmation discipline resumes: matters requiring the user's decision, confirmation, choice, or authorization go through `AskUserQuestion` again (per the base rule)."
+    )
+    sb += s"(Previous: $prev)"
+    sb.mkString("\n")
+  end renderSafetyModeChange
 
   /**
    * Mounted projects changed since systemStable was built (cache v2,

@@ -143,7 +143,16 @@ object PromptSections:
     sessionDevice: Option[String] = None,
     projectRoot: Option[String] = None,
     sessionCwd: Option[String] = None,
-    targetEnvironment: Option[nebflow.shared.project.TargetEnvironment] = None
+    targetEnvironment: Option[nebflow.shared.project.TargetEnvironment] = None,
+    /**
+     * 会话**有效权限档位**的 wire 值（allo-no-confirm 批 2026-12-20；`Some("auto-all")`
+     * 等；None = 未解析/旧调用点——按非 auto-all 处理，提示词字节零变化）。取值与
+     * 工具闸门同一单点（`SharedResources.effectiveSafetyModeFor` ⇒ 3 层继承链），
+     * 消费点 = order-383（auto-all 下在 AskUserHardRule 后追加「不再出确认卡」
+     * 修订段）。会话中段切档的活性由 systemStable 快照轴 + 差量提醒承担
+     * （devices/identity 同款），本字段只随生命周期重建落 stable。
+     */
+    safetyMode: Option[String] = None
   )
 
   object PromptContext:
@@ -462,6 +471,9 @@ object PromptSections:
   // Dynamic section registry
   // ============================================================
 
+  /** wire 值单点（`SafetyMode.AutoAll` 的 wire 形，`permissions.scala` 权威）。 */
+  private val SafetyModeAutoAllWire: String = "auto-all"
+
   private val dynamicSections: List[PromptSection] = List(
     // --- 文档溯源规范（#165，作者 2026-09-11 裁定）：always 注入、无动态
     // 字段、静态体，故落在稳定前缀（systemStable）内——env(100) 之后、
@@ -605,10 +617,20 @@ object PromptSections:
     // 仅注入拥有 AskUserQuestion 的用户对话型会话（root / temp / bot / standalone / dispatcher）；
     // 后台纯执行 worker（nebflow / subagent / subagent-worker）与 canvas 文档临时会话（`ask-*`，
     // temp 第三类，工具面不含 AskUserQuestion）不注入。
-    PromptSection(
+    // allo-no-confirm 批（作者令 2026-12-20「全部放行模式下不再出确认卡」）：段体
+    // 改为按会话有效档位渲染——auto-all（全部放行）下在硬约束后追加
+    // [[nebflow.shared.Defaults.AutoAllNoConfirmRule]] 修订段（确认/许可/授权类卡
+    // 禁止；选型对比卡保留；危险/不可逆操作照旧需明确授权）。非 auto-all（含
+    // safetyMode=None 的旧调用点）⇒ 渲染体与改前逐字节相同（前缀缓存零失效）。
+    // 判据单点 = wire 值 "auto-all"（`SafetyMode.AutoAll` 的 wire 形）。
+    PromptSection.dynamic(
       383,
       condition = ctx => ctx.availableTools.contains("AskUserQuestion"),
-      body = nebflow.shared.Defaults.AskUserHardRule
+      renderer = ctx =>
+        val base = nebflow.shared.Defaults.AskUserHardRule
+        if ctx.safetyMode.contains(SafetyModeAutoAllWire) then
+          base + "\n\n" + nebflow.shared.Defaults.AutoAllNoConfirmRule
+        else base
     ),
 
     // --- 轨道二 #5 identity clauses (before tool guides — who reads your

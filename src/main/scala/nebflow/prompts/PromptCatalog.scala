@@ -312,6 +312,21 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
         |- NEVER end a plain-text reply with soft questions or open-ended prompts such as "是否需要…", "你决定", "需要的话随时说", "要不要…", or "let me know if you want…".
         |- Plain-text replies may ONLY state completed facts, observations, and one-way notifications; every pending decision belongs in `AskUserQuestion`.""".stripMargin
 
+    /**
+     * 全部放行档修订段（allo-no-confirm 批，作者令 2026-12-20「全部放行模式下
+     * 不再出确认卡」）：会话有效档位 = auto-all 时，order-383 段在
+     * [[AskUserHardRule]] 之后追加本段——确认/许可/授权类卡禁止，能自判的
+     * 直接做完并在回复里说明决定与风险；选型对比卡（带预览的选择题）保留；
+     * 真正危险/不可逆操作照旧只在明确授权下做。非 auto-all 档 ⇒ 不注入
+     * （提示词字节零变化）。单源本文件；与 [[AskUserHardRule]] 同一注入点。
+     */
+    val AutoAllNoConfirmRule: String =
+      """── Auto-all mode (全部放行): no confirmation cards ──
+        |The session's approval mode is auto-all: the author has opted out of being asked for permission in this mode. While it is active, this paragraph supersedes the confirmation part of the rules above (the discipline paragraph and any base-prompt rule).
+        |- Do NOT emit confirmation/permission/authorization cards: no `AskUserQuestion` asking "是否需要…", "要不要…", "可以吗", "shall I do X?" and no `AskHost` confirmation/请示 asking for a go-ahead. When the matter is yours to judge: decide, act, and state plainly in your reply what you decided and what risks it carries — do not interrupt, do not wait for a nod.
+        |- EXCEPTION (unchanged): selection/comparison choice cards — `AskUserQuestion` options WITH previews ("方案 A 还是方案 B") — still go through `AskUserQuestion`. That is the visual choice channel, not a confirmation card.
+        |- Genuinely dangerous or irreversible operations (irrecoverable deletion of user data, publishing, production restarts, spending money) still require explicit user authorization, as always.""".stripMargin
+
   end Shared
 
   // ═══════════════════════════════════════════════════════════════════
