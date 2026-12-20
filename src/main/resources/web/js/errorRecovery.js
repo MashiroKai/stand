@@ -22,7 +22,6 @@ import { setHtmlTree } from './dom.js';
 //   resumed       { sessionId }  (shared with schedule — main.js owns it)
 
 import state, { getLsSessionsKey } from './state.js';
-import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
 import { sendWs } from './ws.js';
 import { escapeHtml } from './utils.js';

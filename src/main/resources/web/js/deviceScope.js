@@ -22,7 +22,6 @@ import { EVENTS } from './events.js';
 
 import { key, getDeviceScopeId, setDeviceScopeId } from './branding.js';
 
-import { EVENTS } from './events.js';
 const TAB_DEVICE_KEY = key('tab_device_id');
 /** 本标签页**用户手选**的作用域（值 = deviceId；存在即「手选过」）。 */
 const TAB_CHOICE_KEY = key('tab_device_choice');

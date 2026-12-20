@@ -125,8 +125,9 @@ export function frag(...children) {
  */
 export function setHtmlTree(node, html) {
   const raw = html == null ? '' : String(html);
-  const tag = (node && node.tagName ? String(node.tagName).toLowerCase() : '');
-  const isSvg = !!(node && (node.namespaceURI === 'http://www.w3.org/2000/svg' || tag === 'svg'));
+  const el = /** @type {Element} */ (node);
+  const tag = (el && el.tagName ? String(el.tagName).toLowerCase() : '');
+  const isSvg = !!(el && (el.namespaceURI === 'http://www.w3.org/2000/svg' || tag === 'svg'));
   // 上下文敏感的包裹：table 族片段在 body 里会被解析器丢弃/重排；SVG 片段需在 svg
   // 外来内容上下文里建节点才进 SVG 命名空间。包裹后再取内层子节点，与对应元素的
   // `innerHTML` 解析上下文一致。

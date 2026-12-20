@@ -37,7 +37,6 @@ import { setHtmlTree } from '../dom.js';
 // 调用方给节点（卡组件在 popArtifacts / messages.js），本模块只管容器、顺序与 footer 归属。
 
 import { messageBubbleNode, attachmentArea, messageFooter, resolveLineFooterPlan } from '../chatItem.js';
-import { setHtmlTree } from '../dom.js';
 import { mainBubbleClass, fmBubbleRowClass } from '../chatUi.js';
 import { bubbleClass, bubbleSideOfOutgoing } from '../bubbleSide.js';
 import { EVENTS } from '../events.js';

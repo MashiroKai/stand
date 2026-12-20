@@ -47,7 +47,6 @@ import { setHtmlTree } from './dom.js';
 // null ⇒ 回退既有纯文本（Edit 载荷兜底腿契约不破）。
 import { formatDiff } from './utils.js';
 
-import { setHtmlTree } from './dom.js';
 /** 折叠态默认可见行数（CSS 侧 `--perm-cmd-lines` 的唯一写点）。 */
 export const PERM_CMD_FOLD_LINES = 6;
 

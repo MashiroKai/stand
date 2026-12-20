@@ -27,7 +27,6 @@ import { setHtmlTree } from '../dom.js';
 
 import { t } from '../i18n.js';
 
-import { setHtmlTree } from '../dom.js';
 /** @type {HTMLElement|null} 卡读态容器。 */
 let cardsEl = null;
 /** @type {HTMLButtonElement|null} 头部「编辑/完成」钮。 */

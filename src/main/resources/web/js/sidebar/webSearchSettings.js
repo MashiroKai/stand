@@ -1,7 +1,6 @@
 import { setHtmlTree } from '../dom.js';
 // WebSearch & WebFetch settings panel — reuses model provider card + modal design.
 import { t } from '../i18n.js';
-import { setHtmlTree } from '../dom.js';
 import { authHeaders } from '../flowHelpers.js';
 import { setRow } from '../settingsRows.js';
 import { providerCardHTML, addProviderButtonHTML, bindCardRemove, bindCardSelect } from '../cfgProviderCard.js';

@@ -1214,7 +1214,7 @@ export function openLightbox(src, alt, pathOrOpts) {
  * 自愈腿逐字同源）：置 loading 态 → 本地路径走账本单点票据纪律 / pathless 直挂
  * src。画廊滑进来时浮层已 on，本函数只换内容不碰层栈。
  * @param {string} src @param {string} [alt] @param {string} [path]
- * @param {{previewSrc?: string}} [opts]
+ * @param {{previewSrc?: string, originalSize?: number, previewBytes?: number, fetchOriginal?: (() => Promise<string>) | null}} [opts]
  */
 function presentImage(src, alt, path, opts) {
   const o = opts || {};

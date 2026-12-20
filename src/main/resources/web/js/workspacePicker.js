@@ -85,7 +85,6 @@ import { setHtmlTree } from './dom.js';
 // (.wsp-panel); layout/control styles (.wsp-*) live in chat.css — values follow
 // the app's directory-browser baseline, token-driven, both themes.
 import { sendWs, onMessage } from './ws.js';
-import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
 import { escapeHtml, statusIcon } from './utils.js';
 import { hardenSearchInput } from './searchFieldGuard.js';

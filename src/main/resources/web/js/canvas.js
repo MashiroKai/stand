@@ -16,7 +16,6 @@ import { setHtmlTree } from './dom.js';
 // CSS handles all transitions via flex-basis.
 
 import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
-import { setHtmlTree } from './dom.js';
 import { nfIconHtml } from './iconButtons.js';
 import { createIconsIn } from './utils.js';
 // 画布钉宽查询（panel-width-reset 批 2026-12-01）：窗口 resize 守卫改问 colResizer

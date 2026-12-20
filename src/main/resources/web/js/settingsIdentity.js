@@ -62,8 +62,6 @@ import { EVENTS } from './events.js';
 // mobile/popSheet，均为既有无回边依赖），不 import activityBar / sidebar / navController。
 
 import { getNeblinkState, avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus } from './neblink.js';
-import { EVENTS } from './events.js';
-import { setHtmlTree } from './dom.js';
 import { nfIconHtml } from './iconButtons.js';
 import { searchUser } from './friendsApi.js';
 import { escapeHtml, createIconsIn } from './utils.js';
