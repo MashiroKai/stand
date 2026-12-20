@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { resolve, extname } from 'node:path';
+import { resolve, extname, sep } from 'node:path';
 const web = resolve(process.env.WEB_ROOT || 'src/main/resources/web');
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
     const file = resolve(web, '.' + (path === '/' ? '/index.html' : path));
-    if (!file.startsWith(web + '/')) throw Error('invalid path');
+    // win32 兼容：resolve 产出反斜杠路径，前缀守卫必须用 sep（原 `web + '/'` 在
+    // Windows 恒假 ⇒ 全部 404 —— #5505 原版只在作者 macOS 上跑过，列车修复）。
+    if (!file.startsWith(web + sep)) throw Error('invalid path');
     res.setHeader('Content-Type', ({'.js':'text/javascript','.html':'text/html','.css':'text/css'})[extname(file)] || 'application/octet-stream');
     res.end(await readFile(file));
   } catch { res.statusCode = 404; res.end(); }
