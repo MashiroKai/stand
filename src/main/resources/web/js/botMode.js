@@ -32,6 +32,7 @@ import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { attachPetAvatar, syncPetAvatars } from './petAvatar.js';
+import { fetchBotPet, resolvePetAction } from './petAssets.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
@@ -1541,6 +1542,35 @@ export async function cropSquareAvatarDataUrl(file) {
   return canvas.toDataURL('image/jpeg', 0.88);
 }
 
+/**
+ * #5465 H1「落地柔影」：Bot 资料卡头部头像环的宠物标记。
+ * 判据与 js/petAvatar.js 同一条（GET /api/bots/:id 的 pet 过 normalizePet 且能解析
+ * idle），且头像为图片（img）时给环加 `bot-profile-avatar-ring--pet` 并清掉 inline
+ * 圆角/cover，让 CSS 走无边框 + 落地柔影；无形象 / 像素头像（svg）/ 网络失败一律不动
+ * （保持原圆框）。普通头像与无形象 Bot 零命中。
+ * @param {HTMLElement} ring
+ * @param {any} bot
+ */
+function markPetProfileRing(ring, bot) {
+  const rawId = bot && bot.id;
+  if (typeof rawId !== 'string' && typeof rawId !== 'number') return;
+  const id = String(rawId).trim();
+  if (!id) return;
+  const img = ring.querySelector('img');
+  if (!img) return;
+  const ver = Number(bot.updatedAt) || 0;
+  fetchBotPet(id, ver > 0 ? { version: ver } : undefined)
+    .then((entry) => {
+      if (!entry || !entry.pet) return;
+      if (!resolvePetAction(entry.pet, 'idle')) return;
+      if (!ring.isConnected || !img.isConnected) return;
+      ring.classList.add('bot-profile-avatar-ring--pet');
+      img.style.borderRadius = '0';
+      img.style.objectFit = 'contain';
+    })
+    .catch(() => {});
+}
+
 /** Unified Bot Profile Sheet: Avatar (crop/upload) + Name + per-bot Soul.md only (no User/Memory). */
 export function openBotProfileModal(bot) {
   if (!bot) return;
@@ -1624,6 +1654,7 @@ export function openBotProfileModal(bot) {
     setHtmlTree(badge, CAMERA_BADGE_SVG);
     ring.appendChild(badge);
     avatarBtn.replaceChildren(ring);
+    markPetProfileRing(ring, currentBot);
   };
   renderAvatar();
   avatarWrap.appendChild(avatarBtn);
