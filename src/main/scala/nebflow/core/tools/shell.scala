@@ -133,6 +133,33 @@ private[tools] object CwdProbe:
 
 end CwdProbe
 
+/**
+ * #5497（Bash 后台任务取消/超时后子进程残留）：Windows + Git Bash(MSYS) 下
+ * 所有经 `exec` 拉起的子进程（grep/sleep/bash）在 Win32 里 `ParentProcessId`
+ * 都指向已经退出的 exec stub ⇒ `taskkill /F /T` 与 `ProcessHandle.descendants()`
+ * 都枚举不到（实证见 ledger #5497 复现）。MSYS 自己的进程表仍保有正确的
+ * POSIX ppid/pgid：脚本最前面把 shell 的 `$$`（= 进程组号，非 cygwin 父进程
+ * 拉起的 shell 为 session leader）写进一个侧信道文件，kill 时由
+ * [[ProcessTree.TreeTracker]] 用同一套 MSYS `/proc` 表把整组 descendants 找回来。
+ *
+ * 只写侧信道文件，零 stdout/stderr 输出、不改退出码（与 [[CwdProbe]] 同纪律）。
+ */
+private[tools] object TreeProbe:
+
+  /** 侧信道文件路径的传递变量名（只传路径，不传任何值）。 */
+  val EnvName: String = "STAND_SHELL_TREE_PROBE"
+
+  def create(): IO[java.nio.file.Path] =
+    IO.blocking(java.nio.file.Files.createTempFile("stand-shell-tree-", ".probe"))
+
+  def script(command: String, enabled: Boolean): String =
+    if enabled then
+      val line = s"""printf '%s' "$$" > "$$$EnvName" 2>/dev/null"""
+      s"$line\n$command"
+    else command
+
+end TreeProbe
+
 /** Tracks process health for heartbeat / progress detection. Thread-safe via atomics. */
 private[tools] class JobHealth(
   val processRef: AtomicReference[Process] = new AtomicReference[Process](null),
@@ -177,6 +204,13 @@ private[tools] class JobHealth(
    */
   @volatile var pid: Option[Long] = None
   @volatile var pidListener: Option[Long => Unit] = None
+
+  /**
+   * #5497：本次 spawn 的子孙追踪器（MSYS pgid + 已登记 PID 指纹）。
+   * runProcess 在进程启动点装配；cancelBackgroundJob / 超时收尾 / 会话
+   * Finish 以它为准杀进程树（不依赖 root 包装进程是否还活着）。
+   */
+  @volatile var tracker: Option[ProcessTree.TreeTracker] = None
 
   def notePid(p: Long): Unit =
     pid = Some(p)
@@ -230,6 +264,12 @@ final class ShellSession private (
    * bracket release 永不执行」的 B9 残留根因链。
    */
   private val activeProcesses: Ref[IO, Set[Process]],
+  /**
+   * #5497：本会话当前登记的子孙追踪器（root pid → tracker）。进程退出后
+   * Process 句柄不可靠（包装进程已死 → 子进程仍在），会话 Finish 时以
+   * tracker 为准逐 pid 核对指纹后击杀（见 [[killActiveProcesses]] / [[kill]]）。
+   */
+  private val activeTrackers: Ref[IO, Map[Long, ProcessTree.TreeTracker]],
   private val cleanupFiber: Fiber[IO, Throwable, Unit],
   private val lastAccessed: Ref[IO, Long],
   private val isAlive: Ref[IO, Boolean],
@@ -311,7 +351,12 @@ final class ShellSession private (
    * 不依赖 IO 取消是否能打断阻塞读。返回注销动作（bracket release 调）。
    */
   private[tools] def registerAuxiliaryProcess(proc: Process): IO[IO[Unit]] =
-    activeProcesses.update(_ + proc).as(activeProcesses.update(_ - proc))
+    val tracker = ProcessTree.newTracker(proc)
+    for
+      _ <- activeProcesses.update(_ + proc)
+      _ <- activeTrackers.update(_ + (proc.pid() -> tracker))
+    yield
+      activeProcesses.update(_ - proc) *> activeTrackers.update(_ - proc.pid())
 
   /** 测试观测面：当前登记在本会话活动表里的进程 pid（等辅助进程登记落定用；生产无调用方）。 */
   private[tools] def activeProcessIds: IO[Set[Long]] =
@@ -695,11 +740,17 @@ final class ShellSession private (
             job.isComplete.flatMap {
               case true => IO.pure(false)
               case false =>
-                // 1) Kill the underlying OS process directly (not relying on fiber cancellation)
+                // 1) Kill the underlying OS process tree (not relying on fiber
+                //    cancellation). #5497: use the spawn tracker even when the
+                //    wrapper process already exited — its MSYS descendants can
+                //    still be alive with a dead Win32 PPID.
                 val killProcess =
                   val proc = job.health.processRef.get()
-                  if proc != null && proc.isAlive then ProcessTree.killProcessTree(proc)
-                  else IO.unit
+                  job.health.tracker match
+                    case Some(tracker) => ProcessTree.killTracked(tracker)
+                    case None =>
+                      if proc != null && proc.isAlive then ProcessTree.killProcessTree(proc)
+                      else IO.unit
                 // 2) Complete the deferred so any waiters get the cancellation signal
                 val completeDeferred =
                   job.deferred.complete(Left(new InterruptedException("Cancelled"))).attempt.void
@@ -731,9 +782,16 @@ final class ShellSession private (
    */
   def killActiveProcesses(): IO[Unit] =
     lifecycleMutex.lock.surround {
-      activeProcesses.getAndSet(Set.empty).flatMap { procs =>
-        procs.toList.traverse_(p => ProcessTree.killProcessTree(p))
-      }
+      for
+        procs <- activeProcesses.getAndSet(Set.empty)
+        trackers <- activeTrackers.getAndSet(Map.empty)
+        // #5497：以 tracker 为准（root 包装进程死后 MSYS 子孙仍可定位/核实指纹）；
+        // 没有 tracker 的历史条目回落旧 Process 句柄路径。
+        _ <- trackers.values.toList.traverse_(t => ProcessTree.killTracked(t).attempt.void)
+        _ <- procs.toList
+          .filterNot(p => trackers.contains(p.pid()))
+          .traverse_(p => ProcessTree.killProcessTree(p).attempt.void)
+      yield ()
     }
 
   /**
@@ -750,9 +808,16 @@ final class ShellSession private (
       for
         _ <- isAlive.set(false)
         jobs <- backgroundJobs.getAndSet(Map.empty)
+        activeProcs <- activeProcesses.getAndSet(Set.empty)
+        activeTrks <- activeTrackers.getAndSet(Map.empty)
+        jobTrackerRoots = jobs.values.flatMap(_.health.tracker.map(_.rootPid)).toSet
         // ④ 任务图移除观测腿：会话 kill 清空（含未完成任务——结构性移除点）。
         _ <- jobs.toList.traverse_ { case (jobId, job) =>
           val proc = job.health.processRef.get()
+          val killTree = job.health.tracker match
+            case Some(tracker) => ProcessTree.killTracked(tracker)
+            case None =>
+              if proc != null && proc.isAlive then ProcessTree.killProcessTree(proc) else IO.unit
           ShellSession.jobGraphLog.info(
             "[bg-job-graph] remove",
             "jobId" -> jobId,
@@ -760,13 +825,20 @@ final class ShellSession private (
             "session" -> sessionId,
             "cause" -> "kill"
           ) *>
-            (if proc != null && proc.isAlive then ProcessTree.killProcessTree(proc) else IO.unit) *>
+            killTree *>
             job.deferred.complete(Left(new InterruptedException("Session killed"))).attempt.void *>
             job.fiber.cancel *>
             job.heartbeatFiber.traverse(_.cancel) *>
             job.healthCheckFiber.traverse(_.cancel) *>
             job.fiber.join.void.timeout(5.seconds).attempt.void
         }
+        // #5497：会话 Finish 顺带清扫本会话登记的残留（前台/辅助进程的 tracker）。
+        _ <- activeTrks.values.toList
+          .filterNot(t => jobTrackerRoots.contains(t.rootPid))
+          .traverse_(t => ProcessTree.killTracked(t).attempt.void)
+        _ <- activeProcs.toList
+          .filterNot(p => activeTrks.contains(p.pid()) || jobTrackerRoots.contains(p.pid()))
+          .traverse_(p => ProcessTree.killProcessTree(p).attempt.void)
         _ <- cleanupFiber.cancel *> cleanupFiber.join.void.timeout(5.seconds).attempt.void
       yield ()
     }
@@ -818,7 +890,8 @@ final class ShellSession private (
   private def buildProcessBuilder(
     command: String,
     cwd: String,
-    cwdProbe: Option[java.nio.file.Path] = None
+    cwdProbe: Option[java.nio.file.Path] = None,
+    treeProbe: Option[java.nio.file.Path] = None
   ): ProcessBuilder =
     // On Mac/Linux: bash -c "command" — straightforward.
     // On Windows: bash -s — read commands from stdin. This avoids Java
@@ -905,6 +978,8 @@ final class ShellSession private (
     // S1 观测面（[[CwdProbe]]）：只把**路径**交给本进程的 shell（trap 里按变量名取），
     // 不传任何值。无观测面 = 环境逐字节不变（后台腿零痕迹）。
     cwdProbe.foreach(p => pb.environment().put(CwdProbe.EnvName, p.toString))
+    // #5497 进程树侧信道：只传路径（shell 开头把 $$ 写进该文件）。
+    treeProbe.foreach(p => pb.environment().put(TreeProbe.EnvName, p.toString))
     pb.redirectErrorStream(false) // stdout/stderr separated
     pb
 
@@ -1072,11 +1147,22 @@ final class ShellSession private (
   ): IO[ProcessResult] =
     // 命令文本只在这里包装一次：`-c` 腿与 `-s`（stdin）腿必须拿到**同一份**文本，
     // 否则 Windows 上 trap 会丢（观测面静默失效）。
-    val script = CwdProbe.script(command, cwdProbe, isWindows)
+    val script = TreeProbe.script(CwdProbe.script(command, cwdProbe, isWindows), isWindows)
     IO.blocking {
-      try buildProcessBuilder(script, cwd, cwdProbe).start()
+      val treeFile =
+        if isWindows then Some(java.nio.file.Files.createTempFile("stand-shell-tree-", ".probe")) else None
+      try
+        val proc = buildProcessBuilder(script, cwd, cwdProbe, treeFile).start()
+        // #5497：装配本次 spawn 的子孙追踪器（MSYS pgid 侧信道 + PID 指纹），
+        // spawn 后短延迟抓一次快照把后代登记进任务记录。
+        val msys =
+          if isWindows then Some(ProcessTree.MsysBash(windowsBashPath, ShellSession.isBundledBash)) else None
+        val tracker = ProcessTree.newTracker(proc, msys, treeFile)
+        ProcessTree.recordInitialSnapshot(tracker)
+        (treeFile, proc, tracker)
       catch
         case e: java.io.IOException =>
+          treeFile.foreach(p => try java.nio.file.Files.deleteIfExists(p) catch case _: Exception => ())
           throw new java.io.IOException(
             if isWindows then
               "bash.exe not found. The Bash tool requires Git for Windows.\n" +
@@ -1085,19 +1171,23 @@ final class ShellSession private (
             else "bash not found in PATH. Please install bash (e.g. apt install bash).",
             e
           )
-    }.bracket { proc =>
+        case e: Throwable =>
+          treeFile.foreach(p => try java.nio.file.Files.deleteIfExists(p) catch case _: Exception => ())
+          throw e
+    }.bracket { case (treeFile, proc, tracker) =>
       val h = health.getOrElse(new JobHealth())
       // 生存边界批：processRef 落地同点补记 pid（pidListener 由 executeBackground
       // 装配 → BgTaskOutputStore.recordPid 写进 running start-meta；前台无监听
-      // = no-op）。
-      val storeProc = IO { h.processRef.set(proc); h.notePid(proc.pid()) }
+      // = no-op）。#5497：tracker 同点落到任务记录（取消/会话 Finish 用它）。
+      val storeProc = IO { h.tracker = Some(tracker); h.processRef.set(proc); h.notePid(proc.pid()) }
       // 机制 E：进程启动即注册进 session 活动表（前台 + 后台），bracket
       // release 注销——restart/Stop 时 killSessionProcesses 靠它杀进程树。
-      val registerActive = activeProcesses.update(_ + proc)
+      val registerActive =
+        activeProcesses.update(_ + proc) *> activeTrackers.update(_ + (proc.pid() -> tracker))
       // P2 bg-cancel 对端登记：execKey 非空（对端 remote-exec 且 host 下发了
       // bgJobId）时进程同时登记进 RemoteExecCancelRegistry——host 经 `bg-cancel`
       // 动作按 jobId 精确杀树（1/N 判据）；release 对称注销（bracket 保证）。
-      val registerExec = execKey.fold(IO.unit)(RemoteExecCancelRegistry.register(_, proc))
+      val registerExec = execKey.fold(IO.unit)(RemoteExecCancelRegistry.register(_, proc, Some(tracker)))
       // On Windows, write the command to bash's stdin (bash -s mode), then
       // close stdin to signal EOF. This avoids Java ProcessBuilder's Windows
       // argument quoting which mangles double quotes and special characters.
@@ -1279,12 +1369,16 @@ final class ShellSession private (
           else IO.pure(result)
       yield finalResult
       end for
-    } { proc =>
+    } { case (treeFile, proc, tracker) =>
       // 先注销再 killProcessTree（进程已退出时是幂等 no-op）——避免
       // killSessionProcesses 在 release 中途并发读到已收尾的进程。
+      // #5497：用 tracker 收尾（root 包装进程已死时仍能按 MSYS pgid +
+      // 指纹把残留子孙清掉）。
       activeProcesses.update(_ - proc) *>
+        activeTrackers.update(_ - proc.pid()) *>
         execKey.fold(IO.unit)(RemoteExecCancelRegistry.unregister(_)) *>
-        ProcessTree.killProcessTree(proc)
+        ProcessTree.killProcessTree(proc, tracker) *>
+        IO.blocking(treeFile.foreach(p => try java.nio.file.Files.deleteIfExists(p) catch case _: Exception => ())).void
     }
 
   private def backgroundExecute(
@@ -2134,11 +2228,12 @@ object ShellSession:
       )
       jobsRef <- Ref.of[IO, Map[String, BackgroundJob]](Map.empty)
       procsRef <- Ref.of[IO, Set[Process]](Set.empty)
+      trackersRef <- Ref.of[IO, Map[Long, ProcessTree.TreeTracker]](Map.empty)
       fiber <- startCleanupFiber(jobsRef)
       accessRef <- Clock[IO].realTime.map(_.toMillis).flatMap(Ref.of[IO, Long])
       aliveRef <- Ref.of[IO, Boolean](true)
       mutex <- Mutex[IO]
-    yield new ShellSession(sessionId, dirRef, jobsRef, procsRef, fiber, accessRef, aliveRef, mutex, sandbox, secretEnv)
+    yield new ShellSession(sessionId, dirRef, jobsRef, procsRef, trackersRef, fiber, accessRef, aliveRef, mutex, sandbox, secretEnv)
 
   private def startCleanupFiber(jobsRef: Ref[IO, Map[String, BackgroundJob]]): IO[Fiber[IO, Throwable, Unit]] =
     def loop: IO[Unit] =

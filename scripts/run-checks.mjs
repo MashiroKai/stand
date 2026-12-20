@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Shared checkout-only checks. Runtime, browser, JVM and installed-plugin gates stay separate.
 import { spawn, spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PYTHON = (() => {
@@ -20,6 +20,43 @@ const nodeCheck = (name, script, profiles = ['static', 'frontend'], options = {}
   name, argv: [process.execPath, `scripts/${script}.mjs`], profiles, timeoutMs: name === 'js-types' ? 150_000 : 120_000,
   ...options,
 });
+
+// ── Perf batch 2026-12-19: cold-start + heavy-quota diagnostics ──────────────
+// check:frontend keeps its exact pass/fail criteria; we only RECORD the browser
+// cold-start cost and the machine-level heavy-work quota snapshot into the log so
+// a timeout under concurrent sbt/build load can be attributed instead of guessed.
+// Best-effort: probe failures are logged and never fail the gate.
+const heavyQuotaDir = () => process.env.HEAVY_QUOTA_DIR || resolve(ROOT, '.stand/tmp/heavy-quota');
+function heavyQuotaSnapshot() {
+  try {
+    const raw = readFileSync(join(heavyQuotaDir(), 'state.json'), 'utf8');
+    const state = JSON.parse(raw);
+    const holders = Array.isArray(state.holders) ? state.holders : [];
+    const pending = Array.isArray(state.pending) ? state.pending : [];
+    const sbt = holders.filter(h => h.kind === 'sbt').length;
+    const full = holders.find(h => h.kind === 'full');
+    const pendingTxt = pending.map(r => `${r.kind}:${r.owner || '?'}`).join(',') || 'none';
+    return `sbt=${sbt} full=${full ? (full.owner || 'held') : 'none'} holders=${holders.length} pending=${pendingTxt}`;
+  } catch {
+    return 'unavailable';
+  }
+}
+let coldStartDiag = { launchMs: null, note: 'not-run' };
+async function probeColdStart(log = console.log) {
+  const t0 = performance.now();
+  try {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ headless: true, timeout: 120_000 });
+    await browser.close();
+    const launchMs = Math.round(performance.now() - t0);
+    coldStartDiag = { launchMs, note: 'ok' };
+    log(`COLD-START probe=chromium launchMs=${launchMs} heavy="${heavyQuotaSnapshot()}"`);
+  } catch (error) {
+    const launchMs = Math.round(performance.now() - t0);
+    coldStartDiag = { launchMs, note: `failed: ${error?.message || error}` };
+    log(`COLD-START probe=chromium failed launchMs=${launchMs} error="${error?.message || error}" heavy="${heavyQuotaSnapshot()}"`);
+  }
+}
 
 // 设计规范正文（毛玻璃 / 输入面 / 面板 / 按钮 / 披露 / 文案 六篇 + 几何刻度账本 + 令牌
 // 账本 css）单源在**本仓** `design-language/`，随提交分发；这些闸靠
@@ -667,6 +704,10 @@ export const CHECKS = [
     argv: [process.execPath, '--test', ...scriptTests] },
   { name: 'worktree-manifest', profiles: ['static'], timeoutMs: 120_000,
     argv: [PYTHON, '-B', 'scripts/check-delivery.py', '--manifest-only'] },
+  // Machine-level heavy-work quota (perf batch 2026-12-19): sbt ≤ 2 concurrent,
+  // full gate exclusive, pending full blocks new sbt, dead-pid holder recovery.
+  { name: 'heavy-quota-tests', profiles: ['static'], timeoutMs: 120_000,
+    argv: [PYTHON, '-B', 'scripts/tests/test_heavy_quota.py'] },
   // 合并即清树兜底闸（作者裁定 2026-11-19 20:31「合并就清树」；规范面 branch-governance
   // BG-REQ-003 / CONTRIBUTING「Landing rules」）。判据＝已并入整合线（main / feat/base）的
   // 分支仍挂着一棵工作树 ⇒ 红。**为什么单列 `worktree` 档而不是并入 static**：这条判的是
@@ -837,7 +878,11 @@ export async function runCheck(check, { cwd = ROOT, log = console.log } = {}) {
     }
     child.once('error', error => { failure = error; });
     child.once('close', (code, signal) => { void finish(code, signal); });
-    timer = setTimeout(() => { timedOut = true; stop(); }, check.timeoutMs);
+    timer = setTimeout(() => {
+      timedOut = true;
+      log(`TIMEOUT-DIAG ${check.name} elapsedMs=${Math.round(performance.now() - start)} coldStartMs=${coldStartDiag.launchMs ?? 'n/a'} coldStartNote="${coldStartDiag.note}" heavy="${heavyQuotaSnapshot()}"`);
+      stop();
+    }, check.timeoutMs);
     heartbeat = setInterval(() => log(`RUNNING ${check.name} (${Math.round(performance.now() - start)}ms)`), 15_000);
   });
 }
@@ -862,6 +907,11 @@ export async function main(args = process.argv.slice(2)) {
   if (list) {
     for (const check of checks) console.log(`${check.name}: ${JSON.stringify(check.argv)} (timeout ${check.timeoutMs}ms)`);
     return 0;
+  }
+  // Record browser cold-start cost before the frontend gate starts (best-effort).
+  if (profile === 'frontend') {
+    await probeColdStart();
+    console.log(`COLD-START-BASELINE profile=frontend coldStartMs=${coldStartDiag.launchMs ?? 'n/a'} heavy="${heavyQuotaSnapshot()}"`);
   }
   let failures = 0;
   for (const check of checks) {

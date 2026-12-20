@@ -1,6 +1,7 @@
 package nebflow.core.wiki
 
 import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
@@ -10,6 +11,7 @@ import nebflow.core.tools.RemoteExecutor
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import scala.collection.mutable.ListBuffer
+import scala.concurrent.duration.*
 
 /**
  * Wiki graph service — turns every registered project's document vault
@@ -52,11 +54,14 @@ import scala.collection.mutable.ListBuffer
  * `project="__user__"` is the C-batch user-history-graph reserved value and
  * returns an empty view placeholder until that batch lands.
  */
-class WikiService(neblinkService: Option[NeblinkServicePort] = None):
+class WikiService(
+  neblinkService: Option[NeblinkServicePort] = None,
+  private[wiki] val cacheTtlMs: Long = 30_000L
+):
 
   private val logger = NebflowLogger.forName("stand.wiki")
 
-  private val CacheTtlMs = 30_000L
+  private val CacheTtlMs: Long = cacheTtlMs
 
   /** Remote per-vault fetch caps — bounded work per graph build. */
   val MaxRemoteFiles = 300
@@ -121,25 +126,66 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
       val cache = cacheState.get()
       cache.get(key) match
         case Some((at, json)) if !force && now - at < CacheTtlMs => IO.pure(json)
-        case _ if !building.compareAndSet(false, true) =>
-          // Another build is in flight — serve the previous snapshot of THIS
-          // view (or an empty shell on the very first race); the UI re-issues.
-          IO.pure(cache.get(key).map(_._2).getOrElse(emptyView(project, vault)))
+        case Some((_, stale)) if !force =>
+          // Stale-while-revalidate (perf batch 2026-12-19): serving the previous
+          // snapshot immediately and rebuilding in the background.  A full vault
+          // scan (all local + remote peer projects) takes tens of seconds in
+          // production; polling /api/wiki/graph had been blocking on every TTL
+          // expiry (measured p95 74.8s before this change).
+          val refresh =
+            if building.compareAndSet(false, true) then
+              build(project, vault)
+                .map { fresh =>
+                  cacheState.set(cacheState.get() + (key -> (System.currentTimeMillis(), fresh)))
+                  fresh
+                }
+                .handleErrorWith(e =>
+                  IO(logger.errorSync(s"wiki: graph background refresh failed (${key}): ${msgOf(e)}"))
+                )
+                .guarantee(IO(building.set(false)))
+                .start
+                .void
+            else IO.unit
+          refresh.as(stale)
         case _ =>
-          build(project, vault)
-            .map { json =>
-              cacheState.set(cacheState.get() + (key -> (System.currentTimeMillis(), json)))
-              json
-            }
-            .handleErrorWith(e =>
-              IO(logger.errorSync(s"wiki: graph build failed (${key}): ${msgOf(e)}")) *>
-                IO.pure(emptyView(project, vault))
-            )
-            .guarantee(IO(building.set(false)))
+          // First build, or force=1 (must rebuild synchronously).  When a
+          // background refresh holds the builder flag, a plain miss serves the
+          // previous snapshot of THIS view (or an empty shell on the very first
+          // race); the UI re-issues.  force waits it out (bounded) so the caller
+          // always gets a freshly built snapshot.
+          acquireBuilding(maxWaitMs = if force then 15_000L else 0L).flatMap {
+            case false =>
+              IO.pure(cache.get(key).map(_._2).getOrElse(emptyView(project, vault)))
+            case true =>
+              build(project, vault)
+                .map { json =>
+                  cacheState.set(cacheState.get() + (key -> (System.currentTimeMillis(), json)))
+                  json
+                }
+                .handleErrorWith(e =>
+                  IO(logger.errorSync(s"wiki: graph build failed (${key}): ${msgOf(e)}")) *>
+                    IO.pure(emptyView(project, vault))
+                )
+                .guarantee(IO(building.set(false)))
+          }
       end match
     }
 
   end graph
+
+  /** Take the single-flight builder flag, polling up to `maxWaitMs` (50ms steps). */
+  private def acquireBuilding(maxWaitMs: Long): IO[Boolean] =
+    IO.monotonic.map(_ + maxWaitMs.millis).flatMap { end =>
+      def loop: IO[Boolean] =
+        IO(building.compareAndSet(false, true)).flatMap {
+          case true => IO.pure(true)
+          case false =>
+            IO.monotonic.flatMap { now =>
+              if now >= end then IO.pure(false) else IO.sleep(50.millis) *> loop
+            }
+        }
+      loop
+    }
 
   /**
    * Create the project's vault (`<ledger>/attachments`, idempotent). Canonical

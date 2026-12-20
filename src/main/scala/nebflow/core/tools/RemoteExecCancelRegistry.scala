@@ -38,11 +38,13 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object RemoteExecCancelRegistry:
 
-  private val procs = new ConcurrentHashMap[String, Process]()
+  private val procs = new ConcurrentHashMap[String, Entry]()
 
-  /** 登记（幂等覆盖；空键 no-op）。 */
-  def register(key: String, p: Process): IO[Unit] =
-    IO.whenA(key != null && key.nonEmpty)(IO(procs.put(key, p)).void)
+  private final case class Entry(proc: Process, tracker: Option[ProcessTree.TreeTracker])
+
+  /** 登记（幂等覆盖；空键 no-op）。#5497：可附带 spawn tracker。 */
+  def register(key: String, p: Process, tracker: Option[ProcessTree.TreeTracker] = None): IO[Unit] =
+    IO.whenA(key != null && key.nonEmpty)(IO(procs.put(key, Entry(p, tracker))).void)
 
   /** 注销（bracket release 对称点；空键 no-op）。 */
   def unregister(key: String): IO[Unit] =
@@ -51,19 +53,24 @@ object RemoteExecCancelRegistry:
   /** 在读探针（death-watch/测试断言面）：键在册且进程可验证存活。 */
   def isLive(key: String): IO[Boolean] =
     IO {
-      val p = procs.get(key)
-      p != null && p.isAlive
+      val e = procs.get(key)
+      e != null && e.proc != null && e.proc.isAlive
     }
 
   /**
    * 取走式取消：键不在册 ⇒ false（已取消/未登记/已退出）；在册 ⇒ 杀整树后
    * true。杀树异常只 WARN（簿记面纪律——取消语义由「不在册」表达）。
+   * #5497：有 tracker 时以 tracker 为准（root 死后的 MSYS 子孙仍能清理）。
    */
   def cancel(key: String): IO[Boolean] =
     IO(Option(procs.remove(key))).flatMap {
       case None => IO.pure(false)
-      case Some(p) =>
-        ProcessTree.killProcessTree(p).attempt.flatMap {
+      case Some(entry) =>
+        val kill =
+          entry.tracker match
+            case Some(tracker) => ProcessTree.killTracked(tracker)
+            case None => ProcessTree.killProcessTree(entry.proc)
+        kill.attempt.flatMap {
           case Right(_) => IO.pure(true)
           case Left(e) =>
             nebflow.shared.NebflowLogger

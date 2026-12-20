@@ -293,12 +293,12 @@ object RgHelper:
       catch case _: java.io.IOException => ()
     }
 
-  private def killIfAlive(proc: Process): IO[Unit] =
-    IO.delay(proc.isAlive)
-      .flatMap { alive =>
-        if alive then ProcessTree.killProcessTree(proc).attempt.void else IO.unit
-      }
-      .handleError(_ => ())
+  /**
+   * #5497：用 spawn tracker 杀树——root 已退出但子孙仍在（或包装进程已死）
+   * 的形态也能收尾；指纹核对/幂等在 ProcessTree 内。
+   */
+  private def killIfAlive(proc: Process, tracker: ProcessTree.TreeTracker): IO[Unit] =
+    ProcessTree.killTracked(tracker).attempt.void
 
   /**
    * Cancel-safe run of an already-started process:
@@ -311,6 +311,7 @@ object RgHelper:
    */
   private def runStartedProcess(
     proc: Process,
+    tracker: ProcessTree.TreeTracker,
     unregister: IO[Unit],
     timeoutMs: Long,
     truncateOnOverflow: Boolean,
@@ -320,7 +321,7 @@ object RgHelper:
     val watchdog =
       IO.sleep(timeoutMs.millis) *>
         IO.delay(timedOut.set(true)) *>
-        killIfAlive(proc)
+        killIfAlive(proc, tracker)
     IO.uncancelable { poll =>
       for
         outF <- IO.blocking(readWithLimit(proc.getInputStream)).attempt.start
@@ -330,7 +331,7 @@ object RgHelper:
         result <- poll(collectResult(outF, errF, waitF, timedOut, startedAtNanos, timeoutMs, truncateOnOverflow))
           .guarantee(
             watchdogF.cancel.timeout(3.seconds).attempt.void *>
-              killIfAlive(proc) *>
+              killIfAlive(proc, tracker) *>
               unregister.attempt.void *>
               outF.cancel.timeout(2.seconds).attempt.void *>
               errF.cancel.timeout(2.seconds).attempt.void *>
@@ -390,6 +391,7 @@ object RgHelper:
       case Left(e) =>
         IO.pure(Left(ToolError(s"Failed to run rg: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")))
       case Right(proc) =>
+        val tracker = ProcessTree.newTracker(proc)
         IO.uncancelable { poll =>
           val body =
             closeStdin(proc) *>
@@ -399,9 +401,9 @@ object RgHelper:
                 .registerAuxiliaryProcess(sessionId, proc)
                 .handleErrorWith(_ => IO.pure(IO.unit))
                 .flatMap { unregister =>
-                  runStartedProcess(proc, unregister, timeoutMs, truncateOnOverflow, startedAt)
+                  runStartedProcess(proc, tracker, unregister, timeoutMs, truncateOnOverflow, startedAt)
                 }
-          poll(body).guarantee(killIfAlive(proc))
+          poll(body).guarantee(killIfAlive(proc, tracker))
         }
     }
 

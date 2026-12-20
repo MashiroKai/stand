@@ -108,12 +108,27 @@ object DelegateRoundLedger:
   private def fileOf(id: String): os.Path =
     PathUtil.dataRoot / "delegates" / s"$id.rounds.jsonl"
 
+  // #5213：轮次台账按 (mtime, size) 记忆整表读——行投影每拍不再重复解析全部
+  // append-only jsonl（生产盘 664 个文件）；appendSync 成功即失效该键。
+  private final case class RowsStamp(mtime: Long, size: Long, rows: List[RoundRow])
+  private val rowsCache = new java.util.concurrent.ConcurrentHashMap[String, RowsStamp]()
+
   /** 全量行读（坏行跳过；文件缺失 = Nil）。 */
   def rowsOf(id: String): List[RoundRow] =
     try
       val p = fileOf(id)
       if !os.exists(p) then Nil
-      else os.read.lines(p).flatMap(line => decode[RoundRow](line.trim).toOption).toList
+      else
+        val key = p.toString
+        val mtime = os.mtime(p)
+        val size = os.size(p)
+        val cached = Option(rowsCache.get(key))
+        cached match
+          case Some(c) if c.mtime == mtime && c.size == size => c.rows
+          case _ =>
+            val rows = os.read.lines(p).flatMap(line => decode[RoundRow](line.trim).toOption).toList
+            rowsCache.put(key, RowsStamp(mtime, size, rows))
+            rows
     catch case _: Throwable => Nil
 
   /**
@@ -148,6 +163,7 @@ object DelegateRoundLedger:
     val dir = PathUtil.dataRoot / "delegates"
     os.makeDir.all(dir)
     os.write.append(fileOf(id), row.asJson.noSpaces + "\n", createFolders = true)
+    rowsCache.remove(fileOf(id).toString)
     // 阶段③ 写路径钩子（单缝追加）：台账区重同步（去重物化）；失败软化
     DelegateIndex.onLedgerAppended(id)
 
