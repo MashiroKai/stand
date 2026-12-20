@@ -1322,6 +1322,13 @@ object GatewayMain extends IOApp:
                                                             )
                                                         )
                                                       ) *>
+                                                      // F（作者 2026-12-19 16:02 裁定）：判定腿 LLM 调用失败 → 出人工卡
+                                                      // （复用 llmFailure 帧，全量 WS 广播到前端卡面，不另造卡）。
+                                                      IO(
+                                                        nebflow.core.processor.KillGate.setDecisionLegFailureSink(
+                                                          Some((json: io.circe.Json) => wsHub.broadcast(json))
+                                                        )
+                                                      ) *>
                                                       // kill-gate P2：转人工卡的装配（复用 InteractionHub；
                                                       // 卡号 = requestId，hub 落 Answered 时记进已答卡台账）。
                                                       IO(
@@ -1624,7 +1631,14 @@ object GatewayMain extends IOApp:
                                                       appendReceipt = (rootSid, msg) =>
                                                         sessionStore.appendUiMessages(rootSid, List(msg)),
                                                       retireAskTodo = (_: String) => IO.unit,
-                                                      requesterGone = gate
+                                                      requesterGone = gate,
+                                                      // C/R5（作者 2026-12-19 裁定）：来源会话已不在的历史
+                                                      // pending 提问不再重放（一次性清理 + 丢弃清单日志）。
+                                                      staleSession =
+                                                        nebflow.agent.PendingAskSessionGate.liveSessionProbe(sharedResources),
+                                                      // boot 期 hub 刚 spawn 为空槽（无在飞等待），且台账接口
+                                                      // 对 true / 探测异常按「正在被等待」保守保留。
+                                                      isPendingLive = (_: String) => IO.pure(false)
                                                     )
                                                   }
                                                   .attempt

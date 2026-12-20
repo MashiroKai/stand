@@ -38,7 +38,13 @@ object KillGateJudge:
     reason: String,
     raw: String,
     /** 判官要了一个阶梯外的动作、被降级到阶梯内（`judge-overreach` 审计行据此落账）。 */
-    overreach: Boolean = false
+    overreach: Boolean = false,
+    /**
+     * 该 `Escalate` 是否由**模型输出失败**导致（空回文 / 回文不可解析 / 缺字段 / 未知 decision /
+     * act 无可用动作）——作者 2026-12-19 16:02 裁定：模型失败与「判官要求转人工」是两种
+     * 原因，卡面必须写清是哪一种（F 项 + B 项合并）。
+     */
+    modelFailure: Boolean = false
   )
 
   /**
@@ -114,7 +120,8 @@ object KillGateJudge:
   /** 严格单行 JSON 判词解析（失败一律 `Escalate`，绝不默认放行）。 */
   def parseVerdict(raw: String, ladder: List[KillPermit.Action]): Verdict =
     val firstLine = Option(raw).getOrElse("").linesIterator.toList.headOption.getOrElse("").trim
-    def escalate(reason: String): Verdict = Verdict(Decision.Escalate, None, reason, firstLine)
+    def escalate(reason: String, modelFailure: Boolean = true): Verdict =
+      Verdict(Decision.Escalate, None, reason, firstLine, modelFailure = modelFailure)
     if firstLine.isEmpty then escalate("empty reply")
     else
       parser.parse(firstLine) match
@@ -132,15 +139,16 @@ object KillGateJudge:
       case Some("act") =>
         actionRaw.flatMap(parseAction) match
           case None =>
-            Verdict(Decision.Escalate, None, reason.getOrElse("act without a usable action"), raw)
+            Verdict(Decision.Escalate, None, reason.getOrElse("act without a usable action"), raw, modelFailure = true)
           case Some(requested) =>
             val (clamped, over) = clampToLadder(requested, ladder)
             Verdict(Decision.Act, Some(clamped), reason.getOrElse("judge act"), raw, overreach = over)
       case Some("escalate_human") | Some("escalate") =>
         Verdict(Decision.Escalate, None, reason.getOrElse("judge asked for a human"), raw)
       case Some("undecided") =>
-        Verdict(Decision.Escalate, None, reason.getOrElse("judge undecided"), raw)
+        // 模型明确说「拿不准」= 判官要求转人工（不是模型调用故障）。
+        Verdict(Decision.Escalate, None, reason.getOrElse("judge undecided"), raw, modelFailure = false)
       case Some(other) =>
-        Verdict(Decision.Escalate, None, s"unknown decision '$other'", raw)
+        Verdict(Decision.Escalate, None, s"unknown decision '$other'", raw, modelFailure = true)
       case None =>
-        Verdict(Decision.Escalate, None, "missing decision", raw)
+        Verdict(Decision.Escalate, None, "missing decision", raw, modelFailure = true)

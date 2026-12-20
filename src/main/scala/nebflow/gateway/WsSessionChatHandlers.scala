@@ -202,6 +202,9 @@ private[gateway] object WsSessionChatHandlers:
     "groupAskEarlySend" -> handleGroupAskEarlySend,
     "permissionAnswer" -> handlePermissionAnswer,
     "mcpCardAction" -> handleMcpCardAction,
+    // F 项（作者 2026-12-19 16:02 裁定）：判定腿失败卡（llmFailure decision 帧）的三操作
+    // 回传——重试 / 人工处理后继续；收卡并广播 llmFailureRecovered。
+    "llmFailureAction" -> handleLlmFailureAction,
     "interrupt" -> handleInterrupt,
     "restartAgent" -> handleRestartAgent,
     "cancelAgent" -> handleCancelAgent,
@@ -327,6 +330,71 @@ private[gateway] object WsSessionChatHandlers:
       case _ => IO.unit
     end match
   end handleAskUserAnswer
+
+  /**
+   * F 项（作者 2026-12-19 16:02 裁定）：判定腿 LLM 调用失败卡的动作入口（复用
+   * `llmFailure` 帧与前端同一张卡面）。动作：
+   *   - `retry`：清该判定腿失败卡 + 清 KillGate 该段去重账本（下次命中重新调判官）；
+   *   - `ack`  ：人工处理后继续——清卡 + 审计（不改变判定腿行为）。
+   * 收卡后向当前连接回发 `llmFailureRecovered`（前端按同键移除卡）+ `llmFailureActionResult`。
+   */
+  private def handleLlmFailureAction(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val hc = json.hcursor
+    val action = hc.downField("action").as[String].toOption.map(_.trim.toLowerCase).getOrElse("")
+    val leg = hc.downField("leg").as[String].toOption.map(_.trim).getOrElse("")
+    val sid = hc.downField("sessionId").as[String].toOption.map(_.trim).getOrElse("")
+    val roundKey = hc.downField("roundKey").as[String].toOption.getOrElse("")
+    val contextKey = hc.downField("contextKey").as[String].toOption.getOrElse("")
+    def reply(ok: Boolean, note: String): IO[Unit] =
+      wsSend(
+        Json.obj(
+          "type" -> "llmFailureActionResult".asJson,
+          "ok" -> ok.asJson,
+          "action" -> action.asJson,
+          "leg" -> leg.asJson,
+          "sessionId" -> sid.asJson,
+          "note" -> note.asJson
+        )
+      )
+    if action.isEmpty || leg.isEmpty then reply(false, "Missing required fields: action, leg")
+    else if sid.isEmpty then reply(false, "Missing required field: sessionId")
+    else
+      action match
+        case "retry" | "ack" =>
+          val clearLedger: IO[Unit] =
+            if leg == nebflow.llm.decision.DecisionLegInfo.LegKillGate && contextKey.nonEmpty then
+              IO(nebflow.core.processor.KillGate.SegmentLedger.clearKey(contextKey))
+            else IO.unit
+          val auditLine =
+            if action == "retry" then
+              s"[decision-leg-failure] action=retry leg=$leg session=$sid roundKey=$roundKey " +
+                s"contextKey=$contextKey — card cleared, judge will be retried on next hit"
+            else
+              s"[decision-leg-failure] action=ack leg=$leg session=$sid roundKey=$roundKey " +
+                s"contextKey=$contextKey — human acknowledged, continue"
+          clearLedger *>
+            NebflowLogger
+              .forName("stand.audit")
+              .info(auditLine)
+              .handleErrorWith(_ => IO.unit) *>
+            IO(nebflow.llm.LlmFailureCard.clearDecisionLegFailure(sid, leg)).flatMap {
+              case Some(recovered) =>
+                wsSend(recovered) *> reply(
+                  true,
+                  if action == "retry" then "已清卡，下次命中重新判定" else "已确认，继续"
+                )
+              case None =>
+                reply(true, "卡已不在（幂等）")
+            }
+        case other =>
+          reply(false, s"Unknown action: $other")
 
   private def handleMcpCardAction(
     ctx: WsDispatchCtx,

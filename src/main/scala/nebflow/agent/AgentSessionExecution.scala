@@ -2649,6 +2649,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 loopCfg.judgeTimeoutMs
               )
             )
+      loopJudgeFailureInfoHolder = new java.util.concurrent.atomic.AtomicReference[Option[nebflow.llm.decision.LegFailureInfo]](None)
       loopJudgeOutcome: Option[nebflow.llm.decision.LoopVerdict] <-
         loopVerdictRaw match
           case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeEnabled =>
@@ -2666,7 +2667,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   turnStartMessageIdx = turnStartMessageCount(state),
                   irreversibleSideEffectsInFocus = irreversibleSideEffectsBetween(state, turnStartMessageCount(state))
                 )
-                judge.judge(evidence).map(Some(_))
+                judge.judgeDetailed(evidence).map { case (v, info) =>
+                  loopJudgeFailureInfoHolder.set(info)
+                  Some(v)
+                }
               case None =>
                 // judge 开但 registry 缺席（测试降级装配）⇒ fail-open 放行。
                 NebflowLogger
@@ -2695,7 +2699,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   turnStartMessageIdx = turnStartMessageCount(state),
                   irreversibleSideEffectsInFocus = irreversibleSideEffectsBetween(state, turnStartMessageCount(state))
                 )
-                judge.judge(evidence).map(Some(_))
+                judge.judgeDetailed(evidence).map { case (v, info) =>
+                  loopJudgeFailureInfoHolder.set(info)
+                  Some(v)
+                }
               case None =>
                 NebflowLogger
                   .forName("stand.agent")
@@ -2775,6 +2782,34 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
             .void
         case _ => IO.unit
+      // F 项（作者 2026-12-19 16:02 裁定）：循环判定腿模型调用失败（空回文 / 超时 /
+      // HTTP 错误 / 回文不可解析）⇒ 复用 delegate 同款 llmFailure 卡（写明判定腿 / 模型 /
+      // 错误摘要 / 耗时；同轮同腿合并一张卡，不刷屏）。本拍结论不变（fail-open 放行）。
+      _ <- loopJudgeFailureInfoHolder.get() match
+        case Some(info) =>
+          val rootSid = Option(state.session.rootSessionId)
+            .filter(_.nonEmpty)
+            .getOrElse(state.session.sessionId.getOrElse(""))
+          val frame = nebflow.llm.LlmFailureCard.recordDecisionLegFailure(
+            sessionId = rootSid,
+            leg = nebflow.llm.decision.DecisionLegInfo.LegLoopJudge,
+            legLabel = nebflow.llm.decision.DecisionLegInfo.LegLabelLoopJudge,
+            roundKey = s"loop:${state.loopTurnKey}",
+            modelRef = info.modelRef,
+            summary = info.summary,
+            failureClass = info.failureClass,
+            elapsedMs = info.elapsedMs,
+            reasonKind = nebflow.llm.decision.DecisionLegInfo.CauseModelFailure,
+            contextKey = state.sessionId.getOrElse("")
+          )
+          state
+            .wsSend(frame)
+            .handleErrorWith(e =>
+              NebflowLogger
+                .forName("stand.audit")
+                .warn(s"[decision-leg-failure] loop_judge card send failed: ${e.getClass.getSimpleName}")
+            )
+        case None => IO.unit
       // 结构动作集的判定面落地（P3 第 5 项 + 2026-12-03 事故回归）：bot / temp 两类
       // 会话（含 canvas 文档临时会话）**永不冻结**——冻结要等的唤醒它们给不了（12-03 那次 Root 冻结 6h、飞书消息全排队）。
       // 降级留痕走 `structure-clamp` 日志行（越级降级必须可回答「为什么没冻」）。
@@ -3253,54 +3288,165 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         else
           nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt) match
             case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched) =>
+              val mergeKeyOpt = nebflow.core.tools.WriteCardMerge.keyOf(call, toolContext)
+              val mergeHit = mergeKeyOpt.exists(nebflow.core.tools.WriteCardMerge.approved)
               // Opaque Bash write targets retain the existing fail-closed gray-zone judge behavior.
               val isBash = call.name == "Bash"
               val ambiguous = isBash &&
                 nebflow.core.tools.RuleGuardJudge
                   .writeGateAmbiguous(call.input("command").flatMap(_.asString).getOrElse(""))
-              (nebflow.core.tools.RuleGuardJudge.current, ambiguous) match
-                case (Some(face), true) =>
-                  val userIntent = toolContext.messages
-                    .filter(m => m.role == MessageRole.User)
-                    .lastOption
-                    .map(_.textContent.take(300))
-                    .getOrElse("")
-                  val command = call.input("command").flatMap(_.asString).getOrElse("")
-                  face
-                    .review3(
-                      gate = "AgentInstructionWriteGate",
-                      userIntent = userIntent,
-                      toolName = call.name,
-                      toolInput = command,
-                      concern =
-                        s"heuristic write-target match on protected file (${matched.label}); command shape is opaque"
-                    )
-                    .flatMap {
-                      case Some(true) =>
-                        NebflowLogger
-                          .forName("stand.audit")
-                          .info(s"[rule-judge] AgentInstructionWriteGate allow: ${command.take(120)} — card waived")
-                          .as(PermissionDecision.Allow)
-                      case Some(false) => IO.pure(PermissionDecision.Ask)
-                      case None =>
-                        // P3（四处判定腿失败语义统一到转人工）：判官不可用 ⇒ 保守出卡 +
-                        // 转人工卡说明「没判成」（绝不静默当成 deny 或 allow）。
-                        nebflow.core.processor.HumanDecision
-                          .raise(
-                            nebflow.core.processor.HumanDecision.Request(
-                              gate = "AgentInstructionWriteGate",
-                              sessionId = sessionId,
-                              rootSessionId = toolContext.rootSessionId.getOrElse(sessionId),
-                              segment = s"cmd:${sha12(command)}",
-                              title = "写闸灰区：判官没答上来，已按保守口径出权限卡",
-                              question = s"命令：${command.take(240)}",
-                              detail = s"启发式写到受保护文件（${matched.label}），命令形态不透明；小模型判官不可用。" +
-                                "本拍按 fail-closed 出工具权限卡——你批准即放行。"
-                            )
-                          )
-                          .as(PermissionDecision.Ask)
-                    }
-                case _ => IO.pure(PermissionDecision.Ask)
+              // E（作者 2026-12-19 裁定）：AGENTS.md 写入（非根会话 / 结构化 Write-Edit，任意层）
+              // 接判定腿。红线（Soul.md/User.md、Memory.md、Custom、根会话）不接，保持硬卡。
+              val agentsStructured =
+                matched.kind == nebflow.core.tools.AuthoritativeFiles.ProtectedKind.AgentsDoc &&
+                  role == nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.NonRootAgent &&
+                  !isBash
+              if mergeHit then
+                // D（R3）：同任务同文件已批准 ⇒ 后续写入自动放行 + 审计。
+                nebflow.shared.NebflowLogger
+                  .forName("stand.audit")
+                  .info(
+                    s"[write-card-merge] session=${sessionId} target=${mergeKeyOpt.map(nebflow.core.tools.WriteCardMerge.targetOf).getOrElse("")} " +
+                      s"tool=${call.name} — waived (approved earlier in this task)"
+                  )
+                  .as(PermissionDecision.Allow)
+              else
+                (nebflow.core.tools.RuleGuardJudge.current, ambiguous, agentsStructured) match
+                  case (Some(face), true, _) =>
+                    val userIntent = toolContext.messages
+                      .filter(m => m.role == MessageRole.User)
+                      .lastOption
+                      .map(_.textContent.take(300))
+                      .getOrElse("")
+                    val command = call.input("command").flatMap(_.asString).getOrElse("")
+                    face
+                      .reviewDetailed(
+                        gate = "AgentInstructionWriteGate",
+                        userIntent = userIntent,
+                        toolName = call.name,
+                        toolInput = command,
+                        concern =
+                          s"heuristic write-target match on protected file (${matched.label}); command shape is opaque"
+                      )
+                      .flatMap { (verdict, infoOpt) =>
+                        verdict match
+                          case nebflow.llm.decision.RuleJudgeLeg.Allow(_) =>
+                            NebflowLogger
+                              .forName("stand.audit")
+                              .info(s"[rule-judge] AgentInstructionWriteGate allow: ${command.take(120)} — card waived")
+                              .as(PermissionDecision.Allow)
+                          case nebflow.llm.decision.RuleJudgeLeg.Deny(_) => IO.pure(PermissionDecision.Ask)
+                          case nebflow.llm.decision.RuleJudgeLeg.Unavailable =>
+                            // P3（四处判定腿失败语义统一到转人工）：判官不可用 ⇒ 保守出卡 +
+                            // 转人工卡说明「没判成」（绝不静默当成 deny 或 allow）。
+                            // F（2026-12-19）：模型调用失败同时出 delegate 同款 llmFailure 卡。
+                            emitDecisionLegFailure(
+                              toolContext,
+                              nebflow.llm.decision.DecisionLegInfo.LegRuleJudge,
+                              nebflow.llm.decision.DecisionLegInfo.LegLabelRuleJudge,
+                              sessionId,
+                              roundKeyOf(toolContext),
+                              infoOpt
+                            ) *>
+                              nebflow.core.processor.HumanDecision
+                                .raise(
+                                  nebflow.core.processor.HumanDecision.Request(
+                                    gate = "AgentInstructionWriteGate",
+                                    sessionId = sessionId,
+                                    rootSessionId = toolContext.rootSessionId.getOrElse(sessionId),
+                                    segment = s"cmd:${sha12(command)}",
+                                    title = "写闸灰区：判官没答上来，已按保守口径出权限卡",
+                                    question = s"命令：${command.take(240)}",
+                                    detail = s"启发式写到受保护文件（${matched.label}），命令形态不透明；小模型判官不可用。" +
+                                      "本拍按 fail-closed 出工具权限卡——你批准即放行。"
+                                  )
+                                )
+                                .as(PermissionDecision.Ask)
+                      }
+                  case (Some(face), _, true) =>
+                    val mode = nebflow.core.tools.RuleGuardJudge.writeGateMode
+                    if mode == nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Off then IO.pure(PermissionDecision.Ask)
+                    else
+                      val userIntent = toolContext.messages
+                        .filter(m => m.role == MessageRole.User)
+                        .lastOption
+                        .map(_.textContent.take(300))
+                        .getOrElse("")
+                      val target = nebflow.core.PermissionCardDetail.targetPathOf(call)
+                      val shadowKey = nebflow.core.tools.WriteGateShadow.keyFor(call, toolContext)
+                      val taskKeyStr = toolContext.taskId
+                        .filter(_.nonEmpty)
+                        .orElse(toolContext.sessionId)
+                        .getOrElse("")
+                      val verdictLabel = (v: nebflow.llm.decision.RuleJudgeLeg.Verdict) =>
+                        v match
+                          case nebflow.llm.decision.RuleJudgeLeg.Allow(_) => "allow"
+                          case nebflow.llm.decision.RuleJudgeLeg.Deny(_) => "deny"
+                          case nebflow.llm.decision.RuleJudgeLeg.Unavailable => "unavailable"
+                      face
+                        .reviewDetailed(
+                          gate = "AgentInstructionWriteGate",
+                          userIntent = userIntent,
+                          toolName = call.name,
+                          toolInput = s"${call.name} -> $target",
+                          concern = s"write to AGENTS.md (${matched.label}) by non-root agent"
+                        )
+                        .flatMap { (verdict, infoOpt) =>
+                          mode match
+                            case nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Shadow =>
+                              val wouldRelease =
+                                verdict.isInstanceOf[nebflow.llm.decision.RuleJudgeLeg.Allow]
+                              nebflow.core.tools.WriteGateShadow
+                                .recordVerdict(
+                                  shadowKey,
+                                  sessionId,
+                                  taskKeyStr,
+                                  target,
+                                  call.name,
+                                  verdictLabel(verdict),
+                                  wouldRelease
+                                ) *>
+                                emitDecisionLegFailure(
+                                  toolContext,
+                                  nebflow.llm.decision.DecisionLegInfo.LegAgentsWrite,
+                                  nebflow.llm.decision.DecisionLegInfo.LegLabelAgentsWrite,
+                                  sessionId,
+                                  roundKeyOf(toolContext),
+                                  infoOpt
+                                )
+                                .as(PermissionDecision.Ask)
+                            case nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Enforce =>
+                              verdict match
+                                case nebflow.llm.decision.RuleJudgeLeg.Allow(_) =>
+                                  NebflowLogger
+                                    .forName("stand.audit")
+                                    .info(
+                                      s"[write-gate-judge] session=$sessionId target=$target tool=${call.name} " +
+                                        s"verdict=allow — card waived (enforce mode)"
+                                    )
+                                    .as(PermissionDecision.Allow)
+                                case nebflow.llm.decision.RuleJudgeLeg.Deny(_) =>
+                                  emitDecisionLegFailure(
+                                    toolContext,
+                                    nebflow.llm.decision.DecisionLegInfo.LegAgentsWrite,
+                                    nebflow.llm.decision.DecisionLegInfo.LegLabelAgentsWrite,
+                                    sessionId,
+                                    roundKeyOf(toolContext),
+                                    infoOpt
+                                  ).as(PermissionDecision.Ask)
+                                case nebflow.llm.decision.RuleJudgeLeg.Unavailable =>
+                                  emitDecisionLegFailure(
+                                    toolContext,
+                                    nebflow.llm.decision.DecisionLegInfo.LegAgentsWrite,
+                                    nebflow.llm.decision.DecisionLegInfo.LegLabelAgentsWrite,
+                                    sessionId,
+                                    roundKeyOf(toolContext),
+                                    infoOpt
+                                  ).as(PermissionDecision.Ask)
+                            case nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Off =>
+                              IO.pure(PermissionDecision.Ask)
+                        }
+                  case _ => IO.pure(PermissionDecision.Ask)
             case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
               auditAuthoritativeRootWrite(call, matched, sessionId, toolContext).as(PermissionDecision.Allow)
             case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.Allow =>
@@ -3394,6 +3540,56 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       .mkString
       .take(12)
 
+  private def roundKeyOf(toolContext: ToolContext): String =
+    toolContext.requestId
+      .filter(_.nonEmpty)
+      .orElse(Option(toolContext.toolCallId).map(_.trim).filter(_.nonEmpty))
+      .getOrElse(toolContext.sessionId.getOrElse(""))
+
+  /**
+   * F 项（作者 2026-12-19 16:02 裁定）：判定腿模型调用失败 → 复用 delegate 同款
+   * `llmFailure` 帧出卡（写明判定腿 / 模型 / 错误摘要 / 耗时；同轮同腿合并一张卡）。
+   * 没有 wsSend（非 agent 上下文/测试）⇒ 只留审计失败行，不伪造卡。
+   */
+  private def emitDecisionLegFailure(
+    toolContext: ToolContext,
+    leg: String,
+    legLabel: String,
+    sessionId: String,
+    roundKey: String,
+    infoOpt: Option[nebflow.llm.decision.LegFailureInfo]
+  ): IO[Unit] =
+    infoOpt match
+      case None => IO.unit
+      case Some(info) =>
+        val rootSid = toolContext.rootSessionId.filter(_.nonEmpty).getOrElse(sessionId)
+        toolContext.wsSend match
+          case Some(ws) =>
+            val frame = nebflow.llm.LlmFailureCard.recordDecisionLegFailure(
+              sessionId = rootSid,
+              leg = leg,
+              legLabel = legLabel,
+              roundKey = roundKey,
+              modelRef = info.modelRef,
+              summary = info.summary,
+              failureClass = info.failureClass,
+              elapsedMs = info.elapsedMs,
+              reasonKind = nebflow.llm.decision.DecisionLegInfo.CauseModelFailure,
+              contextKey = toolContext.toolCallId
+            )
+            ws(frame).handleErrorWith(e =>
+              NebflowLogger
+                .forName("stand.audit")
+                .warn(s"[decision-leg-failure] leg=$leg session=$rootSid card send failed: ${e.getClass.getSimpleName}")
+            )
+          case None =>
+            NebflowLogger
+              .forName("stand.audit")
+              .warn(
+                s"[decision-leg-failure] leg=$leg session=$rootSid model=${info.modelRef} " +
+                  s"elapsedMs=${info.elapsedMs} summary=${info.summary.take(160)} (no wsSend — card not delivered)"
+              )
+
   private def bashWarningGreyZoneDecision(call: ToolCall, toolContext: ToolContext): IO[PermissionDecision] =
     val command = call.input("command").flatMap(_.asString).getOrElse("")
     val verdict = nebflow.core.tools.BashTool.dangerVerdict(command)
@@ -3405,7 +3601,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           .map(_.textContent.take(300))
           .getOrElse("")
         face
-          .review3(
+          .reviewDetailed(
             gate = "BashTool",
             userIntent = userIntent,
             toolName = call.name,
@@ -3413,33 +3609,43 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             concern =
               s"warning-level danger rule ${verdict.ruleId} (${verdict.label}) matched — known false-positive noise source"
           )
-          .flatMap {
-            case Some(true) =>
-              nebflow.shared.NebflowLogger
-                .forName("stand.audit")
-                .info(
-                  s"[rule-judge] BashTool downgrade: ${command.take(120)} — warning ${verdict.ruleId} waived to Allow"
-                )
-                .as(PermissionDecision.Allow)
-            case Some(false) => IO.pure(PermissionDecision.Ask) // 判官明确 deny = 维持 Ask
-            case None =>
-              // P3（四处判定腿失败语义统一到转人工）：判官**答不上来**（超时/坏形/未装配）
-              // ⇒ 与 deny 同口径出卡（Ask），但额外出一张转人工卡把「没判成」告诉人——
-              // 不能静默当成 deny，也不能静默放行。
-              nebflow.core.processor.HumanDecision
-                .raise(
-                  nebflow.core.processor.HumanDecision.Request(
-                    gate = "BashTool",
-                    sessionId = toolContext.sessionId.getOrElse(""),
-                    rootSessionId = toolContext.rootSessionId.getOrElse(toolContext.sessionId.getOrElse("")),
-                    segment = s"cmd:${sha12(command)}",
-                    title = "Bash 灰区：判官没答上来，已按保守口径出权限卡",
-                    question = s"命令：${command.take(240)}",
-                    detail = s"确定性规则 ${verdict.ruleId}（${verdict.label}）命中警告级灰区；小模型判官不可用（超时/回文不可解析/未装配）。" +
-                      "本拍按 fail-closed 出工具权限卡——你批准即放行。"
+          .flatMap { (jverdict, infoOpt) =>
+            jverdict match
+              case nebflow.llm.decision.RuleJudgeLeg.Allow(_) =>
+                nebflow.shared.NebflowLogger
+                  .forName("stand.audit")
+                  .info(
+                    s"[rule-judge] BashTool downgrade: ${command.take(120)} — warning ${verdict.ruleId} waived to Allow"
                   )
-                )
-                .as(PermissionDecision.Ask)
+                  .as(PermissionDecision.Allow)
+              case nebflow.llm.decision.RuleJudgeLeg.Deny(_) => IO.pure(PermissionDecision.Ask) // 判官明确 deny = 维持 Ask
+              case nebflow.llm.decision.RuleJudgeLeg.Unavailable =>
+                // P3（四处判定腿失败语义统一到转人工）：判官**答不上来**（超时/坏形/未装配）
+                // ⇒ 与 deny 同口径出卡（Ask），但额外出一张转人工卡把「没判成」告诉人——
+                // 不能静默当成 deny，也不能静默放行。
+                // F（2026-12-19）：模型调用失败同时出 delegate 同款 llmFailure 卡。
+                emitDecisionLegFailure(
+                  toolContext,
+                  nebflow.llm.decision.DecisionLegInfo.LegRuleJudge,
+                  nebflow.llm.decision.DecisionLegInfo.LegLabelRuleJudge,
+                  toolContext.sessionId.getOrElse(""),
+                  roundKeyOf(toolContext),
+                  infoOpt
+                ) *>
+                  nebflow.core.processor.HumanDecision
+                    .raise(
+                      nebflow.core.processor.HumanDecision.Request(
+                        gate = "BashTool",
+                        sessionId = toolContext.sessionId.getOrElse(""),
+                        rootSessionId = toolContext.rootSessionId.getOrElse(toolContext.sessionId.getOrElse("")),
+                        segment = s"cmd:${sha12(command)}",
+                        title = "Bash 灰区：判官没答上来，已按保守口径出权限卡",
+                        question = s"命令：${command.take(240)}",
+                        detail = s"确定性规则 ${verdict.ruleId}（${verdict.label}）命中警告级灰区；小模型判官不可用（超时/回文不可解析/未装配）。" +
+                          "本拍按 fail-closed 出工具权限卡——你批准即放行。"
+                      )
+                    )
+                    .as(PermissionDecision.Ask)
           }
       case _ => IO.pure(PermissionDecision.Ask)
 
@@ -3553,6 +3759,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolCtx)
               cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
               gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
+              mergeKeyOpt = gateDecision match
+                case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) =>
+                  nebflow.core.tools.WriteCardMerge.keyOf(call, toolCtx)
+                case _ => None
+              shadowKeyOpt = gateDecision match
+                case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(m)
+                    if m.kind == nebflow.core.tools.AuthoritativeFiles.ProtectedKind.AgentsDoc &&
+                      role == nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.NonRootAgent &&
+                      call.name != "Bash" =>
+                  Some(nebflow.core.tools.WriteGateShadow.keyFor(call, toolCtx))
+                case _ => None
               targetDeviceOpt = nebflow.core.tools.RealDiffPreview.resolveTargetDevice(call, Some(toolCtx))
               diffPreviewOpt <- nebflow.core.tools.RealDiffPreview.previewIO(
                 call,
@@ -3562,6 +3779,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case _ => false
               )
             yield
+              // 内层 for 绑定在 yield 体内先捕获——下方 `).flatMap { permJson => ... }`
+              // 闭包在括号外，拿不到 for 绑定（Scala 3 作用域）
+              val mergeKeyInCard: Option[String] = mergeKeyOpt
+              val shadowKeyInCard: Option[String] = shadowKeyOpt
               val summary = nebflow.core.summarizeToolCall(call)
               // 三要素载荷（报障批 2026-11-19）：命令正文 / 为什么危险 / 作用域。
               // 理由与档位**同源**于判定闸（ToolReversibility.askReason 与
@@ -3570,11 +3791,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               val detail = nebflow.core.PermissionCardDetail
               val askReason = gateDecision match
                 case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched) =>
+                  val scopeNote =
+                    if mergeKeyOpt.isDefined then
+                      s"将修改 ${matched.label}（批准后本任务内对该文件的后续写入自动放行，合并为一张卡）"
+                    else s"将修改 ${matched.label}"
                   Some(
                     nebflow.core.ToolReversibility.AskReason(
                       "AgentInstructionWriteGate",
                       s"policy.${matched.kind.ruleKey}",
-                      s"将修改 ${matched.label}"
+                      scopeNote
                     )
                   )
                 case _ => nebflow.core.ToolReversibility.askReason(call.name, call.input, effectiveMode)
@@ -3601,8 +3826,27 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 )
               // 帧形状的**唯一组装点**（PermissionCardDetail.frame）——宿主合成的
               // 会话级动作卡（插件挂载）与本处同点产出，字段口径不再各写一份。
-              detail.frame(call, effectiveMode, summary, permDetail)
-            ).flatMap { permJson =>
+              val baseFrame = detail.frame(call, effectiveMode, summary, permDetail)
+              // D（R3）：合并卡卡面写明授权范围（任务内对同一文件的后续写入自动放行）。
+              val cardFrame: io.circe.Json = mergeKeyOpt match
+                case Some(k) =>
+                  baseFrame.deepMerge(
+                    io.circe.Json.obj(
+                      "mergeScope" -> io.circe.Json.obj(
+                        "taskKey" -> io.circe.Json.fromString(
+                          toolCtx.taskId.filter(_.nonEmpty).orElse(toolCtx.sessionId).getOrElse("")
+                        ),
+                        "target" -> io.circe.Json.fromString(nebflow.core.tools.WriteCardMerge.targetOf(k)),
+                        "note" -> io.circe.Json.fromString(
+                          "一次批准覆盖本任务内对该文件的后续写入（合并为一张卡）"
+                        )
+                      )
+                    )
+                  )
+                case None => baseFrame
+              // 合并键 / 影子键随帧一并带出括号（闭包在 for 括号外，需经元组传值）
+              (cardFrame, mergeKeyInCard, shadowKeyInCard)
+            ).flatMap { case (permJson, mergeKeyInCard, shadowKeyInCard) =>
               // P2: every agent (root or sub-agent) sends the request straight to
               // the InteractionHub — no depth/parentRef relay chain. The hub holds
               // the Deferred, renders the card in the Nebula window and routes the
@@ -3649,6 +3893,28 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // fresh activity stamp so the watcher's idle window restarts here
                 // (paired with the WaitingForUser mark above).
                 _ <- touchRegistryActivity(resources, state.sessionId, AgentStatus.Processing)
+                recordShadowOutcome = (outcome: String) =>
+                  shadowKeyInCard match
+                    case Some(k) =>
+                      nebflow.core.tools.WriteGateShadow.recordOutcome(
+                        k,
+                        state.sessionId.getOrElse(""),
+                        nebflow.core.PermissionCardDetail.targetPathOf(call),
+                        outcome
+                      )
+                    case None => IO.unit
+                grantMerge = mergeKeyInCard match
+                  case Some(k) =>
+                    IO(nebflow.core.tools.WriteCardMerge.grant(k)) *>
+                      nebflow.shared.NebflowLogger
+                        .forName("stand.audit")
+                        .info(
+                          s"[write-card-merge] session=${state.sessionId.getOrElse("")} " +
+                            s"target=${nebflow.core.tools.WriteCardMerge.targetOf(k)} tool=${call.name} " +
+                            "granted — later writes to this file in this task are auto-approved"
+                        )
+                        .handleErrorWith(_ => IO.unit)
+                  case None => IO.unit
                 result <- decision match
                   case AgentCore.PermissionWaitOutcome.TimedOut(afterMs) =>
                     // 超时 = 失败关闭：按拒绝处理，但**不计入** #12 用户拒绝计数
@@ -3666,9 +3932,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                           isError = true
                         )
                       else ToolExecResult(AgentCore.permissionWaitTimedOutMessage(afterMs), isError = true)
-                    auditTimeout *> logToolStructured(call, toolCtx, r).as(r)
+                    recordShadowOutcome("timeout") *> auditTimeout *> logToolStructured(call, toolCtx, r).as(r)
                   case AgentCore.PermissionWaitOutcome.Answered(approved) =>
-                    if approved then executeTool(call, toolCtx)
+                    if approved then
+                      recordShadowOutcome("approved") *> grantMerge *> executeTool(call, toolCtx)
                     else
                       // cu-align-1：写类用户拒绝 → 落审计行（拒绝不再计连败——熔断退役）。
                       val writeAudit: IO[Unit] =
@@ -3686,7 +3953,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       // system-reminder——对齐 retryableHint 模式，防 LLM 无限重试。
                       // （permission-landing 批 P1 后超时腿走上面的 TimedOut 分支、
                       // 不进本计数——这里的每一次拒绝都是用户真实操作。）
-                      writeAudit *> permissionDenialsRef
+                      recordShadowOutcome("denied") *> writeAudit *> permissionDenialsRef
                         .modify { m =>
                           val n = m.getOrElse(call.name, 0) + 1
                           (m.updated(call.name, n), n)

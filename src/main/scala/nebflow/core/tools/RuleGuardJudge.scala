@@ -32,6 +32,27 @@ object RuleGuardJudge:
 
   // ── 端口（core 侧唯一入口；agent 侧安装） ────────────────────────
 
+  /**
+   * AGENTS.md 写入判定的灰度模式（作者 2026-12-19 裁定 E）：
+   *   - `Off`     不接判定腿（纯硬卡）；
+   *   - `Shadow`  影子模式（缺省）：照常调判定腿并记录「若生效会放行 / 拦截」，
+   *               但**仍然出卡**（零行为变更；产出判定 vs 人工批准的对照统计）；
+   *   - `Enforce` fail-closed 生效：仅 `Allow` 放行，`Deny`/`Unavailable` 一律出卡；
+   *               红线（Soul.md/User.md、Memory.md、Custom、根会话）不接判定腿保持硬卡。
+   */
+  enum WriteGateJudgeMode:
+    case Off, Shadow, Enforce
+
+  object WriteGateJudgeMode:
+    /** 配置值解析（`supervision.ruleGuard.writeGateJudgeMode`）；未知值按 Shadow 保守。 */
+    def fromWire(raw: String): WriteGateJudgeMode =
+      Option(raw).map(_.trim.toLowerCase(java.util.Locale.ROOT)) match
+        case Some("off") => Off
+        case Some("enforce") => Enforce
+        case Some("shadow") => Shadow
+        case _ => Shadow
+    def wire(m: WriteGateJudgeMode): String = m.toString.toLowerCase(java.util.Locale.ROOT)
+
   final case class Face(judge: RuleJudgeLeg):
 
     /**
@@ -52,6 +73,25 @@ object RuleGuardJudge:
       judge
         .judge(RuleJudgeLeg.Review(gate, userIntent, toolName, toolInput, concern))
         .handleErrorWith(_ => IO.pure(RuleJudgeLeg.Unavailable))
+
+    /** 带失败事实的复核（F 项）：判官失败时回错误摘要/耗时/模型，供失败出卡。 */
+    def reviewDetailed(
+      gate: String,
+      userIntent: String,
+      toolName: String,
+      toolInput: String,
+      concern: String
+    ): IO[(RuleJudgeLeg.Verdict, Option[nebflow.llm.decision.LegFailureInfo])] =
+      judge
+        .judgeDetailed(RuleJudgeLeg.Review(gate, userIntent, toolName, toolInput, concern))
+        .handleErrorWith(e =>
+          IO.pure(
+            (
+              RuleJudgeLeg.Unavailable,
+              Some(nebflow.llm.decision.DecisionLegInfo.infoOf(e, 0L))
+            )
+          )
+        )
 
     /** 便捷裁决（判词折叠：allow ⇒ true，deny/unavailable ⇒ false = 维持原判）。 */
     def allows(gate: String, userIntent: String, toolName: String, toolInput: String, concern: String): IO[Boolean] =
@@ -81,12 +121,23 @@ object RuleGuardJudge:
       }
 
   private val ref = new java.util.concurrent.atomic.AtomicReference[Option[Face]](None)
+  private val writeGateModeRef =
+    new java.util.concurrent.atomic.AtomicReference[WriteGateJudgeMode](WriteGateJudgeMode.Off)
 
-  /** 安装（SharedResources 构造行；幂等——后装覆盖前装）。 */
-  def install(face: Option[Face]): Unit = ref.set(face)
+  /** 安装（SharedResources 构造行；幂等——后装覆盖前装）。缺省模式 Off（既有测试/调用零行为变化）。 */
+  def install(face: Option[Face]): Unit = install(face, WriteGateJudgeMode.Off)
+
+  /** 安装 face + AGENTS.md 写入判定模式（生产 = SharedResources 读配置后传入）。 */
+  def install(face: Option[Face], writeGateMode: WriteGateJudgeMode): Unit =
+    ref.set(face)
+    writeGateModeRef.set(writeGateMode)
 
   /** 当前 face（None = 未装配 ⇒ 灰区谓词恒 false = 纯确定性守卫）。 */
   def current: Option[Face] = ref.get()
+
+  /** 当前 AGENTS.md 写入判定模式（测试可 set）。 */
+  def writeGateMode: WriteGateJudgeMode = writeGateModeRef.get()
+  def setWriteGateMode(m: WriteGateJudgeMode): Unit = writeGateModeRef.set(m)
 
   // ── 三处灰区的确定性判据（可单测的纯函数；是否问模型由这些谓词决定） ──
 
