@@ -1,3 +1,26 @@
+# Worktree Manifest — 合入列车 20261220g（最后小列车，1 支）
+
+## 批次记录（叙述式）
+- **Branch**: `merge/train-20261220-g`（CAS 目标：feat/base 138a5e83b → 新 tip）
+- **Task**: 调度方批次 20261220g——候选 #4772 合入 feat/base，随后作者构建新包换 :6138
+- **成员与结论**（1/1）:
+  - **#4772** `fix/onboarding-preview-and-i18n-20261221` (`a5eb0366f`, 基 `bb0fa0ae9`) — **零冲突合入**（合并提交 `e9d9fbb6d`，双亲 138a5e83b × a5eb0366f）。内容：bot onboarding 卡占位符在会话列表预览转可读文案——镜像净化器成对加 PROFILE/MODEL 记号规则：`[认识一下]` / `[模型配置]`（`PreviewPlainText.scala` +8 / `previewPlainText.js` +8，Spec +19，node 测试 +18，共 4 文件 +53）。
+- **定向验证**:
+  - `node --test scripts/tests/preview-plain-text.test.mjs` — **7/7 绿**（evidence/preview-node.log）
+  - `sbt testOnly nebflow.shared.PreviewPlainTextSpec` — **6/6 绿**（evidence/preview-scala-spec.log）
+  - 镜像对拍：scala `OnboardingProfileMarker/OnboardingModelMarker` 与 js `RE_ONBOARDING_PROFILE_MARKER/RE_ONBOARDING_MODEL_MARKER` 替换语义成对一致
+- **静态门（13 闸）**: 全部 PASS（check-design-spec-sync 唯一漂移 `--ds-bubble-pad` = 20261220e 起先在，零新增）— evidence/static-gates.log
+- **script-tests**: 691 tests / **683 过 / 7 红** — 与 20261220e/f 归证先在红集合完全一致（button-row×2、stale-guards prompt 计数、floating-discovery allowlist、message-item-css-audit G6、sidebar-top 删除基线、check-dupe-fetch mdImagePass），零新增 — evidence/script-tests.log
+- **全量门**: detached sbt test（evidence/fullgate-sbt-test.log，exit 读数 evidence/fullgate-exit.txt）；判读口径 = 先在红集合比对 + 宿主环境类点名重跑
+- **evidence/**: npm-ci.log、preview-node.log、preview-scala-spec.log、static-gates.log、script-tests.log、fullgate-sbt-test.log、fullgate-exit.txt
+
+## 红线遵守
+未 push、未打 tag、未动 VERSION、未碰 :6138 / sidecar；主检出只读。
+
+---
+
+---
+
 # Worktree Manifest — 合入列车 20261220f：两支修复成员并入 feat/base（#4706 续派）
 
 （本节为本批记录；下节起为更早批次记录。）

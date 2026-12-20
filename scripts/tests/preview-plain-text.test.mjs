@@ -44,6 +44,24 @@ test('delegate and takeover tokens render readable text', () => {
   assert.equal(toPreviewPlainText('请处理 {{takeover:corr-999}}'), '请处理 [浏览器接管]');
 });
 
+test('bot onboarding card markers render as readable card titles, never raw marker + JSON', () => {
+  assert.equal(
+    toPreviewPlainText('___BOT_ONBOARDING_MODEL___{"botId":"bot-default"}'),
+    '[模型配置]'
+  );
+  assert.equal(
+    toPreviewPlainText('___BOT_ONBOARDING_PROFILE___{"botId":"bot-default","botName":"Stand"}'),
+    '[认识一下]'
+  );
+  assert.equal(
+    toPreviewPlainText('前言 ___BOT_ONBOARDING_MODEL___{"botId":"b1"} 尾声'),
+    '前言 [模型配置] 尾声'
+  );
+  const out = toPreviewPlainText('___BOT_ONBOARDING_MODEL___{"botId":"bot-default"}');
+  assert.ok(!out.includes('botId'));
+  assert.ok(!out.includes('BOT_ONBOARDING'));
+});
+
 test('details and inline HTML tags are sanitized; legacy report block body wins (display-time compat)', () => {
   const raw =
     '过程说明<details><summary>思考</summary>内部推理</details><report><span style="color:red">最终结论</span>：**全部通过** 🎉</report>';

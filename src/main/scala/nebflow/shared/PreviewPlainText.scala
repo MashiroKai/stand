@@ -26,6 +26,12 @@ object PreviewPlainText:
   private val DelegateToken = "(?i)\\{\\{delegate[：:]([^{}\\n]*)\\}\\}".r
   private val DelegateTokenOpen = "(?i)\\{\\{delegate[：:]([^\\n]*)$".r
 
+  // Bot onboarding card markers (BotOnboardingService injects them as Ai message text:
+  // `___BOT_ONBOARDING_MODEL___{"botId":…}`); the chat bubble renders a card, so the
+  // session-list preview must show the card title instead of the raw marker + JSON.
+  private val OnboardingProfileMarker = "(?i)_{2,}BOT_ONBOARDING_PROFILE_{2,}\\S*".r
+  private val OnboardingModelMarker = "(?i)_{2,}BOT_ONBOARDING_MODEL_{2,}\\S*".r
+
   private val TakeoverToken = "(?i)\\{\\{takeover[：:][^{}\\n]*\\}\\}".r
   private val TakeoverTokenOpen = "(?i)\\{\\{takeover[：:][^\\n]*$".r
 
@@ -110,6 +116,8 @@ object PreviewPlainText:
       out = DetailsUnclosed.replaceAllIn(out, " ")
 
       // 3. Stand card & command tokens
+      out = OnboardingProfileMarker.replaceAllIn(out, " [认识一下] ")
+      out = OnboardingModelMarker.replaceAllIn(out, " [模型配置] ")
       out = QuoteExpanded.replaceAllIn(
         out,
         m =>
