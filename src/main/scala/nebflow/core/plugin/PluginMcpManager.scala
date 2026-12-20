@@ -278,7 +278,7 @@ object PluginMcpManager:
    *   PLUGIN_MCP_START_FAILED，点名 env 键与 secret 名）——fail-closed 而非跳过
    *   env：半配置（无凭据）的 server 会在请求期才崩，显式启动失败才可行动。
    */
-  private[plugin] def expandRuntimeConfig(pluginDir: String, cfg: McpServerConfig): Either[String, McpServerConfig] =
+  private[core] def expandRuntimeConfig(pluginDir: String, cfg: McpServerConfig): Either[String, McpServerConfig] =
     val pluginData = PathUtil.dataRoot / "plugin-data" / java.nio.file.Paths.get(pluginDir).getFileName.toString
     os.makeDir.all(pluginData)
     def expand(s: String): String =

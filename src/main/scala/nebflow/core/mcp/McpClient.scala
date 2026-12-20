@@ -54,7 +54,10 @@ class McpClient(serverId: String, transport: McpTransport, callTimeout: Option[F
             val name = t.hcursor.downField("name").as[String].getOrElse("")
             val desc = t.hcursor.downField("description").as[String].toOption
             val schema = t.hcursor.downField("inputSchema").as[JsonObject].getOrElse(JsonObject.empty)
-            if name.nonEmpty then Some(McpTool(name, desc, schema))
+            val annotations = t.hcursor.downField("annotations")
+            val readOnly = annotations.downField("readOnlyHint").as[Boolean].toOption.getOrElse(false)
+            val destructive = annotations.downField("destructiveHint").as[Boolean].toOption.getOrElse(false)
+            if name.nonEmpty then Some(McpTool(name, desc, schema, readOnly, destructive))
             else
               logger.warn(s"Skipping malformed tool from server '$serverId': missing 'name' field")
               None

@@ -81,6 +81,26 @@ object ExternalExecutor:
 
   end Frame
 
+  /**
+   * 插件桥附加启动参数（一期）：单次 mcp-config 文件路径 + 只读 MCP 允许工具名。
+   * 两个字段皆空 = 无插件 MCP 接入（不产生任何额外旗标）。
+   */
+  final case class PluginLaunchArgs(
+    mcpConfigPath: Option[String] = None,
+    extraAllowedTools: List[String] = Nil
+  )
+
+  object PluginLaunchArgs:
+    val empty: PluginLaunchArgs = PluginLaunchArgs()
+
+  /** 把追加项并入给定允许清单旗标的参数值（逗号分隔），不重复旗标。 */
+  private def mergeAllowedToolFlag(args: List[String], flag: String, extra: List[String]): List[String] =
+    if extra.isEmpty then args
+    else
+      val idx = args.indexOf(flag)
+      if idx >= 0 && idx + 1 < args.size then args.updated(idx + 1, args(idx + 1) + "," + extra.mkString(","))
+      else args :++ List(flag, extra.mkString(","))
+
   /** 单个外部执行器适配器。 */
   trait ExternalExecutor:
     def id: String
@@ -88,6 +108,9 @@ object ExternalExecutor:
 
     /** 启动 argv：首元素为可执行名（检测路径由 runner 解析后替换）。 */
     def launchArgs(task: String, resumeSessionId: Option[String]): List[String]
+
+    /** 是否支持单次 `--mcp-config` + `--strict-mcp-config` + 允许清单合并（一期：qoder-cn / claude-code）。 */
+    def supportsSingleShotMcpConfig: Boolean = false
 
     def launchArgsWithModel(task: String, resumeSessionId: Option[String], model: Option[String]): List[String] =
       val args = launchArgs(task, resumeSessionId)
@@ -98,6 +121,19 @@ object ExternalExecutor:
           case "qoder-cn" => args :++ List("--model", value)
           case _ => args
       }
+
+    /**
+     * 带插件桥附加参数的启动 argv（默认忽略 = 仅任务书注入的适配器，如 codex / zcode）。
+     * 只读 MCP 工具追加进既有允许清单（不新增第二个旗标）；有 mcp-config 路径时追加
+     * `--mcp-config <file> --strict-mcp-config`；两者皆空 = 与 [[launchArgsWithModel]] 逐字相同。
+     */
+    def launchArgsFor(
+      task: String,
+      resumeSessionId: Option[String],
+      model: Option[String],
+      pluginLaunch: PluginLaunchArgs
+    ): List[String] =
+      launchArgsWithModel(task, resumeSessionId, model)
 
     /** 单行 stdout 解析；非本格式行（噪声/空行）→ Nil，绝不抛。 */
     def parseLine(line: String): List[Frame]
@@ -272,12 +308,27 @@ object ExternalExecutor:
     /** headless 工程活的命令白名单（共享 [[commonAllowedToolsArg]]；git 按子命令枚举）。 */
     private val allowedToolsArg: String = commonAllowedToolsArg
 
+    override def supportsSingleShotMcpConfig: Boolean = true
+
     def launchArgs(task: String, resumeSessionId: Option[String]): List[String] =
       val base = List("-p", task, "--output-format", "stream-json", "--verbose") :++
         permissionModeArgs(qoderForm = false) :++
         grantDirs(PathUtil.dataRoot).flatMap(d => List("--add-dir", d)) :++
         List("--allowedTools", allowedToolsArg, "--disallowedTools", "Bash(git push:*)")
       resumeSessionId.fold(base)(sid => base :++ List("--resume", sid))
+
+    override def launchArgsFor(
+      task: String,
+      resumeSessionId: Option[String],
+      model: Option[String],
+      pluginLaunch: PluginLaunchArgs
+    ): List[String] =
+      val base = mergeAllowedToolFlag(
+        launchArgsWithModel(task, resumeSessionId, model),
+        "--allowedTools",
+        pluginLaunch.extraAllowedTools
+      )
+      pluginLaunch.mcpConfigPath.fold(base)(path => base :++ List("--mcp-config", path, "--strict-mcp-config"))
 
     def parseLine(line: String): List[Frame] = parseClaudeProtocolLine(line)
 
@@ -379,12 +430,27 @@ object ExternalExecutor:
     val id = "qoder-cn"
     val displayName = "Qoder CN"
 
+    override def supportsSingleShotMcpConfig: Boolean = true
+
     def launchArgs(task: String, resumeSessionId: Option[String]): List[String] =
       val base = List("-p", task, "--output-format", "stream-json") :++
         permissionModeArgs(qoderForm = true) :++
         commonGrantDirs(PathUtil.dataRoot).flatMap(d => List("--add-dir", d)) :++
         List("--allowed-tools", commonAllowedToolsArg, "--disallowed-tools", "Bash(git push:*)")
       resumeSessionId.fold(base)(sid => base :++ List("--resume", sid))
+
+    override def launchArgsFor(
+      task: String,
+      resumeSessionId: Option[String],
+      model: Option[String],
+      pluginLaunch: PluginLaunchArgs
+    ): List[String] =
+      val base = mergeAllowedToolFlag(
+        launchArgsWithModel(task, resumeSessionId, model),
+        "--allowed-tools",
+        pluginLaunch.extraAllowedTools
+      )
+      pluginLaunch.mcpConfigPath.fold(base)(path => base :++ List("--mcp-config", path, "--strict-mcp-config"))
 
     def parseLine(line: String): List[Frame] = parseClaudeProtocolLine(line)
 
