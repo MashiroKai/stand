@@ -1,3 +1,19 @@
+# Worktree Manifest — nf-ticket pickup 重取批：缺失副本从设备重取 + pickup-expired 如实语义（#5667）
+
+（本节为本批记录；下节起为更早批次记录。）
+
+- Branch: `feat/nf-ticket-refetch-20261220`（worktree `.stand/worktrees/nf-ticket-refetch`，起点 `feat/base` @ `3c3ad4e36`；commit `94a102a26`；未 push、未 tag、未改 VERSION、未碰 :6138 与 sidecar；未自动合并回 feat/base——列车/CAS 合并制，分支就绪待编组）
+- Task: 台账 #5667——网页控制台附引擎侧文件 → nf-ticket 铸票 not-found，附件发不出去。
+- 根因：pickup 落位 `<dataRoot>/uploads/pickups/<sha256(device|path)前16hex>/<名>` 字节被 7 天 TTL 清扫（PointerPickup.scala:35 清扫族）后，路径里的 hash 单向、桶无登记 ⇒ 端点面无法反解指针；`nfFileVerdict` 对缺失路径恒 `Denied(404,"not-found")`（NfFilePolicy.scala 原 564-572）⇒ 铸票（NfFileRoutes.scala:876→:931）与 GET nf-file（:349）/nf-obj（:626）/thumb（:1201）同一断链；前端 nfTicket.js:329-334 rejectCache + popArtifacts.js:270 NON_RETRYABLE_REASONS 把 not-found 当终态、失败注记只印「媒体加载失败」。
+- 修复（94a102a26，11 文件 +632/−46）：
+  - PointerPickup.scala：`save` 同桶落**指针注记** `<hash>/pointer.json`（幂等，失败仅 WARN 不反噬取件）；`note()` 由 FileOpenCache.ensurePickup 与 RemoteExecutor.transferGetScopedChunked 两个既有落盘点回填（存量取件即刻获得重取能力）；`refetch()/doRefetch()`（resolveBrowseDevice self 本机腿 / RemotePickupFetch.fetch 对端腿——零新传输零扩权）；`verdictRefetch()` = nfFileVerdict 缺省重取腿（[pickup-refetch] INFO/WARN 留痕）；`singleFlight`（IO.deferred 广播共享）按指针幂等键去重并发设备拉取——**memoize 外层重跑会再启动执行**，spec 并发读数（runs=2）钉死后改 Deferred 形；`sweepExpired` 对注记豁免（字节照扫，登记面存活 ⇒ 桶可重取、带注记桶不被目录回收）。
+  - NfFilePolicy.scala：`nfFileVerdict` 缺失 ∧ pickup 落位 ⇒ 先重取腿；成功 ⇒ 原判据梯放行（verdictForExisting = 原 else 分支逐字搬家）；不可重取 ⇒ `Denied(404,"pickup-expired",…)`（如实语义，仍 404 族）；非 pickup 缺失 not-found 逐字节不变（重取腿根本不被问）；新第 4 参 `pickupRefetch` 缺省注入生产腿，既有调用点零改动。
+  - 前端：mdImagePass.js `pickup-expired`→404 族 + `canvas.imgFailPickupExpired` 单列文案；popArtifacts.js 失败注记按 reason 翻人话（`chat.popMediaPickupExpired`——「已过期、设备在线后重试或文件浏览器重新取件」）；pickup-expired 刻意**不进** NON_RETRYABLE_REASONS（设备恢复在线后重试自愈）；locales zh-CN/en 成对新增（check-dead-copy-keys 0 违规、check-copy-budget 基线内）。
+- 验证：sbt testOnly 5 spec **61/61 全绿**（PointerPickupSpec 8 + NfFilePickupRefetchSpec 7 新增 + NfFileRoutesSpec 24 + NfFileLegacyRootSpec 8 + NfObjRoutesSpec 14 回归）；`node --test tests/nf-pickup-expired-reason.spec.mjs tests/md-image-candidates.spec.mjs` 2/2；playwright pop-artifacts.spec.mjs 17 过 5 败——经 base 版本对照归证为**先在红**（3c3ad4e36 同败：P7/U6 定时器计数非零、U1/U3 waitForFunction 超时、U4 视频比率 680/0=Infinity，与本批无关）；`scripts/check-delivery.py --manifest-only` exit 0。
+- 诚实边界：**pre-note 存量 pickup**（注记引入前的取件）无 pointer.json ⇒ 路径不可反解 ⇒ 不可自动重取，只给如实提示 + 文件浏览器手动重取；修复后新取件永久可自动重取（注记持久 + 字节 TTL 照旧 + 重取刷新 mtime = 按引用保护免费获得）。真设备联调未做（RemoteExecutor.instance 私有无测试缝；生产缺省腿以 executor=None ⇒ 如实 pickup-expired 作可测判据——NebLink 关闭绝不静默放行）。ledger artifactPointer 反查索引评估过、判定过重，未做。
+
+---
+
 # Worktree Manifest — 合入列车 20261220c：十支成员批量并入 feat/base（#4706 续派）
 
 （本节为本批记录；下节起为更早批次记录。）

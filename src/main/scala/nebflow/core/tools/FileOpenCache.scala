@@ -365,6 +365,10 @@ object FileOpenCache:
         Try {
           os.makeDir.all(target / os.up)
           os.write.over(target, bytes)
+          // 指针注记（nf-ticket refetch 批 2026-12-20）：缓存命中的近端落位也要
+          // 留指针——否则这条 materialize 腿产出的桶在字节 TTL 清扫后不可重取
+          // （best-effort，同 [[PointerPickup.note]] 契约：失败只 WARN）。
+          PointerPickup.note(deviceId, remotePath)
           index.get(key).foreach { m =>
             m.matSize = os.size(target)
             m.matMtime = os.mtime(target)

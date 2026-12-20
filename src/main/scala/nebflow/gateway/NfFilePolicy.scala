@@ -2,6 +2,7 @@ package nebflow.gateway
 
 import cats.effect.IO
 import nebflow.core.FilePolicyPort
+import nebflow.core.tools.PointerPickup
 import nebflow.shared.PathUtil
 import org.http4s.Status
 
@@ -549,11 +550,24 @@ object NfFilePolicy extends FilePolicyPort:
    * 存量根双读（2026-10-20 紧急修复批）：第一问（字面 exists/isRegularFile）落空
    * 且字面在旧根前缀下 ⇒ [[legacyRootResidual]] 的同尾候选顶上再问；其余路径的
    * not-found 形态逐字节不变（404 消息里永远是原始字面路径）。
+   *
+   * **pickup 重取腿（nf-ticket refetch 批 2026-12-20，台账 #5667）**：缺失路径若
+   * 是 PointerPickup 落位（`<pickups>/<16hex>/<file>`）——即「指针所指本地副本
+   * 已被 7 天 TTL 清扫」——先按 [[PointerPickup]] 的指针注记从**来源设备重取**
+   * （既有 scope=browse 通道，对端 EgressWhitelist 照闸，零扩权），成功则回到
+   * 既有判据梯原样放行（票 ↔ realpath 绑定不变）；不可重取（无注记 / 设备离线 /
+   * 源已不在 / 白名单拒）⇒ 判决 reason = `pickup-expired`（仍 404）——前端据此
+   * 说「文件已过期、需从设备重取」的如实语义，而不是伪装成 upload 失败。
+   * 非 pickup 路径的 not-found 逐字节不变（重取腿根本不被问）。
+   *
+   * `pickupRefetch` 参数 = 测试缝（spec 注入 stub；生产缺省 = 真腿）。重取腿只在
+   * 「文件确实缺失」时被问——命中路径的快路径零变化。
    */
   def nfFileVerdict(
     rawPath: String,
     policy: NfPathPolicy,
-    home: java.nio.file.Path = processHome
+    home: java.nio.file.Path = processHome,
+    pickupRefetch: java.nio.file.Path => IO[Option[java.nio.file.Path]] = PointerPickup.verdictRefetch
   ): IO[NfVerdict] =
     if rawPath.trim.isEmpty then
       IO.pure(NfVerdict.Denied(Status.BadRequest, "missing-path", "Missing 'path' parameter"))
@@ -564,27 +578,56 @@ object NfFilePolicy extends FilePolicyPort:
         val probed =
           if java.nio.file.Files.exists(lexical) && java.nio.file.Files.isRegularFile(lexical) then lexical
           else legacyRootResidual(lexical, policy.dataRoot, home).getOrElse(lexical)
-        if !java.nio.file.Files.exists(probed) || !java.nio.file.Files.isRegularFile(probed) then
-          NfVerdict.Denied(
-            Status.NotFound,
-            "not-found",
-            s"no regular file at $lexical"
-          )
-        else
-          val realTry =
-            try Right(probed.toRealPath())
-            catch case e: Throwable => Left(e)
-          realTry match
-            case Left(e) =>
-              NfVerdict.Denied(Status.NotFound, "not-found", s"path could not be resolved: ${e.getMessage}")
-            case Right(real) =>
-              nfVerdictForReal(real, policy) match
-                case Some(d) => d
-                case None =>
-                  val ext = nfRealExtension(real)
-                  NfVerdict.Allowed(real, ext)
-        end if
+        val present = java.nio.file.Files.exists(probed) && java.nio.file.Files.isRegularFile(probed)
+        (lexical, probed, present)
+      }.flatMap {
+        case (lexical, probed, true) => verdictForExisting(probed, policy)
+        case (lexical, probed, false) =>
+          // —— pickup 重取腿：只对「pickup 落位且缺失」的路径生效（见方法注）。
+          if PointerPickup.pickupPlacement(probed).isEmpty then
+            IO.pure(NfVerdict.Denied(Status.NotFound, "not-found", s"no regular file at $lexical"))
+          else
+            pickupRefetch(probed).flatMap {
+              case None =>
+                IO.pure(
+                  NfVerdict.Denied(
+                    Status.NotFound,
+                    "pickup-expired",
+                    s"local pickup copy expired (7d TTL) and could not be re-fetched from its source device: $lexical"
+                  )
+                )
+              case Some(fresh) =>
+                IO.blocking(java.nio.file.Files.exists(fresh) && java.nio.file.Files.isRegularFile(fresh))
+                  .flatMap {
+                    case false =>
+                      IO.pure(NfVerdict.Denied(Status.NotFound, "not-found", s"no regular file at $lexical"))
+                    case true => verdictForExisting(fresh, policy)
+                  }
+            }
       }
+
+  /**
+   * 判据梯的后半段（realpath → R2 inode → credential 身份 → Allowed）——存在性
+   * 已由调用方问过；本函数体 = 原 nfFileVerdict else 分支逐字搬家（零判据改动）。
+   */
+  private def verdictForExisting(
+    probed: java.nio.file.Path,
+    policy: NfPathPolicy
+  ): IO[NfVerdict] =
+    IO.blocking {
+      val realTry =
+        try Right(probed.toRealPath())
+        catch case e: Throwable => Left(e)
+      realTry match
+        case Left(e) =>
+          NfVerdict.Denied(Status.NotFound, "not-found", s"path could not be resolved: ${e.getMessage}")
+        case Right(real) =>
+          nfVerdictForReal(real, policy) match
+            case Some(d) => d
+            case None =>
+              val ext = nfRealExtension(real)
+              NfVerdict.Allowed(real, ext)
+    }
 
   /**
    * The extension a real path is served under — taken from the REAL path, never

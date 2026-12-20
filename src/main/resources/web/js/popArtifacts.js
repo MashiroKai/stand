@@ -274,6 +274,22 @@ const hydrationTimers = new WeakMap();
 const POP_HEAL_BACKOFF_MS = [300, 1000, 3000];
 const NON_RETRYABLE_REASONS = new Set(['not-found', 'outside-root', 'path-denied', 'forbidden-ext', 'too-large', 'invalid-path']);
 
+/** 铸票/取件判决 reason → **如实的一句话**（nf-ticket refetch 批 2026-12-20，
+ *  台账 #5667）。失败注记不再只印原始 token：已认识的 reason 翻成可行动的人话；
+ *  未认识的维持原 token（不发明语义）。`pickup-expired` = 引擎侧文件（PointerPickup
+ *  取件）的本地副本被 7 天 TTL 清扫且端点重取腿未成功——是「已过期需重取」，
+ *  不是读取/上传失败；设备恢复在线后点重试（端点会按指针注记自动从来源设备取回）。
+ *  @type {Record<string, () => string>} */
+const FAIL_REASON_TEXT = {
+  'pickup-expired': () => t('chat.popMediaPickupExpired'),
+};
+
+/** reason → 如实文案（未认识 / 空 ⇒ ''，调用方回落既有 label）。 */
+function reasonTextOf(reason) {
+  const f = reason && FAIL_REASON_TEXT[String(reason).trim()];
+  return f ? f() : '';
+}
+
 /**
  * True when `p` is a local filesystem path — Windows drive (`D:/…` / `D:\…`),
  * UNC (`\\server\share`), POSIX absolute (`/…`) or home-relative (`~/…`).
@@ -478,6 +494,10 @@ export function hydrateMedia(el, item, onFail) {
     const scheduleHeal = () => {
       if (el.dataset.nfMediaFailed === '1' || !el.isConnected) return;
       const reason = ticketRejects().get(path);
+      // 终态注记要能说真话（nf-ticket refetch 批 2026-12-20）：把铸票判决的
+      // reason 带在元素上（appendFailureNote 读 `dataset.nfFailReason`，认识的
+      // reason 翻成如实文案）。已写过的 direct-src 原因不覆盖。
+      if (reason && !el.dataset.nfFailReason) el.dataset.nfFailReason = reason;
       if (reason && NON_RETRYABLE_REASONS.has(reason)) { fail(); return; }
       const delays = healBackoffDelays();
       if (healAttempt >= delays.length) { fail(); return; }
@@ -550,12 +570,17 @@ export function hydrateMedia(el, item, onFail) {
 function appendFailureNote(face, el, retry) {
   if (!face || face.querySelector('.nf-media-failed-note')) return;
   const name = (el && (el.alt || el.dataset.nfName)) || '';
-  // Direct-src failures carry their source + reason (set by failDirectMedia).
+  // Direct-src failures carry their source + reason (set by failDirectMedia);
+  // ticket-leg terminal failures carry the mint verdict reason (stamped by
+  // scheduleHeal). A KNOWN reason gets the truthful localized sentence as the
+  // label (nf-ticket refetch 批 2026-12-20: pickup-expired = 「已过期需重取」),
+  // unknown ones keep the generic label with the raw token in the detail.
+  const reasonLabel = reasonTextOf(el && el.dataset && el.dataset.nfFailReason);
   const extra = el && el.dataset
     ? [el.dataset.nfFailSource || '', el.dataset.nfFailReason || ''].filter(Boolean).join(' · ')
     : '';
   const detail = [name, extra].filter(Boolean).join(' · ');
-  noteMediaFailure(el, face, t('chat.popMediaFailed'), detail, retry);
+  noteMediaFailure(el, face, reasonLabel || t('chat.popMediaFailed'), detail, retry);
 }
 
 /** What is shown, per failed element, besides the failed state itself: the note line and the retry
