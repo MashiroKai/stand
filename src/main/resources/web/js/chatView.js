@@ -184,6 +184,12 @@ export class ChatView {
       hasMore: false,
       loading: false,
       pendingInitialLoad: false,
+      // 分段历史归档元数据（裁定 ⑥/⑧；默认值与旧帧等价）。
+      archivedCount: 0,
+      lostBefore: 0,
+      lostBeforeUnknown: false,
+      windowBaseOrdinal: 0,
+      archiveDegraded: false,
     };
 
     // ── Send lock (prevents rapid double-send within a single view) ──
@@ -247,6 +253,11 @@ export class ChatView {
       retryCount: 0,
       windowVersion: null,
       trimVersion: null,
+      archivedCount: 0,
+      lostBefore: 0,
+      lostBeforeUnknown: false,
+      windowBaseOrdinal: 0,
+      archiveDegraded: false,
     };
   }
 

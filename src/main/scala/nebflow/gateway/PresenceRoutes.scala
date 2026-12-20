@@ -74,6 +74,23 @@ private[gateway] object PresenceRoutes:
 
   private val imagegenTestGate = new ImageGenProbe.Gate
 
+  /** Plugin Hub 失败统一信封 `{ok:false,error,code?}`：不可达 → 503；id 不在索引 → 404；其余 → 400。 */
+  private def hubFailure(err: String): IO[Response[IO]] =
+    val codes = List(
+      nebflow.core.plugin.PluginHub.CodeUnreachable,
+      nebflow.core.plugin.PluginHub.CodeIdNotFound,
+      nebflow.core.plugin.PluginHub.CodeVersionNotFound,
+      nebflow.core.plugin.PluginHub.CodeArtifactUnusable,
+      nebflow.core.plugin.PluginHub.CodeDigestMismatch
+    )
+    val code = codes.find(err.contains)
+    val body = code.fold(Json.obj("ok" -> false.asJson, "error" -> err.asJson))(c =>
+      Json.obj("ok" -> false.asJson, "error" -> err.asJson, "code" -> c.asJson)
+    )
+    if code.contains(nebflow.core.plugin.PluginHub.CodeUnreachable) then ServiceUnavailable(body)
+    else if code.contains(nebflow.core.plugin.PluginHub.CodeIdNotFound) then NotFound(body)
+    else BadRequest(body)
+
   // provider 套餐额度查询（provider-quota-chip 批 2026-12-13）的进程内缓存 + 每
   // provider 单飞闸：60s 成功读数 / 15s 失败读数（失败短缓存——设置页多卡片同刷
   // 不至于打满上游，又不至于每次重画都重探）。形态照 subagentSnapshotCache /
@@ -2687,6 +2704,107 @@ private[gateway] object PresenceRoutes:
               )
             )
           yield result
+        }
+
+      // ── Plugin Hub 市场面（M2 T3 #5282；静态 JSON 目录，见 core/plugin/PluginHub.scala）──
+
+      // GET /plugins/hub?q=&face=&tag=&page=&refresh=1 — 市场列表：index + listing 合并、
+      // 过滤分页、与已装注册表合流给出 installed/updateAvailable/compatible。
+      case req @ GET -> Root / "plugins" / "hub" =>
+        withAuth(req) {
+          val q = req.params.getOrElse("q", "")
+          val face = req.params.getOrElse("face", "")
+          val tag = req.params.getOrElse("tag", "")
+          val page = req.params.get("page").flatMap(s => scala.util.Try(s.trim.toInt).toOption).getOrElse(1)
+          val refresh = req.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+          nebflow.core.plugin.PluginHub.list(q, face, tag, page, refresh).flatMap {
+            case Left(err) => hubFailure(err)
+            case Right(res) =>
+              nebflow.core.plugin.PluginRegistry.scan().flatMap { installed =>
+                val byName = installed.map(p => p.name -> p).toMap
+                val entries = res.plugins.map(lp =>
+                  nebflow.core.plugin.PluginHub.listedPluginJson(lp.entry, lp.listing, byName.get(lp.entry.id))
+                )
+                Ok(
+                  Json.obj(
+                    "sequence" -> res.sequence.asJson,
+                    "updatedAt" -> res.updatedAt.asJson,
+                    "minCompatibleEngine" -> res.minCompatibleEngine.asJson,
+                    "plugins" -> entries.asJson,
+                    "total" -> res.total.asJson,
+                    "page" -> res.page.asJson,
+                    "pageSize" -> res.pageSize.asJson,
+                    "totalPages" -> res.totalPages.asJson,
+                    "query" -> Json.obj("q" -> q.asJson, "face" -> face.asJson, "tag" -> tag.asJson)
+                  )
+                )
+              }
+          }
+        }
+
+      // GET /plugins/hub/:id?refresh=1 — 市场详情：listing 原样 + 版本历史（manifest，
+      // 取不到降级为空）+ 已装态/可更新/引擎兼容。
+      case req @ GET -> Root / "plugins" / "hub" / id =>
+        withAuth(req) {
+          val refresh = req.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+          nebflow.core.plugin.PluginHub.detail(id, refresh).flatMap {
+            case Left(err) => hubFailure(err)
+            case Right(d) =>
+              nebflow.core.plugin.PluginRegistry.scan().flatMap { installed =>
+                val inst = installed.find(_.name == d.id)
+                val versions = d.manifest.map(_.versions).getOrElse(Nil)
+                val versionsJson = versions.map { v =>
+                  Json.obj(
+                    "version" -> v.version.asJson,
+                    "publishedAt" -> v.publishedAt.asJson,
+                    "notesUrl" -> v.notesUrl.asJson,
+                    "requires" -> Json.obj(
+                      "minEngine" -> v.minEngine.asJson,
+                      "manifestSchema" -> v.manifestSchema.asJson
+                    ),
+                    "artifacts" -> v.artifacts.map { a =>
+                      Json.obj(
+                        "format" -> a.format.asJson,
+                        "sizeBytes" -> a.sizeBytes.asJson,
+                        "sha256" -> a.sha256.asJson,
+                        "digest" -> a.digest.asJson,
+                        "url" -> a.url.asJson,
+                        "mirror" -> a.mirror.asJson
+                      )
+                    }.asJson
+                  )
+                }
+                Ok(
+                  Json.obj(
+                    "id" -> d.id.asJson,
+                    "listing" -> nebflow.core.plugin.PluginHub.listingJson(d.listing),
+                    "versions" -> versionsJson.asJson,
+                    "latest" -> versions.headOption.map(_.version).asJson,
+                    "installed" -> inst.map(nebflow.core.plugin.PluginHub.installedPluginJson).asJson,
+                    "updateAvailable" -> inst
+                      .exists(p => versions.headOption.exists(_.version != p.version))
+                      .asJson,
+                    "compatible" -> nebflow.core.plugin.PluginHub.engineCompatible(d.listing.minEngine).asJson
+                  )
+                )
+              }
+          }
+        }
+
+      // POST /plugins/hub/:id/install {"version"?: "..."} — 市场安装：先与安装源逐字段比对
+      // sha256/digest（不一致拒装零副作用），通过才走既有 installOfficial。
+      case req @ POST -> Root / "plugins" / "hub" / id / "install" =>
+        withAuth(req) {
+          req
+            .as[Json]
+            .attempt
+            .map(_.toOption.flatMap(_.hcursor.get[String]("version").toOption).map(_.trim).filter(_.nonEmpty))
+            .flatMap { versionOpt =>
+              nebflow.core.plugin.PluginHub.install(id, versionOpt).flatMap {
+                case Left(err) => hubFailure(err)
+                case Right(msg) => Ok(ApiJson.okMessage(msg))
+              }
+            }
         }
 
       // POST /plugins/:name/viewers/:viewerId/toggle — M1 Canvas 查看器开关

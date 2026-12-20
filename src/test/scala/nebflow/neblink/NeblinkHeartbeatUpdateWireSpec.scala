@@ -67,4 +67,57 @@ class NeblinkHeartbeatUpdateWireSpec extends FunSuite:
     assert(decoded.isRight, decoded)
     assertEquals(decoded.toOption.get.update, None)
   }
+
+  // ── #5540 三车道契约：clients 快照 + peers.kind（link-server 最终形状）─────────
+
+  private val clientsJson = """[
+    {"deviceId":"c-win","deviceName":"Office-Desktop","kind":"desktop-client","platform":"windows",
+     "version":"2026.12.18","channel":"stable","online":true,"lastSeen":1766000000},
+    {"deviceId":"c-ios","deviceName":"Mashiro-iPhone","kind":"mobile-client","platform":"ios",
+     "version":null,"channel":null,"online":false,"lastSeen":1765999999}
+  ]"""
+
+  test("心跳响应 clients 全量快照解码（8 字段；version/channel 可 null；lastSeen 秒级原值）") {
+    val body = s"""{"peers":[{"deviceId":"e1","deviceName":"Engine","platform":"darwin",
+      "endpoints":[],"online":true,"kind":"engine"}],"clients":$clientsJson}"""
+    val decoded = decode[HeartbeatResponse](body)
+    assert(decoded.isRight, decoded)
+    val hb = decoded.toOption.get
+    assertEquals(hb.clients.map(_.deviceId), List("c-win", "c-ios"))
+    val win = hb.clients.head
+    assertEquals(win.kind, "desktop-client")
+    assertEquals(win.version, "2026.12.18")
+    assertEquals(win.channel, "stable")
+    assertEquals(win.online, true)
+    assertEquals(win.lastSeen, 1766000000L, "秒级时间戳原样透传")
+    assertEquals(hb.clients(1).version, "")
+    assertEquals(hb.clients(1).channel, "")
+    assertEquals(hb.peers.head.kind, "engine")
+  }
+
+  test("登录响应（login/session 共用模型）clients 解码，缺键 ⇒ 空数组，畸形项丢弃不崩") {
+    val withClients = s"""{"token":"t","networkId":"n","deviceId":"d",
+      "peers":[{"deviceId":"e1","deviceName":"Engine","platform":"darwin","endpoints":[],"online":true}],
+      "clients":$clientsJson}"""
+    val ok = decode[LoginResponse](withClients)
+    assert(ok.isRight, ok)
+    assertEquals(ok.toOption.get.clients.size, 2)
+    assertEquals(ok.toOption.get.peers.head.kind, "engine", "缺 kind 默认 engine")
+
+    val noClients = """{"token":"t","networkId":"n","deviceId":"d","peers":[]}"""
+    val absent = decode[LoginResponse](noClients)
+    assert(absent.isRight, absent)
+    assertEquals(absent.toOption.get.clients, Nil)
+
+    val malformed = """{"peers":[],"clients":"not-an-array","someFutureField":{"a":1}}"""
+    val bad = decode[HeartbeatResponse](malformed)
+    assert(bad.isRight, bad)
+    assertEquals(bad.toOption.get.clients, Nil, "非数组 clients 宽容折空，不拖垮心跳")
+
+    val mixed = """{"peers":[],"clients":[{"deviceId":"ok"},"bad",{"deviceId":"ok2","kind":"unknown-kind"}]}"""
+    val m = decode[HeartbeatResponse](mixed)
+    assert(m.isRight, m)
+    assertEquals(m.toOption.get.clients.map(_.deviceId), List("ok", "ok2"))
+    assertEquals(m.toOption.get.clients.last.kind, "engine", "未知 kind 归一为 engine")
+  }
 end NeblinkHeartbeatUpdateWireSpec

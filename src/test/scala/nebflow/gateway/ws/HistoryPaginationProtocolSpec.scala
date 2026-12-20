@@ -240,12 +240,14 @@ class HistoryPaginationProtocolSpec extends CatsEffectSuite:
         assertEquals(page.hcursor.get[Int]("requestedBeforeIndex").toOption, Some(1550))
         assertEquals(page.hcursor.get[Int]("offset").toOption, Some(1500))
         assertEquals(page.hcursor.get[Boolean]("hasMore").toOption, Some(true))
-        assertEquals(page.hcursor.get[Int]("total").toOption, Some(1600))
+        // 裁定 ⑥（#5317 B2）：total = archivedCount + windowLen（全局序号），追加
+        // 两条后会话全局历史为 1602 条，头部裁移不再改变既有消息的 ordinal/游标。
+        assertEquals(page.hcursor.get[Int]("total").toOption, Some(1602))
         assertEquals(page.hcursor.get[Long]("trimVersion").toOption, Some(tv))
         val msgs = page.hcursor.downField("messages").as[List[io.circe.Json]].toOption.getOrElse(Nil)
         assertEquals(msgs.size, 50)
-        assertEquals(msgs.head.hcursor.get[String]("text").toOption, Some("cap-1503"))
-        assertEquals(msgs.last.hcursor.get[String]("text").toOption, Some("cap-1552"))
+        assertEquals(msgs.head.hcursor.get[String]("text").toOption, Some("cap-1501"))
+        assertEquals(msgs.last.hcursor.get[String]("text").toOption, Some("cap-1550"))
     }
   }
 

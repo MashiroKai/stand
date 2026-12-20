@@ -27,6 +27,7 @@
 // 只保留「上一枚」待换新时回收（立即 revoke 会杀掉刚打开的系统预览页）。
 
 import { contentAddressedUrl } from './nfTicket.js';
+import state from './state.js';
 
 /** 上一枚本模块发出的 objectURL（手机直开腿）；下次直开时回收上一枚。 */
 let lastDirectObjectUrl = '';
@@ -140,6 +141,43 @@ export function mediaKind(item) {
   return ['image', 'video', 'audio'].includes(item.kind) ? item.kind : '';
 }
 
+/**
+ * 当前活动会话的媒体索引 scope/id（Bot/Temp → bot/temp；定稿 §7.2「scope 由入口
+ * 决定」）。无活动会话（未启动的灯箱夹具/独立页面）⇒ null（不拉 /api/media）。
+ * @returns {{scope: string, id: string}|null}
+ */
+export function mediaScopeContext() {
+  const sid = state && state.activeSessionId ? String(state.activeSessionId) : '';
+  if (!sid) return null;
+  const list = Array.isArray(state.sessions) ? state.sessions : [];
+  const s = list.find((x) => x && String(x.id) === sid);
+  return { scope: s && s.sessionKind === 'temp' ? 'temp' : 'bot', id: sid };
+}
+
+/**
+ * DOM 行上的媒体定位元数据（媒体统一索引批 P3/P6）：mid（身份）、时间戳（合并
+ * 排序用）、msgId（兜底行锚）。取不到就是空字段（合并退到名称/时间容差腿）。
+ * @param {Element|null|undefined} el
+ * @returns {{mid: string, msgId: string, ts: number}}
+ */
+function domMediaMeta(el) {
+  let row = null;
+  try {
+    row = el && typeof el.closest === 'function' ? el.closest('.row, [data-mid], [data-message-id]') : null;
+  } catch (e) { /* detached node */ }
+  if (!row) return { mid: '', msgId: '', ts: 0 };
+  const ds = /** @type {any} */ (row).dataset || {};
+  const desc = /** @type {any} */ (row).__nfQuoteDesc || null;
+  const mid = String(ds.mid || '');
+  const msgId = String(ds.msgId || ds.messageId || (desc && desc.messageId) || '');
+  let ts = Number(ds.ts || ds.createdAt || (desc && desc.ts)) || 0;
+  if (!ts && typeof row.querySelector === 'function') {
+    const tsEl = row.querySelector('[data-ts]');
+    ts = Number(tsEl && tsEl.getAttribute('data-ts')) || 0;
+  }
+  return { mid, msgId, ts };
+}
+
 function normalizeGalleryItem(it, el) {
   const out = { ...it, kind: mediaKind(it) };
   if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
@@ -198,6 +236,14 @@ export function collectSessionMedia(anchorItem, anchorEl) {
         if (k !== 'image' && k !== 'video') return;
         const faceEl = pickHydratedFaceEl(face.els, el);
         const norm = normalizeGalleryItem(face.item, faceEl);
+        // 媒体统一索引批 P3/P6：DOM 项携带定位元数据与锚元素（合并去重 + 定位到消息）。
+        const meta = domMediaMeta(faceEl || el);
+        if (meta.ts) norm.ts = meta.ts;
+        if (meta.mid) { norm.mid = meta.mid; norm.msgKey = meta.mid; }
+        if (meta.msgId) norm.msgId = meta.msgId;
+        const faceMediaId = face.item.mediaId || face.item.itemId || '';
+        if (faceMediaId) norm.mediaId = faceMediaId;
+        norm._anchorEl = faceEl || el;
         if (row) {
           const itemPath = face.item.path || face.item.remotePath || '';
           const itemName = face.item.name || itemPath.split(/[\\/]/).pop() || '';
@@ -232,12 +278,17 @@ export function collectSessionMedia(anchorItem, anchorEl) {
       const path = dsPath || (src.startsWith('/') && !src.startsWith('//') && !src.startsWith('/uploads/') && !src.startsWith('/api/') ? src : '');
       const row = /** @type {any} */ (img.closest('.row'));
       const canQuoteRow = !!(row && (row.__nfQuoteDesc || (row.dataset && row.dataset.msgId)));
+      const meta = domMediaMeta(img);
       const item = {
         kind: 'image',
         name: img.alt || (path ? path.split('/').pop() : '') || '',
         src,
         path,
         previewSrc: (img.complete && img.naturalWidth > 0 && src) ? src : '',
+        ...(meta.ts ? { ts: meta.ts } : {}),
+        ...(meta.mid ? { mid: meta.mid, msgKey: meta.mid } : {}),
+        ...(meta.msgId ? { msgId: meta.msgId } : {}),
+        _anchorEl: img,
         ...(canQuoteRow ? { onQuote: () => import('./msgQuote.js').then(({ quoteRow }) => quoteRow(row)) } : {}),
       };
       entries.push({ item, raw: null, el: img });
@@ -251,7 +302,7 @@ export function collectSessionMedia(anchorItem, anchorEl) {
   return { items: entries.map(e => e.item), index: idx };
 }
 
-export function routeMediaClick(item, openCanvas, fallback, group, index, anchorEl) {
+export function routeMediaClick(item, openCanvas, fallback, group, index, anchorEl, opts) {
   const kind = mediaKind(item);
   if (!kind) {
     if (item && item.path) {
@@ -263,14 +314,32 @@ export function routeMediaClick(item, openCanvas, fallback, group, index, anchor
   }
   let list = (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it)).map(it => normalizeGalleryItem(it, it === item ? anchorEl : null));
   let i = Math.max(0, (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it)).indexOf(item));
+  let fromSessionDom = false;
   if (kind === 'image' || kind === 'video') {
     const session = collectSessionMedia(item, anchorEl);
     if (session && session.items.length) {
       list = session.items;
       i = session.index;
+      fromSessionDom = true;
     }
   }
-  import('./lightbox.js').then(lb => {
-    if (!lb.openImageGallery(list, i)) fallback();
+  // 媒体统一索引批 P3/P6：会话内入口按 scope/id 建游标（全历史滑动）；定位到消息的
+  // 默认处理腿 = Bot/Temp 三路跳转（chatArchiveWindow.locateBotMediaMessage）。
+  const ctx = (opts && opts.scope && opts.id)
+    ? { scope: String(opts.scope), id: String(opts.id) }
+    : mediaScopeContext();
+  Promise.all([import('./lightbox.js'), import('./mediaCursor.js')]).then(([lb, mc]) => {
+    const onLocate = (opts && typeof opts.onLocate === 'function')
+      ? opts.onLocate
+      : (ctx && (ctx.scope === 'bot' || ctx.scope === 'temp')
+        ? (it) => import('./chatArchiveWindow.js').then((m) => m.locateBotMediaMessage(it, { sessionId: ctx.id }))
+        : null);
+    /** @type {any} */ const o = {};
+    if (opts && typeof opts.onQuote === 'function') o.onQuote = opts.onQuote;
+    if (onLocate) o.onLocate = onLocate;
+    if (fromSessionDom && ctx && ctx.scope && ctx.id) {
+      o.cursor = mc.createMediaCursor({ scope: ctx.scope, id: ctx.id, domItems: list, index: i });
+    }
+    if (!lb.openImageGallery(list, i, Object.keys(o).length ? o : undefined)) fallback();
   }).catch(fallback);
 }

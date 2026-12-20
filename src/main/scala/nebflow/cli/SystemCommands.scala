@@ -1010,6 +1010,8 @@ object DoctorCommand extends CliCommand:
       val isDefaultRoot =
         nebflow.core.root.IsolationGuards.normalize(configDir) ==
           nebflow.core.root.IsolationGuards.normalize(nebflow.shared.PathUtil.dataRoot)
+      // 台账按有效根（P0 根归一化）：`configDir = ctx.configDir = PathUtil.dataRoot`（有效根），
+      // 非默认分支传入的已是有效根；默认分支走 ProcessManager 同一口径（也读 PathUtil.dataRoot）。
       val pidOpt =
         if isDefaultRoot then ProcessManager.readPid()
         else nebflow.core.root.DeviceLedger.readPid(configDir)
@@ -1020,7 +1022,7 @@ object DoctorCommand extends CliCommand:
         .getOrElse(nebflow.shared.Defaults.brandDefaultPort)
       if gatewayRunning then checks += Diagnostic("Gateway", true, s"Running (pid=${pidOpt.get}, port=$port)", "")
       else
-        // Stale PID file? 台账在设备层（账号数据隔离批 P5），探活与清账同源走 ProcessManager.pidPath
+        // Stale PID file? 台账在有效根（P0 根归一化），探活与清账同源走 ProcessManager.pidPath
         val pidExists = os.exists(ProcessManager.pidPath)
         if pidExists && fix then
           ProcessManager.removePid()

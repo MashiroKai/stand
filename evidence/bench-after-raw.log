@@ -1,0 +1,18 @@
+[info] welcome to sbt 1.10.10 (Eclipse Adoptium Java 21.0.13.1)
+[info] loading settings for project session-coldread-b2-20261219-build from plugins.sbt...
+[info] loading project definition from D:\stand\stand\.stand\worktrees\session-coldread-b2-20261219\project
+[info] loading settings for project root from build.sbt, e2e.sbt...
+[info] set current project to stand (in build file:/D:/stand/stand/.stand/worktrees/session-coldread-b2-20261219/)
+[warn] javaOptions will be ignored, fork is set to false
+BENCH_RESULT {"size":"5MB","mode":"no-sidecar","fileBytes":5235201,"messages":800,"samples":21,"p50ms":6.378,"p95ms":17.536,"minMs":4.324,"maxMs":324.31}
+BENCH_RESULT {"size":"5MB","mode":"sidecar","fileBytes":5235201,"messages":800,"samples":21,"p50ms":1.517,"p95ms":3.029,"minMs":1.078,"maxMs":8.344}
+BENCH_RESULT {"size":"50MB","mode":"no-sidecar","fileBytes":52419001,"messages":1000,"samples":21,"p50ms":31.377,"p95ms":38.5,"minMs":26.918,"maxMs":55.58}
+BENCH_RESULT {"size":"50MB","mode":"sidecar","fileBytes":52419001,"messages":1000,"samples":21,"p50ms":2.728,"p95ms":3.195,"minMs":2.349,"maxMs":14.221}
+BENCH_RESULT {"size":"350MB","mode":"no-sidecar","fileBytes":366985601,"messages":1600,"samples":7,"p50ms":180.325,"p95ms":367.817,"minMs":173.878,"maxMs":367.817}
+BENCH_RESULT {"size":"350MB","mode":"sidecar","fileBytes":366985601,"messages":1600,"samples":7,"p50ms":2.648,"p95ms":8.906,"minMs":2.358,"maxMs":8.906}
+BENCH_RESULT {"size":"680MB","mode":"no-sidecar","fileBytes":713016001,"messages":1600,"samples":7,"p50ms":366.908,"p95ms":649.502,"minMs":333.571,"maxMs":649.502}
+BENCH_RESULT {"size":"680MB","mode":"sidecar","fileBytes":713016001,"messages":1600,"samples":7,"p50ms":3.215,"p95ms":28.676,"minMs":2.79,"maxMs":28.676}
+[32mnebflow.gateway.session.UiHistoryColdReadBenchSpec:[0m
+[32m  + [0m[32mcold read benchmark: baseline/public getHistoryPage over synthetic big sessions[0m [90m6.6s[0m
+[info] Passed: Total 1, Failed 0, Errors 0, Passed 1
+[success] Total time: 13 s, completed 2026年12月20日 01:14:59

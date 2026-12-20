@@ -1,0 +1,30 @@
+00:46:01.017 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:06.034 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:11.042 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:16.055 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:21.071 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:26.089 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:31.107 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:34.613 [36mINFO [0m nebflow.conn-guard - conn-guard snapshot ws=1/1024 perIpCap=64 trackedIps=2/1024 overflow=0 accepted=1 rejected=0 reqTotal=1663 reqUntracked=0 top=[127.0.0.1:1] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+00:46:34.613 [36mINFO [0m nebflow.conn - conn-summary layer=console peer=127.0.0.1 link=aa7d4cb1 state=up lastInboundAgoMs=2398440 rttMs=- reconnects=- dropped=0
+00:46:35.502 [36mINFO [0m nebflow.group-bot - group_bot_reconcile_degraded reason=Not logged in
+00:46:35.942 [36mINFO [0m nebflow.agent.interaction - ListAllPendingAsks → global pending-ask snapshot: 0 card(s)
+00:46:36.113 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:41.119 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:46.127 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:51.138 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:46:56.147 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:01.154 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:06.174 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:11.181 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:16.199 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:21.208 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:26.212 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:31.228 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:32.834 [36mINFO [0m nebflow.rest-api - shutdown door: drain/exit requested by authorized loopback owner (pid=36940)
+00:47:32.881 Running CoordinatedShutdown with reason [ActorSystemTerminateReason]
+00:47:34.611 [36mINFO [0m nebflow.conn-guard - conn-guard snapshot ws=1/1024 perIpCap=64 trackedIps=2/1024 overflow=0 accepted=1 rejected=0 reqTotal=1702 reqUntracked=0 top=[127.0.0.1:1] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+00:47:35.514 [36mINFO [0m nebflow.group-bot - group_bot_reconcile_degraded reason=Not logged in
+00:47:36.232 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:41.240 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+00:47:46.244 [36mINFO [0m nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)

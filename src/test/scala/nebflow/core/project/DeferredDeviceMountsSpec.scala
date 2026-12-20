@@ -464,10 +464,13 @@ class DeferredDeviceMountsSpec extends CatsEffectSuite:
 
   test("⑦ GatewayMain 装配序：延迟补挂 wire + peer 变更回调先于启动设备挂载") {
     val source = os.read(os.pwd / "src/main/scala/nebflow/gateway/GatewayMain.scala")
-    val flat = source.replaceAll("\\s+", " ").replaceAll("\\(\\s+", "(").replaceAll("\\s+\\)", ")")
-    val wiredIdx = flat.indexOf("DeferredDeviceMounts.wire(")
-    val callbackLeg = flat.indexOf("DeferredDeviceMounts.onPeersChanged()")
-    val remoteMount = flat.indexOf("mountStartupProjects(sharedResourcesWithBridge, remote = true)")
+    // 列车 style 批（6e9a9da69）把 `DeferredDeviceMounts\n .onPeersChanged()` 折行，
+    // 原平铺锚点（保留单空格）失配 ⇒ 装配序锚点改在**去全部空白**文本上扫描
+    // （reformat-proof；装配序断言本身不变）。
+    val tight = source.replaceAll("\\s+", "")
+    val wiredIdx = tight.indexOf("DeferredDeviceMounts.wire(")
+    val callbackLeg = tight.indexOf("DeferredDeviceMounts.onPeersChanged()")
+    val remoteMount = tight.indexOf("mountStartupProjects(sharedResourcesWithBridge,remote=true)")
     assert(wiredIdx >= 0, "GatewayMain must wire the deferred-mount face")
     assert(callbackLeg > wiredIdx, "peer-change callback registered right after wiring")
     assert(remoteMount > callbackLeg, "deferred-mount face must be wired BEFORE the startup remote mount")

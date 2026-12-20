@@ -224,3 +224,33 @@ Bot 不写入 `conversation_members`，不占 `GROUP_MEMBER_CAP`（50），不�
 - **WHEN** 前 N 条中存在超长正文或总量超限，或 N 条内没有有效消息，或 Bot 需要早于 N 条的上下文
 - **THEN** 单条超 500 字符被截断、总量超 4000 字符时从最早条目丢弃并标注「已省略更早 M 条」；无有效消息时不输出空上下文块，注入退化为原单条形态
 - **AND** 早于 N 条的内容由 `SocialRead` 按需读取；服务端帧与历史接口字段不变（`8-key` 红线不受影响），同一 `message_id` 仍只注入一次
+
+### Requirement: [GBP-REQ-012] 入群链路界面与激活收口
+
+系统 SHALL 在群设置面板「群 Bot」页提供 Bot 入群申请入口（群成员可见）：名册为空时显示一行说明与添加入口，不得出现空标题；
+候选为创建者名下的 Bot，默认 Bot（`isDefault=true`）必须**显式填写**群内显示名，否则服务端返回 `422 invalid_display_name`
+且不产生 `pending` 行。`approved` 之后 SHALL 由**创建者本机**的引擎在该 Bot 完成本地绑定时以创建者本人凭据自动调用
+`POST /api/groups/{gid}/bots/{owner}/{botId}/activate`；激活失败必须带可读原因并可重试；`pending`/`approved` 超过 7 天失效
+（GBP-REQ-002）在本地对账时同步为失效态。`pending` / `approved` / `active` 三态对创建者可见；批准键只给群主/管理员，
+移出键给群主/管理员/创建者本人。
+
+#### Scenario: [GBP-SCN-030] 申请入口与空态
+- **WHEN** 群成员打开群设置面板「群 Bot」页，且本群尚无任何 Bot 名册行
+- **THEN** 页面显示一行说明与「添加 Bot」入口，不出现空标题；点击后候选列表为创建者名下 Bot
+- **AND** 选择默认 Bot（`isDefault=true`）而未填写群内显示名时提交被拒并提示服务端 `422 invalid_display_name`；填写显式显示名后提交成功；普通成员显示为待批准（`pending`），群主/管理员提交成功后自动调用批准并刷新名册为已批准（一键添加，2026-12-19 第一批整包裁定）
+
+#### Scenario: [GBP-SCN-031] 创建者本机自动激活与失效同步
+- **WHEN** 服务端将该 Bot 置为 `approved` 并推送 `group_bot_changed`，且创建者本机引擎对该 Bot 完成本地绑定
+- **THEN** 引擎仅以创建者本人凭据调用 `activate`，成功后本地状态同步为 `active` 并重新对账群绑定；失败时不保留本地绑定、记录可读原因且保留可重试入口（重试成功后同样转为 `active`）
+- **AND** `pending`/`approved` 已超过 7 天（`createdAtMs + 7 天 ≤ 当前时间`）或服务端 `removedBy=system:expired` 的行，本地对账同步为 `expired` 失效态且不再尝试激活
+
+#### Scenario: [GBP-SCN-032] 三态可见与操作权
+- **WHEN** 创建者查看「群 Bot」页名册，且其中同时存在 `pending`、`approved`、`active` 三种状态的行
+- **THEN** 三态对创建者均可见并带可辨标签（待批准 / 已批准待激活 / 已激活）；失效（`expired`）与已移除（`removed`）行不再显示为活动态
+- **AND** 批准键仅对群主/管理员显示，移出键对群主/管理员/创建者本人显示，普通成员不显示任何操作键
+
+> 落地注记（2026-12-19 第一批整包 · 分支 `feat/group-bot-batch1-20261219`，基线 `ecd4b475d`）：
+> - **本地网关代理面**：桌面本机网关在 `SocialRoutes.groupProxy` 补齐 6 条群 Bot 代理路由（`GET/POST /api/groups/{gid}/bots`、`POST .../approve`、`POST .../activate`、`PATCH .../{owner}/{botId}`、`DELETE .../{owner}/{botId}`），走既有 groupProxy：鉴权先于上游、请求体原文透传、响应 status/body 与错误码逐字回传；`scripts/check-api-routes.mjs` 同步删除 3 条群 Bot EXTERNAL 豁免（豁免名单只缩）。`/api/my-group-bots` 仍是引擎进程内对账腿，不经浏览器代理。
+> - **面板阶段 2 落地**：`feat/group-settings-panel-20261218`（`2237dd0`）整分支合入，旧下拉面板（`messages.js` 旧 drawer / `friends.css` 旧 `.fm-gs-bots` 段）退役；群设置改为 Bot 资料卡同壳的面板（主页 / 移出模式 / 群 Bot / 成员详情 / 群公告 / 添加成员 / 添加 Bot），添加入口对普通成员、群主、管理员均可见。
+> - **一键添加**：群主/管理员在添加子页提交申请成功后自动调用 `approveGroupBot` 并刷新名册；普通成员仍提交申请 → 等群主/管理员批准；批准失败不吞，走既有单点 `groupErrToast` 错误提示并保留待批准行。
+> - **批 4 引擎落地**：`feat/group-bot-p4-20261218`（`c5cfe6b43`）整分支合入，补齐 `GroupBotActivation` / `GroupBotSyncCycle` / `GroupBotRoutes` 等入群自动激活与三态同步；验证证据见 `.stand/tmp/group-bot-batch1-20261219/`。

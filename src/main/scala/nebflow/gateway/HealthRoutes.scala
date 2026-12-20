@@ -9,7 +9,7 @@ import io.circe.syntax.*
 import nebflow.core.hotrestart.HealthPayload
 import nebflow.core.tools.BgTaskRegistry
 import nebflow.neblink.core.*
-import nebflow.shared.{Branding, NebflowLogger}
+import nebflow.shared.{Branding, NebflowLogger, PathUtil}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -67,11 +67,15 @@ private[gateway] object HealthRoutes:
                 .deepMerge(concStateKey)
                 .deepMerge(lagKey)
             ClientVersionHandshake.readout(req).flatMap { clientKey =>
+              // clientCompat 只上环回腿（NearPathStatsSpec 爆炸半径纪律：LAN/中继载荷 =
+              // 基线键集冻结——引擎版本窗（min/latest/protocolVersion）不得暴露给 LAN
+              // 观察者；升级提示的消费面 = 本机控制台/面板，deviceId 同款环回闸）。
+              val clientLegKey = if LoopbackLeg.isLoopback(req) then clientKey else Json.obj()
               readinessPhase.sequence.flatMap { phaseOpt =>
                 val phaseKey = phaseOpt.map(p => Json.obj("phase" -> p.asJson)).getOrElse(Json.obj())
                 HealthPayload.build(
                   sharedResources.healthMonitor,
-                  extraAll.deepMerge(fleetKey).deepMerge(clientKey).deepMerge(phaseKey)
+                  extraAll.deepMerge(fleetKey).deepMerge(clientLegKey).deepMerge(phaseKey)
                 )
               }
             }
@@ -325,6 +329,16 @@ private[gateway] object HealthRoutes:
       // 面的作用 = 防「永远在低水位态」的静默故障（写闸暂停了上传但没人看得见）。
       case GET -> Root / "health" / "disk" =>
         Ok(nebflow.shared.DiskWatermark.current.snapshotJson).map(_.putHeaders(NoStoreHeader))
+
+      // 密钥缺失读数面（台账 #5492，2026-12-20）：零凭据面（/api/health/disk 同族
+      // 形态——watchdog/作者探视用），载荷 = SecretsHealth 快照（checkedAt/total/
+      // missing.count/missing.refs——只有引用名（config-<32hex> 形文件名），密钥值
+      // 本体是 owner-only 文件且从不被读出）。新端点新键（NearPathStats 同纪律）。
+      // 面的作用 = 防「引用在、文件空」的哑故障静默运行（模型全挂但引擎绿灯）；
+      // 控制台横幅（secretsBanner.js）与 boot 巡检同读这一份快照。
+      case GET -> Root / "health" / "secrets" =>
+        Ok(nebflow.core.secrets.SecretsHealth.snapshotOrCheck(PathUtil.dataRoot))
+          .map(_.putHeaders(NoStoreHeader))
 
       // Token consumption dashboard aggregate (2026-08-18): structured LLM usage
       // telemetry with dimension slicing.

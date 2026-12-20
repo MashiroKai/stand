@@ -125,10 +125,25 @@ async function run() {
     await page.click('#messages-btn');
     await page.waitForSelector('#fm-conversations .fm-conv-row[data-conversation-id="c-sparse"]', { state: 'visible', timeout: 15000 });
     await page.click('#fm-conversations .fm-conv-row[data-conversation-id="c-sparse"]');
-    await page.waitForSelector('.fm-load-more', { state: 'visible', timeout: 10000 });
-    ok('FM1: load-more button visible across >4000 ID sparse gap', true);
+    await page.waitForFunction(() => {
+      const flow = document.querySelector('.fm-flow');
+      return !!flow && (flow.textContent || '').includes('recent-msg-200');
+    }, null, { timeout: 15000 });
+    const idle = await page.evaluate(() => {
+      const flow = document.querySelector('.fm-flow');
+      return {
+        btnRow: !!flow?.querySelector('.fm-load-more-row, .fm-load-more'),
+        historyLoader: !!flow?.querySelector(':scope > .history-loader'),
+      };
+    });
+    ok('FM1: sparse conversation idle has no button row (shared indicator only)', !idle.btnRow && !idle.historyLoader, JSON.stringify(idle));
 
-    await page.click('.fm-load-more');
+    // #5519 批 1b：滚到顶自动加载（顶部不再有按钮行；指示行只在加载/失败/到顶时出现）
+    await page.evaluate(() => {
+      const flow = document.querySelector('.fm-flow');
+      flow.scrollTop = 0;
+      flow.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
     await page.waitForFunction(() => {
       const flow = document.querySelector('.fm-flow');
       return flow && (flow.textContent || '').includes('oldest-msg-1');
@@ -136,14 +151,21 @@ async function run() {
 
     const afterLoad = await page.evaluate(() => {
       const flow = document.querySelector('.fm-flow');
+      const loader = flow?.querySelector(':scope > .history-loader');
+      const end = flow?.querySelector('.history-end');
       return {
         hasOldest1: (flow?.textContent || '').includes('oldest-msg-1'),
         hasOldest3: (flow?.textContent || '').includes('oldest-msg-3'),
-        loadMoreStillPresent: !!flow?.querySelector('.fm-load-more-row'),
+        btnRowPresent: !!flow?.querySelector('.fm-load-more-row, .fm-load-more'),
+        endVisible: !!loader && loader.dataset.nfHistoryState === 'end' && getComputedStyle(loader).visibility !== 'hidden',
+        endKind: end?.dataset?.nfHistoryEnd || null,
+        endText: end?.textContent?.trim() || '',
       };
     });
     ok('FM2: loaded older messages across >4000 ID gap', afterLoad.hasOldest1 && afterLoad.hasOldest3);
-    ok('FM3: load-more button removed only after true start reached', !afterLoad.loadMoreStillPresent);
+    ok('FM3: reaching true start shows shared end hint (no button row)',
+      !afterLoad.btnRowPresent && afterLoad.endVisible && afterLoad.endKind === 'start' && afterLoad.endText === '— 没有更多消息 —',
+      JSON.stringify(afterLoad));
 
     await context.close();
   } finally {

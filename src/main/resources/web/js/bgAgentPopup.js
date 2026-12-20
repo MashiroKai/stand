@@ -857,7 +857,7 @@ function syncHistoryBar(entry) {
   }
   if (entry.historyLoadFailed) {
     // 失败面同样走这一行（同一 `.history-loader` 容器、同一字号与位置）——不是第二套。
-    showHistoryLoadFailedIn(chat, t('bgagent.historyLoadFailed'), () => {
+    showHistoryLoadFailedIn(chat, () => {
       if (!currentStepId || entry.view.sessionId !== currentStepId) return;
       pag.retryCount = 0;
       sendBgInitialHistory(entry, currentStepId, historyRows(chat).length > 0);
@@ -865,7 +865,7 @@ function syncHistoryBar(entry) {
     return;
   }
   if (entry.historyLoaded && !pag.hasMore && pag.offset === 0 && pag.total > 0 && historyRows(chat).length > 0) {
-    showHistoryEndIn(chat);
+    showHistoryEndIn(chat, pag.total);
     return;
   }
   hideHistoryLoaderIn(chat);

@@ -79,6 +79,7 @@ import { ensureSocialPage, syncSocialFaces } from './socialFaces.js';
 import { logEvent, navLayerEvents } from './navEvents.js';
 import { buildMeFace } from './meFace.js';
 import { getDeviceList, switchToDevice } from '../deviceSwitch.js';
+import { DEVICE_KIND, groupDevices } from '../deviceKinds.js';
 import { placeStandPopover, trackPopoverPosition, createStandMenuRow } from '../components/standSelect.js';
 import { pushLayer } from '../focusTrap.js';
 import { t } from '../i18n.js';
@@ -92,7 +93,7 @@ import { buildRecordingListFace, buildRecordingDetailFace, syncRecordingMobileFa
 // check-panel-header-single-source 闸钉死「构造只许在工厂」）。
 import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule, setPanelTitleCapsuleText } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
-import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
+import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus, platformDisplay } from '../neblink.js';
 import { brand } from '../brand.js';
 import { agentAvatarDataUrl, onAgentAvatarChange } from '../agentProfile.js';
 import { avatarImgNode } from '../avatarRender.js';
@@ -401,13 +402,53 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
     menu.remove();
   };
 
+  const onlineText = (online) => (online === true
+    ? t('profile.deviceOnline')
+    : online === false ? t('profile.deviceOffline') : t('profile.deviceStatusUnknown'));
+
+  const appendClientGroup = (label, devices) => {
+    if (!devices.length) return;
+    const header = document.createElement('div');
+    header.className = 'stand-select-group';
+    header.setAttribute('role', 'presentation');
+    header.textContent = label;
+    list.appendChild(header);
+    for (const dev of devices) {
+      const desc = [platformDisplay(dev.platform).text, dev.version, onlineText(dev.online)].filter(Boolean).join(' · ');
+      const rowEl = createStandMenuRow({
+        value: dev.id,
+        label: dev.name,
+        desc,
+        ariaLabel: `${dev.name} · ${desc}`,
+        disabled: true,
+        extraClass: 'mf-device-switch-item',
+      });
+      rowEl.dataset.deviceId = dev.id;
+      rowEl.dataset.deviceKind = dev.kind;
+      rowEl.dataset.devicePlatform = dev.platform;
+      rowEl.dataset.deviceVersion = dev.version;
+      rowEl.dataset.deviceOnline = onlineText(dev.online);
+      rowEl.dataset.deviceSwitchable = '0';
+      const dot = document.createElement('span');
+      dot.className = `fm-menu-dot ${dev.online === true ? 'is-online' : dev.online === false ? 'is-offline' : 'is-unknown'}`;
+      dot.setAttribute('aria-hidden', 'true');
+      rowEl.prepend(dot);
+      list.appendChild(rowEl);
+    }
+  };
+
   const renderRows = () => {
-    const { current, peers } = getDeviceList();
-    // 裁定②（作者 2026-12-12 16:25 拍板）：只显示 **本机 + 在线对端**；离线与未知
-    // 对端整行不渲染。只剩本机时照常出本机行，零空态文案。
-    const devices = [...(current ? [current] : []), ...peers.filter((p) => p.online === true)];
+    const { current, peers, clients } = getDeviceList();
+    const engineGrouped = groupDevices([...(current ? [current] : []), ...peers]);
+    // 裁定②（作者 2026-12-12 16:25 拍板）：引擎清单只显示 **本机 + 在线对端**；离线与
+    // 未知对端整行不渲染。只剩本机时照常出本机行，零空态文案。
+    const devices = engineGrouped[DEVICE_KIND.ENGINE].filter((d) => d.current || d.online === true);
+    // #5540：桌面/手机客户端分组改读 status.clients 快照（引擎行仍读 peers）。
+    const clientGrouped = groupDevices(clients);
+    const desktopClients = clientGrouped[DEVICE_KIND.DESKTOP];
+    const mobileClients = clientGrouped[DEVICE_KIND.MOBILE];
     list.replaceChildren();
-    if (!devices.length) {
+    if (!devices.length && !desktopClients.length && !mobileClients.length) {
       list.appendChild(createStandMenuRow({ value: '', label: t('profile.deviceNone'), disabled: true }));
       return;
     }
@@ -425,6 +466,7 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
         extraClass: 'mf-device-switch-item',
       });
       rowEl.dataset.deviceId = dev.id;
+      rowEl.dataset.deviceKind = DEVICE_KIND.ENGINE;
       rowEl.dataset.deviceCurrent = dev.current ? '1' : '0';
       rowEl.dataset.deviceOnline = 'online';
       rowEl.dataset.deviceSwitchable = switchable ? '1' : '0';
@@ -442,6 +484,8 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
       }
       list.appendChild(rowEl);
     }
+    appendClientGroup(t('profile.deviceDesktopGroup'), desktopClients);
+    appendClientGroup(t('profile.deviceMobileGroup'), mobileClients);
   };
 
   const onOutsidePointerDown = (ev) => {

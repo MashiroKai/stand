@@ -22,7 +22,7 @@ class GatewayClient(baseUri: String, token: String):
 
   /** HTTP GET — returns JSON */
   def get(path: String): IO[Json] = IO.blocking {
-    val uri = Uri.unsafeParse(s"$baseUri$path").withParam("token", token)
+    val uri = Uri.unsafeParse(s"$baseUri$path").addParam("token", token)
     val resp = basicRequest
       .get(uri)
       .header("Authorization", s"Bearer $token")
@@ -33,7 +33,7 @@ class GatewayClient(baseUri: String, token: String):
 
   /** HTTP POST — sends JSON body, returns JSON */
   def post(path: String, body: Json): IO[Json] = IO.blocking {
-    val uri = Uri.unsafeParse(s"$baseUri$path").withParam("token", token)
+    val uri = Uri.unsafeParse(s"$baseUri$path").addParam("token", token)
     val resp = basicRequest
       .post(uri)
       .header("Authorization", s"Bearer $token")
@@ -46,7 +46,7 @@ class GatewayClient(baseUri: String, token: String):
 
   /** HTTP DELETE — returns JSON */
   def delete(path: String): IO[Json] = IO.blocking {
-    val uri = Uri.unsafeParse(s"$baseUri$path").withParam("token", token)
+    val uri = Uri.unsafeParse(s"$baseUri$path").addParam("token", token)
     val resp = basicRequest
       .delete(uri)
       .header("Authorization", s"Bearer $token")
@@ -57,7 +57,7 @@ class GatewayClient(baseUri: String, token: String):
 
   /** HTTP PATCH — sends JSON body, returns JSON */
   def patch(path: String, body: Json): IO[Json] = IO.blocking {
-    val uri = Uri.unsafeParse(s"$baseUri$path").withParam("token", token)
+    val uri = Uri.unsafeParse(s"$baseUri$path").addParam("token", token)
     val resp = basicRequest
       .patch(uri)
       .header("Authorization", s"Bearer $token")
@@ -70,7 +70,7 @@ class GatewayClient(baseUri: String, token: String):
 
   /** HTTP PUT — sends JSON body, returns JSON (#339: model set → PUT /presets/:name) */
   def put(path: String, body: Json): IO[Json] = IO.blocking {
-    val uri = Uri.unsafeParse(s"$baseUri$path").withParam("token", token)
+    val uri = Uri.unsafeParse(s"$baseUri$path").addParam("token", token)
     val resp = basicRequest
       .put(uri)
       .header("Authorization", s"Bearer $token")
@@ -107,7 +107,7 @@ class GatewayClient(baseUri: String, token: String):
   /** Simple health check — any HTTP response means gateway is running */
   def healthCheck: IO[Boolean] = IO.blocking {
     try
-      val uri = Uri.unsafeParse(s"$baseUri/").withParam("token", token)
+      val uri = Uri.unsafeParse(s"$baseUri/").addParam("token", token)
       val resp = basicRequest
         .get(uri)
         .response(asStringAlways)

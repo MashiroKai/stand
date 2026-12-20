@@ -25,7 +25,7 @@ import { getDeviceTier } from './deviceTier.js';
 // 登录架构批（2026-12-02）C1/C2/C7：startPkceLogin / pollPkceState / cancelPkceFlow /
 // LOCAL_FILE_CODES / openEndSessionHandoff / classifyLoginFailureCode / loginFailureText
 // 已随控制台登录卡整段退役 —— 本模块的登录入口只剩「跳官网个人主页」。
-import { fetchNeblinkStatus, getNeblinkState, avatarViewState, noteAvatarFailure, paintAvatarSlot } from './neblink.js';
+import { fetchNeblinkStatus, getNeblinkState, avatarViewState, noteAvatarFailure, paintAvatarSlot, platformDisplay } from './neblink.js';
 // setUpdateDot（settings-btn 更新绿点，updateCheck.js）已随 auth-trim 批删除 ——
 // 绿点与静默自动检查整链退役（2026-10-20 作者令，未来由官网统一检测更新取代）。
 import { createIconsIn } from './utils.js';
@@ -40,6 +40,7 @@ import { key } from './branding.js';
 // 已登录态头像菜单壳：复用既有 contextMenu.js `showPopupMenu`（个人主页 + 打开官网 + 设备切换）。
 import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
 import { getDeviceList, switchToDevice } from './deviceSwitch.js';
+import { DEVICE_KIND, groupDevices } from './deviceKinds.js';
 // 跳官网单点（登录架构批 2026-12-02）：同窗导航 + 隔离闸判据都在彼处。
 import { jumpOfficialProfile } from './officialSite.js';
 
@@ -627,32 +628,40 @@ function openAccountMenu(anchorEl) {
   const r = anchor ? anchor.getBoundingClientRect() : null;
   const x = r ? Math.round(r.right + 8) : Math.round(window.innerWidth / 2);
   const y = r ? Math.round(r.top) : Math.round(window.innerHeight / 2);
-  const { current, peers } = getDeviceList();
-  // 裁定②（作者 2026-12-12 16:25 拍板）：清单只显示 **本机 + 在线对端**——离线与
+  const { current, peers, clients } = getDeviceList();
+  const engineGrouped = groupDevices([...(current ? [current] : []), ...peers]);
+  // 裁定②（作者 2026-12-12 16:25 拍板）：引擎清单只显示 **本机 + 在线对端**——离线与
   // 未知对端整行不渲染（不置灰、不出状态词）。只剩本机时照常出本机行，零空态文案。
-  const devices = [...(current ? [current] : []), ...peers.filter((p) => p.online === true)];
-  const deviceItems = devices.length
-    ? devices.map((dev) => {
-        const switchable = !dev.current;
-        return {
-          label: dev.name,
-          online: dev.online,
-          checked: !!dev.current,
-          badge: dev.current ? t('profile.deviceCurrent') : undefined,
-          // 可切换行右槽彻底清空（裁定④：`›` 易被误读为二级目录）：可点性只由行
-          // 悬停/按压高亮承担，语义只走 aria-label（`profile.deviceSwitchTo`）。
-          ariaLabel: switchable ? t('profile.deviceSwitchTo', { name: dev.name }) : undefined,
-          disabled: !switchable,
-          data: {
-            deviceId: dev.id,
-            deviceCurrent: dev.current ? '1' : '0',
-            deviceOnline: 'online',
-            deviceSwitchable: switchable ? '1' : '0',
-          },
-          onClick: switchable ? () => switchToDevice(dev.id) : undefined,
-        };
-      })
-    : [{ label: t('profile.deviceNone'), disabled: true }];
+  const engineDevices = engineGrouped[DEVICE_KIND.ENGINE].filter((d) => d.current || d.online === true);
+  const deviceItems = engineDevices.map((dev) => {
+    const switchable = !dev.current;
+    return {
+      label: dev.name,
+      online: dev.online,
+      checked: !!dev.current,
+      badge: dev.current ? t('profile.deviceCurrent') : undefined,
+      // 可切换行右槽彻底清空（裁定④：`›` 易被误读为二级目录）：可点性只由行
+      // 悬停/按压高亮承担，语义只走 aria-label（`profile.deviceSwitchTo`）。
+      ariaLabel: switchable ? t('profile.deviceSwitchTo', { name: dev.name }) : undefined,
+      disabled: !switchable,
+      data: {
+        deviceId: dev.id,
+        deviceKind: DEVICE_KIND.ENGINE,
+        deviceCurrent: dev.current ? '1' : '0',
+        deviceOnline: 'online',
+        deviceSwitchable: switchable ? '1' : '0',
+      },
+      onClick: switchable ? () => switchToDevice(dev.id) : undefined,
+    };
+  });
+  // #5540：桌面/手机客户端分组改读 status.clients 快照（引擎行仍读 peers）。
+  const clientGrouped = groupDevices(clients);
+  const desktopClients = clientGrouped[DEVICE_KIND.DESKTOP];
+  const mobileClients = clientGrouped[DEVICE_KIND.MOBILE];
+  const total = engineDevices.length + desktopClients.length + mobileClients.length;
+  const engineSection = total === 0
+    ? [{ header: true, label: t('profile.deviceConsole') }, { label: t('profile.deviceNone'), disabled: true }]
+    : (deviceItems.length ? [{ header: true, label: t('profile.deviceConsole') }, ...deviceItems] : []);
 
   showPopupMenu(x, y, [
     {
@@ -664,8 +673,9 @@ function openAccountMenu(anchorEl) {
       onClick: () => openOfficialProfile(),
     },
     { divider: true },
-    { header: true, label: t('profile.deviceConsole') },
-    ...deviceItems,
+    ...engineSection,
+    ...clientDeviceSection(t('profile.deviceDesktopGroup'), desktopClients),
+    ...clientDeviceSection(t('profile.deviceMobileGroup'), mobileClients),
   ], {
     onClose: () => { if (anchor instanceof HTMLElement) anchor.setAttribute('aria-expanded', 'false'); },
   });
@@ -675,6 +685,42 @@ function openAccountMenu(anchorEl) {
     anchor.setAttribute('aria-haspopup', 'menu');
     anchor.setAttribute('aria-expanded', 'true');
   }
+}
+
+/** 设备在线状态文案（客户端只展示行用）。 */
+function deviceOnlineText(online) {
+  if (online === true) return t('profile.deviceOnline');
+  if (online === false) return t('profile.deviceOffline');
+  return t('profile.deviceStatusUnknown');
+}
+
+/**
+ * 纯客户端（桌面/手机）分组菜单项：名称 + 平台 + 版本 + 在线状态，只展示不切换
+ * （段 1 ④：点击不触发 switchToDevice，`deviceSwitchable:'0'`）。
+ * @param {string} label
+ * @param {Array<{id: string, name: string, platform: string, version: string, kind: string, online: boolean|null}>} list
+ */
+function clientDeviceSection(label, list) {
+  if (!list || !list.length) return [];
+  const rows = list.map((dev) => {
+    const parts = [platformDisplay(dev.platform).text, dev.version, deviceOnlineText(dev.online)].filter(Boolean);
+    return {
+      label: dev.name,
+      online: dev.online,
+      checked: false,
+      meta: parts.join(' · '),
+      disabled: true,
+      data: {
+        deviceId: dev.id,
+        deviceKind: dev.kind,
+        devicePlatform: dev.platform,
+        deviceVersion: dev.version,
+        deviceOnline: deviceOnlineText(dev.online),
+        deviceSwitchable: '0',
+      },
+    };
+  });
+  return [{ header: true, label }, ...rows];
 }
 
 /**

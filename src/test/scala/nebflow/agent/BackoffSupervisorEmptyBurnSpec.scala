@@ -7,7 +7,7 @@ import fs2.Stream
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRecord, Behavior, Behaviors}
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.delegate.{ChainStore, DelegateJudge}
+import nebflow.core.delegate.{ChainStore, DelegateJudge, DelegateRegistry}
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
@@ -58,6 +58,7 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
 
   override def beforeEach(context: munit.BeforeEach): Unit =
     os.remove.all(tempRoot / "chains")
+    os.remove.all(tempRoot / "delegates")
     DelegateJudge.DelegateJudgePort.clear()
 
   /** 记录命令的 child probe：respawn 链会向新 child 注入 UserInput。 */
@@ -112,6 +113,20 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       completedAt = None,
       lastError = None,
       source = source
+    )
+
+  private def seedStandbyRecord(childSid: String, parentSid: String): Unit =
+    DelegateRegistry.put(
+      DelegateRegistry.Record(
+        id = childSid,
+        executor = "nebflow",
+        cwd = tempRoot.toString,
+        project = None,
+        taskId = Some(childSid),
+        parentSessionId = parentSid,
+        title = "standby receipt test",
+        createdAt = 1L
+      )
     )
 
   private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 50.millis)(
@@ -235,9 +250,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
     val parentSid = "eb-parent-1"
     val childSid = "delegate-eb-1"
     val stubBrief = "画一个「鹦鹉骑自行车」的循环动画"
-    // 待命提醒关（确定性——caretaker 的 10s 首催与本轮断言无关；IdleNudge 注入
-    // 形态由 DelegateStandbyCareSpec 钉）。
-    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
     for
       resources <- mkResources(system, tmp)
       // P2 邮箱化：父会话登记在场（MailboxProducer.deliver 父在场守卫）。
@@ -306,12 +318,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
       chainLines = ChainStore.listSync().flatMap(_.entries).filter(_.kind == "terminal-verdict")
       _ <- system.stopAll
-      _ <- IO {
-        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
-          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
-        )
-        ()
-      }
     yield
       // 两次续推：新 child 各收到一次「空烧 nudge」（非旧 completed 报文）
       val nudges = cmds
@@ -835,7 +841,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       Message(MessageRole.Assistant, Left("shot v02-projects.png saved")),
       Message(MessageRole.Assistant, Left(failureText))
     )
-    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
     for
       resources <- mkResources(system, tmp)
       // 父会话登记在场（MailboxProducer.deliver 父在场守卫）。
@@ -885,12 +890,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       cmds <- childCmds.get
       tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
       _ <- system.stopAll
-      _ <- IO {
-        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
-          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
-        )
-        ()
-      }
     yield
       assert(
         !mailed.exists(_.event.eventType == "completed"),
@@ -916,6 +915,129 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
         task.lastError.exists(_.contains(CompactionTerminal.ReasonCode)),
         s"lastError must be non-empty and name compact_failed, got: ${task.lastError}"
       )
+    end for
+  }
+
+  test("Finish(waiting) sends one standby receipt with structured identity and keeps the completion slot held") {
+    val system = ActorSystem(s"bsup-standby-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-bsup-standby-")
+    val parentSid = "standby-parent"
+    val childSid = "delegate-standby-receipt"
+    for
+      resources <- mkResources(system, tmp)
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "standby parent")
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid, "delegate"))
+      _ = seedStandbyRecord(childSid, parentSid)
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkParentRecorder(parentEvents), "standby-parent-rec")
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      firstChild <- system.spawn(mkRecordingChild(childCmds), "standby-child")
+      _ <- resources.agentRegistry.update(
+        _.updated(parentSid, AgentRecord(parentSid, parentRef, AgentKind.Root, parentSid))
+          .updated(childSid, AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef)))
+      )
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = firstChild,
+          childSpawnFn = (_, _) => system.spawn(mkRecordingChild(childCmds), "standby-child-respawn"),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "standby receipt",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "wait for approval",
+          source = "delegate",
+          minBackoff = 50.millis,
+          maxBackoff = 100.millis
+        ),
+        "standby-supervisor"
+      )
+      _ <- supervisor ! AgentEvent.Completed(
+        childSid,
+        List(Message(MessageRole.Assistant, Left("waiting for approval"))),
+        finish = Some(
+          FinishPayload(
+            status = "waiting",
+            summary = "waiting for root approval",
+            waitFor = Some("root approval"),
+            waitUntil = Some(1_700_000_000_000L)
+          )
+        )
+      )
+      _ <- waitUntil(5.seconds)(SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "standby")))
+      mailed <- SessionMailbox.scanPending(parentSid)
+      tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
+      parked = DelegateRegistry.find(childSid).get
+      _ <- system.stopAll
+    yield
+      val receipts = mailed.filter(_.event.eventType == "standby")
+      assertEquals(receipts.size, 1)
+      val receipt = receipts.head
+      val since = parked.standbySince.get
+      assertEquals(receipt.identity, s"standby:$childSid:$since")
+      assertEquals(receipt.event.correlationId, Some(s"standby:$childSid:$since"))
+      assertEquals(receipt.event.source, "delegate-standby")
+      assertEquals(receipt.event.metadata("waitFor").flatMap(_.asString), Some("root approval"))
+      assertEquals(
+        receipt.event.metadata("waitUntil").flatMap(_.asNumber).flatMap(_.toLong),
+        Some(1_700_000_000_000L)
+      )
+      assert(receipt.event.payload.contains("completion slot has NOT been released"))
+      assertEquals(parked.waitFor, Some("root approval"))
+      assertEquals(parked.waitUntil, Some(1_700_000_000_000L))
+      assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("running"))
+      assert(!mailed.exists(_.event.eventType == "completed"))
+    end for
+  }
+
+  test("Finish(waiting) skips the standby receipt when the direct parent is another delegate") {
+    val system = ActorSystem(s"bsup-nested-standby-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-bsup-nested-standby-")
+    val parentSid = "delegate-standby-parent"
+    val childSid = "delegate-standby-nested"
+    for
+      resources <- mkResources(system, tmp)
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "delegate parent")
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid, "delegate"))
+      _ = seedStandbyRecord(childSid, parentSid)
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkParentRecorder(parentEvents), "nested-standby-parent-rec")
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      firstChild <- system.spawn(mkRecordingChild(childCmds), "nested-standby-child")
+      _ <- resources.agentRegistry.update(
+        _.updated(parentSid, AgentRecord(parentSid, parentRef, AgentKind.Delegate, "root-standby"))
+          .updated(childSid, AgentRecord(childSid, firstChild, AgentKind.Delegate, "root-standby", Some(parentRef)))
+      )
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = firstChild,
+          childSpawnFn = (_, _) => system.spawn(mkRecordingChild(childCmds), "nested-standby-child-respawn"),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "nested standby",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "wait for approval",
+          source = "delegate"
+        ),
+        "nested-standby-supervisor"
+      )
+      _ <- supervisor ! AgentEvent.Completed(
+        childSid,
+        List(Message(MessageRole.Assistant, Left("waiting"))),
+        finish = Some(FinishPayload(status = "waiting", summary = "waiting for approval"))
+      )
+      _ <- waitUntil(5.seconds)(IO(DelegateRegistry.find(childSid).flatMap(_.standbySince).isDefined))
+      mailed <- SessionMailbox.scanPending(parentSid)
+      tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
+      _ <- system.stopAll
+    yield
+      assertEquals(mailed, Nil)
+      assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("running"))
     end for
   }
 

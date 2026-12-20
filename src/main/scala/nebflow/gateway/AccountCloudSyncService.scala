@@ -3,7 +3,7 @@ package nebflow.gateway
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject, parser}
-import nebflow.core.secrets.{AccountCloudSyncHooks, ConfigCredentialStore, SecretsCatalog, SecretsStore}
+import nebflow.core.secrets.{AccountCloudSyncHooks, ConfigCredentialStore, SecretsAudit, SecretsCatalog, SecretsStore}
 import nebflow.core.{AtomicJson, CredentialFileAcl}
 import nebflow.neblink.core.*
 import nebflow.service.ConfigService
@@ -148,6 +148,22 @@ final class AccountCloudSyncService(
 
   /** 执行一次完整的双向静默同步（Pull + 设备作用域过滤 + LWW 合并 + Push 本地增量/墓碑）。 */
   def syncNow(): IO[Either[String, SyncStatus]] = IO.defer {
+    // #5401 ①（2026-12-19 批）设备身份冲突闸：复制身份 / 同机活实例冲突 ⇒ 零出站
+    // （不 pull、不 push），只记 lastError（诊断可见），**不**排重试（每次触发都重新判，
+    // 冲突解除即恢复）。默认根恒放行。
+    nebflow.neblink.identity.DeviceIdentityConflict.checkAuto("account-sync").flatMap {
+      case Some(reason) =>
+        IO.blocking {
+          lock.lock()
+          try writeState(readState().copy(lastError = Some(reason)))
+          finally lock.unlock()
+        } *> IO.pure(Left(reason))
+      case None => syncNowUnguarded()
+    }
+  }
+
+  /** 身份冲突闸放行后的同步主体（#5401-A 拆面，列车合入收编）；隔离实例拒绝（O4）在闸后再判。 */
+  private def syncNowUnguarded(): IO[Either[String, SyncStatus]] = IO.defer {
     isolationRefusal match
       case Some(refusal) => IO.pure(Left(refusal))
       case None =>
@@ -1446,6 +1462,16 @@ final class AccountCloudSyncService(
         }
 
   private def writeLocalSecret(sec: SecretSyncPayload): Unit =
+    // 台账 #5492 删除/物化审计：本路径是引擎内唯一「一次序列内写全
+    // secret 文件 + secrets-meta.json + secrets-catalog.md 三件」的静默写
+    // （12-19 PC 13:26:09 三连写的唯一形状）——逐条留痕后，写入者身份当场可查。
+    SecretsAudit.append(
+      dataRoot,
+      "write",
+      sec.name,
+      "account-sync",
+      s"itemKey=${secretItemKey(sec.scope, sec.deviceId.getOrElse(""), sec.name)}"
+    )
     val dir = (dataRoot / "secrets").toNIO
     Files.createDirectories(dir)
     CredentialFileAcl.restrictDirectory(dir)
@@ -1478,6 +1504,9 @@ final class AccountCloudSyncService(
     SecretsCatalog.refresh(dataRoot / "secrets", dataRoot)
 
   private def deleteLocalSecret(name: String): Unit =
+    // 台账 #5492 删除审计：本路径是引擎内唯一静默删除路径（此前零日志，
+    // 两台机密钥库被清空取证的最大障碍）——真实删除逐条留痕。
+    SecretsAudit.append(dataRoot, "delete", name, "account-sync", "trigger=sync-tombstone")
     val target = (dataRoot / "secrets" / name).toNIO
     Files.deleteIfExists(target)
     val meta = SecretsCatalog.load(dataRoot)

@@ -1,0 +1,8 @@
+{"size":"5MB","mode":"no-sidecar","fileBytes":5235201,"messages":800,"samples":21,"p50ms":12.933,"p95ms":26.801,"minMs":11.307,"maxMs":470.296}
+{"size":"5MB","mode":"sidecar","fileBytes":5235201,"messages":800,"samples":21,"p50ms":2.202,"p95ms":4.015,"minMs":1.537,"maxMs":8.485}
+{"size":"50MB","mode":"no-sidecar","fileBytes":52419001,"messages":1000,"samples":21,"p50ms":79.204,"p95ms":84.328,"minMs":76.623,"maxMs":93.161}
+{"size":"50MB","mode":"sidecar","fileBytes":52419001,"messages":1000,"samples":21,"p50ms":2.471,"p95ms":9.545,"minMs":2.009,"maxMs":11.031}
+{"size":"350MB","mode":"no-sidecar","fileBytes":366985601,"messages":1600,"samples":7,"p50ms":530.685,"p95ms":593.491,"minMs":493.797,"maxMs":593.491}
+{"size":"350MB","mode":"sidecar","fileBytes":366985601,"messages":1600,"samples":7,"p50ms":2.884,"p95ms":9.294,"minMs":2.436,"maxMs":9.294}
+{"size":"680MB","mode":"no-sidecar","fileBytes":713016001,"messages":1600,"samples":7,"p50ms":1223.931,"p95ms":1797.497,"minMs":1036.404,"maxMs":1797.497}
+{"size":"680MB","mode":"sidecar","fileBytes":713016001,"messages":1600,"samples":7,"p50ms":5.436,"p95ms":13.027,"minMs":3.023,"maxMs":13.027}

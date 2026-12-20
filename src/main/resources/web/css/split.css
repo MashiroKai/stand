@@ -552,8 +552,14 @@
 .fm-context-menu .fm-menu-dot.is-online {
   background: var(--status-ok, #3dd68c);
 }
-/* 状态点三态曾有 is-offline / is-unknown 两条变体（2026-12-12 同日裁定②：切换清单只
-   渲染本机 + 在线对端 ⇒ 离线/未知行整行不渲染，两条变体随之零命中，随批清除）。 */
+/* 段 1 ④：客户端只展示行带离线/未知状态点（引擎清单仍只渲染在线对端）。 */
+.fm-context-menu .fm-menu-dot.is-offline {
+  background: var(--color-text-muted);
+}
+.fm-context-menu .fm-menu-dot.is-unknown {
+  background: transparent;
+  border: 1px solid var(--color-text-muted);
+}
 .fm-context-menu .fm-menu-label {
   flex: 1 1 auto;
   min-width: 0;

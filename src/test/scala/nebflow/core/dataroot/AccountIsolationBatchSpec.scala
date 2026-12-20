@@ -33,14 +33,13 @@ class AccountIsolationBatchSpec extends munit.FunSuite:
   private def dirEntries(dir: os.Path): List[String] =
     if !os.exists(dir) then Nil else os.list(dir).map(_.last).toList.sorted
 
-  // ── P5 · 单实例约束：pid 钉设备层 ─────────────────────────────────────────
+  // ── P5 · 单实例约束：pid 按有效根落盘（P0 根归一化，2026-12-19 改口径）────────
 
-  test("P5: .pid 必须落在设备层（machineRoot），切账号后仍能读回同一 pid") {
+  test("P5(P0): .pid 按有效根落盘 —— 账号档落账号根、每账号一份互不覆盖；平铺档仍落机器根") {
     val prevMachine = PathUtil.machineRoot
     val machineRoot = tempRoot()
     try
-      // 账号档（指针驱动 ⇒ 有效根 = 账号根；不能用 setDataRoot —— 它是「平铺钉死」语义，
-      // 会同时把机器层根改成那个值，测不到「设备层 vs 账号层」的分家）
+      // 账号档（指针驱动 ⇒ 有效根 = 账号根；不能用 setDataRoot —— 它是「平铺钉死」语义）
       AccountRoot.writeLayoutMarker(machineRoot)
       val acctA = AccountRoot.ensureAccountDir(machineRoot, "acct-a")
       val acctB = AccountRoot.ensureAccountDir(machineRoot, "acct-b")
@@ -52,17 +51,31 @@ class AccountIsolationBatchSpec extends munit.FunSuite:
 
       ProcessManager.writePid(4242L)
       assert(
-        os.exists(machineRoot / ".pid"),
-        s"pid 台账必须在设备层 $machineRoot/.pid（实际账号根里 ${os.exists(acctA / ".pid")}）"
+        os.exists(acctA / ".pid"),
+        s"P0：pid 台账必须落在有效根 $acctA/.pid（宿主根里 ${os.exists(machineRoot / ".pid")}）"
       )
-      assert(!os.exists(acctA / ".pid"), "账号根里不得再有 pid 台账（否则两账号各一份、互不可见）")
+      assert(!os.exists(machineRoot / ".pid"), "宿主根不得再落共享终态台账（会互相覆盖）")
       assertEquals(ProcessManager.readPid(), Some(4242L), "账号 A 的有效根上必须读回 4242")
 
-      // 切到 B：设备层台账不随账号换根而消失（「一机一实例」的判据面）
+      // 切到 B：B 有自己的台账，看不到 A 的 pid（并行实例互不阻塞/互不覆盖）
       AccountRoot.writePointer(machineRoot, ActiveAccount("acct-b", "b@example.com", Ts))
       PathUtil.setMachineRoot(machineRoot)
       assertEquals(PathUtil.dataRoot, acctB, "前提：切到账号 B")
-      assertEquals(ProcessManager.readPid(), Some(4242L), "切到账号 B 后仍必须从设备层读回同一个 pid")
+      assertEquals(ProcessManager.readPid(), None, "账号 B 的有效根此时没有台账（不读 A 的）")
+      ProcessManager.writePid(5151L)
+      assert(os.exists(acctB / ".pid"), "账号 B 的台账落在 B 的账号根")
+      assertEquals(os.read(acctA / ".pid").trim, "4242", "B 写台账不得覆盖 A 的台账")
+      assertEquals(ProcessManager.readPid(), Some(5151L), "账号 B 读回自己的 pid")
+
+      // 平铺档回归：机器根 == 有效根，台账仍落机器根（与改前逐字节相同）
+      val flat = tempRoot()
+      try
+        PathUtil.setDataRoot(flat)
+        ProcessManager.writePid(6161L)
+        assert(os.exists(flat / ".pid"), "平铺档台账落机器根（== 有效根，逐字节不变）")
+        assertEquals(ProcessManager.pidPath, flat / ".pid")
+        assertEquals(ProcessManager.readPid(), Some(6161L))
+      finally os.remove.all(flat)
     finally
       PathUtil.setMachineRoot(prevMachine)
       PathUtil.setDataRoot(prevMachine)
@@ -162,9 +175,9 @@ class AccountIsolationBatchSpec extends munit.FunSuite:
     end try
   }
 
-  // ── P5 · 第二进程必须显式拒绝（单实例闸）─────────────────────────────────
+  // ── P5 · 第二进程必须显式拒绝（单实例闸，按有效根判）──────────────────────
 
-  test("P5: 设备根已有活实例 ⇒ 第二进程被拒（稳定码 DEVICE-ROOT-BUSY + 点名 pid 与设备根）") {
+  test("P5: 有效根（平铺档 = 机器根）已有活实例 ⇒ 第二进程被拒（稳定码 DEVICE-ROOT-BUSY + 点名 pid 与根路径）") {
     val prevMachine = PathUtil.machineRoot
     val machineRoot = tempRoot()
     try
@@ -177,8 +190,8 @@ class AccountIsolationBatchSpec extends munit.FunSuite:
         case Left(msg) =>
           assert(msg.contains("DEVICE-ROOT-BUSY"), s"拒绝文案必须带稳定码，实际：$msg")
           assert(msg.contains(foreign.toString), s"拒绝文案必须点名占用者 pid，实际：$msg")
-          assert(msg.contains(machineRoot.toString), s"拒绝文案必须点名设备根，实际：$msg")
-        case Right(()) => fail("设备层已有活 pid 时第二进程必须被拒绝，实际放行")
+          assert(msg.contains(machineRoot.toString), s"拒绝文案必须点名有效根路径，实际：$msg")
+        case Right(()) => fail("有效根已有活 pid 时第二进程必须被拒绝，实际放行")
 
       assertEquals(
         ProcessManager.claimDeviceInstance(selfPid = foreign, alive = _ => true),
@@ -296,6 +309,11 @@ class AccountIsolationBatchSpec extends munit.FunSuite:
       assert(report.ok, s"status 自检必须通过，实际问题：${report.problems}")
       assert(report.machineLayerExtras.contains("sessions"), "设备层残留必须在 extras 里点名")
       assert(report.machineLayerPresent.contains("device.json"), "设备注册件属白名单")
+      // P0：pid 台账按有效根（账号根）读
+      ProcessManager.writePid(7171L)
+      val report2 = AccountStatus.render(machineRoot)
+      assertEquals(report2.enginePid, Some(7171L), "enginePid 必须来自有效根的 .pid 台账")
+      assertEquals(report2.pidLedgerPath, (acct / ".pid").toString, "pidLedgerPath 指向有效根")
     finally
       PathUtil.setMachineRoot(prevMachine)
       PathUtil.setDataRoot(prevMachine)

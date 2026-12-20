@@ -10,7 +10,10 @@
 // ══ 数据纪律 ══════════════════════════════════════════════════════════════
 // 读数源 = `neblink.js getNeblinkState()`（上游 = `GET /api/neblink/status`）：
 //   · 本机 = `state.device`：deviceId / deviceName / platform
-//   · 对端 = `state.peers[]`：deviceId / deviceName / platform / lastSeen / online
+//   · 引擎对端 = `state.peers[]`：deviceId / deviceName / platform / lastSeen / online / kind
+//   · 客户端设备 = `state.clients[]`（#5540 三车道契约）：已登记桌面/手机客户端快照
+//     {deviceId, deviceName, kind, platform, version, channel, online, lastSeen}；
+//     旧网关无此键 ⇒ 空数组（分组头自然不出现，旧版布局保持）。
 //   · 在线态 = 上游读数直显，本模块不推算、不补值（读不到 = `online: null`）。
 // 叶子纪律：只 import neblink / deviceScope，零 DOM、零 i18n、零回边成环。
 //
@@ -21,15 +24,16 @@
 
 import { fetchNeblinkStatus, getNeblinkState } from './neblink.js';
 import { getActiveDeviceId, setActiveDeviceId } from './deviceScope.js';
+import { DEVICE_KIND, normalizeDeviceKind } from './deviceKinds.js';
 
-/** @typedef {{id: string, name: string, platform: string, lastSeen: number|null,
- *   online: boolean|null, current: boolean}} SwitchableDevice */
+/** @typedef {{id: string, name: string, platform: string, version: string, kind: string,
+ *   lastSeen: number|null, online: boolean|null, current: boolean}} SwitchableDevice */
 
 /**
  * 当前设备清单读数（同步；源 = 状态拍，禁第二份取数）。
  * 本机恒在首位（`current:true`），其后为对端（上游已做本机自过滤）。
  * 本机读数优先按“本标签页当前作用域”落位：作用域指向某个对端时，该对端被提为 current。
- * @returns {{current: SwitchableDevice|null, peers: SwitchableDevice[]}}
+ * @returns {{current: SwitchableDevice|null, peers: SwitchableDevice[], clients: SwitchableDevice[]}}
  */
 export function getDeviceList() {
   const st = getNeblinkState();
@@ -42,19 +46,38 @@ export function getDeviceList() {
         id: rawSelfId,
         name: String(d.deviceName || rawSelfId),
         platform: String(d.platform || ''),
+        version: String(d.version || ''),
+        kind: normalizeDeviceKind(d.kind),
         lastSeen: null,
         online: st.loggedIn === true ? true : null, // 本机在线 = 自己的登录态；未登录 ⇒ 未知
         current: true,
       }
     : null;
+  // 引擎行只读 peers（#5540：客户端设备改读 clients，避免混入切换目标）。
   const peers = (Array.isArray(st && st.peers) ? st.peers : [])
     .filter((p) => p && typeof p.deviceId === 'string' && p.deviceId)
     .map((p) => ({
       id: String(p.deviceId),
       name: String(p.deviceName || p.deviceId),
       platform: String(p.platform || ''),
+      version: String(p.version || p.clientVersion || ''),
+      kind: normalizeDeviceKind(p.kind),
       lastSeen: Number.isFinite(Number(p.lastSeen)) ? Number(p.lastSeen) : null,
       online: typeof p.online === 'boolean' ? p.online : null,
+      current: false,
+    }))
+    .filter((p) => p.kind === DEVICE_KIND.ENGINE);
+  // 客户端设备清单（桌面/手机）：只展示、不切换；分组由消费面按 kind 做。
+  const clients = (Array.isArray(st && st.clients) ? st.clients : [])
+    .filter((c) => c && typeof c.deviceId === 'string' && c.deviceId)
+    .map((c) => ({
+      id: String(c.deviceId),
+      name: String(c.deviceName || c.deviceId),
+      platform: String(c.platform || ''),
+      version: String(c.version || ''),
+      kind: normalizeDeviceKind(c.kind),
+      lastSeen: Number.isFinite(Number(c.lastSeen)) ? Number(c.lastSeen) : null,
+      online: typeof c.online === 'boolean' ? c.online : null,
       current: false,
     }));
   if (activeId && hostEntry && activeId !== rawSelfId) {
@@ -67,10 +90,10 @@ export function getDeviceList() {
         lastSeen: null,
         online: picked.online ?? (st.loggedIn === true ? true : null),
       };
-      return { current, peers: [{ ...hostEntry, current: false }, ...peers] };
+      return { current, peers: [{ ...hostEntry, current: false }, ...peers], clients };
     }
   }
-  return { current: hostEntry, peers };
+  return { current: hostEntry, peers, clients };
 }
 
 /**
@@ -87,6 +110,8 @@ export function switchToDevice(deviceId, onSwitch) {
   if (current && current.id === targetId) return;
   const peer = peers.find((p) => p.id === targetId);
   if (!peer || peer.online !== true) return;
+  // 段 1 ④：纯客户端（desktop-client / mobile-client）只展示，不出现在控制台切换目标里。
+  if (peer.kind !== DEVICE_KIND.ENGINE) return;
   if (typeof onSwitch === 'function') onSwitch(peer);
   // 设备作用域重建的**唯一**总线 = `deviceScope.setActiveDeviceId`（内部按
   // `branding.setDeviceScopeId` 通知全部订阅面 + 派 `nf-device-switched`）⇒ 本函

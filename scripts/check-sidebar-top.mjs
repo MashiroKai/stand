@@ -28,11 +28,16 @@ for (const [file, patterns] of [
 // 行号重钉（2026-12-19，clamp-rollback-20261219，作者裁定回滚 12-17 第 15 波删掉的钳制）：
 // 前序恢复声明使 split.css 行数增加，四处基线分别 389→395、432→438（两条）、933→943 行；
 // 声明选择器/属性/值逐字核对未变，按闸纪律人工核值后重钉行号（未新增/放宽任何基线条目）。
+// 行号重钉（2026-12-20，train2-fix-visual：列车 2 整合 r1 门红修正）：.explorer-header
+// .dev-chip 规则声明值逐字未变（gap: 3px 自 48d0689ac 起未动，git log -S 'gap: 3px' 在
+// 143592512..3c88d9212 为空），仅行号位移——范围基（landing-1 合入点）上已在 982（943 的
+// 钉死先于该位移，属主线侧无意漂移），列车成员 f0a9a0b0d（desktop-mobile stage1）又上移
+// 6 行至 988（门禁去注释后实测 950）。按闸纪律人工核值后重钉 943→950，未新增/放宽条目。
 const baseline = [
   { file: 'split.css', line: 395, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 10px var(--ds-space-1)', reason: '48d0689ac 侧栏头部窄宽防截断，旧水平间距 14→10px' },
   { file: 'split.css', line: 438, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'padding', value: '2px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
   { file: 'split.css', line: 438, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'gap', value: '1px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
-  { file: 'split.css', line: 943, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距' },
+  { file: 'split.css', line: 950, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距' },
 ];
 const seen = new Set();
 const dir = join(web, 'css');

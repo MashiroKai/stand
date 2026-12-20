@@ -200,6 +200,15 @@ class SearchScopeRoutesSpec extends CatsEffectSuite:
     store.deleteSession(id).unsafeRunSync()
   }
 
+  // 钉子（#6354 门禁回归，train2 整合尖端 8b889f573 引入）：上一条 deleteSession 的
+  // 媒体清理绝不能物化 <dataRoot>/memory-db/memory.db——该半成品库（只有媒体四表、
+  // 无 sessions 表）会把 /api/search/chat 的引擎分支（ChatSearchRoutes 按
+  // os.isFile(dbPathOf) 选边）翻到 RecallEngine 半边 ⇒ 只读连接查无表 ⇒ 全量 503，
+  // 下面 A1/A2/A3/C1 四条因此全部 total=-1。物化重现 = 本条先红。
+  test("A0 钉子：deleteSession 不物化 memory-db（媒体删除侧 no-op 纪律）") {
+    assert(!os.exists(tempRoot / "memory-db" / "memory.db"), clue("deleteSession 物化了 memory-db ⇒ 搜索路由将 503"))
+  }
+
   // ── 引擎甲：索引查询 API ──────────────────────────────────────────────────
 
   test("A1 索引引擎：后台 agent 专属词 ⇒ 零结果（total=0，旧库残留也不漏出）") {

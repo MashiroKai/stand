@@ -796,6 +796,58 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
           SocialMessageWindow(raw.take(boundedLimit).reverse, hasBefore = hasBefore, hasAfter = false)
     }.map(_.map(_.getOrElse(SocialMessageWindow(Nil, hasBefore = false, hasAfter = false))))
 
+  /**
+   * 媒体查看器统一索引批 P5（定稿 §5.4）：`around=<messageId>&before=25&after=25`
+   * 本地 keyset 窗口（带完整附件载荷）——一次请求到位，绕过前端逐页翻。
+   * 返回 (记录, 前有更多, 后有更多, 目标是否存在)。
+   */
+  def listMessagesAroundWithMedia(
+    conversationId: String,
+    aroundId: Long,
+    beforeCount: Int = 25,
+    afterCount: Int = 25
+  ): IO[Either[SocialStoreError, (List[StoredMessageRecord], Boolean, Boolean, Boolean)]] =
+    val bCount = math.max(0, math.min(beforeCount, 200))
+    val aCount = math.max(0, math.min(afterCount, 200))
+    val cols =
+      "message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, media_path, mentions_json"
+    withRead { conn =>
+      def query(sql: String, setup: PreparedStatement => Unit): List[StoredMessageRecord] =
+        val ps = conn.prepareStatement(sql)
+        try
+          setup(ps)
+          val rs = ps.executeQuery()
+          try
+            val buf = List.newBuilder[StoredMessageRecord]
+            while rs.next() do buf += readStoredMessageRecord(conversationId, rs)
+            buf.result()
+          finally rs.close()
+        finally ps.close()
+
+      val anchor = query(
+        s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id = ? LIMIT 1",
+        ps =>
+          ps.setString(1, conversationId); ps.setLong(2, aroundId)
+      )
+      if anchor.isEmpty then (Nil, false, false, false)
+      else
+        val beforeRows = query(
+          s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id < ? ORDER BY message_id DESC LIMIT ?",
+          ps =>
+            ps.setString(1, conversationId); ps.setLong(2, aroundId); ps.setInt(3, bCount + 1)
+        )
+        val hasBefore = beforeRows.size > bCount
+        val beforeMsgs = beforeRows.take(bCount).reverse
+        val afterRows = query(
+          s"SELECT $cols FROM messages WHERE conversation_id = ? AND message_id > ? ORDER BY message_id ASC LIMIT ?",
+          ps =>
+            ps.setString(1, conversationId); ps.setLong(2, aroundId); ps.setInt(3, aCount + 1)
+        )
+        val hasAfter = afterRows.size > aCount
+        val afterMsgs = afterRows.take(aCount)
+        (beforeMsgs ++ anchor ++ afterMsgs, hasBefore, hasAfter, true)
+    }.map(_.map(_.getOrElse((Nil, false, false, false))))
+
   def searchMessages(
     query: String,
     scope: String = "all",
@@ -970,6 +1022,41 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         rows.size
       finally ps.close()
     }
+
+  /**
+   * 群聊 Bot 批4 项5（GBP-SCN-031/032）：`roster_group_bots` 缓存的**读面** —— 本地同步
+   * 引擎（[[nebflow.neblink.social.GroupBotActivationEngine]]）从缓存读到本账号名下的
+   * 全部 state 行，用于（a）决定哪些 `approved` 行可激活、（b）向前端输出三态名册。
+   * 只读 SELECT，排序按 `created_ms ASC, conversation_id ASC, bot_id ASC`（确定性输出）。
+   */
+  def listRosterGroupBots(): IO[Either[SocialStoreError, List[MyGroupBotRow]]] =
+    withRead { conn =>
+      val ps = conn.prepareStatement(
+        """SELECT conversation_id, owner_user_id, bot_id, display_name, state,
+          |       host_device_id, created_ms, removed_by
+          |FROM roster_group_bots
+          |ORDER BY created_ms ASC, conversation_id ASC, bot_id ASC
+          |""".stripMargin
+      )
+      try
+        val rs = ps.executeQuery()
+        try
+          val buf = List.newBuilder[MyGroupBotRow]
+          while rs.next() do
+            buf += MyGroupBotRow(
+              conversationId = rs.getString("conversation_id"),
+              ownerUserId = rs.getString("owner_user_id"),
+              botId = rs.getString("bot_id"),
+              displayName = rs.getString("display_name"),
+              state = rs.getString("state"),
+              hostDeviceId = Option(rs.getString("host_device_id")).map(_.trim).filter(_.nonEmpty),
+              createdAtMs = rs.getLong("created_ms"),
+              removedBy = Option(rs.getString("removed_by")).map(_.trim).filter(_.nonEmpty)
+            )
+          buf.result()
+        finally rs.close()
+      finally ps.close()
+    }.map(_.map(_.getOrElse(Nil)))
 
   /**
    * 群聊 Bot 批2（design §7，GBP-SCN-017/019）：触发幂等台账的**记账面**。

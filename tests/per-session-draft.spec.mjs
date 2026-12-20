@@ -96,6 +96,17 @@ async function readConvRowSummary(page, selector) {
   }, selector);
 }
 
+
+/** 手机层导航到消息列表：popToRoot 与 navigateTo 拆成两次 evaluate，中间让
+ *  deviceScope 的 history.replaceState（?device=）落地 —— 同一 evaluate 内连做
+ *  会与 replaceState 赛跑，Playwright 报 "Execution context was destroyed"。 */
+async function gotoMessages(page) {
+  await page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); });
+  await settle(page, 150);
+  await page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.navigateTo('messages'); });
+  await settle(page, 150);
+}
+
 const loaded = loadPlaywright();
 const { browser } = await launchBrowser(loaded.mod.playwright || loaded.mod);
 const SHOTS_DIR = process.env.DRAFT_SHOTS_DIR ? resolve(process.env.DRAFT_SHOTS_DIR) : null;
@@ -135,19 +146,24 @@ try {
   await desktop.page.fill('.fm-modal-main .fm-input-bar textarea', '好友草稿测试');
   await settle(desktop.page, 150);
 
-  // Verify [草稿] badge on all 3 rows
+  // Verify [草稿] badge on the 2 non-active rows; the currently open conversation
+  // (Friend C) intentionally hides its tag — the draft is already visible in the
+  // composer (getActiveDraftKey/visibleDraftForKey, messages.js; b88ba9d92 2026-12-08).
   const dBot = await readConvRowSummary(desktop.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
   const dTemp = await readConvRowSummary(desktop.page, '.bot-conv-row[data-session-id="temp-1"]');
   const dFriend = await readConvRowSummary(desktop.page, '.fm-conv-row[data-conversation-id="c1"]');
   ok('Desktop: Bot A row shows [草稿] + flattened draft', dBot?.hasTag && dBot.tagText === '[草稿]' && dBot.text.includes('第一行草稿 第二行内容'), JSON.stringify(dBot));
   ok('Desktop: Bot A [草稿] tag uses danger color distinct from preview', dBot.tagColor !== dBot.sumColor, `${dBot.tagColor} vs ${dBot.sumColor}`);
   ok('Desktop: Temp B row shows [草稿] + draft', dTemp?.hasTag && dTemp.text.includes('临时会话草稿'), JSON.stringify(dTemp));
-  ok('Desktop: Friend C row shows [草稿] + draft', dFriend?.hasTag && dFriend.text.includes('好友草稿测试'), JSON.stringify(dFriend));
+  ok('Desktop: Friend C active row hides [草稿] tag (draft visible in composer)', !dFriend?.hasTag && !dFriend?.text.includes('好友草稿测试'), JSON.stringify(dFriend));
 
   // Switch back to Bot A -> restores multiline draft
   await desktop.page.click('.bot-conv-row[data-session-id="bot-sess-b1"]');
   await settle(desktop.page, 200);
   ok('Desktop: Bot A restores multiline draft', (await desktop.page.inputValue('#input')) === '第一行草稿\n第二行内容', JSON.stringify(await desktop.page.inputValue('#input')));
+  // Leaving Friend C makes its draft tag visible again (persisted, not lost).
+  const dFriendLeft = await readConvRowSummary(desktop.page, '.fm-conv-row[data-conversation-id="c1"]');
+  ok('Desktop: Friend C shows [草稿] once it is no longer active', dFriendLeft?.hasTag && dFriendLeft.text.includes('好友草稿测试'), JSON.stringify(dFriendLeft));
 
   // Reload page -> drafts persist in localStorage
   await desktop.page.reload({ waitUntil: 'domcontentloaded' });
@@ -163,12 +179,14 @@ try {
   await settle(desktop.page, 250);
   const dBotAfter = await readConvRowSummary(desktop.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
   const dFriendAfter = await readConvRowSummary(desktop.page, '.fm-conv-row[data-conversation-id="c1"]');
-  ok('Desktop: [草稿] persists in list after reload (Bot A)', dBotAfter?.hasTag && dBotAfter.text.includes('第一行草稿 第二行内容'), JSON.stringify(dBotAfter));
+  ok('Desktop: active Bot A row hides [草稿] tag after reload (draft restored in composer)', !dBotAfter?.hasTag && !dBotAfter?.text.includes('第一行草稿 第二行内容'), JSON.stringify(dBotAfter));
   ok('Desktop: [草稿] persists in list after reload (Friend C)', dFriendAfter?.hasTag && dFriendAfter.text.includes('好友草稿测试'), JSON.stringify(dFriendAfter));
 
-  // Clear Bot A draft -> [草稿] disappears and original summary returns
+  // Clear Bot A draft -> once inactive, no [草稿] tag and original preview returns
   await desktop.page.fill('#input', '   ');
   await settle(desktop.page, 150);
+  await desktop.page.click('.bot-conv-row[data-session-id="temp-1"]');
+  await settle(desktop.page, 200);
   const dBotCleared = await readConvRowSummary(desktop.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
   ok('Desktop: clearing Bot A draft restores original preview', !dBotCleared?.hasTag && dBotCleared.text.includes('Bot原摘要内容'), JSON.stringify(dBotCleared));
 
@@ -187,7 +205,7 @@ try {
   await mobile.frame({ type: 'sessionList', sessionId: 'main-1', activeId: 'main-1', folders: [], sessions: SESSIONS });
   await settle(mobile.page, 300);
 
-  await mobile.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobile.page);
   await mobile.page.waitForFunction(() => document.querySelectorAll('#fm-conversations .fm-conv-row').length >= 3, null, { timeout: 15000 });
   await settle(mobile.page, 250);
 
@@ -198,11 +216,7 @@ try {
   await settle(mobile.page, 150);
 
   // Back to messages list, open Friend C -> must be empty, type draft
-  await mobile.page.evaluate(async () => {
-    const nav = await import('/js/mobile/navController.js');
-    nav.popToRoot();
-    nav.navigateTo('messages');
-  });
+  await gotoMessages(mobile.page);
   await settle(mobile.page, 250);
   await mobile.page.click('.fm-conv-row[data-conversation-id="c1"]');
   await mobile.page.waitForSelector('.fm-input-bar textarea', { timeout: 10000 });
@@ -212,7 +226,7 @@ try {
   await settle(mobile.page, 150);
 
   // Back to messages list
-  await mobile.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobile.page);
   await settle(mobile.page, 350);
 
   const mBot = await readConvRowSummary(mobile.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
@@ -233,12 +247,14 @@ try {
   // Clear Friend C draft on mobile -> [草稿] disappears
   await mobile.page.fill('.fm-input-bar textarea', '');
   await settle(mobile.page, 150);
-  await mobile.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobile.page);
   await settle(mobile.page, 250);
   const mFriendCleared = await readConvRowSummary(mobile.page, '.fm-conv-row[data-conversation-id="c1"]');
   ok('Mobile: clearing Friend C draft removes [草稿]', !mFriendCleared?.hasTag && mFriendCleared.text.includes('好友原消息摘要'), JSON.stringify(mFriendCleared));
 
-  ok('Mobile light zero JS errors', mobile.errors.length === 0, mobile.errors.join('; '));
+  // ResizeObserver loop 是浏览器布局循环告警（仓内多处 spec 同口径过滤，非产品 JS 异常）。
+  const mobileErrs = mobile.errors.filter((e) => !/ResizeObserver loop/i.test(e));
+  ok('Mobile light zero JS errors', mobileErrs.length === 0, mobileErrs.join('; '));
   await mobile.close();
 
   // ── 3. Mobile 390×844 (Dark Screenshot) ──────────────────────────────────
@@ -247,7 +263,7 @@ try {
   await mobileDark.frame({ type: 'sessionList', sessionId: 'main-1', activeId: 'main-1', folders: [], sessions: SESSIONS });
   await settle(mobileDark.page, 300);
 
-  await mobileDark.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobileDark.page);
   await mobileDark.page.waitForFunction(() => document.querySelectorAll('#fm-conversations .fm-conv-row').length >= 3, null, { timeout: 15000 });
   await settle(mobileDark.page, 250);
 
@@ -256,7 +272,7 @@ try {
   await mobileDark.page.fill('#input', '帮我把明天的周报发给项目组');
   await settle(mobileDark.page, 150);
 
-  await mobileDark.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobileDark.page);
   await settle(mobileDark.page, 250);
   await mobileDark.page.click('.fm-conv-row[data-conversation-id="c1"]');
   await mobileDark.page.waitForSelector('.fm-input-bar textarea', { timeout: 10000 });
@@ -264,7 +280,7 @@ try {
   await mobileDark.page.fill('.fm-input-bar textarea', '晚上七点老地方见，别忘了带文件');
   await settle(mobileDark.page, 150);
 
-  await mobileDark.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.popToRoot(); nav.navigateTo('messages'); });
+  await gotoMessages(mobileDark.page);
   await settle(mobileDark.page, 350);
 
   const mdBot = await readConvRowSummary(mobileDark.page, '.bot-conv-row[data-session-id="bot-sess-b1"]');
@@ -273,7 +289,8 @@ try {
   if (SHOTS_DIR) {
     await mobileDark.page.screenshot({ path: `${SHOTS_DIR}/mobile-dark-draft-list.png`, fullPage: false, animations: 'disabled' });
   }
-  ok('Mobile dark zero JS errors', mobileDark.errors.length === 0, mobileDark.errors.join('; '));
+  const mobileDarkErrs = mobileDark.errors.filter((e) => !/ResizeObserver loop/i.test(e));
+  ok('Mobile dark zero JS errors', mobileDarkErrs.length === 0, mobileDarkErrs.join('; '));
   await mobileDark.close();
 
   console.log(`\nALL CHECKS PASSED (${checks} assertions)`);

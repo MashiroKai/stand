@@ -201,9 +201,9 @@ async function openGroupProfileViaDrawer(page) {
     await page.locator('#fm-conversations .fm-conv-row[data-conversation-id="g-1"]').click();
     await page.waitForSelector('#header .fm-main-head', { timeout: 8000 });
   }
-  if ((await page.locator('#fm-chat-overlay .fm-group-settings').count()) === 0) {
+  if ((await page.locator('.fm-group-settings').count()) === 0) {
     await page.locator('#header .fm-main-head .fm-gs-open').click();
-    await page.waitForSelector('#fm-chat-overlay .fm-group-settings', { timeout: 5000 });
+    await page.waitForSelector('.fm-group-settings', { timeout: 5000 });
   }
   await page.locator('.fm-group-settings .fm-gs-profile').click();
   await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 5000 });
@@ -406,8 +406,9 @@ test.describe('手机层：群描述进检索（④-b）', () => {
     await page.waitForSelector(`${convPage} .fm-modal-header`, { timeout: 10000 });
     await page.locator(`${convPage} .mh-sess-more`).click();
     await page.locator('.fm-context-menu button').filter({ hasText: '群设置' }).first().click();
-    await page.waitForSelector(`${convPage} .fm-group-settings`, { timeout: 5000 });
-    await page.locator(`${convPage} .fm-group-settings .fm-gs-profile`).click();
+    // 新群设置面板是 body 级 mobile-subpage（不挂在会话页内）
+    await page.waitForSelector('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings', { timeout: 5000 });
+    await page.locator('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings .fm-gs-profile').click();
     await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 5000 });
     await setField(page, 'description', GROUP_NEEDLE);
     await setField(page, 'remark', '群备注-独特串');

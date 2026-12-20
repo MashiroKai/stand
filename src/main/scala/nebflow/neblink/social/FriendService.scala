@@ -214,7 +214,14 @@ final class FriendService(
    * （测试 / 旧装配）= 不判定，逐字现状。无条件喂（引擎侧按绑定自过滤，
    * 不依赖 kind 元数据的注册时序）。
    */
-  onGroupMessagesPulled: Option[(String, List[MessageSummary]) => IO[Unit]] = None
+  onGroupMessagesPulled: Option[(String, List[MessageSummary]) => IO[Unit]] = None,
+  /**
+   * 群聊 Bot 批4 项5（入群链路收口，GBP-SCN-031）：`group_bot_invite` / `group_bot_changed`
+   * 事件缝 —— 服务端在批准（`approved`）或状态翻转时推给本设备，生产接
+   * [[nebflow.neblink.social.GroupBotSyncCycle.runOnce]]（触发一次「对账 → 激活 → 再对账」）。
+   * `None`（测试 / 旧装配）= 不动作，逐字现状；事件仍照常广播给前端（onFriendEvent 路径不变）。
+   */
+  onGroupBotChanged: Option[(String, Json) => IO[Unit]] = None
 ) extends FriendServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R11):原地混入 core 窄口(searchUser/sendAsAgent/refreshFriends/listGroups/sendGroupAsAgent/listFriends,签名镜像,行为保持)
   private val logger = NebflowLogger.forName("stand.neblink.friends")
   private val conversationMetaRef = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
@@ -1083,6 +1090,15 @@ final class FriendService(
       case FriendRemarkUpdated =>
         // Already applied before broadcast in onFriendEvent.
         IO.unit
+      case "group_bot_invite" | "group_bot_changed" =>
+        // 群聊 Bot 批4 项5（GBP-SCN-031）：入群链路状态事件 —— 交给引擎侧同步循环
+        // （批准后触发「对账 → 本机绑定 → activate」）。回调失败只记 WARN，事件本身
+        // 已由 onFriendEvent 广播给前端；下一拍 60s 对账仍会兜底。
+        onGroupBotChanged.traverse_(cb =>
+          cb(evType, event).handleErrorWith(e =>
+            logger.warn(s"group_bot_event hook failed type=$evType: ${e.getMessage}")
+          )
+        )
       case "friend_request" | "friend_accepted" =>
         refreshFriends().void.handleErrorWith(e => logger.warn(s"friend event refresh failed: ${e.getMessage}"))
       case other =>
@@ -2079,6 +2095,19 @@ final class FriendService(
     withClient(_.myGroupBots)
 
   /**
+   * 群聊 Bot 批4 项5（GBP-SCN-031）：创建者本机激活（`POST …/bots/{owner}/{botId}/activate`）。
+   * 透传保留状态码通道（`Right((code, body))`，见 [[NeblinkClient.activateGroupBot]]）；
+   * 凭据 = 本机当前会话（与其余好友/群面同一 `withClient` 入口，不额外读取或传递凭据）。
+   */
+  def activateGroupBot(
+    conversationId: String,
+    ownerUserId: String,
+    botId: String,
+    hostDeviceId: Option[String] = None
+  ): IO[Either[String, (Int, String)]] =
+    withClient(_.activateGroupBot(conversationId, ownerUserId, botId, hostDeviceId))
+
+  /**
    * UI 直发的群消息（**用户身份**，无 agent 权限档位）——与 [[sendAsUser]] 同语义。
    *
    * 调用链：网关鉴权路由 `POST /api/groups/{groupId}/messages` → 本方法。
@@ -2186,6 +2215,31 @@ final class FriendService(
           }
 
   /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-020/022）：群内问题卡出卡（`kind='ask'`）。
+   * 预授权直发同族（`off` 档直拒；`guard.trySend` 一次占一个令牌，限速不降级确认卡）；
+   * 单条发出（不切分：卡体是一份 JSON）。超 4000 字直接拒（服务端上限，禁截断破 JSON）。
+   */
+  def sendGroupAskCard(
+    groupId: String,
+    body: String,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, Unit]] =
+    if body.length > GroupBotBridge.ReplySegmentCap then
+      IO.pure(Left(s"ask card too long (${body.length} chars, max ${GroupBotBridge.ReplySegmentCap})"))
+    else
+      config.mode match
+        case "off" => IO.pure(Left("User has disabled agent messaging"))
+        case _ =>
+          guard.trySend(groupId, System.currentTimeMillis()).flatMap {
+            case Left(reason) =>
+              logger.warn(s"group_ask_card_rate_limited group=$groupId reason=$reason")
+              IO.pure(Left(s"rate limited: $reason"))
+            case Right(()) =>
+              val cid = s"ask-${java.util.UUID.randomUUID()}"
+              doSendGroup(groupId, body, senderBot, clientMsgId = Some(cid), kind = Some("ask")).map(_.map(_ => ()))
+          }
+
+  /**
    * 确认链（**群支镜像** of [[confirmOrSend]]）：三条 fail-closed 语义逐条同源
    * （无确认实现 ⇒ 显式失败；拒绝 ⇒ 不投递；确认链抛错 ⇒ **既不投递也不伪装成
    * 用户拒绝**），只有「打到哪」的日志标签不同（群会话 id）。
@@ -2238,7 +2292,9 @@ final class FriendService(
     senderBot: Option[SenderBotIdentity] = None,
     // 群聊 Bot 批2（design §6）：出群回复分段的段序对齐键 —— 段序以 client_msg_id
     // 前缀对齐（`<base>-<段序>`）。加性可选，缺省 = 缺键（既有调用逐字不变）。
-    clientMsgId: Option[String] = None
+    clientMsgId: Option[String] = None,
+    // 群聊 Bot 批4 项2：群消息 kind（`ask` = 群内问题卡；None = 缺键 = 服务端缺省 text）。
+    kind: Option[String] = None
   ): IO[Either[String, String]] =
     def finish(json: Json): IO[Either[String, String]] =
       val convId = json.hcursor.get[String]("conversationId").toOption
@@ -2247,7 +2303,7 @@ final class FriendService(
       // （🟡 本批**不新增** trigger 字面量：它属于判据①「事件触发 pull ⟺ processed」
       // 配对不变式的枚举面，加一个字面量就要同步那条不变式的登记——群发与单聊代发
       // 在「谁触发、为什么拉」上同一语义，复用是最小面）。
-      convId.traverse_(replaySelfSend(_, json, body, senderBot)) *>
+      convId.traverse_(replaySelfSend(_, json, body, senderBot, kind.getOrElse("text"))) *>
         convId
           .traverse_(id =>
             pullConversation(
@@ -2262,7 +2318,14 @@ final class FriendService(
     end finish
 
     withClient(
-      _.sendGroupMessage(groupId, body, origin = Some("agent"), clientMsgId = clientMsgId, senderBot = senderBot)
+      _.sendGroupMessage(
+        groupId,
+        body,
+        origin = Some("agent"),
+        clientMsgId = clientMsgId,
+        senderBot = senderBot,
+        kind = kind
+      )
     ).flatMap {
       case Left(err) => IO.pure(Left(err))
       case Right((code, resp)) =>
@@ -2642,7 +2705,8 @@ final class FriendService(
     conversationId: String,
     resp: Json,
     body: String,
-    senderBot: Option[SenderBotIdentity] = None
+    senderBot: Option[SenderBotIdentity] = None,
+    kind: String = "text"
   ): IO[Unit] =
     val h = resp.hcursor
     (h.get[Long]("messageId").toOption, h.get[Long]("createdAt").toOption) match
@@ -2656,7 +2720,7 @@ final class FriendService(
             List(
               Some("messageId" -> Json.fromLong(messageId)),
               Some("conversationId" -> conversationId.asJson),
-              Some("kind" -> "text".asJson),
+              Some("kind" -> kind.asJson),
               Some("body" -> body.asJson),
               Some("origin" -> "agent".asJson),
               Some("createdAt" -> Json.fromLong(createdAt)),

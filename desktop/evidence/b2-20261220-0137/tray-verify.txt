@@ -1,0 +1,31 @@
+=== Tray + window verification on the installed final package (2026-12-20 01:29-01:35 +08:00) ===
+instance: installed exe "C:\Users\admin\AppData\Local\Stand Desktop\stand-desktop.exe" --home <worktree>/.stand/tmp/desktop-home-b2 --port 6182
+process at test time: stand-desktop.exe PID 43196 ; engine java PID 8120 ; :6138 prod PID 60916 untouched
+
+1. Launch (shell-log.txt):
+   decision=Launch on port 6182 -> engine spawned pid=8120 -> ready in 7s (version=Some("2026.12.18-beta.4"))
+   -> console url ... auth=ticket (ticket mint retried through gateway warmup; no 503 leaked to the window)
+   -> window built: Stand Desktop ; tray icon built
+   window: hwnd 56561208 title "Stand Desktop" class "Tauri Window" rect 78,78,1374,937 (03-window-console-authenticated.png shows the authenticated console UI)
+   taskbar tray icon: Stand purple S visible at the right of the taskbar (03b-taskbar-tray-icon-zoom.png); also listed in the overflow flyout (04-tray-flyout-zoom.png, 6 icons, Stand S at (1642,953), flyout opened via chevron at (1718,1052)).
+
+2. Tray right-click menu (05-tray-menu.png / 05b-tray-menu-zoom.png), hover tooltip "Stand Desktop":
+   Show Stand        (1713,843)
+   Hide window       (1719,865)
+   Open data folder  (1730,887)   [present; not clicked in B2]
+   Open logs folder  (1725,909)   [present; not clicked in B2]
+   Quit Stand        (1711,940)
+
+3. Hide window (click 1719,865): window enum -> only helper hwnd 55908196 "Tao Thread Event Target" 16x16 remains, Tauri Window 56561208 gone;
+   stand-desktop 43196 (28,572 K) and java 8120 (761,360 K) still alive; :6182 still LISTENING; tray icon still shows (06-after-hide.png, 07-tray-flyout-after-hide-zoom.png).
+   (no shell log line for Hide — it is a pure window API call)
+
+4. Show Stand (re-open menu, click 1713,843): hwnd 56561208 restored, focused to foreground, console UI shown (08-after-show.png);
+   no shell log line.
+
+5. Quit Stand (click 1711,940 at T0=1797701630384 = 01:33:50): see measure-shutdown.txt
+   shell log: "quit: stopping" -> "quit: engine child stopped (graceful exit, 30869ms; grace=60s)"
+   poll: JAVA_GONE 31,106ms ; SHELL_GONE 31,349ms ; BOTH_GONE 31,349ms ; launcher APP_EXIT=0
+   10-after-quit.png: no Stand window, no Stand tray icon; cleanup-after-quit.txt: no stand-desktop.exe, no java 8120, :6182 closed, :6138 (PID 60916) still listening and /api/health 200, no .pid/.pid.meta left.
+
+6. Uninstall (see data-retained.txt / post-uninstall.txt): uninstall.exe /S exit 0 -> install dir, Start Menu "Stand Desktop.lnk" and HKCU Uninstall\Stand Desktop removed; isolated data root kept (280 files, 3,459,860 bytes).

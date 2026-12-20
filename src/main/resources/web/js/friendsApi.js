@@ -981,6 +981,29 @@ export async function getMessages(conversationId, { after = 0, before = null, li
   return filtered.slice(0, l);
 }
 
+/** GET /api/conversations/{id}/messages?around=<messageId>&before=25&after=25
+ *  媒体查看器统一索引批 P5（定稿 §5.4）：本地 social.db 窗口查询（目标 ±25 条，
+ *  一次请求到位，绕过前端 20/25 轮逐页翻）。响应 `{ messages, hasMore, found }`；
+ *  目标不在本地历史 ⇒ `found:false` + 空 messages（前端明确提示「消息不在本地历史」）。
+ *  before/after clamp 1..200。 */
+export async function getMessagesAround(conversationId, { around = '', before = 25, after = 25 } = {}) {
+  const aroundId = String(around == null ? '' : around);
+  if (!aroundId) return { messages: [], hasMore: false, found: false };
+  const b = Math.min(200, Math.max(0, Math.floor(Number(before) || 25)));
+  const a = Math.min(200, Math.max(0, Math.floor(Number(after) || 25)));
+  if (!MOCK) {
+    return req('GET', `/api/conversations/${encodeURIComponent(conversationId)}/messages?around=${encodeURIComponent(aroundId)}&before=${b}&after=${a}`);
+  }
+  await delay();
+  const m = mockStore();
+  const msgs = [...(m.messages[conversationId] || [])];
+  const idx = msgs.findIndex(x => String(x && x.id) === aroundId);
+  if (idx < 0) return { messages: [], hasMore: false, found: false };
+  const start = Math.max(0, idx - b);
+  const end = Math.min(msgs.length, idx + a + 1);
+  return { messages: msgs.slice(start, end), hasMore: start > 0, found: true };
+}
+
 /** POST /api/friends/{friendUserId}/messages {body, attachments?, clientMsgId?} →
  *  {messageId, conversationId, createdAt}
  *
@@ -1777,6 +1800,51 @@ export async function getGroupBots(groupId) {
   const m = mockStore();
   const entry = (m.groupBots && m.groupBots[groupId]) || null;
   return normalizeGroupBotRoster(entry || { bots: [], selfUserId: String(m.self.userId || '') });
+}
+
+/** POST /api/groups/{id}/bots → 成员把自己名下 Bot 申请入群（群聊 Bot 批1 既有协议；
+ *  2026-12-18 裁定：面板批按批 1 口径补前端调用面，不改协议 / 后端 / 网关）。
+ *  body = `GroupBotApplyBody`（link-server groups.rs:1248-1320）：
+ *  `{botId, displayName, intro?, avatar?, hostDeviceId?}`（只放有值的键）；
+ *  displayName 必填（缺 / 空 ⇒ 422 invalid_display_name；默认 Bot 不得继承默认名）。
+ *  成功回执 201 `{ok:true, bot: GroupBotEntry(state='pending'), selfUserId}`。
+ *  错误码族：404 group_not_found / 403 not_member / 409 bot_name_taken /
+ *  409 bot_already_in_group / 410 bot_invite_expired / 404 bot_not_found /
+ *  409 invalid_bot_state。旧服务端无此路由 ⇒ 404 / 405（或网关未就绪网络错），
+ *  调用方统一按「服务端未就绪」单点提示（见 friendGroups.openGroupSettings）。 */
+export async function applyGroupBot(groupId, payload) {
+  const body = {};
+  if (payload && typeof payload === 'object') {
+    if (payload.botId !== undefined && payload.botId !== null && String(payload.botId).trim()) body.botId = String(payload.botId).trim();
+    if (typeof payload.displayName === 'string' && payload.displayName.trim()) body.displayName = payload.displayName.trim();
+    if (typeof payload.intro === 'string' && payload.intro.trim()) body.intro = payload.intro.trim();
+    if (payload.avatar && typeof payload.avatar === 'object') body.avatar = payload.avatar;
+    if (typeof payload.hostDeviceId === 'string' && payload.hostDeviceId.trim()) body.hostDeviceId = payload.hostDeviceId.trim();
+  }
+  if (!MOCK) return req('POST', `/api/groups/${encodeURIComponent(groupId)}/bots`, body);
+  await delay();
+  const m = mockStore();
+  const selfId = String((m.self && m.self.userId) || '');
+  if (!body.botId) throw mockError('invalid_bot_id', 422);
+  if (!body.displayName) throw mockError('invalid_display_name', 422);
+  const entry = (m.groupBots[groupId] = m.groupBots[groupId] || { bots: [], pendingBots: [] });
+  const all = [...(entry.bots || []), ...(entry.pendingBots || [])];
+  if (all.some((r) => r && r.displayName === body.displayName)) throw mockError('bot_name_taken', 409);
+  if (all.some((r) => r && String(r.botId) === body.botId && String(r.ownerUserId) === selfId)) throw mockError('bot_already_in_group', 409);
+  const row = {
+    ownerUserId: selfId,
+    botId: body.botId,
+    displayName: body.displayName,
+    state: 'pending',
+    intro: body.intro || '',
+    avatar: body.avatar || null,
+    hostDeviceId: body.hostDeviceId || null,
+    hostDeviceOnline: false,
+    createdAtMs: Date.now(),
+  };
+  entry.pendingBots = Array.isArray(entry.pendingBots) ? entry.pendingBots : [];
+  entry.pendingBots.push(row);
+  return { ok: true, bot: row, selfUserId: selfId };
 }
 
 /** POST /api/groups/{id}/bots/{owner}/{botId}/approve → 两阶段第②步（GBP-SCN-003）。

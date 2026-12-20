@@ -1,0 +1,19 @@
+[1797695574] shell starting: home=D:/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home port=6181
+[1797695574] engine binary: java=C:/Program Files/Eclipse Adoptium/jdk-21.0.13.10002-hotspot/bin/java.exe jar=D:/stand/stand/target/scala-3.5.2/stand-assembly-2026.12.15-beta.1.jar
+[1797695575] decision=Launch on port 6181
+[1797695575] engine spawned pid=32220; waiting for ready
+[1797695578] engine ready pid=32220 version=Some("2026.12.15-beta.1") device=Some("DESKTOP-SPE3UDA-iso-b3f2a2f2")
+[1797695578] open url prepared: http://127.0.0.1:6181/
+[1797695579] window built: Stand Desktop
+[1797695579] tray icon built
+[1797696388] shell starting: home=D:/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home port=6181
+[1797696388] engine binary: java=C:/Program Files/Eclipse Adoptium/jdk-21.0.13.10002-hotspot/bin/java.exe jar=D:/stand/stand/target/scala-3.5.2/stand-assembly-2026.12.15-beta.1.jar
+[1797696389] decision=Launch on port 6181
+[1797696389] engine spawned pid=36940; waiting for ready
+[1797696391] engine ready pid=36940 version=Some("2026.12.15-beta.1") device=Some("DESKTOP-SPE3UDA-iso-b3f2a2f2")
+[1797696395] console url: http://127.0.0.1:6181?<redacted> auth=ticket
+[1797696395] open url prepared: http://127.0.0.1:6181?<redacted>
+[1797696395] window built: Stand Desktop
+[1797696395] tray icon built
+[1797698852] quit: stopping
+[1797698867] quit: engine child stopped

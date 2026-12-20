@@ -607,7 +607,12 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
     val flat = source.replaceAll("\\s+", " ")
     val earlyDisposition = flat.indexOf("bgCrashAccounting *> bgRestartDisposition")
     val executor = flat.indexOf("RemoteExecutor.initialize(neblinkService, dispatcher, neblinkClient)")
-    val liveDisposition = flat.indexOf("wireGroupBotInject *> bgRestartDisposition *> wireRootResume")
+    // 群机器人批 4（4a76fb3a5）把 wireGroupAskForward 插进链首：现行活链 =
+    // wireGroupBotInject *> wireGroupAskForward *> bgRestartDisposition *> wireRootResume
+    // （GatewayMain.scala:3631-3632；不变量本身未破——bgRestartDisposition 仍远在
+    // RemoteExecutor.initialize（:2492）之后、RestartRecoveryNotice（:3696/3710）之前）。
+    val liveDisposition =
+      flat.indexOf("wireGroupBotInject *> wireGroupAskForward *> bgRestartDisposition *> wireRootResume")
     val notice = flat.indexOf("RestartRecoveryNotice .notifyOnStartup")
     assertEquals(
       earlyDisposition,

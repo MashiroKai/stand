@@ -49,7 +49,13 @@ class RestApiRoutes(
   connGuard: ConnGuard = ConnGuard.disabled,
   canvasTakeover: ConsoleTakeover =
     new ConsoleTakeover((_, _) => IO.unit, nebflow.shared.NebflowLogger.forName("stand.canvas-writer")),
-  readinessPhase: Option[IO[String]] = None
+  readinessPhase: Option[IO[String]] = None,
+  /**
+   * 群聊 Bot 批4 项5（GBP-SCN-031/032）：引擎侧群 Bot 名册/激活同步循环
+   * （`GET /api/group-bots/mine`、`POST /api/group-bots/activate` 的数据面）。
+   * `None`（旧装配 / 测试）= 两个端点 404，其余路由逐字不变。
+   */
+  groupBotSync: Option[nebflow.neblink.social.GroupBotSyncCycle] = None
 ):
   private val logger = nebflow.shared.NebflowLogger.forName("stand.rest-api")
 
@@ -185,6 +191,8 @@ class RestApiRoutes(
       // imagegen 双层批（2026-10-24，调试状态）：腿②插件 MCP 的本机阻塞面——
       // 编译期 seal 门控（release 构建 = HttpRoutes.empty，零痕迹可验证）。
       (if nebflow.core.ImageGenSeal.CompiledIn then ImageGenRoutes.routes(ctx) else HttpRoutes.empty[IO]) <+>
+      // 媒体查看器统一索引（#5276）：/api/media 分页 + /api/media/{itemId} 字节流。
+      MediaRoutes.routes(ctx) <+>
       SocialRoutes.routes(ctx) <+> SecretsRoutes.routes(ctx) <+>
       // 统一 daemon 批（2026-10-29）：引擎侧 ingest 三腿（deliver/broadcast/llm，
       // token 门）——必须在感知代理腿之前（/api/perception/internal/* 与面板
@@ -199,6 +207,12 @@ class RestApiRoutes(
       // 中断/重试）+ /events 重连面。与既有 /api/update* 面互不重叠（本域前缀带
       // `/update/fleet` 字面量），全部经既有 withAuth 门、零新增凭据。
       FleetUpdateRoutes.routes(ctx) <+>
+      // 群聊 Bot 批4 项5（入群链路收口）：/api/group-bots/mine 与 /api/group-bots/activate
+      // —— `group-bots` 前缀与既有域互不重叠；未装配同步循环时 NotFound。
+      GroupBotRoutes.routes(ctx, groupBotSync) <+>
+      // 段 1 ② 壳内检查更新接口（`POST /api/update/client-check`，经既有 withAuth 门；
+      // 读统一发布清单的 `ui` / `artifacts.desktop` / `artifacts.mobile`，不代下载）。
+      UpdateCheckRoutes.routes(ctx) <+>
       // Phase 3b: the AuthAdmin face (break-glass ticket / token rotate /
       // sessions list+revoke), file-token Bearer ONLY (R1-1) — appended last:
       // its /api/auth/* paths are disjoint from every sibling above.

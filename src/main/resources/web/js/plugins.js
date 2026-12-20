@@ -145,6 +145,8 @@ import { EVENTS } from './events.js';
 import { openTab, getTabPane, hasTab, setActiveTab, isCanvasOpen, openCanvas, registerCanvasPanelButton } from './canvas.js';
 import { t } from './i18n.js';
 import { contentText } from './contentI18n.js';
+import { createUiSegmentedBar } from './uiKit.js';
+import state from './state.js';
 import { escapeHtml, statusIcon } from './utils.js';
 import { toggleHTML, setToggleState } from './toggle.js';
 import { key } from './branding.js';
@@ -207,6 +209,21 @@ let inFlightUpdatesFetch = null;
 let mountedProjectsCache = [];
 let mountedProjectsLoaded = false;
 let inFlightMountedProjectsFetch = null;
+
+// ── 面板三面（M2 T3 #5282）──────────────────────────────────────────────
+// 'installed'（已装，原行为）/ 'available'（可用）/ 'market'（市场：官网静态目录）。
+// 三个面共用 #plugins-content 与顶部 .plugins-topbar；面切换用 uiKit 的标准分段条。
+let pluginsFace = 'installed';
+let availableCache = null;
+let inFlightAvailableFetch = null;
+let marketCache = null;
+let marketErrorText = '';
+let marketQuery = '';
+let marketFace = '';
+let marketPage = 1;
+let inFlightMarketFetch = null;
+let marketRequestKey = null;
+const marketDetailCache = new Map();
 
 function invalidatePluginsCache(opts = {}) {
   pluginRegistryCache = null;
@@ -907,6 +924,542 @@ function applyPluginUpdates(content, updates) {
   });
 }
 
+// ── 三面公共壳：顶栏 + 标准分段条（M2 T3 #5282）────────────────────────────
+
+function pluginsTopbarHtml(statsHtml) {
+  return `<div class="plugins-topbar">
+      <span class="plugins-title">${esc(t('activity.plugins'))}</span>
+      ${statsHtml || ''}
+    </div>
+    <div class="plugins-face-bar" data-plugins-face-bar></div>`;
+}
+
+/** 把标准分段切换条（uiKit.createUiSegmentedBar）挂进当前页壳的面槽。 */
+function mountPluginsFaceBar(content) {
+  const slot = content.querySelector('[data-plugins-face-bar]');
+  if (!slot) return;
+  const bar = createUiSegmentedBar({
+    id: 'plugins-face-tabs',
+    className: 'plugins-face-tabs',
+    value: pluginsFace,
+    ariaLabel: t('plugins.facesLabel'),
+    items: [
+      { value: 'installed', label: t('plugins.faceInstalled') },
+      { value: 'available', label: t('plugins.faceAvailable') },
+      { value: 'market', label: t('plugins.faceMarket') },
+    ],
+    onChange: (v) => {
+      if (!v || v === pluginsFace) return;
+      pluginsFace = v;
+      renderPlugins();
+    },
+  });
+  slot.replaceChildren(bar);
+}
+
+/** listing 的本地化文本（字符串或 {zh,en} 对象）→ 当前语言文本。 */
+function localizedField(v) {
+  if (!v) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'object') {
+    const lang = String(localStorage.getItem('nebflow_locale') || document.documentElement.lang || 'zh').toLowerCase();
+    const ob = /** @type {Record<string, unknown>} */ (v);
+    const pick = (k) => (typeof ob[k] === 'string' ? String(ob[k]) : '');
+    const zh = pick('zh');
+    const en = pick('en');
+    const first = Object.values(ob).find((x) => typeof x === 'string');
+    if (lang.startsWith('en')) return en || zh || (typeof first === 'string' ? first : '');
+    return zh || en || (typeof first === 'string' ? first : '');
+  }
+  return '';
+}
+
+/** 字节数 → 人类可读（KB/MB）。 */
+function formatBytes(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v < 0) return '';
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// ── 可用面（GET /api/plugins/available）────────────────────────────────────
+
+async function fetchAvailablePlugins() {
+  if (inFlightAvailableFetch) return inFlightAvailableFetch;
+  inFlightAvailableFetch = (async () => {
+    const sid = state.activeSessionId ? String(state.activeSessionId) : '';
+    const path = sid ? `/api/plugins/available?session=${encodeURIComponent(sid)}` : '/api/plugins/available';
+    const resp = await api(path);
+    if (!resp.ok) {
+      const err = /** @type {Error & {status?: number}} */ (new Error(`HTTP ${resp.status}`));
+      err.status = resp.status;
+      throw err;
+    }
+    const data = await resp.json();
+    availableCache = data;
+    return data;
+  })();
+  try {
+    return await inFlightAvailableFetch;
+  } finally {
+    inFlightAvailableFetch = null;
+  }
+}
+
+function renderAvailableCard(entry) {
+  const name = String(entry?.name || '');
+  const desc = String(entry?.description || '');
+  const version = entry?.version ? `v${entry.version}` : '';
+  const mounted = !!entry?.mounted;
+  const mountable = !!entry?.mountable;
+  const skills = Array.isArray(entry?.skills) ? entry.skills : [];
+  const tools = entry?.tools && typeof entry.tools === 'object' ? entry.tools : {};
+  const engine = Array.isArray(tools.engine) ? tools.engine : [];
+  const mcp = Array.isArray(entry?.mcpServers) ? entry.mcpServers : [];
+  const comp = [];
+  if (engine.length) comp.push(t('plugins.availableTools', { n: engine.length }));
+  if (skills.length) comp.push(t('plugins.compositionSkills', { n: skills.length }));
+  if (mcp.length) {
+    const names = mcp.map((x) => (typeof x === 'string' ? x : String(x?.server || ''))).filter(Boolean);
+    if (names.length) comp.push(t('plugins.compositionMcp', { servers: names.join(', ') }));
+  }
+  const stateText = mounted ? t('plugins.availableMounted') : mountable ? t('plugins.availableMountable') : t('plugins.availableUnbound');
+  const displayDesc = contentText('plugin', name, 'desc', desc);
+  return `<div class="plugins-card${mounted ? ' on' : ''}" data-available-plugin="${esc(name)}">
+    <div class="plugins-card-head" data-available-item="${esc(name)}" role="button" tabindex="0" aria-expanded="false">
+      <div class="plugins-item-id">
+        ${statusIcon('puzzle', 14, 'plugins-item-icon')}
+        <span class="plugins-card-name">${esc(contentText('plugin', name, 'name', name))}</span>
+        ${version ? `<span class="plugins-card-meta">${esc(version)}</span>` : ''}
+      </div>
+      <div class="plugins-card-state">
+        <span class="plugins-state-pill${mounted ? ' on' : ''}">${esc(stateText)}</span>
+      </div>
+      <span class="plugins-item-summary">${esc(displayDesc)}</span>
+    </div>
+    <div class="plugins-item-detail" hidden>
+      ${desc ? `<div class="plugins-card-desc">${esc(displayDesc)}</div>` : ''}
+      ${entry?.useWhen ? `<div class="plugins-card-hint">${esc(t('plugins.availableUseWhen', { text: String(entry.useWhen) }))}</div>` : ''}
+      ${comp.length ? `<div class="plugins-card-composition">${comp.map((c) => `<span class="plugins-comp">${esc(c)}</span>`).join('')}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+function paintAvailableFace(content, data) {
+  const entries = (Array.isArray(data?.available) ? data.available : []).slice()
+    .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
+  const list = entries.length
+    ? entries.map(renderAvailableCard).join('')
+    : `<span class="plugins-none" data-cv-hint="empty" data-available-state="empty">${esc(t('plugins.availableEmpty'))}</span>`;
+  setHtmlTree(content, `${pluginsTopbarHtml('')}
+    <div class="plugins-section" id="plugins-section-available">
+      <div class="plugins-section-hint" data-cv-hint="page">${esc(t('plugins.availableHint'))}</div>
+      <div class="plugins-card-list"${entries.length ? ' data-available-state="normal"' : ''}>${list}</div>
+    </div>`);
+  mountPluginsFaceBar(content);
+  content.querySelectorAll('#plugins-section-available .plugins-card').forEach((card) => {
+    const row = card.querySelector('[data-available-item]');
+    if (!row) return;
+    const toggle = () => {
+      const detail = card.querySelector('.plugins-item-detail');
+      if (!detail) return;
+      const show = detail.hidden;
+      detail.hidden = !show;
+      card.classList.toggle('expanded', show);
+      row.setAttribute('aria-expanded', show ? 'true' : 'false');
+    };
+    row.addEventListener('click', toggle);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+    });
+  });
+}
+
+function renderAvailableFace(content, seq) {
+  if (availableCache) paintAvailableFace(content, availableCache);
+  else {
+    setHtmlTree(content, `${pluginsTopbarHtml('')}
+      <div class="plugins-loading" data-cv-hint="loading" data-available-state="loading">${esc(t('plugins.loading'))}</div>`);
+    mountPluginsFaceBar(content);
+  }
+  fetchAvailablePlugins().then((data) => {
+    if (!content.isConnected || seq !== pluginsRenderSeq || pluginsFace !== 'available') return;
+    paintAvailableFace(content, data);
+  }).catch((err) => {
+    if (!content.isConnected || seq !== pluginsRenderSeq || pluginsFace !== 'available') return;
+    availableCache = null;
+    setHtmlTree(content, `${pluginsTopbarHtml('')}
+      <div class="plugins-section" data-available-state="error">
+        <div class="plugins-card-hint blocked" role="alert">${esc(t('plugins.availableFailed', { error: String(err?.message || err) }))}</div>
+        <button type="button" class="cfg-btn plugins-market-retry" data-available-retry>${esc(t('plugins.retry'))}</button>
+      </div>`);
+    mountPluginsFaceBar(content);
+    content.querySelector('[data-available-retry]')?.addEventListener('click', () => renderPlugins());
+  });
+}
+
+// ── 市场面（GET /api/plugins/hub*）─────────────────────────────────────────
+
+async function fetchMarket() {
+  const params = new URLSearchParams();
+  if (marketQuery.trim()) params.set('q', marketQuery.trim());
+  if (marketFace) params.set('face', marketFace);
+  if (marketPage > 1) params.set('page', String(marketPage));
+  const qs = params.toString();
+  const path = `/api/plugins/hub${qs ? `?${qs}` : ''}`;
+  if (inFlightMarketFetch && marketRequestKey === path) return inFlightMarketFetch;
+  marketRequestKey = path;
+  inFlightMarketFetch = (async () => {
+    const resp = await api(path);
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok || (body && body.error && !Array.isArray(body.plugins))) {
+      throw new Error(String(body?.error || `HTTP ${resp.status}`));
+    }
+    marketCache = body;
+    marketErrorText = '';
+    return body;
+  })();
+  try {
+    return await inFlightMarketFetch;
+  } finally {
+    inFlightMarketFetch = null;
+    marketRequestKey = null;
+  }
+}
+
+async function fetchMarketDetail(id, refresh = false) {
+  if (!refresh && marketDetailCache.has(id)) return marketDetailCache.get(id);
+  const resp = await api(`/api/plugins/hub/${encodeURIComponent(id)}${refresh ? '?refresh=1' : ''}`);
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok || body?.error) throw new Error(String(body?.error || `HTTP ${resp.status}`));
+  marketDetailCache.set(id, body);
+  return body;
+}
+
+function marketToolsHtml() {
+  return `<div class="plugins-market-tools" data-market-tools>
+      <input type="search" class="cfg-input plugins-market-search" data-market-query
+        value="${esc(marketQuery)}" placeholder="${esc(t('plugins.marketSearchPlaceholder'))}"
+        aria-label="${esc(t('plugins.marketSearchPlaceholder'))}" autocomplete="off" spellcheck="false">
+      <div class="plugins-market-face-filter" data-market-face-bar></div>
+    </div>
+    <div class="plugins-market-results" data-market-results></div>`;
+}
+
+function marketStateHtml(state, errMsg) {
+  if (state === 'loading') {
+    return `<div class="plugins-loading" data-cv-hint="loading" data-market-state="loading">${esc(t('plugins.loading'))}</div>`;
+  }
+  if (state === 'empty') {
+    return `<div class="plugins-section" data-market-state="empty">
+      <span class="plugins-none" data-cv-hint="empty">${esc(t('plugins.marketEmpty'))}</span>
+    </div>`;
+  }
+  return `<div class="plugins-section plugins-market-error" data-market-state="error">
+      <div class="plugins-card-hint blocked" role="alert">${esc(t('plugins.marketFailed'))}</div>
+      <button type="button" class="cfg-btn plugins-market-retry" data-market-retry>${esc(t('plugins.retry'))}</button>
+    </div>`;
+}
+
+function renderMarketCard(entry) {
+  const id = String(entry?.id || '');
+  const title = String(entry?.title || '') || id;
+  const summary = String(entry?.summary || '');
+  const latest = entry?.latest ? `v${entry.latest}` : '';
+  const installed = entry?.installed && typeof entry.installed === 'object' ? entry.installed : null;
+  const updateAvailable = !!(installed && installed.updateAvailable);
+  const compatible = entry?.compatible !== false;
+  const stateText = installed
+    ? (updateAvailable ? t('plugins.marketUpdatable') : t('plugins.marketInstalled'))
+    : t('plugins.marketNotInstalled');
+  const actionHtml = installed
+    ? (updateAvailable
+      ? `<button type="button" class="cfg-btn cfg-btn-primary plugins-market-install" data-market-update="${esc(id)}">${esc(t('plugins.sourceUpdate'))}</button>`
+      : `<button type="button" class="cfg-btn plugins-market-install" disabled>${esc(t('plugins.marketInstalled'))}</button>`)
+    : `<button type="button" class="cfg-btn cfg-btn-primary plugins-market-install" data-market-install="${esc(id)}"${compatible ? '' : ' disabled'}>${esc(t('plugins.marketInstall'))}</button>`;
+  const metas = [];
+  if (latest) metas.push(latest);
+  metas.push(id);
+  return `<div class="plugins-card market${installed ? ' on' : ''}" data-market-plugin="${esc(id)}" data-market-title="${esc(title)}">
+    <div class="plugins-card-head" data-market-item="${esc(id)}" role="button" tabindex="0" aria-expanded="false">
+      <div class="plugins-item-id">
+        ${statusIcon('puzzle', 14, 'plugins-item-icon')}
+        <span class="plugins-card-name">${esc(title)}</span>
+        <span class="plugins-card-meta">${esc(metas.join(' · '))}</span>
+      </div>
+      <div class="plugins-card-state">
+        <span class="plugins-state-pill${installed ? ' on' : ''}">${esc(stateText)}</span>
+        ${ITEM_CHEVRON_SVG}
+      </div>
+      <span class="plugins-item-summary">${esc(summary)}</span>
+    </div>
+    <div class="plugins-item-detail" hidden>
+      <div class="plugins-market-detail" data-market-detail-body></div>
+      <div class="plugins-item-actions">
+        ${actionHtml}
+      </div>
+    </div>
+  </div>`;
+}
+
+function marketDetailHtml(detail) {
+  const listing = detail?.listing && typeof detail.listing === 'object' ? detail.listing : {};
+  const title = localizedField(listing.title);
+  const summary = localizedField(listing.summary);
+  const desc = localizedField(listing.description) || summary;
+  const publisher = listing.publisher && typeof listing.publisher === 'object' ? listing.publisher : null;
+  const pubName = publisher ? String(publisher.displayName || publisher.id || '') : '';
+  const pubClass = publisher ? String(publisher.class || '') : '';
+  const pubLabel = pubClass === 'official' ? t('plugins.marketOfficial') : pubClass ? t('plugins.marketCommunity') : '';
+  const license = listing.license ? String(listing.license) : '';
+  const size = listing.sizeBytes != null ? formatBytes(listing.sizeBytes) : '';
+  const minEngine = listing.minEngine ? String(listing.minEngine) : '';
+  const tags = Array.isArray(listing.tags) ? listing.tags.map(String) : [];
+  const perms = (Array.isArray(listing.permissionsSummary) ? listing.permissionsSummary : [])
+    .map(String)
+    .map((p) => (VIEWER_PERM_LABEL_KEYS[p] ? t(VIEWER_PERM_LABEL_KEYS[p]) : p));
+  const thirdParty = Array.isArray(listing.thirdParty) ? listing.thirdParty : [];
+  const versions = Array.isArray(detail?.versions) ? detail.versions : [];
+  const rows = [];
+  if (pubName) rows.push(`<div class="plugins-market-field"><span class="plugins-market-field-label">${esc(t('plugins.marketPublisher'))}</span><span>${esc(pubName)}${pubLabel ? ` · ${esc(pubLabel)}` : ''}</span></div>`);
+  if (license) rows.push(`<div class="plugins-market-field"><span class="plugins-market-field-label">${esc(t('plugins.marketLicense'))}</span><span>${esc(license)}</span></div>`);
+  if (size) rows.push(`<div class="plugins-market-field"><span class="plugins-market-field-label">${esc(t('plugins.marketSize'))}</span><span>${esc(size)}</span></div>`);
+  if (minEngine) rows.push(`<div class="plugins-market-field"><span class="plugins-market-field-label">${esc(t('plugins.marketMinEngine'))}</span><span>${esc(minEngine)}</span></div>`);
+  if (tags.length) rows.push(`<div class="plugins-market-field"><span class="plugins-market-field-label">${esc(t('plugins.marketTags'))}</span><span>${esc(tags.join(' · '))}</span></div>`);
+  if (perms.length) rows.push(`<div class="plugins-market-field"><span class="plugins-market-field-label">${esc(t('plugins.marketPermissions'))}</span><span>${esc(perms.join(' · '))}</span></div>`);
+  if (thirdParty.length) {
+    const names = thirdParty.map((x) => (typeof x === 'string' ? x : String(x?.name || x?.id || ''))).filter(Boolean);
+    rows.push(`<div class="plugins-market-field"><span class="plugins-market-field-label">${esc(t('plugins.marketThirdParty'))}</span><span>${esc(names.join(' · ') || t('plugins.marketThirdParty'))}</span></div>`);
+  }
+  const versionRows = versions.map((v) => {
+    const ver = String(v?.version || '');
+    const at = v?.publishedAt ? String(v.publishedAt).slice(0, 10) : '';
+    const req = v?.requires || {};
+    const me = req?.minEngine ? String(req.minEngine) : '';
+    const bits = [at, me ? `${t('plugins.marketMinEngine')} ${me}` : ''].filter(Boolean).join(' · ');
+    return `<div class="plugins-market-version"><span class="plugins-market-version-num">v${esc(ver)}</span>${bits ? `<span class="plugins-market-version-meta">${esc(bits)}</span>` : ''}</div>`;
+  }).join('');
+  return `<div class="plugins-card-desc">${esc(desc || t('plugins.marketNoDescription'))}</div>
+    ${title && title !== summary ? '' : ''}
+    ${rows.length ? `<div class="plugins-market-fields">${rows.join('')}</div>` : ''}
+    ${versionRows ? `<div class="plugins-market-versions"><div class="plugins-market-field-label">${esc(t('plugins.marketVersions'))}</div>${versionRows}</div>` : ''}`;
+}
+
+function paintMarketResults(content, data) {
+  const resultsEl = /** @type {HTMLElement | null} */ (content.querySelector('[data-market-results]'));
+  if (!resultsEl) return;
+  const entries = Array.isArray(data?.plugins) ? data.plugins : [];
+  if (!entries.length) {
+    setHtmlTree(resultsEl, marketStateHtml('empty'));
+    return;
+  }
+  const total = Number(data?.total ?? entries.length);
+  const page = Number(data?.page ?? 1);
+  const totalPages = Number(data?.totalPages ?? 1);
+  const meta = `<div class="plugins-market-meta" data-cv-hint="foot">${esc(t('plugins.marketCount', { n: total }))}</div>`;
+  const pager = totalPages > 1
+    ? `<div class="plugins-market-pager ds-btn-row">
+        <button type="button" class="cfg-btn" data-market-page="${Math.max(1, page - 1)}"${page <= 1 ? ' disabled' : ''}>${esc(t('plugins.prevPage'))}</button>
+        <span class="plugins-market-page-info">${esc(t('plugins.pageOf', { page, total: totalPages }))}</span>
+        <button type="button" class="cfg-btn" data-market-page="${Math.min(totalPages, page + 1)}"${page >= totalPages ? ' disabled' : ''}>${esc(t('plugins.nextPage'))}</button>
+      </div>`
+    : '';
+  setHtmlTree(resultsEl, `${meta}<div class="plugins-card-list" data-market-state="normal">${entries.map(renderMarketCard).join('')}</div>${pager}`);
+}
+
+async function ensureMarketDetail(card) {
+  const id = card.getAttribute('data-market-plugin') || '';
+  const holder = /** @type {HTMLElement | null} */ (card.querySelector('[data-market-detail-body]'));
+  if (!id || !holder) return;
+  if (holder.getAttribute('data-detail-loaded') === 'true') return;
+  if (holder.getAttribute('data-detail-loading') === 'true') return;
+  holder.setAttribute('data-detail-loading', 'true');
+  setHtmlTree(holder, `<div class="plugins-market-detail-hint" data-cv-hint="loading">${esc(t('plugins.marketDetailLoading'))}</div>`);
+  try {
+    const detail = await fetchMarketDetail(id);
+    holder.setAttribute('data-detail-loaded', 'true');
+    setHtmlTree(holder, marketDetailHtml(detail));
+  } catch (e) {
+    setHtmlTree(holder, `<div class="plugins-card-hint blocked" role="alert">${esc(t('plugins.marketDetailFailed'))}</div>
+      <button type="button" class="cfg-btn" data-market-detail-retry="${esc(id)}">${esc(t('plugins.retry'))}</button>`);
+  } finally {
+    holder.removeAttribute('data-detail-loading');
+  }
+}
+
+async function installMarketPlugin(id, btn) {
+  if (!id) return;
+  btn.disabled = true;
+  try {
+    const resp = await api(`/api/plugins/hub/${encodeURIComponent(id)}/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok || body.error) throw new Error(String(body.error || `HTTP ${resp.status}`));
+    invalidatePluginsCache({ updates: true });
+    availableCache = null;
+    marketDetailCache.delete(id);
+    marketCache = null;
+    const card = btn.closest('[data-market-plugin]');
+    const name = card?.getAttribute('data-market-title') || id;
+    window.__showToast?.(t('plugins.marketInstalledToast', { name }), 'success');
+    renderPlugins();
+  } catch (e) {
+    btn.disabled = false;
+    const raw = String(e?.message || e || '');
+    const key = raw.includes('HUB_DIGEST_MISMATCH') ? 'plugins.marketInstallUnverified'
+      : raw.includes('HUB_VERSION_NOT_FOUND') ? 'plugins.marketVersionGone'
+      : 'plugins.marketInstallFailed';
+    window.__showToast?.(t(key), 'error');
+  }
+}
+
+async function updateMarketPlugin(id, btn) {
+  if (!id) return;
+  btn.disabled = true;
+  marketCache = null;
+  marketDetailCache.delete(id);
+  await runPluginUpdate(id); // 既有源更新链：toast + 成功后重渲（当前 = 市场面）
+}
+
+function reloadMarketResults(content, seq, showLoading) {
+  const resultsEl = /** @type {HTMLElement | null} */ (content.querySelector('[data-market-results]'));
+  if (!resultsEl) return;
+  if (showLoading) setHtmlTree(resultsEl, marketStateHtml('loading'));
+  fetchMarket().then((data) => {
+    if (!content.isConnected || seq !== pluginsRenderSeq || pluginsFace !== 'market') return;
+    paintMarketResults(content, data);
+  }).catch((err) => {
+    if (!content.isConnected || seq !== pluginsRenderSeq || pluginsFace !== 'market') return;
+    marketCache = null;
+    marketErrorText = String(err?.message || err);
+    const target = /** @type {HTMLElement | null} */ (content.querySelector('[data-market-results]'));
+    if (target) setHtmlTree(target, marketStateHtml('error', marketErrorText));
+  });
+}
+
+const boundMarketTools = new WeakSet();
+
+function mountMarketTools(content, seq) {
+  const slot = content.querySelector('[data-market-face-bar]');
+  if (slot) {
+    const bar = createUiSegmentedBar({
+      id: 'plugins-market-face',
+      className: 'plugins-market-face',
+      inline: true,
+      compact: true,
+      value: marketFace || 'all',
+      ariaLabel: t('plugins.marketFaceLabel'),
+      items: [
+        { value: 'all', label: t('plugins.marketFaceAll') },
+        { value: 'agent', label: t('plugins.kindAgent') },
+        { value: 'canvas', label: t('plugins.kindCanvas') },
+      ],
+      onChange: (v) => {
+        marketFace = v === 'all' ? '' : v;
+        marketPage = 1;
+        reloadMarketResults(content, pluginsRenderSeq, true);
+      },
+    });
+    slot.replaceChildren(bar);
+  }
+  const input = /** @type {HTMLInputElement | null} */ (content.querySelector('[data-market-query]'));
+  if (input) {
+    let timer = null;
+    input.addEventListener('input', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        marketQuery = String(input.value || '');
+        marketPage = 1;
+        reloadMarketResults(content, pluginsRenderSeq, true);
+      }, 250);
+    });
+  }
+  const toolsEl = content.querySelector('[data-market-tools]');
+  if (toolsEl && !boundMarketTools.has(toolsEl)) {
+    boundMarketTools.add(toolsEl);
+  }
+  const resultsHost = content;
+  if (resultsHost && !boundMarketTools.has(resultsHost)) {
+    boundMarketTools.add(resultsHost);
+    resultsHost.addEventListener('click', (e) => {
+      const target = /** @type {HTMLElement} */ (e.target);
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('[data-market-retry]')) {
+        reloadMarketResults(resultsHost, pluginsRenderSeq, true);
+        return;
+      }
+      const installBtn = /** @type {HTMLButtonElement | null} */ (target.closest('[data-market-install]'));
+      if (installBtn) {
+        e.stopPropagation();
+        installMarketPlugin(installBtn.getAttribute('data-market-install') || '', installBtn);
+        return;
+      }
+      const updateBtn = /** @type {HTMLButtonElement | null} */ (target.closest('[data-market-update]'));
+      if (updateBtn) {
+        e.stopPropagation();
+        updateMarketPlugin(updateBtn.getAttribute('data-market-update') || '', updateBtn);
+        return;
+      }
+      const detailRetry = /** @type {HTMLElement | null} */ (target.closest('[data-market-detail-retry]'));
+      if (detailRetry) {
+        e.stopPropagation();
+        const id = detailRetry.getAttribute('data-market-detail-retry') || '';
+        const card = detailRetry.closest('.plugins-card');
+        const holder = card ? /** @type {HTMLElement | null} */ (card.querySelector('[data-market-detail-body]')) : null;
+        if (holder) holder.setAttribute('data-detail-loaded', 'false');
+        marketDetailCache.delete(id);
+        if (card) ensureMarketDetail(/** @type {HTMLElement} */ (card));
+        return;
+      }
+      const pager = /** @type {HTMLButtonElement | null} */ (target.closest('[data-market-page]'));
+      if (pager) {
+        const next = Number(pager.getAttribute('data-market-page') || '1');
+        if (!Number.isFinite(next) || next === marketPage) return;
+        marketPage = next;
+        reloadMarketResults(resultsHost, pluginsRenderSeq, true);
+        return;
+      }
+      const item = /** @type {HTMLElement | null} */ (target.closest('[data-market-item]'));
+      if (item) {
+        const card = item.closest('.plugins-card');
+        const detail = /** @type {HTMLElement | null} */ (card ? card.querySelector('.plugins-item-detail') : null);
+        if (!card || !detail) return;
+        const show = detail.hidden;
+        detail.hidden = !show;
+        card.classList.toggle('expanded', show);
+        item.setAttribute('aria-expanded', show ? 'true' : 'false');
+        if (show) ensureMarketDetail(/** @type {HTMLElement} */ (card));
+      }
+    });
+    resultsHost.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const target = /** @type {HTMLElement} */ (e.target);
+      const item = target && typeof target.closest === 'function' ? /** @type {HTMLElement | null} */ (target.closest('[data-market-item]')) : null;
+      if (!item) return;
+      e.preventDefault();
+      item.click();
+    });
+  }
+}
+
+function renderMarketFace(content, seq) {
+  setHtmlTree(content, `${pluginsTopbarHtml('')}${marketToolsHtml()}`);
+  mountPluginsFaceBar(content);
+  mountMarketTools(content, seq);
+  const resultsEl = /** @type {HTMLElement | null} */ (content.querySelector('[data-market-results]'));
+  if (marketCache) {
+    paintMarketResults(content, marketCache);
+    reloadMarketResults(content, seq, false);
+  } else {
+    if (resultsEl) setHtmlTree(resultsEl, marketStateHtml('loading'));
+    reloadMarketResults(content, seq, false);
+  }
+}
+
 function renderPluginsFromData(content, registry, updates, mountedProjects) {
   const plugins = (registry.plugins || []).slice().sort((a, b) => a.name.localeCompare(b.name));
   const rejected = (registry.rejected || []).slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -922,10 +1475,7 @@ function renderPluginsFromData(content, registry, updates, mountedProjects) {
     </div>`;
 
   setHtmlTree(content, `
-    <div class="plugins-topbar">
-      <span class="plugins-title">${esc(t('activity.plugins'))}</span>
-      ${topStatsHtml(plugins)}
-    </div>
+    ${pluginsTopbarHtml(topStatsHtml(plugins))}
     ${listHtml}
     <button type="button" class="stand-fab g2-fab plugins-add-fab" data-plugins-add aria-label="${esc(t('plugins.addTitle'))}" title="${esc(t('plugins.addTitle'))}">${createPlusIcon().outerHTML}</button>
     <div class="cfg-modal-overlay plugins-add-overlay" data-plugins-add-dialog hidden role="dialog" aria-modal="true" aria-label="${esc(t('plugins.addTitle'))}">
@@ -953,15 +1503,29 @@ function renderPluginsFromData(content, registry, updates, mountedProjects) {
     </div>`);
 
   content.dataset.pluginsRenderSig = pluginsRenderSignature(registry, mountedProjects);
+  mountPluginsFaceBar(content);
   bindPluginsEvents(content);
   bindInstallLinks(content);
 }
 
-/** Render the whole page into the Plugins tab pane (SWR + non-blocking updates). */
+/** Render the active face into the Plugins tab pane (已装 / 可用 / 市场). */
 export function renderPlugins() {
   const content = pluginsContentEl();
   if (!content) return;
   const seq = ++pluginsRenderSeq;
+  if (pluginsFace === 'market') {
+    renderMarketFace(content, seq);
+    return;
+  }
+  if (pluginsFace === 'available') {
+    renderAvailableFace(content, seq);
+    return;
+  }
+  renderInstalledFace(content, seq);
+}
+
+/** 已装面（原行为）：SWR 列表 + 6s 轮询 + 源更新面。 */
+function renderInstalledFace(content, seq) {
   const hasCached = !!pluginRegistryCache;
   const cachedUpdates = pluginUpdatesCache?.data || { sources: [], updatable: 0 };
 
@@ -969,7 +1533,9 @@ export function renderPlugins() {
     // SWR 热开：有内存缓存时 0ms 立即渲染，绝不回退到 loading 占位。
     renderPluginsFromData(content, pluginRegistryCache, cachedUpdates, mountedProjectsCache);
   } else {
-    setHtmlTree(content, `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loading'))}</div>`);
+    setHtmlTree(content, `${pluginsTopbarHtml('')}
+      <div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loading'))}</div>`);
+    mountPluginsFaceBar(content);
   }
 
   // 异步后台拉取更新面（不阻塞主列表渲染）
@@ -1012,14 +1578,13 @@ export function renderPlugins() {
  *  只**复用**既有 `fm-*` 类：零新 class 形态、零新 token、零新色值。 */
 function renderAuthRequired(content) {
   setHtmlTree(content, `
-    <div class="plugins-topbar">
-      <span class="plugins-title">${esc(t('activity.plugins'))}</span>
-    </div>
+    ${pluginsTopbarHtml('')}
     <div class="plugins-section">
       <div class="fm-result-card fm-search-error" role="alert" data-plugins-auth-card>
         <div class="fm-empty" data-cv-hint="empty">${esc(t('plugins.authRequired'))}</div>
       </div>
     </div>`);
+  mountPluginsFaceBar(content);
 }
 
 /** The per-card dispatch-toggle view（单 toggle 定版 2026-10-29）：详情区 actions 行
@@ -1511,6 +2076,7 @@ function pluginsPanelActive() {
 
 async function pluginsPollTick() {
   if (!pluginsPanelActive()) return;
+  if (pluginsFace !== 'installed') return; // 只有已装面需要 6s 收敛；市场/可用面由用户动作驱动
   try {
     const registry = await fetchPluginRegistry();
     if (!pluginsPanelActive()) return; // tab closed mid-flight

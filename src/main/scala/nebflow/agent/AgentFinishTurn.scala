@@ -763,8 +763,8 @@ private[agent] object AgentFinishTurn:
    *     该回合的 replyTo = None；
    *   - 上一回合收尾时 `owedCompletion` 已清（`owedAfter = if subagentsInFlight then
    *     含 else Nil`）⇒ 债也为空。两者皆空 ⇒ `completionTargets.traverse_` 是零次发信。
-   * ⇒ BackoffSupervisor 收不到 `AgentEvent.Completed`，`DelegateTerminal.onCompleted`
-   * （终态判据本体）从不运行：不判词、不停靠、不提醒、不投父——会话就这么挂在 Idle，
+   * ⇒ BackoffSupervisor 收不到 `AgentEvent.Completed`，终态清理与父回执均不运行：
+   * 会话挂在 Idle，
    * 每次 base-moved 再唤醒一轮，永不收敛（实测 `delegate-nebflow-b657f259` 15:18/15:25/
    * 15:30 三个回合收尾后 `terminal-verdict` 零行）。
    *

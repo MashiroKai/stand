@@ -124,6 +124,35 @@ class FinishToolSpec extends FunSuite:
     assertEquals(artRequired, Some(List("path")))
   }
 
+  test("A2 structured standby waits: parse, JSON roundtrip and schema field types") {
+    val input = Json.obj(
+      "status" -> "waiting".asJson,
+      "summary" -> "等 root 审批".asJson,
+      "waitFor" -> "  root approval  ".asJson,
+      "waitUntil" -> Json.fromLong(1_700_000_000_000L)
+    )
+    val payload = FinishTool.parse(input.asObject.get).getOrElse(fail("must parse"))
+    assertEquals(payload.waitFor, Some("root approval"))
+    assertEquals(payload.waitUntil, Some(1_700_000_000_000L))
+    assertEquals(FinishPayload.fromJson(payload.toJson), Right(payload))
+    def fieldType(name: String): Option[String] = FinishTool
+      .inputSchema("properties")
+      .flatMap(_.asObject)
+      .flatMap(_(name))
+      .flatMap(_.asObject)
+      .flatMap(_("type"))
+      .flatMap(_.asString)
+    assertEquals(fieldType("waitFor"), Some("string"))
+    assertEquals(fieldType("waitUntil"), Some("integer"))
+  }
+
+  test("A8 waiting docs promise a standby receipt and no engine-restart revival") {
+    assert(FinishTool.description.contains("one-time standby receipt"))
+    assert(FinishTool.description.contains("does NOT resume a pure standby"))
+    assert(FinishTool.description.contains("ONLY wake leg is a Mail"))
+    assert(!FinishTool.description.contains("an engine restart can wake"))
+  }
+
   // ── A8 waiting 闸门 ────────────────────────────────────────────────────
 
   test("A8 Finish(waiting) 在有在飞后台任务时被拒（ToolError 点名数量 + bgwait），状态未被消费") {

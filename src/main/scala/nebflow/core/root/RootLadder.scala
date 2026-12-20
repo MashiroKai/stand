@@ -16,13 +16,17 @@ import nebflow.shared.PathUtil
  * == 三条不可动的总则（契约 §0）==
  *  1. 无 `layout.json` 的平铺根，一切字节不变；
  *  2. 进程级单值、禁热切 —— 登录成功后写指针 + 重启进程，进程内不二次换根；
- *  3. 机器层先于账号层可写 —— 定根 / 日志 / pid / 单实例门全走机器层。
+ *  3. 机器层先于账号层可写 —— 定根 / 布局物（layout.json / active-account） / 生命周期日志
+ *     （安装、自启日志）走机器层；`.pid` / `.pid.meta` 台账与运行日志按**有效根**（P0 根归一化，
+ *     2026-12-19：账号档 = 账号根、平铺档 = 机器根），单实例门按有效根判。
  *
  * [[resolve]] 是**纯读**（只做存在性探测 + 指针/标记的内容读，零写盘），生产面由
  * [[nebflow.shared.PathUtil]] 在进程定根时调用**一次**；[[current]] 是那个定案值的快照。
+ * `--home <账号根>` 入口由 Main 先归一化机器根为宿主根并经
+ * `PathUtil.setMachineRootAndAccount` 显式钉定（P0），不依赖这里的第 0 档重探盘。
  */
 sealed trait RootLayer:
-  /** 机器层根（全机共享：`bin/`、生命周期 `logs/`、`.pid`、`daemons*.json`、`layout.json`）。 */
+  /** 机器层根（全机共享：`bin/`、生命周期 `logs/`、`daemons*.json`、`layout.json`、`device.json` 分槽表）。 */
   def machineRoot: os.Path
 
   /** 有效根 —— 一切「账号内容」面的落盘基准（今日 `PathUtil.dataRoot` 的语义）。 */

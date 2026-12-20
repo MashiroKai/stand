@@ -153,6 +153,43 @@ class UpdateJobInstanceOwnershipSpec extends FunSuite:
     finally os.remove.all(root)
   }
 
+  test(
+    "req1 (P0): account root reads .pid/.pid.meta from the effective root (account root), never the host root's ledger"
+  ) {
+    val host = tmpRoot("ownership-acct-")
+    try
+      val acct = host / "accounts" / "acct-a"
+      os.makeDir.all(acct)
+      // 宿主机器根上是另一个账号的台账；账号根上才是本有效根的台账
+      os.write.over(host / ".pid", "777")
+      os.write.over(host / ".pid.meta", """{"pid":777}""")
+      os.write.over(acct / ".pid", "555")
+      val probe = InstanceRegistration.Probe(
+        readPid = InstanceRegistration.readPidFile,
+        readMetaPid = InstanceRegistration.readMetaPidFile,
+        readLockPid = _ => None,
+        readConfigPort = _ => Some(62100),
+        isAlive = p => p == 555L || p == 556L || p == 777L,
+        isStandEngine = _ => false,
+        cmdLine = _ => None,
+        listeningPorts = _ => Nil
+      )
+      val res = InstanceRegistration.resolve(host, acct, Map.empty, probe).getOrElse(fail("must resolve"))
+      assertEquals(res.pid, Some(555L), "必须读有效根（账号根）的 .pid，不得读宿主根别人的台账")
+      assertEquals(res.pidSource, Some(".pid"))
+      assertEquals(res.machineRoot, host, "归属报告仍保留机器根")
+      assertEquals(res.dataRoot, acct)
+      assertEquals(res.port, 62100)
+
+      // .pid 缺失时，.pid.meta 回落同样按有效根读
+      os.remove(acct / ".pid")
+      os.write.over(acct / ".pid.meta", """{"pid":556}""")
+      val res2 = InstanceRegistration.resolve(host, acct, Map.empty, probe).getOrElse(fail("must resolve meta"))
+      assertEquals(res2.pid, Some(556L))
+      assertEquals(res2.pidSource, Some(".pid.meta"))
+    finally os.remove.all(host)
+  }
+
   test("req1: a registered pid whose command line proves another home is never adopted for this root's port") {
     val root = tmpRoot("ownership-otherhome-")
     try

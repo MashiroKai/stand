@@ -124,18 +124,27 @@ class GenerateImageToolSpec extends munit.FunSuite:
         val name = item.get[String]("name").toOption.get
         assert(name.startsWith("img-") && name.endsWith(".png"), s"unexpected name: $name")
         assertEquals(item.get[String]("ext").toOption, Some("png"))
-        assert(path.startsWith((tmp / "imagegen").toString), s"image must land under the temp dataRoot: $path")
+        assert(
+          path.startsWith((tmp / "uploads" / "sess-genimg").toString),
+          s"P4 stable path must land under uploads/<sid>: $path"
+        )
         assert(os.exists(os.Path(path, os.pwd)), s"saved image missing at $path")
         assertEquals(os.read.bytes(os.Path(path, os.pwd)).toList, PngBytes.toList)
+        // 原 imagegen/ 文件保留不删
+        val orig = tmp / "imagegen" / name
+        assert(os.exists(orig), s"original imagegen file must be kept: $orig")
+        assertEquals(os.read.bytes(orig).toList, PngBytes.toList)
+        // mediaId 加性字段：稳定路径对应的统一索引 itemId
+        val mediaId = item.get[String]("mediaId").toOption
+        assert(mediaId.exists(_.startsWith("mi_")), s"expected mediaId on image item, got $mediaId")
 
         // T3a：成功面零 WS 帧（imagegenUpdate 推送腿退役）。
         assertEquals(frames.get(), Nil, "blocking success must not push any WS frame")
         // T3b：台账翻转 Completed（REST 查询腿仍在消费）。
-        val jobId = name.stripSuffix(".png")
-        val job = ImageGenJobs.get(jobId)
+        val job = ImageGenJobs.snapshot.find(j => j.sessionId.contains("sess-genimg"))
         assert(
-          job.isDefined && job.get.status == ImageGenJobs.Status.Completed && job.get.path.contains(path),
-          s"ledger must flip to Completed with path, got $job"
+          job.exists(j => j.status == ImageGenJobs.Status.Completed && j.path.contains(path)),
+          s"ledger must flip to Completed with stable path, got $job"
         )
       }
     }

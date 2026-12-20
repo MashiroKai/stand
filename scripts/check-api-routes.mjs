@@ -78,21 +78,6 @@ const EXTERNAL = [
     reason: '同上：portal 宿主的控制台票据铸造面',
     evidence: 'web/js/cardwinDirect.js:121、web/js/ws.js:700',
   },
-  {
-    path: '/api/groups/:/bots',
-    reason: 'neblink(link-server)宿主的群 Bot 名册面（批1 交付于 D:\\stand\\link-server，本网关不装 link-server）；404 ⇒ 前端 neblinkOff 降级',
-    evidence: 'web/js/friendsApi.js:1739（getGroupBots GET）、openspec/changes/group-bot/tasks.md 批1（link-server feat/group-bot-server-20261214 @ 613e217）',
-  },
-  {
-    path: '/api/groups/:/bots/:/:/approve',
-    reason: 'neblink(link-server)宿主的群 Bot 两阶段批准第②步',
-    evidence: 'web/js/friendsApi.js:1751（approveGroupBot POST）、openspec/changes/group-bot/tasks.md 批1 两阶段 API 条',
-  },
-  {
-    path: '/api/groups/:/bots/:/:',
-    reason: 'neblink(link-server)宿主的群 Bot 移出面（DELETE；state=removed + bot_removed 事件由服务端落账）',
-    evidence: 'web/js/friendsApi.js:1768（removeGroupBot DELETE）、openspec/changes/group-bot/tasks.md 批1 两阶段 API 条',
-  },
 ];
 
 /** `CRITICAL`：关键路由白名单（精确 method + path 段形态；`:` = 通配段）。
@@ -137,6 +122,9 @@ const CRITICAL = [
   // （前端徽标读它）。先注册后端、前端随后消费 ⇒ 本条是「徽标腿不会因后端掉路由
   // 而静默空白」的第二道保险。
   ['GET', '/api/profile/sync-status'],
+  // 段 1 ② 壳内检查更新接口（三条车道契约：`POST /api/update/client-check`，经既有
+  // withAuth 门；壳工程在段 2 消费）。进白名单 = 路由消失即红，不新增豁免。
+  ['POST', '/api/update/client-check'],
 ];
 
 // ── 工具 ───────────────────────────────────────────────────────────

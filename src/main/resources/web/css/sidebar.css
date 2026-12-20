@@ -2306,7 +2306,10 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
   scrollbar-color: var(--color-frame-border) transparent;
 }
 #plugins-content > .plugins-section,
-#plugins-content .plugins-topbar {
+#plugins-content .plugins-topbar,
+#plugins-content .plugins-face-bar,
+#plugins-content .plugins-market-tools,
+#plugins-content .plugins-market-results {
   max-width: 720px;
   margin-left: auto;
   margin-right: auto;
@@ -2395,6 +2398,89 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   color: var(--cv-hint-color);
   font-style: normal;
 }
+
+/* ── 三面切换 + 可用面 + 市场面（M2 T3 #5282）──────────────────────────────
+   面切换条 = uiKit 标准分段条（createUiSegmentedBar，本区块只提供容器布局，不改
+   组件外观）；市场/可用卡片复用 .plugins-card 家族，不另造卡片族；全部色/距走
+   既有 token（零裸色值；提示文字走 canvasHint 三字档令牌）。 */
+.plugins-face-bar { margin-bottom: var(--ds-space-stack-gap); }
+.plugins-face-tabs { width: 100%; }
+.plugins-market-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-bottom: var(--ds-space-3);
+}
+.plugins-market-search { flex: 1 1 220px; min-width: 0; }
+.plugins-market-face-filter { flex: 0 0 auto; max-width: 100%; overflow-x: auto; }
+.plugins-market-meta {
+  font-size: var(--cv-hint-fs-m);
+  font-weight: var(--cv-hint-fw-s);
+  line-height: var(--cv-hint-lh-m);
+  color: var(--cv-hint-color);
+  padding: 0 var(--ds-space-half) var(--ds-space-2);
+}
+.plugins-market-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+  padding-top: var(--ds-space-2);
+}
+.plugins-market-retry { flex: 0 0 auto; }
+/* 并排按钮收编（button-row BR4，2026-12-20）：分页条容器挂 .ds-btn-row 胶囊档
+   （几何/材质单源在 design-system.css + glass.css）。此处只留分页条自身的定位：
+   display:flex + fit-content + auto margin 让胶囊在结果列里保持水平居中、
+   纵向间距沿用原值；特异性压过 .ds-btn-row 的 inline-flex（design-system.css
+   装载在本文件之后）。 */
+[data-market-results] .plugins-market-pager {
+  display: flex;
+  width: fit-content;
+  margin: var(--ds-space-3) auto var(--ds-space-2);
+}
+.plugins-market-page-info {
+  font-size: var(--cv-hint-fs-h);
+  line-height: var(--cv-hint-lh-h);
+  color: var(--cv-hint-color);
+}
+.plugins-market-detail { display: flex; flex-direction: column; gap: var(--ds-space-1h); }
+.plugins-market-detail-hint {
+  font-size: var(--cv-hint-fs-h);
+  line-height: var(--cv-hint-lh-h);
+  color: var(--cv-hint-color);
+}
+.plugins-market-fields { display: flex; flex-direction: column; gap: var(--ds-space-1); }
+.plugins-market-field { display: flex; gap: var(--ds-space-2); align-items: baseline; }
+.plugins-market-field-label {
+  flex: 0 0 auto;
+  min-width: 4.5em;
+  font-size: var(--cv-hint-fs-m);
+  font-weight: var(--cv-hint-fw-strong);
+  line-height: var(--cv-hint-lh-m);
+  color: var(--cv-hint-color);
+}
+.plugins-market-field > span:last-child {
+  font-size: var(--cv-hint-fs-h);
+  line-height: var(--cv-hint-lh-h);
+  color: var(--color-frame-text);
+  overflow-wrap: anywhere;
+}
+.plugins-market-versions { display: flex; flex-direction: column; gap: var(--ds-space-1); }
+.plugins-market-version { display: flex; gap: var(--ds-space-2); align-items: baseline; }
+.plugins-market-version-num {
+  font-size: var(--cv-hint-fs-h);
+  font-weight: var(--cv-hint-fw-s);
+  line-height: var(--cv-hint-lh-h);
+  color: var(--color-frame-text);
+  font-variant-numeric: tabular-nums;
+}
+.plugins-market-version-meta {
+  font-size: var(--cv-hint-fs-m);
+  line-height: var(--cv-hint-lh-m);
+  color: var(--cv-hint-color);
+}
+.plugins-market-install { flex: 0 0 auto; margin-left: auto; }
 
 /* Plugin cards — glass-control material; .on adds a sapphire whisper edge */
 .plugins-card-list {

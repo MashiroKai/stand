@@ -34,6 +34,9 @@ export default {
   // 「任何取数/渲染路径必须有 loading 态与失败可见反馈，禁止静默无响应」）。
   'panel.diffRendering': 'diff 渲染中…',
   'panel.diffOpenFailed': '看板打开失败——点行重试。',
+  // 台账 #5496：按需回执 404 的用户可读降级（不暴露旁路/HTTP 等内部实现词）。
+  'panel.diffUnavailable': '差异详情暂不可用',
+  'panel.diffUnavailableHint': '文件差异内容目前不随会话同步到其他设备；如果这条消息就是在当前设备生成的，重新运行该任务即可。',
   // #27 Project 标签页 + Flow Map 标签页（方向调整：Canvas 标签页形态，参考 team 面板）
   'project.workspaceOpen': '开放',
   'project.workspaceReserved': '等待合并',
@@ -374,6 +377,20 @@ export default {
   'messages.groupBotRemove': '移出',
   'messages.confirmGroupBotRemove': '移出后「{name}」将不再读取本群消息。确定移出？',
   'messages.groupBotRemovedDone': '已移出该 Bot',
+  // 群聊配置面板（#4810 阶段 2 · 2026-12-18）：加 Bot 入口 / 候选 / 申请 / 拒绝。
+  'messages.groupBotAdd': '添加 Bot',
+  'messages.groupBotEmpty': '群里还没有 Bot',
+  'messages.groupBotNoOwnBots': '你名下暂无可用 Bot',
+  'messages.groupBotDisplayName': '群内显示名',
+  'messages.groupBotDisplayNamePlaceholder': '输入该 Bot 在群内的显示名',
+  'messages.groupBotApply': '申请入群',
+  'messages.groupBotApplyDone': '已提交申请，等待群主或管理员批准',
+  'messages.groupBotAutoApproveDone': '已添加并批准该 Bot',
+  'messages.groupBotServerNotReady': '服务端未就绪，请稍后再试',
+  'messages.groupBotNameTaken': '该名称已被群内其他 Bot 使用',
+  'messages.groupBotAlreadyIn': '该 Bot 已在群内或已有待批准申请',
+  'messages.groupBotNameRequired': '请填写群内显示名',
+  'messages.groupBotReject': '拒绝',
   // Bot 群事件行（groupBotEventText；数据源 = 群行加性键 latestBotEvent）：
   'messages.groupEventBotJoined': '{owner} 的 Bot「{name}」加入了群聊，可读取本群消息',
   'messages.groupEventBotJoinedNoActor': 'Bot「{name}」加入了群聊，可读取本群消息',
@@ -383,6 +400,11 @@ export default {
   'messages.groupAskFreeInput': '输入你的回答…',
   'messages.groupAskAnswerJoin': '、',
   'messages.groupAskConflict': '该题已被他人先答',
+  'messages.groupAskConflictBy': '该题已被「{name}」先答',
+  'messages.groupAskEarlySend': '提前送回',
+  'messages.groupAskEarlySendFailed': '提前送回失败，请重试',
+  'messages.groupAskClosedSent': '已送回',
+  'messages.groupAskClosedExpired': '已失效',
   'messages.forwardToAgent': '转发给 agent',
   'messages.forwarded': '已转发给 agent',
   'messages.forwardToast': '已加入输入框，可附言后发送',
@@ -497,11 +519,9 @@ export default {
   'send.uploadFailedRetry': '部分文件上传失败，请重试或移除失败文件后再发送',
   'messages.trusted': '已信任',
   'messages.trustedHint': '已开启信任：新消息将自动转发给 agent',
-  'messages.loadingOlder': '加载更早消息',
   'messages.loading': '加载中…',
   // ⑩ 消息流状态行（消息区永不为空）：冷路径回包为空 ⇒ 空态（不是永远转圈）。
   'messages.noMessages': '暂无消息',
-  'messages.loadOlderFailed': '更早消息加载失败，请重试',
   'messages.attachUnsupported': '好友窗暂无附件发送入口（附件可正常接收与下载）',
   // attachcl 批（2026-09-16）：**发送面**上传卡文案（与上面「接收面」的 attach* 文案
   // 同族但**不共用键**——接收态「上传中，暂不可下载」与本处「我方上传进度」是两件事）。
@@ -552,11 +572,14 @@ export default {
   'messages.memberCount': '{n} 名成员',
   'messages.groupSettings': '群设置',
   'messages.groupTitleLabel': '群名称',
-  'messages.groupTitleSave': '保存',
+  'messages.groupChatName': '群聊名称',
+  'messages.groupAnnouncement': '群公告',
+  'messages.groupAnnouncementPlaceholder': '写一条群公告（最多 64 字）',
   'messages.groupRenamed': '群名已更新',
   'messages.groupMembers': '群成员',
   'messages.roleOwner': '群主',
   'messages.roleAdmin': '管理员',
+  'messages.roleMember': '成员',
   // 「添加成员」入口（决策卡 C/D/G/H）：文案 = 动作本身（原「邀请好友」是候选源，
   // 语义 ≠ 动作 ⇒ 该键已删，禁死键）。
   'messages.groupAddMember': '添加成员',
@@ -2163,7 +2186,12 @@ export default {
   'fence.openViewer': '看大图',
   'chat.copyFailed': '复制失败',
   'chat.noMoreMessages': '— 没有更多消息 —',
+  'chat.historyLostBefore': '更早的 {n} 条已无法恢复',
+  'chat.historyLostUnknown': '更早的消息已无法恢复（数量未知）',
+  'chat.historyFromArchive': '以下来自历史归档',
+  'chat.historyRetentionTop': '— 已到保留窗顶端 · 更早的消息需要归档接口 —',
   'chat.loading': '加载中...',
+  'chat.historyLoadFailed': '加载失败',
   'chat.thinking.now': '思考中',
   'chat.thinkingLabel': '思考过程',
   'chat.thinkingInProgress': '思考中…',
@@ -2264,7 +2292,6 @@ export default {
   'bgagent.detail.worktree': '工作树',
   'bgagent.detail.plugins': '插件',
   'bgagent.detail.noWorktree': '就地（未分配工作树）',
-  'bgagent.historyLoadFailed': '加载失败 · 点击重试',
   // #4703（2026-12-12 作者裁定「运行中也允许改，下一轮生效」）：底栏思考/模型
   // 下拉的运行中副注 + 头部 ⤢ 展开钮的可读标签（此前两键缺位，标题直接回显键名）。
   'bgagent.appliesNextTurn': '下一轮生效',
@@ -3073,6 +3100,7 @@ export default {
   'lightbox.close': '关闭预览',
   'lightbox.loading': '加载中…',
   'lightbox.loadError': '图片加载失败',
+  'lightbox.loadOffline': '网络不可用（离线），无法加载图片。',
   'lightbox.clickHint': '点击查看大图',
   'lightbox.viewOriginal': '查看原图',
   'lightbox.viewOriginalSize': '查看原图 {size}',
@@ -3080,6 +3108,17 @@ export default {
   'lightbox.originalLoaded': '原图',
   'lightbox.originalRetry': '查看原图 · 重试',
   'lightbox.originalProgress': '原图加载中 {pct}%',
+  // 媒体查看器统一索引批（2026-12-18）：定位到消息（P6）+ 社交 around 窗口（P5）。
+  'lightbox.locateMessage': '定位到消息',
+  'media.locateNotFound': '消息不在本地历史',
+  'media.locateFailed': '未能在会话中定位该消息',
+  'media.archiveBanner': '历史归档 · 只读片段 · 返回当前对话',
+  'media.archiveLoading': '正在读取归档…',
+  'media.archiveMissing': '归档中未找到这条消息',
+  'media.archiveError': '读取归档消息窗口失败',
+  'media.archiveBack': '返回当前对话',
+  'media.archiveMockTarget': '（开发模拟）归档窗口中的目标消息',
+  'media.archiveMockLine': '归档上下文消息 #{n}',
   // 媒体压缩批 P1（2026-12-16）：视频气泡/画廊的大小与 Phase 2 切换文案。
   'media.videoSize': '视频 {size}',
   'media.originalVideo': '原视频 {size}',
@@ -3304,6 +3343,50 @@ export default {
   'plugins.builtinBadge': '内置',
   'plugins.builtinTitle': '内置 agent：定义在代码中（BuiltinAgents），面板只读',
   'plugins.detail': '详情',
+  // M2 T3 Hub 市场面（#5282）：三面切换 + 可用面 + 市场面 + 详情/安装更新。
+  'plugins.facesLabel': '插件视图',
+  'plugins.faceInstalled': '已装',
+  'plugins.faceAvailable': '可用',
+  'plugins.faceMarket': '市场',
+  'plugins.retry': '重试',
+  'plugins.availableHint': '已安装并可派发的插件，点开查看能力与挂载方式',
+  'plugins.availableEmpty': '没有可用的插件',
+  'plugins.availableFailed': '可用插件加载失败：{error}',
+  'plugins.availableMounted': '已挂载',
+  'plugins.availableMountable': '可挂载',
+  'plugins.availableUnbound': '需在会话中使用',
+  'plugins.availableUseWhen': '适用：{text}',
+  'plugins.availableTools': '{n} 个工具',
+  'plugins.marketSearchPlaceholder': '搜索插件',
+  'plugins.marketFaceLabel': '按能力筛选',
+  'plugins.marketFaceAll': '全部',
+  'plugins.marketCount': '共 {n} 个插件',
+  'plugins.marketEmpty': '没有找到匹配的插件',
+  'plugins.marketFailed': '市场暂时连不上，请稍后再试',
+  'plugins.marketDetailLoading': '加载详情…',
+  'plugins.marketDetailFailed': '详情暂时打不开，请稍后再试',
+  'plugins.marketInstalled': '已安装',
+  'plugins.marketNotInstalled': '未安装',
+  'plugins.marketUpdatable': '有新版本',
+  'plugins.marketInstall': '安装',
+  'plugins.marketInstalledToast': '已安装 {name}',
+  'plugins.marketInstallFailed': '安装没有成功，请稍后再试',
+  'plugins.marketInstallUnverified': '安装包校验没通过，已停止安装',
+  'plugins.marketVersionGone': '这个版本已经不在了，请刷新后再试',
+  'plugins.marketPublisher': '发布者',
+  'plugins.marketLicense': '许可',
+  'plugins.marketSize': '大小',
+  'plugins.marketMinEngine': '系统要求',
+  'plugins.marketTags': '分类',
+  'plugins.marketPermissions': '权限',
+  'plugins.marketThirdParty': '第三方组件',
+  'plugins.marketVersions': '版本',
+  'plugins.marketNoDescription': '暂无介绍',
+  'plugins.prevPage': '上一页',
+  'plugins.nextPage': '下一页',
+  'plugins.pageOf': '第 {page} / {total} 页',
+  'plugins.marketOfficial': '官方',
+  'plugins.marketCommunity': '社区',
   // 源化插件（2026-11-01 源化批，作者令「运行时插件要能热更新、立即用最新版本」）：
   // 面板每卡的「来源 + 版本」行与「更新」钮。仅对**有源声明**的包渲染（seed 包零变化）。
   'plugins.sourceLabel': '来源 {source} · v{version} · {state}',
@@ -3577,6 +3660,18 @@ export default {
   // 回遮即清空回占位；列表与其他任何文案都不含值（secrets-readback 批
   // 2026-10-09 纪律不变）。
   'secrets.title': '密钥',
+  // 密钥缺失横幅（台账 #5492，secretsBanner.js）：文案零值（只有个数与引用名）。
+  'secrets.missingBanner': '本机缺 {count} 个模型密钥，模型暂时不可用',
+  'secrets.missingBannerOne': '本机缺 1 个模型密钥，模型暂时不可用',
+  'secrets.repairNow': '立即补配',
+  'secrets.viewDetail': '查看详情',
+  'secrets.repairRunning': '正在补配…',
+  'secrets.repairOk': '补配成功，密钥已补回',
+  'secrets.repairPartial': '补配完成，仍缺 {count} 个（云端没有对应条目）',
+  'secrets.repairFailed': '补配失败：{reason}',
+  'secrets.repairNeedLogin': '尚未登录账号，无法云同步补配；登录后可重试',
+  'secrets.missingDetailTitle': '缺失的密钥引用',
+  'secrets.missingDetailHint': '已登录设备间可通过云同步补回；也可在设置中重新填写对应密钥。',
   'secrets.close': '关闭',
   'secrets.tailAdd': '＋ 新建密钥',
   'secrets.name': '名称',
@@ -3781,6 +3876,12 @@ export default {
   'settings.profileAccountSection': '账号信息',
   'settings.profileMemorySection': '个人资料与记忆',
   'profile.deviceOnline': '在线',
+  'profile.deviceOffline': '离线',
+  'profile.deviceStatusUnknown': '状态未知',
+  // 段 1 ④：设备清单按 kind 分组（engine = 既有「切换设备控制台」段；
+  // 桌面/手机客户端 = 只展示行，不出现在可切换目标里）。
+  'profile.deviceDesktopGroup': '桌面客户端',
+  'profile.deviceMobileGroup': '手机端',
   'profile.deviceNone': '账号服务暂未返回设备清单。',
   // profile-complete 批（作者令 2026-11-18「信息很多都没获取全…不许留未知而不解释」）：
   // 绑定读数的缺口说明，逐字段出句（zh/en 同键对称）。
@@ -3817,6 +3918,9 @@ export default {
   // 客户端版本握手批（2026-12-05）：服务端判定本端版本低于最低可接受版本时的
   // 一次性提示条正文（非阻断、可关；判定与档位见 js/clientVersionGate.js）。
   'clientVersion.upgradeNotice': '客户端 {client} 低于引擎 {min}，建议升级。',
+  // 段 1 ①：超窗只读降级（置顶升级入口 + 一句说明；用户口吻，不出现开发者术语）。
+  'clientReadOnly.message': '当前版本较旧，已暂时切换为只读：可以继续查看内容，发送消息和执行操作已停用。升级到新版本后即可恢复。',
+  'clientReadOnly.upgrade': '升级',
   // open-with-fix 批（作者 2026-12-14）：「用其他编辑器打开」下拉的三态文案。
   // 点击即有反馈（探测中占位）+ 探测失败/无结果显式说明，禁静默。
   'project.openAppsLoading': '正在探测本机应用…',

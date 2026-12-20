@@ -123,10 +123,16 @@ private[gateway] object WsSessionChatHandlers:
     maxBytes: Int = MaxHistorySingleMessageBytes
   ): Json =
     // Always strip heavy diff payloads from fileChanges on WS frames (loaded on demand via HTTP GET).
+    // 台账 #5496：磁盘行的 `fcRef` 是落盘专用旁路引用，不走 WS 出向 —— 剥离后
+    // 迁移前后的 historyPage 帧逐字节一致。
     val projected = j.asObject match
-      case Some(obj) if obj.contains("fileChanges") =>
-        val fc = obj("fileChanges").getOrElse(Json.Null)
-        Json.fromJsonObject(obj.add("fileChanges", FileChangesProjection.toLightweightSummary(fc)))
+      case Some(obj0) =>
+        val obj = if obj0.contains("fcRef") then obj0.remove("fcRef") else obj0
+        if obj.contains("fileChanges") then
+          val fc = obj("fileChanges").getOrElse(Json.Null)
+          Json.fromJsonObject(obj.add("fileChanges", FileChangesProjection.toLightweightSummary(fc)))
+        else if obj ne obj0 then Json.fromJsonObject(obj)
+        else j
       case _ => j
     if jsonUtf8Bytes(projected) <= maxBytes then projected
     else
@@ -192,6 +198,8 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val handlers: Map[String, WsDispatch.WsHandler] = Map(
     "askUserAnswer" -> handleAskUserAnswer,
     "askUserCancel" -> handleAskUserCancel,
+    // 群聊 Bot 批4 项2（GBP-SCN-022）：群内问题卡「提前送回」。
+    "groupAskEarlySend" -> handleGroupAskEarlySend,
     "permissionAnswer" -> handlePermissionAnswer,
     "mcpCardAction" -> handleMcpCardAction,
     "interrupt" -> handleInterrupt,
@@ -219,11 +227,32 @@ private[gateway] object WsSessionChatHandlers:
     "getHeldReceipts" -> handleGetHeldReceipts,
     "getHistory" -> handleGetHistory,
     "locateHistoryAnchor" -> handleLocateHistoryAnchor,
+    "getArchivedMessageWindow" -> handleGetArchivedMessageWindow,
     "listAgents" -> handleListAgents,
     "listAgentSessions" -> handleListAgentSessions,
     "listSessions" -> handleListSessions,
     "createAgentSession" -> handleCreateAgentSession
   )
+
+  /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：`groupAskEarlySend` 帧
+   * `{conversationId, requestId}` → 群 Ask 桥 `earlySend`（引擎侧校验待答与已答数、
+   * 回灌已答子集并广播 `groupAskEarlySendResult` / `groupAskClosed`）。
+   * 缺字段 ⇒ 静默忽略（结果帧由桥统一广播）。
+   */
+  private def handleGroupAskEarlySend(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val hc = parsedJson(text).hcursor
+    val conversationId = hc.downField("conversationId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val requestId = hc.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    (conversationId, requestId) match
+      case (Some(c), Some(r)) => groupAskEarlySend(c, r)
+      case _ => IO.unit
 
   private def handleAskUserAnswer(
     ctx: WsDispatchCtx,
@@ -1936,7 +1965,8 @@ private[gateway] object WsSessionChatHandlers:
     offset: Int,
     hasMore: Boolean,
     fingerprint: Json,
-    frameJson: Json
+    frameJson: Json,
+    meta: SessionStore.HistoryMeta
   )
 
   private val MaxCachedWsHistoryPages = 64
@@ -1967,6 +1997,21 @@ private[gateway] object WsSessionChatHandlers:
     if extras.isEmpty then frame
     else frame.deepMerge(Json.obj(extras*))
 
+  /**
+   * 裁定 ⑥（#5317 B2）incremental protocol fields: archive/window boundary
+   * metadata added to every successful `historyPage` frame (full, unchanged,
+   * appendDelta). `lostBefore` is `null` + `lostBeforeUnknown:true` when the
+   * pre-B2 loss count cannot be reconstructed.
+   */
+  private def historyMetaJson(meta: SessionStore.HistoryMeta): Json =
+    Json.obj(
+      "archivedCount" -> meta.archivedCount.asJson,
+      "lostBefore" -> meta.lostBefore.fold(Json.Null)(_.asJson),
+      "lostBeforeUnknown" -> meta.lostBeforeUnknown.asJson,
+      "windowBaseOrdinal" -> meta.windowBaseOrdinal.asJson,
+      "archiveDegraded" -> meta.archiveDegraded.asJson
+    )
+
   private def unchangedHistoryFrame(
     sessionId: String,
     total: Int,
@@ -1974,19 +2019,22 @@ private[gateway] object WsSessionChatHandlers:
     hasMore: Boolean,
     fingerprint: Json,
     windowVersion: Long,
-    trimVersion: Long
+    trimVersion: Long,
+    meta: SessionStore.HistoryMeta
   ): Json =
-    Json.obj(
-      "type" -> "historyPage".asJson,
-      "status" -> "ok".asJson,
-      "sessionId" -> sessionId.asJson,
-      "unchanged" -> true.asJson,
-      "total" -> total.asJson,
-      "offset" -> offset.asJson,
-      "hasMore" -> hasMore.asJson,
-      "windowVersion" -> windowVersion.asJson,
-      "trimVersion" -> trimVersion.asJson,
-      "pageFingerprint" -> fingerprint
+    historyMetaJson(meta).deepMerge(
+      Json.obj(
+        "type" -> "historyPage".asJson,
+        "status" -> "ok".asJson,
+        "sessionId" -> sessionId.asJson,
+        "unchanged" -> true.asJson,
+        "total" -> total.asJson,
+        "offset" -> offset.asJson,
+        "hasMore" -> hasMore.asJson,
+        "windowVersion" -> windowVersion.asJson,
+        "trimVersion" -> trimVersion.asJson,
+        "pageFingerprint" -> fingerprint
+      )
     )
 
   private def historyPageErrorFrame(
@@ -2025,12 +2073,13 @@ private[gateway] object WsSessionChatHandlers:
     limit: Int,
     knownFingerprint: Option[Json],
     windowVersion: Long,
-    trimVersion: Long
+    trimVersion: Long,
+    meta: SessionStore.HistoryMeta
   ): Json =
     knownFingerprint match
       case None => fullFrame
       case Some(kfp) if kfp == fingerprint =>
-        unchangedHistoryFrame(sessionId, total, offset, hasMore, fingerprint, windowVersion, trimVersion)
+        unchangedHistoryFrame(sessionId, total, offset, hasMore, fingerprint, windowVersion, trimVersion, meta)
       case Some(kfp) =>
         val kc = kfp.hcursor
         val knownTotal = kc.downField("total").as[Int].getOrElse(-1)
@@ -2043,21 +2092,61 @@ private[gateway] object WsSessionChatHandlers:
             val prevTailTs =
               msgs.dropRight(delta).lastOption.flatMap(_.hcursor.downField("timestamp").as[Long].toOption).getOrElse(0L)
             if prevTailTs == knownLastAt then
-              Json.obj(
-                "type" -> "historyPage".asJson,
-                "status" -> "ok".asJson,
-                "sessionId" -> sessionId.asJson,
-                "appendDelta" -> true.asJson,
-                "messages" -> msgs.takeRight(delta).asJson,
-                "total" -> total.asJson,
-                "offset" -> (total - delta).asJson,
-                "hasMore" -> hasMore.asJson,
-                "windowVersion" -> windowVersion.asJson,
-                "trimVersion" -> trimVersion.asJson,
-                "pageFingerprint" -> fingerprint
+              historyMetaJson(meta).deepMerge(
+                Json.obj(
+                  "type" -> "historyPage".asJson,
+                  "status" -> "ok".asJson,
+                  "sessionId" -> sessionId.asJson,
+                  "appendDelta" -> true.asJson,
+                  "messages" -> msgs.takeRight(delta).asJson,
+                  "total" -> total.asJson,
+                  "offset" -> (total - delta).asJson,
+                  "hasMore" -> hasMore.asJson,
+                  "windowVersion" -> windowVersion.asJson,
+                  "trimVersion" -> trimVersion.asJson,
+                  "pageFingerprint" -> fingerprint
+                )
               )
             else fullFrame
           case _ => fullFrame
+
+  private def resultMeta(r: SessionStore.HistoryPageResult): SessionStore.HistoryMeta =
+    SessionStore.HistoryMeta(
+      r.total,
+      r.archivedCount,
+      r.lostBefore,
+      r.lostBeforeUnknown,
+      r.windowBaseOrdinal,
+      r.archiveDegraded
+    )
+
+  private def fullHistoryFrame(
+    sessionId: String,
+    msgsJson: List[Json],
+    total: Int,
+    offset: Int,
+    hasMore: Boolean,
+    windowVersion: Long,
+    trimVersion: Long,
+    fp: Json,
+    meta: SessionStore.HistoryMeta
+  ): Json =
+    historyMetaJson(meta).deepMerge(
+      Json.obj(
+        "type" -> "historyPage".asJson,
+        "status" -> "ok".asJson,
+        "sessionId" -> sessionId.asJson,
+        "messages" -> msgsJson.asJson,
+        "total" -> total.asJson,
+        "offset" -> offset.asJson,
+        "hasMore" -> hasMore.asJson,
+        "windowVersion" -> windowVersion.asJson,
+        "trimVersion" -> trimVersion.asJson,
+        // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
+        // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
+        "pageFingerprint" -> fp
+      )
+    )
 
   private[gateway] def fetchHistoryPageFrame(
     store: SessionStore,
@@ -2090,33 +2179,36 @@ private[gateway] object WsSessionChatHandlers:
               limit,
               knownFingerprint,
               cached.revision,
-              cached.trimVersion
+              cached.trimVersion,
+              cached.meta
             )
             IO.pure(withRequestEcho(outFrame, requestId, None))
           case None =>
             store
-              .getHistoryPage(sessionId, limit, None, Some(effectiveMaxBytes))
+              .getHistoryPageWithMeta(sessionId, limit, None, Some(effectiveMaxBytes))
               .attempt
               .flatMap {
-                case Right((msgs, total, offset, _)) =>
+                case Right(result) =>
+                  val msgs = result.messages
+                  val total = result.total
+                  val offset = result.offset
+                  val meta = resultMeta(result)
                   val (singleCap, frameCap) = effectiveWsCaps(effectiveMaxBytes)
                   val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset, singleCap, frameCap)
                   val finalHasMore = finalOffset > 0
                   val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
+                  val finalMeta = meta.copy(total = total)
                   store.uiHistoryVersions(sessionId).map { case (revAfter, trimAfter) =>
-                    val frameJson = io.circe.Json.obj(
-                      "type" -> "historyPage".asJson,
-                      "status" -> "ok".asJson,
-                      "sessionId" -> sessionId.asJson,
-                      "messages" -> msgsJson.asJson,
-                      "total" -> total.asJson,
-                      "offset" -> finalOffset.asJson,
-                      "hasMore" -> finalHasMore.asJson,
-                      "windowVersion" -> revAfter.asJson,
-                      "trimVersion" -> trimAfter.asJson,
-                      // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
-                      // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
-                      "pageFingerprint" -> fp
+                    val frameJson = fullHistoryFrame(
+                      sessionId,
+                      msgsJson,
+                      total,
+                      finalOffset,
+                      finalHasMore,
+                      revAfter,
+                      trimAfter,
+                      fp,
+                      finalMeta
                     )
                     val sameSnapshot = revAfter > 0L && (revAfter == revBefore || (revBefore == 0L && revAfter == 1L))
                     if sameSnapshot then
@@ -2130,7 +2222,8 @@ private[gateway] object WsSessionChatHandlers:
                           finalOffset,
                           finalHasMore,
                           fp,
-                          frameJson
+                          frameJson,
+                          finalMeta
                         )
                       )
                     val outFrame = negotiateHistoryFrame(
@@ -2143,7 +2236,8 @@ private[gateway] object WsSessionChatHandlers:
                       limit,
                       knownFingerprint,
                       revAfter,
-                      trimAfter
+                      trimAfter,
+                      finalMeta
                     )
                     withRequestEcho(outFrame, requestId, None)
                   }
@@ -2164,10 +2258,14 @@ private[gateway] object WsSessionChatHandlers:
       }
     else
       store
-        .getHistoryPage(sessionId, limit, beforeIndex, Some(effectiveMaxBytes))
+        .getHistoryPageWithMeta(sessionId, limit, beforeIndex, Some(effectiveMaxBytes))
         .attempt
         .flatMap {
-          case Right((msgs, total, offset, _)) =>
+          case Right(result) =>
+            val msgs = result.messages
+            val total = result.total
+            val offset = result.offset
+            val meta = resultMeta(result)
             store.uiHistoryVersions(sessionId).map { case (revAfter, trimAfter) =>
               val staleTrim = expectedTrimVersion.exists(_ != trimAfter)
               val staleBounds = requestId.isDefined && beforeIndex.exists(_ > total)
@@ -2189,19 +2287,18 @@ private[gateway] object WsSessionChatHandlers:
                 val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
                 val outFrame =
                   if knownFingerprint.contains(fp) then
-                    unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp, revAfter, trimAfter)
+                    unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp, revAfter, trimAfter, meta)
                   else
-                    io.circe.Json.obj(
-                      "type" -> "historyPage".asJson,
-                      "status" -> "ok".asJson,
-                      "sessionId" -> sessionId.asJson,
-                      "messages" -> msgsJson.asJson,
-                      "total" -> total.asJson,
-                      "offset" -> finalOffset.asJson,
-                      "hasMore" -> finalHasMore.asJson,
-                      "windowVersion" -> revAfter.asJson,
-                      "trimVersion" -> trimAfter.asJson,
-                      "pageFingerprint" -> fp
+                    fullHistoryFrame(
+                      sessionId,
+                      msgsJson,
+                      total,
+                      finalOffset,
+                      finalHasMore,
+                      revAfter,
+                      trimAfter,
+                      fp,
+                      meta
                     )
                 withRequestEcho(outFrame, requestId, beforeIndex)
             }
@@ -2364,6 +2461,160 @@ private[gateway] object WsSessionChatHandlers:
         }
     end if
   end handleLocateHistoryAnchor
+
+  /**
+   * 媒体查看器 P6（方案 v3 §7.4）：只读归档窗口 `getArchivedMessageWindow` →
+   * `archivedMessageWindow`。目标 ±before/after 条（默认 25/25），跨段补齐 ≤100 条 /
+   * 512KB；媒体条目走 `/api/media/{itemId}`（media 数组给 itemId）。不写任何状态。
+   */
+  private def handleGetArchivedMessageWindow(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val c = json.hcursor
+    val sessionId = c.downField("sessionId").as[String].getOrElse("")
+    val requestId = c.downField("requestId").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val midOpt = c.downField("mid").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val tsOpt = c.downField("ts").as[Option[Long]].getOrElse(None).filter(_ > 0L)
+    val roleOpt = c.downField("role").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val beforeCount = math.max(0, math.min(c.downField("before").as[Int].getOrElse(25), 100))
+    val afterCount = math.max(0, math.min(c.downField("after").as[Int].getOrElse(25), 100))
+    def withRid(j: io.circe.Json): io.circe.Json =
+      requestId.fold(j)(rid => j.deepMerge(Json.obj("requestId" -> rid.asJson)))
+    def reply(j: io.circe.Json): IO[Unit] =
+      wsSend(withRid(Json.obj("type" -> "archivedMessageWindow".asJson, "sessionId" -> sessionId.asJson).deepMerge(j)))
+    if sessionId.isEmpty then IO.unit
+    else
+      IO.blocking {
+        val dataRoot = PathUtil.dataRoot
+        val compDir = dataRoot / "sessions" / sessionId / "compaction"
+        if !os.isDir(compDir) then None
+        else
+          val parsedTarget = midOpt.flatMap(nebflow.core.media.MediaArchiveWindow.parseTarget)
+          val targetTs = parsedTarget.map(_._1).orElse(tsOpt).getOrElse(0L)
+          val targetRole = parsedTarget
+            .map(_._2)
+            .filter(_.nonEmpty)
+            .orElse(roleOpt.map { r =>
+              if r == "user" then "user" else "ai"
+            })
+            .getOrElse("")
+          val tolerance = parsedTarget.map(_._3).getOrElse(2000L)
+          val files = os
+            .list(compDir)
+            .toList
+            .filter(p => os.isFile(p) && p.last.endsWith("-before.json"))
+            .flatMap(p => nebflow.core.media.MediaArchiveWindow.snapshotTimeMs(p.last).map(t => (t, p)))
+          val ordered =
+            if targetTs > 0L then
+              val later = files.filter(_._1 >= targetTs).sortBy(_._1)
+              val earlier = files.filter(_._1 < targetTs).sortBy(-_._1)
+              later ++ earlier
+            else files.sortBy(-_._1)
+          val candidates = ordered.take(6)
+          def matchRow(row: nebflow.core.media.MediaArchiveWindow.ArchiveRow, exactMidOnly: Boolean): Boolean =
+            val byMid = midOpt.exists(m => row.mid == m)
+            if byMid then true
+            else if exactMidOnly then false
+            else
+              val tsOk = targetTs > 0L && math.abs(row.ts - targetTs) <= tolerance
+              val roleOk = targetRole.isEmpty || targetRole == row.role
+              tsOk && roleOk
+          var result: Option[(List[nebflow.core.media.MediaArchiveWindow.ArchiveRow], Int, Boolean)] = None
+          val it = candidates.iterator
+          while it.hasNext && result.isEmpty do
+            val (_, f) = it.next()
+            val rows = nebflow.core.media.MediaArchiveWindow.readArchiveRows(f)
+            val idxExact = rows.indexWhere(r => matchRow(r, exactMidOnly = true))
+            val idx = if idxExact >= 0 then idxExact else rows.indexWhere(r => matchRow(r, exactMidOnly = false))
+            if idx >= 0 then
+              val start0 = math.max(0, idx - beforeCount)
+              val end0 = math.min(rows.length, idx + afterCount + 1)
+              var ws = rows.slice(start0, end0)
+              var offset = idx - start0
+              val maxMsgs = math.min(100, beforeCount + afterCount + 1)
+              if ws.length > maxMsgs then
+                val half = maxMsgs / 2
+                val s = math.max(0, idx - half)
+                val e = math.min(rows.length, s + maxMsgs)
+                ws = rows.slice(s, e)
+                offset = idx - s
+              def rowBytes(r: nebflow.core.media.MediaArchiveWindow.ArchiveRow): Int =
+                r.mid.length + r.text.length + r.toolName.length + 64
+              var totalBytes = ws.map(rowBytes).sum
+              var from = 0
+              var to = ws.length
+              while totalBytes > 512 * 1024 && (to - from) > 1 do
+                if offset > (to - from) / 2 then
+                  totalBytes -= rowBytes(ws(from)); from += 1; offset -= 1
+                else
+                  to -= 1; totalBytes -= rowBytes(ws(to))
+              val finalWs = ws.slice(from, to)
+              val hasMore = (start0 > 0) || (end0 < rows.length)
+              result = Some((finalWs, offset, hasMore))
+          result match
+            case None => None
+            case Some((windowRows, _, hasMore)) =>
+              val mediaByKey = scala.util
+                .Try {
+                  nebflow.core.media.MediaIndexStore.withRead(dataRoot) { conn =>
+                    nebflow.core.media.MediaIndexStore
+                      .itemsByMsgKeys(conn, sessionId, windowRows.map(_.mid))
+                      .groupBy(_.msgKey)
+                  }
+                }
+                .toOption
+                .flatten
+                .getOrElse(Map.empty)
+              val msgsJson = windowRows.map { r =>
+                val media = mediaByKey.getOrElse(r.mid, Nil).map { it =>
+                  Json.obj(
+                    "itemId" -> it.itemId.asJson,
+                    "kind" -> it.mediaKind.asJson,
+                    "name" -> it.name.asJson
+                  )
+                }
+                val base = Json.obj(
+                  "mid" -> r.mid.asJson,
+                  "ts" -> r.ts.asJson,
+                  "role" -> r.role.asJson,
+                  "text" -> r.text.asJson
+                )
+                val withTool =
+                  if r.kind == "tool" then
+                    base.deepMerge(Json.obj("kind" -> "tool".asJson, "toolName" -> r.toolName.asJson))
+                  else base
+                if media.nonEmpty then withTool.deepMerge(Json.obj("media" -> Json.arr(media*))) else withTool
+              }
+              Some((msgsJson, hasMore))
+      }.attempt
+        .flatMap {
+          case Right(Some((msgs, hasMore))) =>
+            reply(
+              Json.obj(
+                "found" -> true.asJson,
+                "hasMore" -> hasMore.asJson,
+                "archived" -> true.asJson,
+                "messages" -> Json.arr(msgs*)
+              )
+            )
+          case Right(None) =>
+            reply(Json.obj("found" -> false.asJson, "hasMore" -> false.asJson, "messages" -> Json.arr()))
+          case Left(e) =>
+            reply(
+              Json.obj(
+                "found" -> false.asJson,
+                "hasMore" -> false.asJson,
+                "messages" -> Json.arr(),
+                "error" -> Option(e.getMessage).getOrElse(e.getClass.getSimpleName).asJson
+              )
+            )
+        }
+  end handleGetArchivedMessageWindow
 
   private def handleListAgents(
     ctx: WsDispatchCtx,

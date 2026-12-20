@@ -3904,6 +3904,7 @@ body.mobile-layer .ask-dock.closed .ask-input {
 }
 /* ── 大图查看器顶部悬浮圆钮（item 16：手机层归 48px g2-fab 基准；桌面保持 30px）── */
 body.mobile-layer .nf-lightbox-close,
+body.mobile-layer .nf-lightbox-locate,
 body.mobile-layer .nf-lightbox-fav,
 body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab {
@@ -3913,6 +3914,11 @@ body.mobile-layer .nf-lightbox-opentab {
   opacity: 1;
 }
 body.mobile-layer .nf-lightbox-close { left: var(--mchrome-top, 16px); }
+/* 「定位到消息」钮（媒体统一索引批 P6）：与其余顶部圆钮同一排、同 .g2-fab 规格，
+   左组第二枚（关闭钮 16 + 48 + 8 缝 = 72）。 */
+body.mobile-layer .nf-lightbox-locate {
+  left: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
+}
 body.mobile-layer .nf-lightbox-fav,
 body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab { right: var(--mchrome-top, 16px); }
@@ -3925,6 +3931,7 @@ body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"][data-nf-lb-fav="on"] .nf
   right: calc(var(--mchrome-top, 16px) + (var(--mtap-lg, 48px) + var(--ds-space-2, 8px)) * 2);
 }
 body.mobile-layer .nf-lightbox-close svg,
+body.mobile-layer .nf-lightbox-locate svg,
 body.mobile-layer .nf-lightbox-fav svg,
 body.mobile-layer .nf-lightbox-quote svg,
 body.mobile-layer .nf-lightbox-opentab svg {
@@ -5837,6 +5844,9 @@ body.mobile-layer #settings-profile-overlay .settings-profile-modal {
 }
 #mobile-device-switch-menu {
   z-index: 10020;
+  /* 段 1 ④：设备清单扩为三类分组（引擎 + 桌面客户端 + 手机端）后 360px 封顶会截
+     掉末行（Pixel-9）—— 放宽到 min(560px, 68vh)，在视口/dock 之上仍完整列出。 */
+  max-height: min(560px, 68vh);
 }
 body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item {
   border-radius: var(--ds-radius-button);
@@ -5854,6 +5864,14 @@ body.mobile-layer #mobile-device-switch-menu .fm-menu-dot {
 }
 body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-online {
   background: var(--status-ok, #3dd68c);
+}
+/* 段 1 ④：客户端只展示行的离线/未知状态点（引擎清单仍只渲染在线对端）。 */
+body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-offline {
+  background: var(--color-text-muted);
+}
+body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-unknown {
+  background: transparent;
+  border: 1px solid var(--color-text-muted);
 }
 /* 可点暗示（作者 2026-12-12 裁定④）：右槽箭头退役 ⇒ 只有行悬停/按压高亮。 */
 body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item:not(:disabled):active {

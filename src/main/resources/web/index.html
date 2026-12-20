@@ -50,6 +50,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png?v=71a456e2d388b27e">
   <link rel="icon" type="image/png" sizes="512x512" href="favicon-512.png?v=71a456e2d388b27e">
   <link rel="apple-touch-icon" sizes="180x180" href="favicon-180.png?v=71a456e2d388b27e">
+  <link rel="manifest" href="manifest.webmanifest">
   <!-- KaTeX 样式改为按需注入（rich-render 批 2026-11-05）：首个公式进视口时
        由 js/mathRender.js 插入 <link data-nf-katex>，23KB 不进开屏关键路径。 -->
   <link rel="stylesheet" href="vendor/highlight-github.min.css" media="(prefers-color-scheme: light)">
@@ -966,6 +967,12 @@
       <!-- D6 批 F2: pending-AskUser persistent bar (one row per unanswered
            question: source · summary, click = scroll to card + highlight) -->
       <div id="ask-pending-bar" class="hidden" role="list" aria-live="polite"></div>
+      <!-- 密钥缺失中文横幅（台账 #5492，js/secretsBanner.js 渲染；缺 N 个配置密钥时
+           显示「本机缺 N 个模型密钥，模型暂时不可用」+ 立即补配/查看详情；零缺失 =
+           恒空不占位）。#top-overlays 宿主 = 桌面/手机层同渲染（notification-banner 同款）。 -->
+      <div id="secrets-banner"></div>
+      <!-- 段 1 ①：超窗只读降级置顶升级入口（clientReadOnly.js 填充；正常/窗口内 hidden） -->
+      <div id="client-upgrade-pin" hidden></div>
       <div id="notification-banner"></div>
     </div>
     <!-- daemonpanel Phase A: daemon config-panel overlay. BODY-LEVEL on purpose

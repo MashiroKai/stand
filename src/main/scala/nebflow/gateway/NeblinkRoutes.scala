@@ -207,6 +207,9 @@ private[gateway] object NeblinkRoutes:
           for
             id <- ms.identity
             peersList <- ms.peers
+            // #5540: registered client-device snapshot (desktop/mobile apps), same
+            // message that carried peers; empty when the server has not sent one yet.
+            clientsList <- ms.clients
             // 🔴 缺陷 A（上游 §8.2 第 4 项 / 判据 G4②）：本读点**永不抛** —— 坏凭据
             // （读不开/解码坏）由 `DeviceCredentialStore.loadDiagnosed` 自愈（改名留档 +
             // 当作无凭据），本端点因此稳定回答 200 + `loggedIn=false`，而不是 500
@@ -294,10 +297,15 @@ private[gateway] object NeblinkRoutes:
             // ⇒ 不跳：版本偏斜安全，隔离开发实例不误跳）；显式点「官网个人主页」不受
             // 本读数限制（`officialSite.js` 的 explicit 腿）。
             enrollIsolated = EnrollGuard.isolatedDataRoot
+            // #5401 ①（2026-12-19 批）加法字段：本实例是否处于「同一 NebLink 设备身份冲突」
+            // 拒绝态（复制来的生产身份 / 同机另一活实例持有同一 deviceId）。`null` = 无冲突；
+            // 非 null = `{code, kind, holderHome, holderPid, message}`。默认根恒为 `null`。
+            deviceIdentityConflict <- IO.blocking(DeviceIdentityConflict.refusalJson(id.deviceId))
             r <- Ok(
               Json.obj(
                 "loggedIn" -> loggedIn.asJson,
                 "enrollIsolated" -> enrollIsolated.asJson,
+                "deviceIdentityConflict" -> deviceIdentityConflict,
                 "relay" -> relayStatus,
                 "restNetwork" -> {
                   val fact = nebflow.net.HttpFaces.neblinkRestLegFact
@@ -339,6 +347,7 @@ private[gateway] object NeblinkRoutes:
                   "id" -> id.deviceId.asJson,
                   "name" -> id.deviceName.asJson,
                   "platform" -> id.platform.asJson,
+                  "kind" -> nebflow.shared.DeviceKind.Engine.asJson,
                   "capabilities" -> id.capabilities.asJson,
                   "userDescription" -> id.userDescription.asJson,
                   "avatarUrl" -> resolvedAvatarUrl.asJson,
@@ -353,6 +362,8 @@ private[gateway] object NeblinkRoutes:
                       "deviceId" -> p.deviceId.asJson,
                       "deviceName" -> p.deviceName.asJson,
                       "platform" -> p.platform.asJson,
+                      // #5540: optional device kind (engine / desktop-client / mobile-client).
+                      "kind" -> p.kind.asJson,
                       "address" -> p.address.asJson,
                       "capabilities" -> p.capabilities.asJson,
                       "userDescription" -> p.userDescription.asJson,
@@ -369,6 +380,23 @@ private[gateway] object NeblinkRoutes:
                         .map(_.endpoint)
                         .asJson, // C1: candidate actually dialed / won
                       "relayAvailable" -> relayAvailable.asJson // our relay tunnel is up
+                    )
+                  )
+                  .asJson,
+                // #5540（三车道契约）：已登记客户端设备全量快照，与 peers 并列；每项
+                // `{deviceId, deviceName, kind, platform, version, channel, online, lastSeen}`。
+                // 未收到服务端快照 ⇒ 空数组（旧网关无此键、旧前端忽略）。
+                "clients" -> clientsList
+                  .map(c =>
+                    Json.obj(
+                      "deviceId" -> c.deviceId.asJson,
+                      "deviceName" -> c.deviceName.asJson,
+                      "kind" -> c.kind.asJson,
+                      "platform" -> c.platform.asJson,
+                      "version" -> c.version.asJson,
+                      "channel" -> c.channel.asJson,
+                      "online" -> c.online.asJson,
+                      "lastSeen" -> c.lastSeen.asJson
                     )
                   )
                   .asJson
@@ -1020,16 +1048,30 @@ private[gateway] object NeblinkRoutes:
                           )
                         )
                     else
-                      // `takeover`（2026-11-26 作者令）：CLI `stand login --takeover`
-                      // 显式要求在本机接管另一账号的 live 登录；缺省 false = 旧行为逐字不变。
-                      performHeadlessLogin(
-                        ms,
-                        req,
-                        account,
-                        identifierType,
-                        password,
-                        body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
-                      )
+                      // #5401 ①（2026-12-19 批）设备身份冲突闸：复制身份 / 同机活实例冲突
+                      // ⇒ 409 + 稳定 code，**任何网络请求之前**拒绝（密码不进入登录流程）。
+                      DeviceIdentityConflict.checkAuto("login:headless").flatMap {
+                        case Some(reason) =>
+                          IO.pure(
+                            Response[IO](Status.Conflict).withEntity(
+                              Json.obj(
+                                "error" -> reason.asJson,
+                                "code" -> DeviceIdentityConflict.ConflictCode.asJson
+                              )
+                            )
+                          )
+                        case None =>
+                          // `takeover`（2026-11-26 作者令）：CLI `stand login --takeover`
+                          // 显式要求在本机接管另一账号的 live 登录；缺省 false = 旧行为逐字不变。
+                          performHeadlessLogin(
+                            ms,
+                            req,
+                            account,
+                            identifierType,
+                            password,
+                            body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+                          )
+                      }
                   }
                 end if
               }
@@ -1106,27 +1148,40 @@ private[gateway] object NeblinkRoutes:
                   .flatMap(_.hcursor.downField("takeover").as[Boolean].toOption)
                   .getOrElse(false)
                 returnTo = bodyJson.flatMap(_.hcursor.downField("returnTo").as[String].toOption)
-                resp <-
-                  if returnTo.exists(t => !LocalAutoLoginRoutes.validReturnTo(t)) then
-                    BadRequest(Json.obj("error" -> "invalid-returnTo".asJson))
-                  else
-                    // Embedded-default fallback: missing logto block resolves to the
-                    // product's hosted auth service (fresh installs get PKCE login).
-                    // The authorize URL itself has ONE builder — [[beginPkceLogin]] —
-                    // shared with the switch-account landing continuation below.
-                    // An explicit login start supersedes any pending switch handoff
-                    // (the marker is single-use and must not survive a new attempt).
-                    AuthRoutes.switchHandoff.disarm.flatMap { _ =>
-                      AuthRoutes.beginPkceLogin(ms, forceLogin, uiLocales, provider, returnTo, takeover).flatMap {
-                        case Some((url, slotId)) =>
-                          Ok(Json.obj("authorizeUrl" -> url.asJson, "slotId" -> slotId.asJson))
-                        // Logto unconfigured, or configured without the AC app id —
-                        // the PKCE login surface treats both as "not configured".
-                        // (Defensive: effectiveLogto always resolves via the embedded
-                        // default, so this arm only fires if that invariant changes.)
-                        case None => NotFound(Json.obj("error" -> "logto-not-configured".asJson))
+                // #5401 ①（2026-12-19 批）设备身份冲突闸：发起登录前先判 —— 冲突即 409
+                // + 稳定 code，不建 PKCE 槽、不弹官网（零出站）。
+                conflictReason <- DeviceIdentityConflict.checkAuto("login:auth-start")
+                resp <- conflictReason match
+                  case Some(reason) =>
+                    IO.pure(
+                      Response[IO](Status.Conflict).withEntity(
+                        Json.obj(
+                          "error" -> reason.asJson,
+                          "code" -> DeviceIdentityConflict.ConflictCode.asJson
+                        )
+                      )
+                    )
+                  case None =>
+                    if returnTo.exists(t => !LocalAutoLoginRoutes.validReturnTo(t)) then
+                      BadRequest(Json.obj("error" -> "invalid-returnTo".asJson))
+                    else
+                      // Embedded-default fallback: missing logto block resolves to the
+                      // product's hosted auth service (fresh installs get PKCE login).
+                      // The authorize URL itself has ONE builder — [[beginPkceLogin]] —
+                      // shared with the switch-account landing continuation below.
+                      // An explicit login start supersedes any pending switch handoff
+                      // (the marker is single-use and must not survive a new attempt).
+                      AuthRoutes.switchHandoff.disarm.flatMap { _ =>
+                        AuthRoutes.beginPkceLogin(ms, forceLogin, uiLocales, provider, returnTo, takeover).flatMap {
+                          case Some((url, slotId)) =>
+                            Ok(Json.obj("authorizeUrl" -> url.asJson, "slotId" -> slotId.asJson))
+                          // Logto unconfigured, or configured without the AC app id —
+                          // the PKCE login surface treats both as "not configured".
+                          // (Defensive: effectiveLogto always resolves via the embedded
+                          // default, so this arm only fires if that invariant changes.)
+                          case None => NotFound(Json.obj("error" -> "logto-not-configured".asJson))
+                        }
                       }
-                    }
               yield resp
 
       // Login-state poll for the frontend (pending while the hosted page is
@@ -1893,11 +1948,18 @@ private[gateway] object NeblinkRoutes:
   )(using ctx: RestApiCtx): IO[Either[String, Json]] =
     import ctx.*
 
-    nebflow.neblink.identity.EnrollGuard.enrollRefusal(serverUrl, explicitUserAction) match
-      case Some(reason) =>
-        logger.warn(s"enroll refused by the isolation guard: $reason").as(Left(reason))
+    // #5401 ①（2026-12-19 批）设备身份冲突闸：配对码入网（含显式用户动作）同样在
+    // **任何网络请求之前**拒绝 —— 复制来的设备身份绝不能被再次注册（服务端
+    // kick-on-re-enroll 会踢掉持有该 deviceId 的生产实例）。默认根恒放行。
+    DeviceIdentityConflict.checkAuto("enroll:pairing").flatMap {
+      case Some(reason) => IO.pure(Left(reason))
       case None =>
-        proxyPost(serverUrl, nebflow.neblink.core.Protocol.DeviceApi.enroll, body)
+        nebflow.neblink.identity.EnrollGuard.enrollRefusal(serverUrl, explicitUserAction) match
+          case Some(reason) =>
+            logger.warn(s"enroll refused by the isolation guard: $reason").as(Left(reason))
+          case None =>
+            proxyPost(serverUrl, nebflow.neblink.core.Protocol.DeviceApi.enroll, body)
+    }
 
   /**
    * Shared completion for BOTH login paths (headless password login's Logto

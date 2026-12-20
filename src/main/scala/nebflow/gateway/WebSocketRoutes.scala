@@ -97,7 +97,13 @@ class WebSocketRoutes(
    */
   takeover: ConsoleTakeover = ConsoleTakeover.disabled,
   browserTakeoverQueryFixture: Option[BrowserTakeoverQueryFixture.Dependencies] = None,
-  cuWindowSource: nebflow.core.desktop.CuWindowSource = nebflow.core.desktop.LiveCuWindowSource
+  cuWindowSource: nebflow.core.desktop.CuWindowSource = nebflow.core.desktop.LiveCuWindowSource,
+  /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：「提前送回」入口缝 —— WS 帧
+   * `groupAskEarlySend` 委托该回调（生产 = 群 Ask 桥 `earlySend`）；缺省空操作
+   * （既有测试构造点零改动）。
+   */
+  groupAskEarlySend: (String, String) => IO[Unit] = (_, _) => IO.unit
 ):
   private val logger = NebflowLogger.forName("stand.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
@@ -3228,6 +3234,7 @@ class WebSocketRoutes(
               "style.css",
               "app.js",
               "sw.js", // console-load-perf 批 2026-10-21: 温访问秒开 SW（根 scope 注册要求根路径脚本；no-cache 保证 SW 更新即时可见）
+              "manifest.webmanifest", // 段 0 S0-5（2026-12-19）：PWA 安装清单（index <link rel="manifest"> 同目录相对引用）
               "favicon-32.png",
               "favicon-16.png",
               "favicon.svg",
@@ -3239,10 +3246,19 @@ class WebSocketRoutes(
           if allowed.contains(fileName) then
             StaticFile
               .fromResource(s"web/$fileName", Some(req))
-              // 缓存击穿批 2026-10-25：favicon 族引用自带内容 digest（?v=…，换 logo
-              // 即变）⇒ 版本化请求 immutable 长效；sw.js 等根文件引用不带 v ⇒ 仍
-              // no-cache（SW 更新即时可见语义不动）。
-              .map(_.putHeaders("Cache-Control" -> StaticRoutes.assetCacheControl(req)))
+              // 段 0 S0-5（2026-12-19）：.webmanifest 不在 http4s 的扩展名词表里
+              // （会落 octet-stream / 缺失），显式钉规范媒体类型。
+              .map { resp =>
+                val typed =
+                  if fileName == "manifest.webmanifest" then
+                    resp.withContentType(`Content-Type`(MediaType.unsafeParse("application/manifest+json")))
+                  else resp
+                typed
+                  // 缓存击穿批 2026-10-25：favicon 族引用自带内容 digest（?v=…，换 logo
+                  // 即变）⇒ 版本化请求 immutable 长效；sw.js 等根文件引用不带 v ⇒ 仍
+                  // no-cache（SW 更新即时可见语义不动）。
+                  .putHeaders("Cache-Control" -> StaticRoutes.assetCacheControl(req))
+              }
               .getOrElseF(NotFound())
           else NotFound()
 
@@ -4252,7 +4268,8 @@ class WebSocketRoutes(
       projectCreateBroadcastImpl = (json: io.circe.Json) => wsHub.broadcast(json),
       // canvas ask 附图批：附图提问腿 + 已认证主体（落盘登记所有权）。
       handleAskUserTextImpl = handleAskUserText,
-      askOwnerAccess = askOwner
+      askOwnerAccess = askOwner,
+      groupAskEarlySendImpl = groupAskEarlySend
     )
   end wsDispatchContext
 

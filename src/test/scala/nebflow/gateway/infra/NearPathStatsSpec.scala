@@ -305,7 +305,9 @@ class NearPathStatsSpec extends FunSuite:
       Set("product", "status", "version", "providers", "search", "providerConcurrency", "lag"),
       "the LAN/relay payload must stay exactly the baseline payload (no new keys from this batch)"
     )
-    // 环回腿只允许多 deviceId 一个键（本地加速批 ② 既有语义）；本批零新增键
+    // 环回腿允许的新键：deviceId（本地加速批 ② 既有语义）+ clientCompat（版本同步批
+    // f0a9a0b0d 的升级提示窗；r2 全量门批起改为**只上环回腿**——LAN/中继载荷基线冻结，
+    // 引擎版本窗不暴露给 LAN 观察者）；nearpath 计数键依旧永不搭车
     val loop = serve(
       SpecRequests.withRemote(
         Request[IO](Method.GET, Uri.unsafeFromString("/api/health")),
@@ -314,8 +316,8 @@ class NearPathStatsSpec extends FunSuite:
     )
     val loopKeys = bodyJson(loop).asObject.map(_.keys.toSet).getOrElse(Set.empty)
     assert(
-      loopKeys.diff(lanKeys).subsetOf(Set("deviceId")),
-      s"the loopback leg may add only deviceId; got extra keys: ${loopKeys.diff(lanKeys)}"
+      loopKeys.diff(lanKeys).subsetOf(Set("deviceId", "clientCompat")),
+      s"the loopback leg may add only deviceId + clientCompat; got extra keys: ${loopKeys.diff(lanKeys)}"
     )
     val nearPathKeys = Set("hit", "miss", "reasons", "hitLastAt", "missLastAt", "redeemedLoopback")
     assertEquals(loopKeys.intersect(nearPathKeys), Set.empty[String], "nearpath counters never ride the health payload")

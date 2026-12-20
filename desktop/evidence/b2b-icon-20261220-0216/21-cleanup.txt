@@ -1,0 +1,35 @@
+== cleanup verification 2026-12-20 02:16:10 ==
+== processes (stand / java / node) 2026-12-20 02:16:10 ==
+17808	java.exe	
+38500	java.exe	
+28900	java.exe	
+28972	java.exe	
+60916	java.exe	"C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot\bin\java" --add-opens=java.base/java.lang=ALL-UNNAMED -Xmx8192m -Xms8192m -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=C:\Users
+7092	java.exe	"C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot\bin\java.exe" -Xmx3g -XX:+UseG1GC -Dsbt.boot.directory=D:\stand-cache\sbt\boot -Dsbt.ivy.home=D:\stand-cache\ivy2 -Dsbt.global.base=D:\stand-cache\sbt\global -
+
+== listeners ==
+ TCP 0.0.0.0:6138 0.0.0.0:0 LISTENING 60916
+ TCP 127.0.0.1:8787 0.0.0.0:0 LISTENING 23724
+ TCP [::]:6138 [::]:0 LISTENING 60916
+
+stand pids: 
+
+== uninstall results ==
+install dir exists: NO
+Start Menu lnk exists: NO
+HKCU Uninstall key: ABSENT
+ink copy dir exists: NO
+
+== pid residue (isolated homes) ==
+  (count: 0)
+
+== prod untouched ==
+
+LocalPort OwningProcess
+--------- -------------
+     6138         60916
+     8787         23724
+
+
+
+== note: %LOCALAPPDATA%\space.mystand.desktop (WebView2 cache) retained (uninstaller checkbox 'Delete the application data' unticked; --home isolated business data) ==

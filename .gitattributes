@@ -4,3 +4,7 @@
 # Blobs stay LF in the object store; checkout writes CRLF.
 *.cmd text eol=crlf
 *.bat text eol=crlf
+
+# Plugin Hub v1 contract: golden fixtures and generated JSON are byte-exact
+# artifacts (digest/sha256 depend on raw bytes). Never apply eol conversion.
+contracts/plugin-hub/v1/** -text
