@@ -601,7 +601,7 @@ object MediaIndexStore:
       case Some((ts, ord, id)) if id.nonEmpty =>
         (
           " AND (ts < ? OR (ts = ? AND (ord < ? OR (ord = ? AND item_id < ?))))",
-          Seq(sessionKey, scope, ts, ts, ord, ts, ord, id)
+          Seq(sessionKey, scope, ts, ts, ord, ord, id)
         )
       case Some((ts, ord, _)) =>
         (" AND (ts < ? OR (ts = ? AND ord < ?))", Seq(sessionKey, scope, ts, ts, ord))
