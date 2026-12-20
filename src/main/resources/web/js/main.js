@@ -2793,7 +2793,6 @@ onMessage('historyPage', (msg, view) => {
         appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint, msg);
       } else if (action === 'replace') {
         setCachedSessionHistory(sid, msg);
->>>>>>> 5ddc36f46
       }
     }
     return;

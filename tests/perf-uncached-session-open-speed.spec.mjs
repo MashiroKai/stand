@@ -161,6 +161,8 @@ test.describe('perf: uncached session open speed & correctness', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   test('1. cold open uses compact 20-msg payload (512KiB cap), 1 RTT, and renders bottom bubbles fast', async ({ page }) => {
+    page.on('console', (m) => { if (m.type() === 'error') console.log('PAGE-ERR:', m.text().slice(0, 300)); });
+    page.on('pageerror', (e) => console.log('PAGE-EXCEPTION:', String(e).slice(0, 300)));
     const histories = {
       'bot-sess-pscube': makeHeavyHistory('bot-sess-pscube', 80, 'PsCube', 3000),
     };
