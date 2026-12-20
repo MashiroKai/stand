@@ -103,7 +103,10 @@ object CommandRegistry:
       // 账本清淤专项（作者令 2026-12-10）：append-only 一行 —— `task-ledger`
       // （统一账本 open 淤积扫描与批量闭环 dredge；默认 dry-run，actor=dredge 留痕）。
       // 与 TaskLedgerDueReminder 的 stale-evidence 兜底互补：提醒管增量，清淤管存量。
-      TaskLedgerCommand
+      TaskLedgerCommand,
+      // 事件触发探针模板库（台账 #5527，2026-12-19）：append-only 一行 —— `probe`
+      // （list / show / run / guide；纯本机离线工具，离线归类见 CliRouter.OfflineCommands）。
+      ProbeCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)

@@ -11,6 +11,7 @@ import nebflow.shared.{MemoryMergeConfig, NebflowLogger, PathUtil}
 import java.time.Instant
 
 import scala.collection.mutable
+import scala.util.control.NonFatal
 
 /**
  * A unified-ledger entry (wire schema, three states).
@@ -201,9 +202,19 @@ class TaskLedgerStore private ():
   def invalidateActiveCache(): Unit =
     activeSummaryCache = None
 
-  private def writeSync(store: Store): Unit =
+  /**
+   * Persist + notify the engine-side ledger change listener (event-driven trigger
+   * source, ledger #5527). Every ledger write path funnels through here; the listener
+   * receives only status/phase transitions (plus creations) and must never throw or
+   * block (the hook fires while the in-instance file lock is held).
+   */
+  private def writeSync(store: Store, previous: Option[Store]): Unit =
     AtomicJson.writeSync(file, store.asJson.noSpaces)
     invalidateActiveCache()
+    previous.foreach { prev =>
+      val changes = TaskLedgerStore.diffEntries(prev.tasks, store.tasks)
+      if changes.nonEmpty then TaskLedgerStore.emitChanges(changes)
+    }
 
   private def notFound(store: Store, id: String): ToolError =
     val open = store.tasks.filter(_.status == Status.Open)
@@ -420,7 +431,7 @@ class TaskLedgerStore private ():
             ownerBotId = ownerBotId.map(_.trim).filter(_.nonEmpty)
           )
           _ <-
-            writeSync(store.copy(tasks = store.tasks :+ entry, nextId = nextId))
+            writeSync(store.copy(tasks = store.tasks :+ entry, nextId = nextId), Some(store))
             Right(())
         yield
           val depsNote = if blocks.nonEmpty then s" (deps: ${blocks.map("#" + _).mkString(", ")})" else ""
@@ -656,7 +667,7 @@ class TaskLedgerStore private ():
                 updatedAt = Some(now)
               )
               _ <-
-                writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
+                writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)), Some(store))
                 Right(())
             yield
               val qNote =
@@ -705,7 +716,7 @@ class TaskLedgerStore private ():
         )
         if updated == existing then Right(())
         else
-          writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
+          writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)), Some(store))
           Right(())
   }
 
@@ -731,7 +742,7 @@ class TaskLedgerStore private ():
           lastEvidenceAt = Some(verifiedAt),
           updatedAt = Some(now)
         )
-        writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
+        writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)), Some(store))
         Right(())
   }
 
@@ -755,7 +766,7 @@ class TaskLedgerStore private ():
           case None =>
             val now = nowStr
             val updated = existing.copy(status = Status.Completed, completedAt = Some(now), updatedAt = Some(now))
-            writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
+            writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)), Some(store))
             val qNote =
               quarantined.map(q => s" NOTE: previous tasks-v2.json was corrupted — quarantined as $q.").getOrElse("")
             val hist = appendHistory(
@@ -795,7 +806,7 @@ class TaskLedgerStore private ():
       case Some(existing) =>
         val now = nowStr
         val updated = existing.copy(status = Status.Closed, closedAt = Some(now), updatedAt = Some(now))
-        writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
+        writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)), Some(store))
         val qNote =
           quarantined.map(q => s" NOTE: previous tasks-v2.json was corrupted — quarantined as $q.").getOrElse("")
         val hist = appendHistory(
@@ -846,7 +857,7 @@ class TaskLedgerStore private ():
         val prior = existing.status
         val now = nowStr
         val updated = existing.copy(status = Status.Open, closedAt = None, completedAt = None, updatedAt = Some(now))
-        writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
+        writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)), Some(store))
         val qNote =
           quarantined.map(q => s" NOTE: previous tasks-v2.json was corrupted — quarantined as $q.").getOrElse("")
         val hist = appendHistory(
@@ -1170,9 +1181,52 @@ end TaskLedgerStore
 // companion: constants / pure validators / singleton
 // ---------------------------------------------------------------------------
 
+/** One observed ledger change (status / phase transition) — event-driven trigger source. */
+final case class TaskLedgerChange(
+  taskId: String,
+  title: String,
+  oldStatus: Option[String],
+  newStatus: Option[String],
+  oldPhase: Option[String],
+  newPhase: Option[String]
+)
+
 object TaskLedgerStore:
 
   private[project] val logger = NebflowLogger.forName("stand.taskledger")
+
+  @volatile private var changeListener: Option[List[TaskLedgerChange] => Unit] = None
+
+  /**
+   * Register the single engine-side ledger change listener (GatewayMain wires it to
+   * EventTaskService.onEngineEvent). Pass None to clear. Listener exceptions are logged
+   * and swallowed — a notification hook must never fail a ledger write.
+   */
+  def setChangeListener(listener: Option[List[TaskLedgerChange] => Unit]): Unit =
+    changeListener = listener
+
+  private[project] def emitChanges(changes: List[TaskLedgerChange]): Unit =
+    changeListener.foreach { fn =>
+      try fn(changes)
+      catch case NonFatal(e) => logger.warnSync(s"[taskledger] change listener failed: ${e.getMessage}")
+    }
+
+  /** Diff old/new ledger task lists into status/phase transitions (create included). */
+  private[project] def diffEntries(prev: List[TaskEntry], next: List[TaskEntry]): List[TaskLedgerChange] =
+    val prevById = prev.map(t => t.id -> t).toMap
+    next.flatMap { t =>
+      prevById.get(t.id) match
+        case None =>
+          if t.status.nonEmpty || t.phase.nonEmpty then
+            List(TaskLedgerChange(t.id, t.title, None, Some(t.status), None, t.phase))
+          else Nil
+        case Some(old) =>
+          val statusChanged = old.status != t.status
+          val phaseChanged = old.phase != t.phase
+          if statusChanged || phaseChanged then
+            List(TaskLedgerChange(t.id, t.title, Some(old.status), Some(t.status), old.phase, t.phase))
+          else Nil
+    }
 
   /**
    * The unified ledger's physical path (the value fixed by ruling L; 🔴 **never

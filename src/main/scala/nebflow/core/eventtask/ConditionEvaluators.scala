@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicReference
 import scala.io.Source
 import scala.util.control.NonFatal
 
-/** 评估判定。Met = 条件为真（注入）；Unmet = 未满足；Failed = 探针自身运行失败（跳过触发且可见）。 */
+/** 评估判定。Met = 条件为真（注入）；Unmet = 未满足；Failed = 探针自身运行失败或超时（跳过触发且可见）。 */
 sealed trait ConditionVerdict
 
 object ConditionVerdict:
@@ -21,13 +21,21 @@ object ConditionVerdict:
   case object Unmet extends ConditionVerdict
   final case class Failed(reason: String) extends ConditionVerdict
 
-/** 评估结果：判定 + 可选的新评估器状态（Some ⇒ 调用方持久化到 conditionState）+ 可选探针输出 / 退出码。 */
+/** 评估结果：判定 + 可选的新评估器状态（Some ⇒ 调用方持久化到 conditionState）+ 可选探针输出 / 退出码。
+  * oldValue / newValue / reason 供证据快照使用（旧值 → 新值、探针原因行）。 */
 case class ConditionOutcome(
   verdict: ConditionVerdict,
   nextState: Option[String],
   output: Option[String] = None,
-  exitCode: Option[Int] = None
+  exitCode: Option[Int] = None,
+  oldValue: Option[String] = None,
+  newValue: Option[String] = None,
+  reason: Option[String] = None
 )
+
+object ConditionOutcome:
+  def lastNonEmptyLine(text: String): Option[String] =
+    text.linesIterator.map(_.trim).filter(_.nonEmpty).toList.lastOption
 
 trait TaskConditionEvaluator:
 
@@ -35,8 +43,8 @@ trait TaskConditionEvaluator:
   def handles(condition: String): Boolean
 
   /**
-   * 评估条件。探针启动失败以 Failed 返回（失败不等于满足，也不伪装成未满足）；
-   * 超时仍按 Unmet（静默顺延）；nextState 返回 None 时不得推进有状态哨兵的基线。
+   * 评估条件。探针启动失败 / 模板错误 / 超时以 Failed 返回（失败不等于满足，也不伪装成未满足）；
+   * nextState 返回 None 时不得推进有状态哨兵的基线。
    */
   def evaluate(taskId: String, conditionState: Option[String], condition: String): IO[ConditionOutcome]
 
@@ -46,7 +54,7 @@ object TaskConditionEvaluator:
 
   /** 前缀评估器链（顺序即优先级；无命中 ⇒ ShellProbeEvaluator 兜底）。 */
   val prefixed: List[TaskConditionEvaluator] =
-    List(GitTipChangeEvaluator, TaskTerminalEvaluator)
+    List(GitTipChangeEvaluator, TaskTerminalEvaluator, TaskLedgerEvaluator, DeviceOnlineEvaluator, ProbeTemplateEvaluator)
 
   /** 兜底评估器：无前缀条件串 = 与 Bash 工具同源 shell 的探针。 */
   val fallback: TaskConditionEvaluator = ShellProbeEvaluator
@@ -58,14 +66,14 @@ object TaskConditionEvaluator:
 end TaskConditionEvaluator
 
 // ------------------------------------------------------------
-// 兜底：与 Bash 工具同源 shell 探针（退出码 0 = 条件为真；启动失败 = Failed）
+// 兜底：与 Bash 工具同源 shell 探针（退出码 0 = 条件为真；启动失败 / 超时 = Failed）
 // ------------------------------------------------------------
 
 object ShellProbeEvaluator extends TaskConditionEvaluator:
 
   private val logger = NebflowLogger.forName("stand.eventtask.condition.shell")
 
-  /** 硬超时（=未满足）：探针必须快；挂死的条件不能挂死调度循环。 */
+  /** 硬超时（=Failed，不算成立，也不静默）：探针必须快；挂死的条件不能挂死调度循环。 */
   val ProbeTimeoutSecs: Long = 60
 
   /** 探针输出最大保留字符数（防超大 stdout 撑爆上下文）。 */
@@ -79,7 +87,9 @@ object ShellProbeEvaluator extends TaskConditionEvaluator:
   private[eventtask] def evaluateWithLaunch(
     resolve: String => Either[String, ShellSession.ShellLaunch],
     taskId: String,
-    condition: String
+    condition: String,
+    extraEnv: Map[String, String] = Map.empty,
+    timeoutSecs: Long = ProbeTimeoutSecs
   ): IO[ConditionOutcome] =
     IO.blocking {
       resolve(condition) match
@@ -91,7 +101,7 @@ object ShellProbeEvaluator extends TaskConditionEvaluator:
           try
             val pb = new ProcessBuilder((launch.executable :: launch.args)*)
             pb.redirectErrorStream(true)
-            launch.env.foreach { case (k, v) => pb.environment().put(k, v) }
+            (launch.env ++ extraEnv).foreach { case (k, v) => pb.environment().put(k, v) }
             if launch.feedStdin then pb.redirectInput(ProcessBuilder.Redirect.PIPE)
             p = pb.start()
             if launch.feedStdin then
@@ -108,13 +118,13 @@ object ShellProbeEvaluator extends TaskConditionEvaluator:
             reader.setDaemon(true)
             reader.setName("eventtask-probe-reader")
             reader.start()
-            val finished = p.waitFor(ProbeTimeoutSecs, TimeUnit.SECONDS)
+            val finished = p.waitFor(timeoutSecs, TimeUnit.SECONDS)
             if !finished then
               p.destroyForcibly()
               logger.warnSync(
-                s"Condition probe timed out (${ProbeTimeoutSecs}s) — treated as unmet for $taskId: ${condition.take(80)}"
+                s"Condition probe timed out (${timeoutSecs}s) — treated as probe failure for $taskId: ${condition.take(80)}"
               )
-              ConditionOutcome(ConditionVerdict.Unmet, None)
+              ConditionOutcome(ConditionVerdict.Failed(s"probe timed out after ${timeoutSecs}s"), None)
             else
               try reader.join(2000L)
               catch
@@ -126,8 +136,9 @@ object ShellProbeEvaluator extends TaskConditionEvaluator:
                 else if trimmed.length > MaxOutputChars then Some(trimmed.take(MaxOutputChars) + "\n...(truncated)")
                 else Some(trimmed)
               val code = p.exitValue()
-              if code == 0 then ConditionOutcome(ConditionVerdict.Met, None, capped, Some(code))
-              else ConditionOutcome(ConditionVerdict.Unmet, None, capped, Some(code))
+              val reason = ConditionOutcome.lastNonEmptyLine(trimmed)
+              if code == 0 then ConditionOutcome(ConditionVerdict.Met, None, capped, Some(code), reason = reason)
+              else ConditionOutcome(ConditionVerdict.Unmet, None, capped, Some(code), reason = reason)
           catch
             case NonFatal(e) =>
               if p != null then p.destroyForcibly()
@@ -139,7 +150,7 @@ object ShellProbeEvaluator extends TaskConditionEvaluator:
 end ShellProbeEvaluator
 
 // ------------------------------------------------------------
-// git tip 变化哨兵（有状态）：「分支上有新东西才叫」
+// git tip 变化哨兵（有状态 + 内置事件源：land 即时推送 + 轻量兜底巡查）：「分支上有新东西才叫」
 // ------------------------------------------------------------
 
 object GitTipChangeEvaluator extends TaskConditionEvaluator:
@@ -153,11 +164,14 @@ object GitTipChangeEvaluator extends TaskConditionEvaluator:
 
   override def handles(condition: String): Boolean = condition.trim.startsWith(Prefix)
 
-  override def evaluate(taskId: String, conditionState: Option[String], condition: String): IO[ConditionOutcome] =
+  def parseTarget(condition: String): (String, String) =
     val spec = condition.trim.stripPrefix(Prefix)
-    val (repo, branch) = spec.split("#", 2) match
+    spec.split("#", 2) match
       case Array(p) => (p.trim, "HEAD")
       case Array(p, b) => (p.trim, b.trim)
+
+  override def evaluate(taskId: String, conditionState: Option[String], condition: String): IO[ConditionOutcome] =
+    val (repo, branch) = parseTarget(condition)
     currentTip(repo, branch).flatMap {
       case Right(tip) =>
         conditionState match
@@ -169,12 +183,19 @@ object GitTipChangeEvaluator extends TaskConditionEvaluator:
           case Some(prev) =>
             logger.info(s"git-tip sentinel fired for task $taskId: ${prev.take(12)} -> ${tip.take(12)}")
             IO.pure(
-              ConditionOutcome(ConditionVerdict.Met, Some(tip), Some(s"$branch: ${prev.take(12)} -> ${tip.take(12)}"))
+              ConditionOutcome(
+                verdict = ConditionVerdict.Met,
+                nextState = Some(tip),
+                output = Some(s"$branch: ${prev.take(12)} -> ${tip.take(12)}"),
+                oldValue = Some(s"${prev.take(12)} ($branch)"),
+                newValue = Some(s"${tip.take(12)} ($branch)"),
+                reason = Some(s"branch $branch tip ${prev.take(12)} -> ${tip.take(12)}")
+              )
             )
       case Left(err) =>
         logger
-          .warn(s"git-tip probe failed — treated as unmet: $err")
-          .as(ConditionOutcome(ConditionVerdict.Unmet, None))
+          .warn(s"git-tip probe failed — skipped trigger: $err")
+          .as(ConditionOutcome(ConditionVerdict.Failed(err), None))
     }
 
   end evaluate
@@ -217,18 +238,25 @@ object TaskTerminalEvaluator extends TaskConditionEvaluator:
         nodeStatus(project.trim, nodeId.trim).flatMap {
           case Right(status) if TerminalStatuses.contains(status) =>
             logger.info(s"task-terminal sentinel fired for task $taskId: $project/$nodeId = $status")
-            IO.pure(ConditionOutcome(ConditionVerdict.Met, None, Some(s"$project/$nodeId = $status")))
-          case Right(_) =>
-            IO.pure(ConditionOutcome(ConditionVerdict.Unmet, None))
+            IO.pure(
+              ConditionOutcome(
+                ConditionVerdict.Met,
+                None,
+                Some(s"$project/$nodeId = $status"),
+                reason = Some(s"node $project/$nodeId = $status")
+              )
+            )
+          case Right(status) =>
+            IO.pure(ConditionOutcome(ConditionVerdict.Unmet, None, reason = Some(s"node $project/$nodeId = $status")))
           case Left(err) =>
             logger
-              .warn(s"task-terminal probe failed — treated as unmet: $err")
-              .as(ConditionOutcome(ConditionVerdict.Unmet, None))
+              .warn(s"task-terminal probe failed — skipped trigger: $err")
+              .as(ConditionOutcome(ConditionVerdict.Failed(err), None))
         }
       case _ =>
         logger
-          .warn(s"Malformed task-terminal condition \"${condition.take(80)}\" — treated as unmet")
-          .as(ConditionOutcome(ConditionVerdict.Unmet, None))
+          .warn(s"Malformed task-terminal condition \"${condition.take(80)}\" — probe error")
+          .as(ConditionOutcome(ConditionVerdict.Failed(s"malformed task-terminal condition: ${condition.take(80)}"), None))
 
   private def nodeStatus(project: String, nodeId: String): IO[Either[String, String]] = IO
     .blocking {
@@ -248,3 +276,88 @@ object TaskTerminalEvaluator extends TaskConditionEvaluator:
     .handleErrorWith(e => IO.pure(Left(s"task-terminal probe error: ${e.getMessage}")))
 
 end TaskTerminalEvaluator
+
+// ------------------------------------------------------------
+// 探针模板评估器（`probe:<template> [args...] [--timeout N]`）
+// 契约：0=成立；1=不成立；2=模板错误（及任何其他退出码）= Failed（不算成立、可见审计）；
+//       超时 = Failed；stdout 最后一行 = 人可读原因；stderr = 诊断。
+// ------------------------------------------------------------
+
+object ProbeTemplateEvaluator extends TaskConditionEvaluator:
+
+  private val logger = NebflowLogger.forName("stand.eventtask.condition.probe")
+
+  val Prefix = "probe:"
+
+  override def handles(condition: String): Boolean = condition.trim.startsWith(Prefix)
+
+  override def evaluate(taskId: String, conditionState: Option[String], condition: String): IO[ConditionOutcome] =
+    val raw = condition.trim.stripPrefix(Prefix).trim
+    val tokens = ProbeTemplates.tokenize(raw)
+    tokens match
+      case Nil =>
+        IO.pure(ConditionOutcome(ConditionVerdict.Failed("probe: missing template name (see `stand probe list`)"), None))
+      case name :: rest =>
+        ProbeTemplates.parseRunArgs(rest) match
+          case Left(err) =>
+            IO.pure(ConditionOutcome(ConditionVerdict.Failed(err), None))
+          case Right((timeoutSecs, args)) =>
+            val dataRoot = PathUtil.dataRoot
+            ProbeTemplates
+              .run(
+                name = name,
+                args = args,
+                timeoutSecs = timeoutSecs,
+                scriptsDir = dataRoot / "event-tasks" / "probe-scripts",
+                env = ProbeTemplates.defaultEnv(dataRoot)
+              )
+              .map {
+                case Left(err) =>
+                  logger.warn(s"probe template $name failed to run for $taskId: $err")
+                  ConditionOutcome(ConditionVerdict.Failed(err), None)
+                case Right(res) =>
+                  val reason = res.lastStdoutLine
+                  val reasonOpt = Option(reason).filter(_.nonEmpty)
+                  if res.timedOut then
+                    ConditionOutcome(
+                      ConditionVerdict.Failed(s"probe timed out after ${timeoutSecs}s"),
+                      None,
+                      reasonOpt,
+                      exitCode = None,
+                      reason = reasonOpt
+                    )
+                  else
+                    res.exitCode match
+                      case 0 =>
+                        ConditionOutcome(
+                          ConditionVerdict.Met,
+                          None,
+                          reasonOpt,
+                          Some(0),
+                          oldValue = Some("不成立"),
+                          newValue = Some("成立"),
+                          reason = reasonOpt
+                        )
+                      case 1 =>
+                        ConditionOutcome(
+                          ConditionVerdict.Unmet,
+                          None,
+                          reasonOpt,
+                          Some(1),
+                          reason = reasonOpt
+                        )
+                      case code =>
+                        val diag = res.diagnostics
+                        val detail =
+                          s"probe template $name error (exit $code): ${reasonOpt.getOrElse("no reason line")}" +
+                            (if diag.nonEmpty then s" | stderr: $diag" else "")
+                        ConditionOutcome(ConditionVerdict.Failed(detail), None, reasonOpt, Some(code), reason = reasonOpt)
+              }
+              .handleErrorWith { e =>
+                val msg = Option(e.getMessage).filter(_.trim.nonEmpty).getOrElse(e.getClass.getSimpleName)
+                logger.error(s"probe template $name threw for $taskId: $msg").as(
+                  ConditionOutcome(ConditionVerdict.Failed(s"probe template $name error: $msg"), None)
+                )
+              }
+
+end ProbeTemplateEvaluator

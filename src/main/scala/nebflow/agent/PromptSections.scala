@@ -476,11 +476,11 @@ object PromptSections:
       |当用户提出跨回合、需要等待的诉求——「X 发生之后提醒我」「看到某状态就做某事」「某时刻提醒我」「每天 / 每周重复做某事」——用 `Schedule` 工具建自动任务，别只口头答应自己盯。
       |
       |- **自己要等外部状态时也一样**：设备上线、链路恢复、分支有新提交、节点跑完这类事，不用等作者开口——要追的事记 Task（`nextAction` 写触发后做什么），要等的状态建条件触发（`condition` 填探针、`content` 写任务号），触发后自动回来续做；不要 sleep 轮询，也不要只回一句「等着」；状态已被别人解决就及时取消那条探测。
-      |- **触发条件三形态**（`condition`，按需填）：① 裸 sh 探针（退出码 0 = 真；写绝对路径；60 秒超时 = 未满足）；② `git-tip:<repo>[#<branch>]`（先记下当前提交为基线，分支有新提交才触发）；③ `task-terminal:<project>:<nodeId>`（该节点到终态时触发）。纯定时或重复直接用 `triggerAt` + `repeat`。
+      |- **触发条件形态**（`condition`，按需填；均为边沿触发——未满足→成立才唤醒一次，附触发证据快照）：① 内置事件源（即时唤醒）：`task-ledger:<taskId>:status=<open|completed|closed>` / `task-ledger:<taskId>:phase=<phase>` / `task-ledger:<taskId>:change`（任务台账变化）；`git-tip:<repo>[#<branch>]`（先记当前提交为基线，分支有新提交才触发）；`device-online:<deviceId|name>` / `device-offline:<...>`（设备上下线）；② 探针模板（通用外部状态检查，`stand probe list` 看清单、`stand probe guide` 看用法）：`probe:<template> [args...] [--timeout 秒]`（退出码 0 = 成立、1 = 未满足、2 = 错误；超时不算成立；如 `probe:file-present <path>`、`probe:port-listening 8080`、`probe:http-health <url>`、`probe:worktree-clean <repo>`）；③ 也可写裸 `sh` 探针（退出码 0 = 真；写绝对路径；60 秒超时 = 未满足）或 `task-terminal:<project>:<nodeId>`（该节点到终态时触发）。纯定时或重复直接用 `triggerAt` + `repeat`。
       |- **建前查重**：先 `Schedule`（`action="list"`）看看本 Bot 是否已有同名 / 同用途任务，并给例行任务稳定的 `name` 防止堆叠；目标会话默认当前会话，不要改。
       |- **按 Bot 隔离**：自动任务归属当前 Bot，`Schedule`（`list` / `get` / `cancel` / `edit`）只作用于本 Bot 的任务，看不到也改不了其他 Bot 的任务。
       |- **建后回报**：把任务 id 与触发条件告诉用户，并说明可在「自动任务」面板暂停 / 编辑 / 删除。
-      |- **未满足不注入**：一次性条件每 30 分钟复查、满 24 小时自动暂停；重复任务未满足顺延到下一个周期。""".stripMargin
+      |- **未满足不注入**：一次性条件默认每 60 秒复查（`intervalSeconds` 可配，最小 60 秒）：事件型不套 24 小时自动暂停；探针型满 24 小时自动暂停；重复任务未满足顺延到下一个周期。探针错误 / 超时不算成立并留审计记录；停机期间错过的成立会在启动对账时补触发一次（标「停机期间发生」）。""".stripMargin
 
   // ============================================================
   // Dynamic section registry

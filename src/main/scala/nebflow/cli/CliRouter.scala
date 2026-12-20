@@ -356,7 +356,10 @@ object CliRouter:
       "profile",
       "change",
       "bots",
-      "projects"
+      "projects",
+      // 事件触发探针模板库（台账 #5527，2026-12-19）：`probe` 是纯本机离线工具
+      // （模板脚本来自打包资源，零网关），离线归类同 recall / plugins 判据。
+      "probe"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

@@ -52,6 +52,53 @@ def is_fixed_branch(branch):
     return branch in FIXED_BRANCHES or branch.startswith('release/')
 
 
+def effective_data_root():
+    """Effective Stand data root (mirrors PathUtil.dataRoot: flat / account / unauthenticated)."""
+    env_root = os.environ.get('STAND_HOME') or os.environ.get('NEBFLOW_HOME')
+    machine = Path(env_root) if env_root else Path.home() / '.stand'
+    try:
+        if (machine / 'profile.json').exists():
+            return machine
+        pointer = machine / 'active-account'
+        if pointer.exists():
+            data = json.loads(pointer.read_text(encoding='utf-8'))
+            sub = data.get('accountSub')
+            if isinstance(sub, str) and sub:
+                readable = re.match(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$', sub) and '..' not in sub
+                dirname = sub if readable else 'x-' + hashlib.sha256(sub.encode('utf-8')).hexdigest()[:24]
+                account_root = machine / 'accounts' / dirname
+                if account_root.is_dir():
+                    return account_root
+        if (machine / 'layout.json').exists():
+            return machine / 'unauthenticated'
+    except Exception:
+        pass
+    return machine
+
+
+def notify_git_tip_event(project, branch, tip):
+    """Best-effort event spool poke for EventTaskService (`git-tip:` edge wake).
+
+    Land already succeeded; a failure here never fails the land (the 60s fallback
+    poll still observes the new tip)."""
+    try:
+        spool = effective_data_root() / 'event-tasks' / 'event-spool'
+        spool.mkdir(parents=True, exist_ok=True)
+        payload = {
+            'type': 'git-tip',
+            'repo': str(project),
+            'branch': branch,
+            'tip': tip,
+            'ts': int(time.time() * 1000),
+        }
+        fname = 'git-tip-%d-%d-%s.json' % (int(time.time() * 1000), os.getpid(), os.urandom(3).hex())
+        tmp = spool / (fname + '.tmp')
+        tmp.write_text(json.dumps(payload), encoding='utf-8')
+        os.replace(tmp, spool / fname)
+    except Exception as exc:
+        print('WARN: git-tip event spool failed (fallback poll will catch up): %s' % exc, file=sys.stderr)
+
+
 def registry_dir(project):
     return project / '.stand' / 'registry'
 
@@ -1473,6 +1520,9 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         finally:
             subprocess.run(['git', 'worktree', 'remove', '--force', str(merge_wt)], cwd=project, check=False)
 
+    # 事件驱动即时唤醒（台账 #5527）：land 成功即向 data root 的 event spool 投一枚
+    # git-tip 事件；事件任务服务 1 秒内扫到并即时评估 `git-tip:` 规则（60s 兜底轮询仍在）。
+    notify_git_tip_event(project, target_branch, merged_sha)
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
     source_tip = git('rev-parse', f'refs/heads/{branch}^{{commit}}', cwd=project)
     if observe_mode(project):

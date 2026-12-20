@@ -17,6 +17,15 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
 
   def storeFilePath: os.Path = filePath
 
+  /** Audit log of every condition check (JSONL, sibling of event-tasks.json). */
+  def auditLogPath: os.Path = baseDir / "audit.jsonl"
+
+  /** Engine-event spool directory (e.g. `stand-wt.py land` branch-tip pokes). */
+  def eventSpoolDir: os.Path = baseDir / "event-spool"
+
+  /** Per-bot probe cursor directory root (probe templates keep cursors here, never in repos). */
+  def probeCursorDir: os.Path = baseDir / "probe-cursors"
+
   def withStoreLock[A](action: IO[A]): IO[A] =
     for
       canonical <- IO.blocking {
@@ -153,7 +162,7 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
         val nextAt = t.triggerSpec match
           case EventTriggerSpec.Heartbeat(intervalMs, nextBeatAt, _) =>
             Some(if nextBeatAt > now then nextBeatAt else now + math.max(1000L, intervalMs))
-          case EventTriggerSpec.Conditional(_, _, intervalMs, nextCheckAt, _, _, _, _) =>
+          case EventTriggerSpec.Conditional(_, _, intervalMs, nextCheckAt, _, _, _, _, _) =>
             Some(if nextCheckAt > now then nextCheckAt else now + math.max(1000L, intervalMs))
           case EventTriggerSpec.Scheduled(at, _, _, cronOpt) =>
             cronOpt
