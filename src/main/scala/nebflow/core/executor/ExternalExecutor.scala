@@ -57,6 +57,14 @@ object ExternalExecutor:
     /** A text content block at its original protocol index. */
     final case class ContentBlock(index: Int, text: String)
 
+    /**
+     * A headless permission denial (Claude 系协议 `system/permission_denied` 行；
+     * 免审批批 2026-12-20 之前被解析面静默丢弃——拒绝不可见即「无人值守拒绝」
+     * 事故的可见性根因之一）。toolName = 被拒工具名（`tool_name` 字段；缺席 =
+     * 空串，计数不受影响）。
+     */
+    final case class PermissionDenied(toolName: String) extends Frame
+
     /** A committed assistant message; identity is not inferred from its text. */
     final case class MessageComplete(messageId: Option[String], blocks: List[ContentBlock]) extends Frame
 
@@ -109,6 +117,21 @@ object ExternalExecutor:
     j.hcursor.downField(field).as[String].toOption
 
   // ── 共享权限面（claude-code / qoder-cn 同为 Claude 兼容协议）──────────
+
+  /**
+   * 无人值守权限档旗标（不拒绝批，2026-12-20 作者裁定②；配置面见
+   * [[ExternalSpawnConfig.unattendedPermission]]）。bypass（默认）= 需要审批的
+   * 命令直接放行（headless 无审批面——一拒即整段会话全拒的旧事故形态不再发生）；
+   * `Bash(git push:*)` 硬禁照旧走 `--disallowed-tools`（deny 优先，实测在 bypass
+   * 下仍生效）。`qoderForm` = 旗标拼写方言：qoder-cn snake_case（`bypass_permissions`，
+   * 官方帮助文本原样），claude-code camelCase（`bypassPermissions`）。
+   */
+  private def permissionModeArgs(qoderForm: Boolean): List[String] =
+    ExternalSpawnConfig.unattendedPermission match
+      case ExternalSpawnConfig.UnattendedPermission.Bypass =>
+        List("--permission-mode", if qoderForm then "bypass_permissions" else "bypassPermissions")
+      case ExternalSpawnConfig.UnattendedPermission.Ask =>
+        List("--permission-mode", if qoderForm then "accept_edits" else "acceptEdits")
 
   /**
    * 放行目录集（spec 可驱动）：数据根下非凭据工作子目录（存在才放行）＋
@@ -173,6 +196,12 @@ object ExternalExecutor:
       j.hcursor.downField("type").as[String].toOption match
         case Some("system") if j.hcursor.downField("subtype").as[String].toOption.contains("init") =>
           List(Frame.Start(str(j, "session_id").orElse(str(j, "sessionId"))))
+        case Some("system") if j.hcursor.downField("subtype").as[String].toOption.contains("permission_denied") =>
+          // 免审批批 2026-12-20：硬禁命中（--disallowed-tools / 路径形状保护）在
+          // bypass 模式下仍走本事件（实测 probe 2026-12-20：git push → "Command
+          // denied by cliArg rule: git push"）——帧化后由 collector 计数，进任务行
+          // 备注与回执 metadata（deniedCount / deniedTools）。
+          List(Frame.PermissionDenied(str(j, "tool_name").getOrElse("")))
         case Some("assistant") =>
           val message = j.hcursor.downField("message").focus.getOrElse(Json.Null)
           val content = message.hcursor.downField("content").as[List[Json]].getOrElse(Nil)
@@ -245,7 +274,7 @@ object ExternalExecutor:
 
     def launchArgs(task: String, resumeSessionId: Option[String]): List[String] =
       val base = List("-p", task, "--output-format", "stream-json", "--verbose") :++
-        List("--permission-mode", "acceptEdits") :++
+        permissionModeArgs(qoderForm = false) :++
         grantDirs(PathUtil.dataRoot).flatMap(d => List("--add-dir", d)) :++
         List("--allowedTools", allowedToolsArg, "--disallowedTools", "Bash(git push:*)")
       resumeSessionId.fold(base)(sid => base :++ List("--resume", sid))
@@ -352,7 +381,7 @@ object ExternalExecutor:
 
     def launchArgs(task: String, resumeSessionId: Option[String]): List[String] =
       val base = List("-p", task, "--output-format", "stream-json") :++
-        List("--permission-mode", "accept_edits") :++
+        permissionModeArgs(qoderForm = true) :++
         commonGrantDirs(PathUtil.dataRoot).flatMap(d => List("--add-dir", d)) :++
         List("--allowed-tools", commonAllowedToolsArg, "--disallowed-tools", "Bash(git push:*)")
       resumeSessionId.fold(base)(sid => base :++ List("--resume", sid))

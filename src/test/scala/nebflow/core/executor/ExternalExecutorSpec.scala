@@ -259,8 +259,8 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
       val fresh = ExternalExecutor.ClaudeCode.launchArgs("do it", None)
       // 骨架（前 5 元）：headless print ＋ stream-json ＋ verbose。
       assertEquals(fresh.take(5), List("-p", "do it", "--output-format", "stream-json", "--verbose"))
-      // 权限形态：工作区内编辑自动接受 ＋ 命令白名单 ＋ push 硬闸。
-      assert(fresh.containsSlice(List("--permission-mode", "acceptEdits")), fresh.mkString(" "))
+      // 权限形态（不拒绝批 2026-12-20 作者裁定②）：免审批默认档 ＋ 命令白名单 ＋ push 硬闸。
+      assert(fresh.containsSlice(List("--permission-mode", "bypassPermissions")), fresh.mkString(" "))
       assert(fresh.containsSlice(List("--disallowedTools", "Bash(git push:*)")), fresh.mkString(" "))
       // allowlist 值为逗号连接的单元素（模式含空格，禁按空格切分）。
       // git 按子命令枚举：push / remote / config 不入枚举（-C 绕行无 allow 匹配）。
@@ -511,7 +511,7 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
     assertEquals(noise, Nil)
   }
 
-  test("qoder-cn launchArgs: -p+stream-json+accept_edits, grants from dataRoot, allowlist + push gate, resume tail") {
+  test("qoder-cn launchArgs: -p+stream-json+bypass_permissions (unattended default), grants from dataRoot, allowlist + push gate, resume tail") {
     withTempDataRoot { tmp =>
       os.makeDir.all(tmp / "projects")
       os.makeDir.all(tmp / "docs")
@@ -519,7 +519,7 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
       val fresh = ExternalExecutor.QoderCn.launchArgs("do it", None)
       assertEquals(
         fresh.take(6),
-        List("-p", "do it", "--output-format", "stream-json", "--permission-mode", "accept_edits")
+        List("-p", "do it", "--output-format", "stream-json", "--permission-mode", "bypass_permissions")
       )
       assert(fresh.containsSlice(List("--disallowed-tools", "Bash(git push:*)")), fresh.mkString(" "))
       val allowIdx = fresh.indexOf("--allowed-tools")
@@ -550,6 +550,42 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
       "qoderclicn --resume qoder-sess-7"
     )
   }
+
+  // ── 不拒绝批（2026-12-20 作者裁定②）：免审批档与硬禁并存 ─────────────────
+
+  test("permission_denied protocol line parses into a PermissionDenied frame (hard-deny visibility)"):
+    val line =
+      """{"type":"system","tool_name":"Bash","tool_use_id":"tu-1","message":"Tool use was denied: this call requires approval.","decision_reason":"Tool use was denied.","subtype":"permission_denied","uuid":"u1","session_id":"s1"}"""
+    val frames = ExternalExecutor.QoderCn.parseLine(line)
+    assertEquals(frames, List(ExternalExecutor.Frame.PermissionDenied("Bash")))
+    // 反例：非 denied 的 system 行不产生 PermissionDenied。
+    assertEquals(
+      ExternalExecutor.QoderCn.parseLine("""{"type":"system","subtype":"init","session_id":"s1"}"""),
+      List(ExternalExecutor.Frame.Start(Some("s1")))
+    )
+
+  test("unattended permission defaults to bypass; explicit ask config restores the old gate"):
+    withTempDataRoot { tmp =>
+      val configPath = PathUtil.configJsonReadPath(tmp)
+      // 缺省（无配置文件）= Bypass（作者裁定默认，2026-12-20 10:19）。
+      assertEquals(ExternalSpawnConfig.unattendedPermissionFrom(configPath), ExternalSpawnConfig.UnattendedPermission.Bypass)
+      // 显式 ask = 旧口径（accept_edits 询问档）。
+      os.makeDir.all(configPath / os.up)
+      os.write(configPath, """{"externalExecutors":{"permissionMode":"ask"}}""")
+      assertEquals(ExternalSpawnConfig.unattendedPermissionFrom(configPath), ExternalSpawnConfig.UnattendedPermission.Ask)
+      // ask 档下 launchArgs 回 accept_edits / acceptEdits；硬禁照旧。
+      val qoder = ExternalExecutor.QoderCn.launchArgs("task", None)
+      assert(qoder.containsSlice(List("--permission-mode", "accept_edits")), qoder.mkString(" "))
+      assert(qoder.containsSlice(List("--disallowed-tools", "Bash(git push:*)")), qoder.mkString(" "))
+      val claude = ExternalExecutor.ClaudeCode.launchArgs("task", None)
+      assert(claude.containsSlice(List("--permission-mode", "acceptEdits")), claude.mkString(" "))
+      // 未知值 = 宽容回落 Bypass（配置坏不楔死派发）。
+      os.write.over(configPath, """{"externalExecutors":{"permissionMode":"yolo-typo"}}""")
+      assertEquals(ExternalSpawnConfig.unattendedPermissionFrom(configPath), ExternalSpawnConfig.UnattendedPermission.Bypass)
+      // 坏 JSON 同样回落 Bypass。
+      os.write.over(configPath, "{not json")
+      assertEquals(ExternalSpawnConfig.unattendedPermissionFrom(configPath), ExternalSpawnConfig.UnattendedPermission.Bypass)
+    }
 
   test("Claude adapter preserves assistant identity and original content block indexes") {
     val frames = ExternalExecutor.ClaudeCode.parseLine(

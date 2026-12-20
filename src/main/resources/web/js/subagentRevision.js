@@ -53,6 +53,8 @@ export function taskExecutionPresentation(task) {
   const interrupted = phase === 'interrupted' || phase === 'pending-recovery';
   const labels = {
     starting: 'Starting', running: 'Running', finished: 'Finished',
+    // 三态批（2026-12-20 作者裁定①）：部分完成 ≠ 失败——有交付但有被拒动作/非零退出。
+    partial: '部分完成',
     cancelled: 'Cancelled', failed: 'Failed',
     interrupted: 'Interrupted · state uncertain',
     'pending-recovery': 'Interrupted · state uncertain',
@@ -62,7 +64,7 @@ export function taskExecutionPresentation(task) {
     : task.incomplete ? 'Result collection abnormal' : (labels[phase] || phase);
   const state = interrupted ? 'pending-recovery'
     : task.incomplete || phase === 'failed' ? 'error'
-      : phase === 'finished' || phase === 'cancelled' ? 'done' : 'active';
+      : phase === 'finished' || phase === 'partial' || phase === 'cancelled' ? 'done' : 'active';
   const reason = String(task.terminalReason || '');
   return { label, state, reason, phase };
 }
