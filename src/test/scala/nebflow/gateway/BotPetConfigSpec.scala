@@ -390,7 +390,10 @@ class BotPetConfigSpec extends CatsEffectSuite:
     assertEquals(ok.status, Status.Ok)
     assertEquals(ok.headers.get(CIString("Cache-Control")).map(_.head.value), Some("private, no-cache"))
     assertEquals(ok.headers.get(CIString("Content-Type")).map(_.head.value), Some("image/png"))
-    assertEquals(ok.as[Array[Byte]].unsafeRunSync().toList, tinyPng.toList)
+    // 注意：`as[Array[Byte]]` 会经 CirceEntityCodec 的开放隐式落到 circe 的
+    // base64-JSON Decoder[Array[Byte]]（把 PNG 字节当 JSON 解 = Invalid JSON）。
+    // 原始字节读法走 body 流，不经 EntityDecoder（20261220c 列车修，成员批自带红）。
+    assertEquals(ok.body.compile.toVector.unsafeRunSync().toList, tinyPng.toList)
   }
 
   // ── kind 枚举口子 ───────────────────────────────────────────────────────
