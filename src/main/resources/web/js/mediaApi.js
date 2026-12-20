@@ -79,6 +79,10 @@ function normalizeApiItem(raw) {
     // —— **不占 item.path**：画廊显示腿仍走 /api/media/{itemId}，不因本地路径
     // 存在而切到票据/内容寻址腿。
     favPath: String(raw.path || ''),
+    // 上滑循环修复批 2026-12-20：外观键（msgKey+ord）与字节身份键（sha256）随行——
+    // 分页层去重（mediaCursor.dedupeIds）据此跳过「同图不同 itemId」的换键副本行。
+    ord: Number(raw.ord) || 0,
+    sha256: String(raw.sha256 || ''),
     src: mediaItemUrl(itemId),
     // 台账 #5591：/api/media/{itemId}（不带 w）给的就是原字节 —— 画廊「查看原图」
     // 对该类项以「原图」chip 呈现（已在本面），不再整钮消失（视频件另有画质 chip 面）。

@@ -1298,8 +1298,16 @@ class WebSocketRoutes(
                       "sessionId" -> sessionId.asJson,
                       "text" -> displayText.asJson
                     )
-                    if attJson.isEmpty then base
-                    else base.deepMerge(io.circe.Json.obj("attachments" -> attJson.asJson))
+                    // 注入通道标记（群 Bot 未读去重批 2026-12-20）：加性键，`origin`
+                    // 缺席（无 BridgeOrigin 的既有调用方）⇒ 省键（旧前端零感知）。
+                    // 群桥注入（`neblink-group`）的前端据此把该 turn 的会话未读抑制掉
+                    // —— 群消息未读只落在群会话（作者令：原会话不多出计数）。
+                    val withOrigin = origin match
+                      case Some(o) if o.channelId.trim.nonEmpty =>
+                        base.deepMerge(io.circe.Json.obj("origin" -> o.channelId.asJson))
+                      case _ => base
+                    if attJson.isEmpty then withOrigin
+                    else withOrigin.deepMerge(io.circe.Json.obj("attachments" -> attJson.asJson))
                   }
                 ) *>
                 // Use ExternalEvent instead of UserInput so the message is queued in

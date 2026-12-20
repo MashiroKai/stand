@@ -25,11 +25,13 @@
 // formatFooterTime instead (their whole text is still derived from the same
 // epoch value, so the in-place write stays safe).
 //
-// Import discipline: branding.js + i18n.js only (no back edge → the static
-// import graph stays acyclic, scripts/check-circular.mjs).
+// Import discipline: branding.js + i18n.js only, plus the leaf event-name
+// constant from timeDayRefresh.js (itself zero-import → no back edge → the
+// static import graph stays acyclic, scripts/check-circular.mjs).
 
 import { key } from './branding.js';
 import { t, getLocale } from './i18n.js';
+import { LOCAL_DAY_CHANGED } from './timeDayRefresh.js';
 
 /** localStorage key holding the shared clock preference ('12h' | '24h'). */
 export const TIME_FORMAT_KEY = key('time_format');
@@ -220,3 +222,12 @@ window.addEventListener('locale-changed', () => {
   // Pure-clock nodes re-format to the identical string: a no-op for them.
   refreshAllTimestamps();
 });
+
+// ── 跨日重算腿（UI 时间标签跨午夜批 2026-12-20）─────────────────────────────
+// [data-ts-text] 节点的文案在 render 时按「当时」的 now 分桶（分层档：今天/昨天/
+// 本周/日期；纯时钟档 = HH:mm），而 refreshAllTimestamps 原本只有时制切换与 locale
+// 变化两个调用点 —— 挂屏跨午夜/跨周/跨年后没有新 render 就停在旧分桶。调度单点在
+// timeDayRefresh.js（一次性午夜 timer + 回前台/回网补刷，全部过「本地日历日真的变
+// 了」闸）：这里把全部时钟文本节点就地重算——分层档按新 now 重落桶；纯时钟档重算
+// 结果与原文逐字相同（零视觉抖动）。只动文案：同一契约的就地 textContent 写。
+window.addEventListener(LOCAL_DAY_CHANGED, () => { refreshAllTimestamps(); });

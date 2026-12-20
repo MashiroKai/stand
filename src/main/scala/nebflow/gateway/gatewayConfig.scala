@@ -46,6 +46,34 @@ object GatewayConfig:
     nebflow.shared.Config.configFilePort()
 
   /**
+   * 配置文件显式 `host` 键的委托读面（多租户阶段 1 B7 批 2026-12-20）——与
+   * [[configFilePort]] 同款下沉先例：单源在 `nebflow.shared.Config.configFileHost`，
+   * gateway 只留同形状委托。容忍纪律（缺失/空/非法 JSON/非字符串 ⇒ None）见彼处。
+   */
+  private[nebflow] def configFileHost(): Option[String] =
+    nebflow.shared.Config.configFileHost()
+
+  /**
+   * 主机解析链**纯核心**（多租户阶段 1 B7 批 2026-12-20；计划 §二 B7 / 冲突 2b，
+   * spec 直驱全矩阵）：
+   *
+   *    `GATEWAY_HOST` env（品牌双前缀，经 `Branding.env`）＞ config `host` 键 ＞
+   *    [[DefaultHost]]（0.0.0.0 —— 存量缺省**逐字不变**）
+   *
+   * 任一腿非法（ip4s `Host.fromString` 不过）即跳过该腿落下一腿（与 [[resolvePort]]
+   * 同纪律）；全沉默才到兜底。回退口径（冲突 2b）：存量根没有 `host` 键 ⇒ 解析
+   * 结果与旧链逐字相同（零改动、零迁移）；新租户由 B2 `stand tenant add` 显式写
+   * `"host": "127.0.0.1"`（默认回环），需要对外暴露的租户用 `GATEWAY_HOST` 覆盖
+   * （或后续 `stand tenant set-host` 改键）。阶段 0 临时根（Tailscale 直连）不写键，
+   * 仍 0.0.0.0。多实例同机暴露面收敛 = 「新租户默认回环 + 隧道/门户转发」。
+   */
+  private[nebflow] def resolveHost(envValue: Option[String], configHost: Option[String]): Host =
+    envValue
+      .flatMap(Host.fromString)
+      .orElse(configHost.flatMap(Host.fromString))
+      .getOrElse(DefaultHost)
+
+  /**
    * 端口解析链**纯核心**（spec 直接驱全矩阵，双生分家批 2026-10-31 收口）：
    *
    *    `--port`（CLI 全局旗标）＞ `GATEWAY_PORT` env（品牌双前缀，经
@@ -97,10 +125,11 @@ object GatewayConfig:
   private def build(): GatewayConfig =
     // L3 rebrand compat: dual-prefix env read (brand prefix first, legacy
     // NEBFLOW_ fallback) — identical prefixes collapse to one variable.
-    val host = nebflow.shared.Branding
-      .env("GATEWAY_HOST")
-      .flatMap(Host.fromString)
-      .getOrElse(DefaultHost)
+    // B7（2026-12-20）：env 之下插 config `host` 键一腿（resolveHost 单实现）。
+    val host = resolveHost(
+      nebflow.shared.Branding.env("GATEWAY_HOST"),
+      configFileHost()
+    )
     val caller = nebflow.shared.InstanceScope.liveCaller
     resolvePortVerdict(
       _portOverride,

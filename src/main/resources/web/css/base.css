@@ -136,6 +136,13 @@
   --avatar-bg: #eaecf0;
   --avatar-border: #dcdfe6;
   --avatar-fg: #4b505c;
+
+  /* Pet avatar H1 落地柔影令牌（#5465）：接触影 + 柔影，亮档。 */
+  --pet-avatar-contact: rgba(34, 50, 86, 0.46);
+  --pet-avatar-soft: rgba(52, 70, 110, 0.24);
+  /* 尺寸分档柔影令牌（#5512 作者 2026-12-20 11:12 裁定）：28/32 单层贴身影、24 极淡单层。 */
+  --pet-avatar-contact-1: rgba(34, 50, 86, 0.4);
+  --pet-avatar-soft-24: rgba(52, 70, 110, 0.2);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -260,6 +267,13 @@ html[data-theme="dark"] {
   --avatar-bg: #2c313d;
   --avatar-border: #3a404f;
   --avatar-fg: #c8cad0;
+
+  /* Pet avatar H1 落地柔影令牌（#5465）：接触影 + 柔影，暗档。 */
+  --pet-avatar-contact: rgba(0, 0, 0, 0.96);
+  --pet-avatar-soft: rgba(0, 0, 0, 0.66);
+  /* 尺寸分档柔影令牌（#5512 作者 2026-12-20 11:12 裁定）：28/32 单层贴身影、24 极淡单层。 */
+  --pet-avatar-contact-1: rgba(0, 0, 0, 0.8);
+  --pet-avatar-soft-24: rgba(0, 0, 0, 0.5);
 }
 html[data-theme="light"] {
   color-scheme: light;
@@ -311,6 +325,13 @@ html[data-theme="light"] {
   --avatar-bg: #eaecf0;
   --avatar-border: #dcdfe6;
   --avatar-fg: #4b505c;
+
+  /* Pet avatar H1 落地柔影令牌（#5465）：接触影 + 柔影，亮档。 */
+  --pet-avatar-contact: rgba(34, 50, 86, 0.46);
+  --pet-avatar-soft: rgba(52, 70, 110, 0.24);
+  /* 尺寸分档柔影令牌（#5512 作者 2026-12-20 11:12 裁定）：28/32 单层贴身影、24 极淡单层。 */
+  --pet-avatar-contact-1: rgba(34, 50, 86, 0.4);
+  --pet-avatar-soft-24: rgba(52, 70, 110, 0.2);
 }
 
 /* ── Dark Theme (auto, follows system) ─────────────────────────────────── */
@@ -383,6 +404,13 @@ html[data-theme="light"] {
     --avatar-bg: #2c313d;
     --avatar-border: #3a404f;
     --avatar-fg: #c8cad0;
+
+    /* Pet avatar H1 落地柔影令牌（#5465）：接触影 + 柔影，暗档（与 html[data-theme="dark"] 镜像）。 */
+    --pet-avatar-contact: rgba(0, 0, 0, 0.96);
+    --pet-avatar-soft: rgba(0, 0, 0, 0.66);
+    /* 尺寸分档柔影令牌（#5512 作者 2026-12-20 11:12 裁定）：28/32 单层贴身影、24 极淡单层（镜像）。 */
+    --pet-avatar-contact-1: rgba(0, 0, 0, 0.8);
+    --pet-avatar-soft-24: rgba(0, 0, 0, 0.5);
   }
 
   /* Dark mode scrollbar */

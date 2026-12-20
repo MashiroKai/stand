@@ -1,7 +1,8 @@
-// profileFace.js — 微信式「联系人/群 Profile」面（资料卡统一标准）
+// profileFace.js — 微信式「好友 Profile」面（资料卡统一标准）
 //
-// 本模块 = **Profile 面的唯一属主**（好友 / 群两种主体的建面 + 读写 + 回读），并导出
-// `openFriendProfile` / `openGroupProfile` / `closeProfile` / `isProfileOpen`。
+// 本模块 = 好友 Profile 的唯一属主（建面 + 读写 + 回读），导出
+// `openFriendProfile` / `closeProfile` / `isProfileOpen`；并保留 `openGroupProfile`
+// 兼容转发（群资料单面板批 2026-12-20：群面接管方 = friendGroups.openGroupSettings）。
 
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
@@ -14,7 +15,6 @@ import { isMobileLayer } from './mobile/popSheet.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
-import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { canUseChatSearch } from './deviceTier.js';
 import { EVENTS, emit } from './events.js';
 import { createUiButton, createUiCloseButton, createUiPillGroup } from './uiKit.js';
@@ -31,7 +31,7 @@ export const BIO_MAX = 64;
 
 /** 当前打开的面（单例；同一时刻只有一面）。 @type {HTMLElement|null} */
 let overlay = null;
-/** @type {{kind: 'friend'|'group', id: string, conv: any}|null} */
+/** @type {{kind: 'friend', id: string, conv: any}|null} */
 let current = null;
 /** @type {{ id: string, close: () => void } | null} */
 let activeSubPage = null;
@@ -57,13 +57,9 @@ function avatarNode(person, size) {
   return createAvatarElement(person, size);
 }
 
-/** 主体显示名（好友 = 备注 > 显示名 > NL 号；群 = 群名，同列表/窗头口径）。 */
+/** 主体显示名（好友 = 备注 > 显示名 > NL 号，同列表/窗头口径）。 */
 function subjectTitle() {
   if (!current) return '';
-  if (current.kind === 'group') {
-    const title = typeof current.conv?.title === 'string' ? current.conv.title.trim() : '';
-    return title || t('messages.groupUntitled');
-  }
   return personLabel(current.conv) || '';
 }
 
@@ -77,15 +73,10 @@ async function readFieldValue(field) {
     if (field === 'pinned') return hit.pinned === true ? 'true' : 'false';
     return field === 'bio' ? (hit.bio || '') : (hit.remark || '');
   }
-  if (field === 'pinned') return isConvPinnedLocal(convItemKey('conv', current.id)) ? 'true' : 'false';
-  const env = await api.getGroups();
-  const g = (env.groups || []).find((x) => String(x.conversationId) === String(current.id));
-  if (!g) return '';
-  if (field === 'title') return g.title || '';
-  return field === 'description' ? (g.description || '') : (g.remark || '');
+  return '';
 }
 
-const SYNC_KIND_OF_FIELD = { bio: 'friendBio', description: 'groupDescription' };
+const SYNC_KIND_OF_FIELD = { bio: 'friendBio' };
 
 function syncStateKey(state) {
   return state === 'local-only' ? 'localOnly' : state;
@@ -139,11 +130,6 @@ function createFieldCommitter(spec) {
   const commit = async () => {
     if (saving) return true;
     const v = spec.input.value.trim().slice(0, spec.max);
-    if (spec.field === 'title' && !v) {
-      window.__showToast?.(t('contacts.createGroupNameRequired') || '请输入名称', 'error');
-      spec.input.focus();
-      return false;
-    }
     saving = true;
     spec.input.disabled = true;
     try {
@@ -157,15 +143,8 @@ function createFieldCommitter(spec) {
         if (heroName) heroName.textContent = subjectTitle();
         emit(window, EVENTS.FM_REMARK_CHANGED, { userId: current.id, remark: fresh || null });
       }
-      if (current && current.kind === 'group' && spec.field === 'title') {
-        if (current.conv) current.conv.title = fresh || v;
-        const heroName = overlay?.querySelector('.pf-hero-name');
-        if (heroName) heroName.textContent = subjectTitle();
-      }
       spec.onCommitted?.(spec.input.value);
-      window.dispatchEvent(new CustomEvent(
-        current && current.kind === 'friend' ? 'fm-friends-changed' : 'fm-groups-changed'
-      ));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_FRIENDS_CHANGED));
       void refreshSyncBadges();
       return true;
     } catch (err) {
@@ -198,14 +177,12 @@ function buildSwitchRow(spec) {
       await spec.onSave(next);
       const truth = await readFieldValue(spec.field);
       setToggleState(btn, truth === 'true');
-      window.dispatchEvent(new CustomEvent(
-        current && current.kind === 'friend' ? 'fm-friends-changed' : 'fm-groups-changed'
-      ));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_FRIENDS_CHANGED));
       if (spec.field === 'pinned' && current) {
         window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, {
           detail: {
-            friendUserId: current.kind === 'friend' ? current.id : '',
-            key: current.kind === 'group' ? convItemKey('conv', current.id) : '',
+            friendUserId: current.id,
+            key: '',
             pinned: truth === 'true',
           },
         }));
@@ -226,9 +203,7 @@ function buildSwitchRow(spec) {
       }
       const d = ev && ev.detail;
       if (!d) return;
-      const match = (current.kind === 'friend' && d.friendUserId && String(d.friendUserId) === String(current.id))
-        || (current.kind === 'group' && d.key && d.key === convItemKey('conv', current.id));
-      if (match) setToggleState(btn, !!d.pinned);
+      if (d.friendUserId && String(d.friendUserId) === String(current.id)) setToggleState(btn, !!d.pinned);
     };
     window.addEventListener('fm-conv-pinned-changed', onPinSync);
   }
@@ -278,7 +253,7 @@ function renderBody(onSaveAll) {
   backHandle = null;
 
   ov.dataset.pfKind = current?.kind || '';
-  const titleText = subjectTitle() || (current?.kind === 'group' ? t('profile.groupTitle') : t('profile.friendTitle'));
+  const titleText = subjectTitle() || t('profile.friendTitle');
   ov.className = isMobile
     ? 'mobile-subpage profile-mobile-subpage'
     : 'bot-modal-backdrop pf-modal-backdrop';
@@ -292,7 +267,7 @@ function renderBody(onSaveAll) {
     ? 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell profile-card-ap-shell pf-modal'
     : 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell pf-modal');
   modal.dataset.pfKind = current?.kind || '';
-  modal.dataset.profileCard = current?.kind === 'group' ? 'group-profile' : 'friend-profile';
+  modal.dataset.profileCard = 'friend-profile';
 
   const modalTitle = el('h3', 'profile-modal-title', titleText);
   // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：每卡只留
@@ -318,16 +293,7 @@ function renderBody(onSaveAll) {
   const avatarWrap = el('div', 'profile-hero-avatar-wrap');
   let heroSubEl = null;
 
-  if (current?.kind === 'group') {
-    avatarWrap.appendChild(avatarNode({ name: current.conv?.title || '' }, 72));
-    hero.appendChild(avatarWrap);
-    const nameRow = el('div', 'profile-hero-name-row');
-    nameRow.appendChild(el('div', 'pf-hero-name profile-hero-name', subjectTitle()));
-    nameRow.appendChild(el('span', 'profile-hero-pill', t('profile.groupBadge')));
-    hero.appendChild(nameRow);
-    heroSubEl = el('div', 'pf-hero-sub profile-hero-sub', t('messages.memberCount', { n: Number(current.conv?.memberCount) || 0 }));
-    hero.appendChild(heroSubEl);
-  } else {
+  {
     const f = current?.conv || {};
     avatarWrap.appendChild(avatarNode({ userId: f.userId, name: f.name, neblinkId: f.neblinkId, avatarUrl: f.avatarUrl }, 72));
     hero.appendChild(avatarWrap);
@@ -434,9 +400,6 @@ function afterMount(ov) {
 
 function convScopeForCurrent() {
   if (!current) return null;
-  if (current.kind === 'group') {
-    return { convId: String(current.id), convName: subjectTitle() };
-  }
   const uid = String(current.id);
   const hit = conversationSnapshot().find(
     (c) => c && c.friend && String(c.friend.userId) === uid
@@ -735,391 +698,20 @@ export async function openFriendProfile(friend) {
 }
 
 /**
- * 打开群 Profile（资料卡统一标准：群名 + 群简介子内页 + 我的群备注子内页 + 成员管理/邀请子内页 + 置顶 + 退群/解散）。
+ * 打开群资料（群资料单面板批 2026-12-20，方案①）：pf 侧旧群面板已整体退役，
+ * 本函数仅作兼容转发 —— 接管方 = `friendGroups.openGroupSettings`（单面板，含
+ * 成员网格 / 群 Bot / 信息卡 / 聊天卡 / 危险区）。历史调用点（窗头头像、群名、
+ * 设置钮、外部测试）不经感知。
  * @param {any} conv
- * @returns {Promise<HTMLElement|null>}
+ * @returns {Promise<{close: () => void, host: HTMLElement}|null>}
  */
 export async function openGroupProfile(conv) {
-  if (!conv || !(conv.conversationId || conv.groupId)) return null;
-  const groupId = String(conv.conversationId || conv.groupId);
-  current = { kind: 'group', id: groupId, conv };
-
-  const committers = [];
-  const commitAll = async () => {
-    let anyCommitted = false;
-    for (const c of committers) {
-      if (c.dirty()) {
-        const ok = await c.commit();
-        if (!ok) return false;
-        anyCommitted = true;
-      }
-    }
-    if (anyCommitted) window.__showToast?.(t('profile.saved'), 'info');
-    return true;
-  };
-
-  const { ov, body, modalTitle, heroSubEl, openSubPage } = renderBody(commitAll);
-
-  let fresh = conv;
-  try {
-    const env = await api.getGroups();
-    fresh = (env.groups || []).find((g) => String(g.conversationId) === groupId) || conv;
-    current.conv = fresh;
-  } catch { /* fallback to passed conv */ }
-
-  const isOwner = fresh.myRole === 'owner';
-  const isAdmin = fresh.myRole === 'admin';
-  const canManage = isOwner || isAdmin;
-  const summarize = (v) => String(v || '').trim().replace(/\s+/g, ' ') || '未填写';
-
-  // Group title inline input
-  const titleInput = document.createElement('input');
-  titleInput.type = 'text';
-  titleInput.className = 'profile-inline-input';
-  titleInput.maxLength = 40;
-  titleInput.value = fresh.title || '';
-  titleInput.placeholder = t('contacts.createGroupName') || '群名称';
-  titleInput.disabled = !canManage;
-  titleInput.dataset.pfInput = 'title';
-  titleInput.setAttribute('aria-label', t('messages.groupTitleLabel') || '群名称');
-  bindImeGuard(titleInput);
-  if (canManage) {
-    const titleCtrl = createFieldCommitter({
-      field: 'title',
-      input: titleInput,
-      max: 40,
-      onSave: (v) => api.renameGroup(groupId, v),
-      onCommitted: () => {
-        modalTitle.textContent = subjectTitle() || t('profile.groupTitle');
-      },
-    });
-    committers.push(titleCtrl);
-    titleInput.addEventListener('keydown', (e) => {
-      if (isImeComposing(e, titleInput)) return;
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        void titleCtrl.commit().then((ok) => { if (ok) window.__showToast?.(t('messages.groupRenamed'), 'info'); });
-      }
-    });
-  }
-
-  // Group description subpage input
-  const descInput = document.createElement('textarea');
-  descInput.className = 'bot-input bot-textarea profile-subpage-textarea';
-  descInput.rows = 3;
-  descInput.maxLength = BIO_MAX;
-  descInput.value = fresh.description || '';
-  descInput.placeholder = t('profile.groupDescriptionPlaceholder');
-  descInput.dataset.pfInput = 'description';
-  descInput.setAttribute('aria-label', t('profile.groupDescriptionLabel'));
-  bindImeGuard(descInput);
-  const descCtrl = createFieldCommitter({
-    field: 'description',
-    input: descInput,
-    max: BIO_MAX,
-    onSave: (v) => api.setGroupDescription(groupId, v),
-  });
-  committers.push(descCtrl);
-
-  // My group remark subpage input
-  const remarkInput = document.createElement('textarea');
-  remarkInput.className = 'bot-input bot-textarea profile-subpage-textarea';
-  remarkInput.rows = 2;
-  remarkInput.maxLength = BIO_MAX;
-  remarkInput.value = fresh.remark || '';
-  remarkInput.placeholder = t('profile.groupRemarkPlaceholder');
-  remarkInput.dataset.pfInput = 'remark';
-  remarkInput.setAttribute('aria-label', t('profile.groupRemarkLabel'));
-  bindImeGuard(remarkInput);
-  const remarkCtrl = createFieldCommitter({
-    field: 'remark',
-    input: remarkInput,
-    max: BIO_MAX,
-    onSave: (v) => api.setGroupRemark(groupId, v),
-  });
-  committers.push(remarkCtrl);
-
-  let descNavRow = null;
-  let remarkNavRow = null;
-  let membersNavRow = null;
-
-  const openDescSubPage = () => {
-    const card = createProfileSectionCard('pf-subpage-card');
-    const wrap = el('div', 'profile-subpage-field');
-    wrap.dataset.pfField = 'description';
-    wrap.appendChild(descInput);
-    const syncRow = el('div', 'set-row sp-panel-row profile-card-row');
-    syncRow.appendChild(el('span', 'set-row-label', '同步状态'));
-    const syncCtrl = el('span', 'set-row-ctrl');
-    const badge = el('span', 'pf-cache-hint pf-sync-badge', '');
-    badge.dataset.pfSyncBadge = 'description';
-    badge.dataset.syncField = 'groupDescription';
-    badge.dataset.syncState = '';
-    syncCtrl.appendChild(badge);
-    syncRow.appendChild(syncCtrl);
-    card.group.append(wrap, syncRow);
-
-    openSubPage({
-      id: 'description',
-      title: t('profile.groupDescriptionLabel'),
-      mountBody: (container) => {
-        container.appendChild(card.sec);
-        void refreshSyncBadges();
-      },
-      onLeave: () => {
-        const s = summarize(descInput.value);
-        if (descNavRow) {
-          descNavRow.valEl.textContent = s;
-          descNavRow.valEl.title = s;
-        }
-      },
-    });
-  };
-
-  const openRemarkSubPage = () => {
-    const card = createProfileSectionCard('pf-subpage-card');
-    const wrap = el('div', 'profile-subpage-field');
-    wrap.dataset.pfField = 'remark';
-    wrap.appendChild(remarkInput);
-    card.group.appendChild(wrap);
-
-    openSubPage({
-      id: 'remark',
-      title: t('profile.groupRemarkLabel'),
-      mountBody: (container) => {
-        container.appendChild(card.sec);
-      },
-      onLeave: () => {
-        const s = summarize(remarkInput.value);
-        if (remarkNavRow) {
-          remarkNavRow.valEl.textContent = s;
-          remarkNavRow.valEl.title = s;
-        }
-      },
-    });
-  };
-
-  const openMembersSubPage = () => {
-    const membersCard = createProfileSectionCard('pf-members-card');
-    const loadingRow = createProfileSettingRow({
-      icon: 'users',
-      title: '加载成员中…',
-    });
-    membersCard.group.appendChild(loadingRow.frag);
-
-    const inviteCard = canManage ? createProfileSectionCard('pf-invite-card') : null;
-
-    openSubPage({
-      id: 'members',
-      title: t('messages.groupMembers') || '群成员',
-      mountBody: (container) => {
-        container.appendChild(membersCard.sec);
-        if (inviteCard) container.appendChild(inviteCard.sec);
-
-        const paintMembers = async () => {
-          try {
-            const members = await api.getGroupMembers(groupId);
-            const list = Array.isArray(members) ? members : (members?.members || []);
-            membersCard.group.replaceChildren();
-            if (membersNavRow) {
-              const countStr = `${list.length} 人`;
-              membersNavRow.valEl.textContent = countStr;
-              membersNavRow.valEl.title = countStr;
-            }
-            if (heroSubEl) {
-              heroSubEl.textContent = t('messages.memberCount', { n: list.length });
-            }
-            if (!list.length) {
-              membersCard.group.appendChild(createProfileSettingRow({ title: '暂无成员' }).frag);
-            } else {
-              for (const mem of list) {
-                const info = el('div', 'profile-member-info');
-                info.appendChild(el('span', 'profile-member-name', mem.remark || mem.name || mem.neblinkId || String(mem.userId)));
-                if (mem.role === 'owner' || mem.role === 'admin') {
-                  info.appendChild(el('span', 'profile-member-role-pill', mem.role === 'owner' ? '群主' : '管理员'));
-                }
-                const row = el('div', 'set-row sp-panel-row profile-card-row');
-                row.appendChild(info);
-                const canKickMem = isOwner ? mem.role !== 'owner' : (isAdmin && mem.role === 'member');
-                if (canKickMem) {
-                  const kickBtn = el('button', 'profile-member-kick-btn', t('messages.groupKick') || '移出');
-                  kickBtn.type = 'button';
-                  kickBtn.addEventListener('click', async () => {
-                    kickBtn.disabled = true;
-                    try {
-                      await api.kickGroupMember(groupId, mem.userId);
-                      window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
-                      await paintMembers();
-                    } catch {
-                      kickBtn.disabled = false;
-                      window.__showToast?.(t('messages.networkError'), 'error');
-                    }
-                  });
-                  const ctrl = el('span', 'set-row-ctrl');
-                  ctrl.appendChild(kickBtn);
-                  row.appendChild(ctrl);
-                }
-                membersCard.group.appendChild(row);
-              }
-            }
-
-            if (inviteCard) {
-              inviteCard.group.replaceChildren();
-              const friendEnv = await api.getFriends().catch(() => ({ friends: [] }));
-              const memberIds = new Set(list.map((m) => String(m.userId)));
-              const candidates = (friendEnv.friends || []).filter((f) => f && f.userId && !memberIds.has(String(f.userId)));
-              if (!candidates.length) {
-                inviteCard.group.appendChild(createProfileSettingRow({
-                  icon: 'user-plus',
-                  title: t('messages.groupAddMember') || '邀请好友',
-                  ctrlEl: el('span', 'profile-value-mono', '暂无可邀请好友'),
-                }).frag);
-              } else {
-                for (const f of candidates) {
-                  const invBtn = createUiButton({
-                    variant: 'secondary',
-                    label: '邀请',
-                    className: 'ui-pill-btn',
-                    onClick: async () => {
-                      invBtn.disabled = true;
-                      try {
-                        await api.inviteToGroup(groupId, f.userId);
-                        invBtn.textContent = '已邀请';
-                      } catch {
-                        invBtn.disabled = false;
-                        window.__showToast?.(t('messages.networkError'), 'error');
-                      }
-                    },
-                  });
-                  inviteCard.group.appendChild(createProfileSettingRow({
-                    icon: 'user-plus',
-                    title: f.remark || f.name || f.neblinkId || String(f.userId),
-                    ctrlEl: invBtn,
-                  }).frag);
-                }
-              }
-            }
-          } catch {
-            membersCard.group.replaceChildren(createProfileSettingRow({ title: '加载成员失败' }).frag);
-          }
-        };
-        void paintMembers();
-      },
-    });
-  };
-
-  descNavRow = createProfileNavRow({
-    icon: 'file-text',
-    title: t('profile.groupDescriptionLabel'),
-    value: summarize(fresh.description),
-    onClick: openDescSubPage,
-    dataset: { pfNav: 'description' },
-  });
-  remarkNavRow = createProfileNavRow({
-    icon: 'tag',
-    title: t('profile.groupRemarkLabel'),
-    value: summarize(fresh.remark),
-    onClick: openRemarkSubPage,
-    dataset: { pfNav: 'remark' },
-  });
-  membersNavRow = createProfileNavRow({
-    icon: 'users',
-    title: t('messages.groupMembers') || '群成员',
-    value: `${Number(fresh.memberCount) || 0} 人`,
-    onClick: openMembersSubPage,
-    dataset: { pfNav: 'members' },
-  });
-
-  const primarySec = createProfileSectionCard();
-  primarySec.group.append(
-    createProfileSettingRow({
-      icon: 'type',
-      title: t('messages.groupTitleLabel') || '群名称',
-      ctrlEl: titleInput,
-      dataset: { pfField: 'title' },
-    }).frag,
-    descNavRow.btn,
-    remarkNavRow.btn,
-    membersNavRow.btn
-  );
-  body.appendChild(primarySec.sec);
-
-  // Chat Settings card
-  const chatSec = createProfileSectionCard();
-  const groupConvKey = convItemKey('conv', groupId);
-  chatSec.group.appendChild(buildSwitchRow({
-    field: 'pinned',
-    icon: 'pin',
-    labelKey: 'profile.pinLabel',
-    on: isConvPinnedLocal(groupConvKey),
-    onSave: (v) => {
-      setConvPinnedLocal(groupConvKey, v);
-      return api.setConversationPinned(groupConvKey, v);
-    },
-  }).frag);
-  if (canUseChatSearch()) {
-    chatSec.group.appendChild(createProfileNavRow({
-      icon: 'search',
-      title: t('profile.searchMessages'),
-      onClick: openSearchForCurrent,
-      dataset: { pfNav: 'search' },
-    }).btn);
-  }
-  body.appendChild(chatSec.sec);
-
-  // Bottom Danger Card (Leave or Dissolve Group)
-  const dangerCard = createProfileDangerCard([
-    isOwner
-      ? {
-          label: tOr('messages.groupDisband', '解散群聊'),
-          action: 'dissolve-group',
-          onClick: (btn) => {
-            const runDissolve = async () => {
-              btn.disabled = true;
-              try {
-                await api.dissolveGroup(groupId);
-                closeProfile();
-                emit(window, EVENTS.FM_GROUPS_CHANGED);
-                emit(window, EVENTS.FM_GROUP_LEFT, { groupId });
-              } catch (e) {
-                btn.disabled = false;
-                console.warn('[profileFace] dissolveGroup failed:', e);
-              }
-            };
-            if (typeof window.__showConfirm === 'function') {
-              window.__showConfirm(tOr('messages.groupDisband', '解散群聊'), tOr('messages.confirmDisband', '确定解散该群聊吗？'), runDissolve, { tone: 'danger' });
-            } else {
-              void runDissolve();
-            }
-          },
-        }
-      : {
-          label: t('profile.leaveGroup'),
-          action: 'leave-group',
-          onClick: (btn) => {
-            const runLeave = async () => {
-              btn.disabled = true;
-              try {
-                await api.leaveGroup(groupId);
-                closeProfile();
-                emit(window, EVENTS.FM_GROUPS_CHANGED);
-                emit(window, EVENTS.FM_GROUP_LEFT, { groupId });
-              } catch (e) {
-                btn.disabled = false;
-                console.warn('[profileFace] leaveGroup failed:', e);
-              }
-            };
-            if (typeof window.__showConfirm === 'function') {
-              window.__showConfirm(t('messages.groupLeave'), t('messages.confirmLeave'), runLeave, { tone: 'danger' });
-            } else {
-              void runLeave();
-            }
-          },
-        },
-  ]);
-  body.appendChild(dangerCard.sec);
-
-  return afterMount(ov);
+  if (!conv) return null;
+  const groupId = String(conv.conversationId || conv.groupId || '');
+  if (!groupId) return null;
+  const payload = conv.conversationId ? conv : { ...conv, conversationId: groupId };
+  const m = await import('./friendGroups.js');
+  return m.openGroupSettings(payload) || null;
 }
 
 /** 关闭 Profile 面（幂等）。 */

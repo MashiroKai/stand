@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // reply-md-image-load-fail.spec.mjs — #5381 回复（聊天消息气泡）里嵌入的本地绝对路径图片
-// 报「图片加载失败 / 读不到这张图（路径无效或无权限）」（作者 2026-12-18 21:44 报）。
+// 报「图片加载失败 / 读不到这张图（路径无效或无权限）」（作者 2026-12-18 21:44 报）；
+// 2026-12-20 同症状复发（S4 追加，作者报「图文并茂里嵌入的图片突然会失效」）。
 //
 // 被测真实链路（真实 web 树 + 真模块图 + 真聊天历史渲染 + WS 帧桩）：
 //   WS historyPage → persistence 恢复历史 → #chat .row.ai > .bubble.ai →
@@ -26,6 +27,13 @@
 //      ⇒ 探到 401 后回填；重铸持续 401 至 rerolls 耗尽 ⇒ 占位必须报
 //      「未取得读取凭据（HTTP 401）」而**不是**「读不到这张图（路径无效或无权限）」，
 //      且 401 已诊断后不再每轮重试白探一次（探测请求有界）。
+//   S4 终局 status-0 占位的**最后一击自愈**（md-embed-image-load 批 2026-12-20 ·
+//      作者报「图文并茂里嵌入的图片突然会失效」，生产 relay 日志实证：手机隧道
+//      瞬断窗内 8 图末位 fig5_channel_cost.png 的失败级联零追加请求、零 HTTP 诊断
+//      ⇒ 占位冻结）：网络级失败（abort，无状态码）耗尽既有级联 ⇒ 占位落位（文案
+//      改为如实的「图片传输未完成…自动重试一次」）；延迟窗后重铸新票 ⇒ **原 <img>
+//      节点**换回占位处并真出图；有界（每图恰一次，nfMdLastResort）。确定性拒
+//      （404/415）不排程。负控 BREAK=1：摘 scheduleTerminalHeal ⇒ 占位必须停死。
 //
 // 运行：node tests/reply-md-image-load-fail.spec.mjs
 // 负控：BREAK=1 node tests/reply-md-image-load-fail.spec.mjs
@@ -129,6 +137,14 @@ function startWebServer() {
         if (src.split(anchor).length !== 2) throw new Error('BREAK anchor not found — 控制组不可信');
         body = Buffer.from(src.replace(anchor, 'let fetched = null;\n        for (let attempt = 0; attempt < 1; attempt++) {'));
       }
+      if (BREAK && p === '/js/mdImagePass.js') {
+        // S4 负控：摘掉终局占位的最后一击自愈腿（③ 的排程两行一起摘，避免悬空引用）⇒
+        // status-0 终局必须**停死在占位**；若仍自愈则判据不可信。
+        const src = body.toString('utf8');
+        const anchor = 'const box = showMdImageFailure(img);\n  scheduleTerminalHeal(img, box);';
+        if (src.split(anchor).length !== 2) throw new Error('BREAK anchor(mdImagePass) not found — 控制组不可信');
+        body = Buffer.from(src.replace(anchor, 'showMdImageFailure(img);'));
+      }
       res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(body);
     } catch (e) {
@@ -151,6 +167,8 @@ async function installMocks(page, cfg = {}) {
     failMintAt: Array.isArray(cfg.failMintAt) ? cfg.failMintAt.slice() : [], // 第 N 发 POST nf-ticket（1 起）回 401
     staleMintIndices: Array.isArray(cfg.staleMintIndices) ? cfg.staleMintIndices.slice() : [], // 第 N 发发出的票是「废票」（端点不认 ⇒ 403 invalid-ticket）
     ticketFailAlways: !!cfg.ticketFailAlways,
+    failNfFilePerPath: Number(cfg.failNfFilePerPath || 0), // 每条路径的前 N 发 GET /api/nf-file 一律 abort（网络级失败，无状态码）
+    nfFileFailsByPath: new Map(),
     seq: 0,
     validTickets: new Set(),
     mints: [], describes: [], nfFiles: [], objs: [],
@@ -220,6 +238,13 @@ async function installMocks(page, cfg = {}) {
     const p = url.searchParams.get('path') || '';
     const tk = url.searchParams.get('ticket') || '';
     const rec = { path: p, hasTicket: !!tk, ticket: tk, status: 0 };
+    if ((state.nfFileFailsByPath.get(p) || 0) < state.failNfFilePerPath) {
+      // S4 负相：网络级失败（abort ⇒ fetch/加载拿不到任何状态码）——生产隧道瞬断窗形态。
+      // 按路径计预算：P1/P2 各自的失败级联互不挤占，自愈时点确定。
+      state.nfFileFailsByPath.set(p, (state.nfFileFailsByPath.get(p) || 0) + 1);
+      state.nfFiles.push({ ...rec, aborted: true });
+      return route.abort();
+    }
     if (!tk) {
       rec.status = 401;
       state.nfFiles.push(rec);
@@ -255,16 +280,19 @@ async function openChat(browser, cfg = {}) {
   page.on('pageerror', (e) => pageErrors.push(String(e.message || e).slice(0, 300)));
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(String(m.text()).slice(0, 300)); });
   // 生产页头注入的跨设备缓存开关 + 本机回环端口（裸静态树手动补，同 _chat-face-harness）。
-  await page.addInitScript((lp) => {
-    window.__ASSET_CDN__ = { enabled: false, base: '', localPort: lp };
+  // playwright addInitScript 只带一个参数 ⇒ 打包成单对象。
+  const initPayload = { localPort: DEAD_LOCAL_PORT, healMs: cfg.terminalHealMs == null ? null : Number(cfg.terminalHealMs) };
+  await page.addInitScript((p) => {
+    window.__ASSET_CDN__ = { enabled: false, base: '', localPort: p.localPort };
     window.__CROSS_DEVICE_CACHE__ = { privateFileCacheEnabled: true, messageCacheEnabled: false };
+    if (p.healMs != null) window.__NF_MD_TERMINAL_HEAL_MS = p.healMs; // S4 测试 seam：终局自愈延迟
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
     localStorage.setItem('stand_input_history', '[]');
     if (navigator.serviceWorker) {
       Object.defineProperty(navigator.serviceWorker, 'register', { value: () => Promise.resolve(), configurable: true });
     }
-  }, DEAD_LOCAL_PORT);
+  }, initPayload);
   const state = await installMocks(page, cfg);
   const history = cfg.history || HISTORY;
   await page.routeWebSocket(/\/ws/, (ws) => {
@@ -473,6 +501,79 @@ try {
     ok(probes <= 1, 'S3e 401 诊断回填后不再每轮白探（探测请求 ≤1）', `probes=${probes} nfAfter=${nfAfter.length}`);
     ok(pageErrors.length === 0, 'S3f 零 pageerror', pageErrors.join(' | '));
     await page.screenshot({ path: join(SHOTS_DIR, 'S3-terminal-401-placeholder.png') });
+    await ctx.close();
+  }
+
+  /* ═══════════ S4 终局 status-0 占位的最后一击自愈（隧道瞬断窗恢复，md-embed-image-load 批 2026-12-20）═══════════
+   * 生产实证（作者报障 2026-12-20，PsCube Bot 8 图消息末位 fig5_channel_cost.png）：
+   * 手机经门户隧道渲染，8 张图各恰一次字节请求（网关侧全 200），紧随其后的失败
+   * 级联**零追加请求** ⇒ 终局占位带 status 0（无任何 HTTP 诊断）冻结。同日
+   * 13:29 fig1/fig1b 首击失败重试即愈 —— 隧道瞬断窗（≈4.5s）内级联整体失明才是
+   * 罕见态。本场景：P1 的**全部**级联字节腿（P1 分支取数×2 + <img> 回落 + ①′ 探测×3
+   * + 终局精修探测 = 7 发）一律 abort（网络级失败 ⇒ 零状态码，= 断窗里级联失明）
+   * ⇒ 占位落位（新文案「图片传输未完成…自动重试」）；
+   * 自愈延迟 seam 2500ms（留出中间态观察窗）后重铸新票 ⇒ 原节点换回 + 字节 200
+   * ⇒ 占位消失、真出图。
+   * 负控（BREAK=1 摘 scheduleTerminalHeal）：占位必须停死，不得自愈。 */
+  {
+    const { page, ctx, state, pageErrors } = await openChat(browser, { cidMode: 'none', failNfFilePerPath: 7, terminalHealMs: 2500 });
+    // 先等终局占位落位（status 0 形态）。自愈延迟 2500ms ⇒ 占位有足够窗口先被
+    // 观察到（openChat 返回前的 sleep(600) 不会吞掉中间态），再等自愈换回。
+    await page.waitForFunction((p) => {
+      const root = document.querySelector('#chat .bubble.ai');
+      if (!root) return false;
+      return [...root.querySelectorAll('[data-nf-md-img-fail]')]
+        .some((el) => ((el.querySelector('.nf-md-img-fail-path') || {}).textContent || '') === p);
+    }, P1, { timeout: 20000 });
+    await sleep(200);
+    const copy = await copyStrings(page);
+    const midState = await page.evaluate(READ_STATE);
+    const midFail = midState.fails.find((f) => f.path === P1);
+    readings.S4 = { midState, copy, mints: state.mints, nfFiles: state.nfFiles };
+    ok(!!midFail, 'S4a 网络级失败（零状态码）落终局占位', JSON.stringify(midState.fails));
+    ok(!!midFail && midFail.reason === copy.unreachable,
+      'S4b 占位文案 = 新 unreachable（传输未完成…自动重试；不再是「路径无效或无权限」）', JSON.stringify(midFail && midFail.reason));
+    ok(!!midFail && midFail.reason !== '读不到这张图（路径无效或无权限）',
+      'S4c 旧误导文案已退役（健康路径不再被写成路径问题）', JSON.stringify(midFail && midFail.reason));
+    // 自愈窗（2500ms + 铸票/取数余量）后：占位换回真 <img> 且真出图。
+    // BREAK 负控腿：scheduleTerminalHeal 已被摘 ⇒ 占位必须**停死**——观察窗
+    // （2500ms + 余量）内换回真图 = 判据不可信；停死 = 负控预期红（S4d 起判据不再跑）。
+    let breakFrozen = false;
+    if (BREAK) {
+      await sleep(4000);
+      const stB = await page.evaluate(READ_STATE);
+      const still = stB.fails.some((f) => f.path === P1);
+      const healedB = stB.imgs.some((i) => i.path === P1 && i.nw > 0);
+      ok(still && !healedB, 'S4-BREAK 摘自愈腿后占位停死（不得自愈）', JSON.stringify({ still, healedB }));
+      await page.screenshot({ path: join(SHOTS_DIR, 'S4-break-frozen.png') });
+      breakFrozen = true;
+    }
+    if (!breakFrozen) {
+    await page.waitForFunction((p) => {
+      const root = document.querySelector('#chat .bubble.ai');
+      if (!root) return false;
+      const im = [...root.querySelectorAll('img.nf-zoom-img')].find((x) => x.dataset.nfMdPath === p);
+      return !!im && im.naturalWidth > 0;
+    }, P1, { timeout: 15000 });
+    await sleep(300);
+    const st = await page.evaluate(READ_STATE);
+    readings.S4.after = st;
+    ok(!st.fails.some((f) => f.path === P1), 'S4d 自愈后占位消失', JSON.stringify(st.fails));
+    const healed = st.imgs.find((i) => i.path === P1);
+    ok(!!healed && healed.nw > 0 && /\bticket=/.test(healed.src),
+      'S4e 原节点换回并真出图（新票 URL，naturalWidth>0）', JSON.stringify(healed && { nw: healed.nw, src: healed.srcHead }));
+    const healImgs = await page.evaluate((p) => {
+      const root = document.querySelector('#chat .bubble.ai');
+      const im = [...root.querySelectorAll('img.nf-zoom-img')].find((x) => x.dataset.nfMdPath === p);
+      return im ? { lastResort: im.dataset.nfMdLastResort || '', rerolls: im.dataset.nfMdRerolls || '0' } : {};
+    }, P1);
+    ok(healImgs.lastResort === '1', 'S4f 自愈有界（nfMdLastResort 恰一次）', JSON.stringify(healImgs));
+    ok(state.mints.length >= 5, 'S4g 自愈靠重铸新票（nf-ticket ≥5：Pass2 批 + P1/P2 freshMeta + 两图自愈轮）', String(state.mints.length));
+    ok(state.nfFiles.some((x) => x.aborted) && state.nfFiles.some((x) => x.status === 200),
+      'S4h 先网络级失败（abort）后 200（隧道恢复形态）', JSON.stringify(state.nfFiles.filter((x) => x.path === P1).map((x) => ({ a: !!x.aborted, s: x.status }))));
+    ok(pageErrors.length === 0, 'S4i 零 pageerror', pageErrors.join(' | '));
+    await page.screenshot({ path: join(SHOTS_DIR, 'S4-terminal-healed.png') });
+    }
     await ctx.close();
   }
 

@@ -317,7 +317,12 @@
      横向占用空间大一点，让内容能完整显示」）。
      消费面（chat.css `.bubble.ai.ob-ghost-seat`）只写 `var()`，零第二份数值。 */
   --ds-ask-card-max-w: var(--ds-bubble-max-w);
-  --ds-bubble-pad: 10px 14px;    /* 主对话气泡内距既有值档 */
+  /* 横轴槽拆分（2026-12-20 footer 对齐轴恢复批）：14px 原先只活在简写
+     `10px 14px` 里，消息面 footer（friends.css `.row.fm-msg .duration-badge`）
+     要与气泡**横向内容缘**对齐却拆不出同一个 14 ⇒ 只能复写字面量（值的家裂成
+     两处）。本行把横轴升为具名槽，简写原地消费同一来源 —— 值零漂移。 */
+  --ds-bubble-pad-x: 14px;       /* 主对话气泡内距横轴（原简写第二值，逐字） */
+  --ds-bubble-pad: 10px var(--ds-bubble-pad-x);    /* 主对话气泡内距既有值档 */
   --ds-fs-bubble: 14.5px;        /* 主对话气泡字档（2026-09-12 ③-4 裁定：主对话 14.5px、
                                     好友面 13px 保持——档外既有值以具名槽收编，禁再派生） */
   --ds-card-pad-compact: 6px 10px; /* 工具卡紧档内距既有值档 */

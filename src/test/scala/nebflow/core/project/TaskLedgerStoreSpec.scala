@@ -774,4 +774,45 @@ class TaskLedgerStoreSpec extends FunSuite:
     assertEquals(os.read(fullPath), longMsg)
   }
 
+  // ── 台账 #5608（2026-12-20）：gate-tier-decided 审计行（project 级事件）──
+
+  test("gate-tier-decided: append + latest by project, tierDurations 缺档如实 null") {
+    reset()
+    val d = GateTiering.decideRoutine(
+      budgetMs = 15L * 60L * 1000L,
+      hardCapMs = 20L * 60L * 1000L,
+      gateDurations = Some(Map("fast" -> 331000L)),
+      registeredTierId = "fast"
+    )
+    TaskLedgerStore.open().recordGateTierDecidedSync("stand", d, "derived:fast")
+    val latest = TaskLedgerStore.open().readLatestGateTierDecision("stand")
+    assert(latest.isDefined, "audit row must be readable back")
+    val ev = latest.get
+    assertEquals(ev.kind, TaskLedgerHistory.Kinds.GateTierDecided)
+    assertEquals(ev.project, Some("stand"))
+    assertEquals(ev.targetLine, Some("平时"))
+    assertEquals(ev.chosenTier, Some("fast"))
+    assertEquals(ev.budgetMs, Some(15L * 60L * 1000L))
+    assertEquals(ev.hardCapMs, Some(20L * 60L * 1000L))
+    val durations = ev.tierDurations.getOrElse(Map.empty)
+    assertEquals(durations("fast"), Some(331000L))
+    assertEquals(durations("standard"), None, "missing tier stays null, never fabricated")
+    assertEquals(durations("full"), None)
+    // 其他 project 过滤不串
+    assertEquals(TaskLedgerStore.open().readLatestGateTierDecision("stand-subs"), None)
+  }
+
+  test("gate-tier-decided: 其他 kind 事件不干扰 latest 扫描（kind 针预筛）") {
+    reset()
+    val d = GateTiering.decideRoutine(0L, 20L * 60L * 1000L, None, "fast")
+    TaskLedgerStore.open().recordGateTierDecidedSync("proj-a", d, "derived:fast")
+    // 噪音行：project 相同但 kind 不同
+    TaskLedgerHistory.open().appendSync(
+      TaskLedgerEvent(at = "2026-12-20T00:00:00Z", kind = TaskLedgerHistory.Kinds.Create, id = Some("t1"), project = Some("proj-a"))
+    )
+    val latest = TaskLedgerStore.open().readLatestGateTierDecision("proj-a")
+    assert(latest.isDefined)
+    assertEquals(latest.get.kind, TaskLedgerHistory.Kinds.GateTierDecided)
+  }
+
 end TaskLedgerStoreSpec

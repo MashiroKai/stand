@@ -3921,6 +3921,36 @@
       "severity": "exempt",
       "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
       "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.bot-group-readonly-bar .bgr-t1",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 7970,
+      "rule": "text-truncation",
+      "selector": ".bot-group-readonly-bar .bgr-t1",
+      "severity": "P3",
+      "reason": "群只读跳转条标题行：输入区上方紧凑条有意单行省略号（min-width:0 flex，换行会顶起输入区布局）；群名全量在群资料面板可见。成员批自带形态，如需换行形态由作者裁定",
+      "owner": "#5613 群资料单面板批 (2026-12-20)"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.bot-group-readonly-bar .bgr-t2",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 7979,
+      "rule": "text-truncation",
+      "selector": ".bot-group-readonly-bar .bgr-t2",
+      "severity": "P3",
+      "reason": "群只读跳转条副题行：同 bgr-t1，紧凑条有意单行省略号；文案「以只读身份浏览」为固定短句实际不会溢出",
+      "owner": "#5613 群资料单面板批 (2026-12-20)"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::cap-without-scroll::.bot-avatar-wrap:has(> .bot-avatar-pet)::after, #bot-header-avatar:has(> .bot-avatar-pet)::after, .bot-profile-avatar-ring.bot-profile-avatar-ring--pet::after",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 327,
+      "rule": "cap-without-scroll",
+      "selector": ".bot-avatar-wrap:has(> .bot-avatar-pet)::after, #bot-header-avatar:has(> .bot-avatar-pet)::after, .bot-profile-avatar-ring.bot-profile-avatar-ring--pet::after",
+      "severity": "P3",
+      "reason": "宠物脚底椭圆柔影（纯装饰 ::after，径向渐变 88% 处衰减到 transparent）：无内容可裁，高度档位是造型参数非裁切",
+      "owner": "#5615 宠物头像分档批 (2026-12-20)"
     }
   ],
   "runtime": [

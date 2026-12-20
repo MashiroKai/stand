@@ -26,8 +26,13 @@ import scala.concurrent.duration.{FiniteDuration, *}
  * redesign 2026-08-30). **时间感知修复批（作者指令 2026-11-05 18:48）把前者翻了**：
  * 每一个起始轮（含 Mail / 节点消息 / 定时任务 / 外部事件驱动的 system-event 轮）
  * 都必须带时间锚——没有可信「现在」正是相对时间系统性误判（「10 天前」说成「两年」）
- * 的病根。本 spec 现在同时钉：① 起始轮有锚；② 每次请求的 systemDynamic 有当刻锚；
- * ③ systemStable 里绝无时间戳（时间不得冻结进前缀缓存）。
+ * 的病根。时钟简化批（2026-11-06）收窄为「持久面只随真用户轮」。
+ * **时间感知方案 A 批（作者令 2026-12-20「只做方案 A」）本 spec 现在钉**：
+ * ① 持久历史只随真用户轮带时钟（system-event 轮历史零时钟）；
+ * ② 每次主推理请求的 systemDynamic 恰带一条当次请求尾锚
+ *    （`[request clock] Now: …`，request-only，永不进 messages）；
+ * ③ systemStable 里绝无时间戳（时间不得冻结进前缀缓存）；
+ * ④ 行为回归：回合可 Finish，第三轮结束后零续轮（时钟不是输入，不产生唤醒）。
  * D6 (revised): systemStable NO LONGER carries the Task List Protocol
  *      section for Nebula (condition = agentCategory == "team")
  */
@@ -175,7 +180,7 @@ class ReminderWiringSpec extends CatsEffectSuite:
         )
         _ <- waitUntil(15.seconds)(requests.get.map(_.size >= 1))
         req1 <- requests.get.map(_.head)
-        // ── ② real user turn (clientMessageId → source=None) ──
+        // ② real user turn (clientMessageId → source=None) ──
         _ <- actorRef ! AgentCommand.UserInput("hello from the user", None, Some("cmid-1"))
         _ <- waitUntil(15.seconds)(requests.get.map(_.size >= 2))
         req2 <- requests.get.map(_.apply(1))
@@ -183,18 +188,23 @@ class ReminderWiringSpec extends CatsEffectSuite:
         _ <- actorRef ! AgentCommand.UserInput("still here", None, Some("cmid-2"))
         _ <- waitUntil(15.seconds)(requests.get.map(_.size >= 3))
         req3 <- requests.get.map(_.apply(2))
+        // ── ⑤ zero-wakeup grace window: after turn 3 settles (mock reply has no
+        // tool calls ⇒ the turn Finishes), the request-tail clock must NOT spawn
+        // any further request/round. Behavior regression for 方案 A（不能只验 wire）。
+        _ <- IO.sleep(2.seconds)
+        settledCount <- requests.get.map(_.size)
       yield
-        // ① system-event turn (ExternalEvent injection)：时钟简化批（作者令
-        // 2026-11-06 22:26「时钟应该是只放进用户输入的消息 随用户消息注入 永不主动
-        // 注入」）——system-event 轮**零时钟**（2026-11-05 批的「每个起始轮都带锚」
-        // 契约作废）。tasks 仍为 0（团队面语义未变）。
+        // ① system-event turn (ExternalEvent injection)：持久面仍**零时钟**（时钟
+        // 简化批 2026-11-06：时钟只随真用户轮的消息持久化进历史）——但方案 A 批
+        // （2026-12-20）起，当次「现在」由请求尾锚携带（见 ④：system-event 轮同为
+        // 真实主推理请求）。tasks 仍为 0（团队面语义未变）。
         assert(
           !textOf(req1).contains("Current time"),
-          s"system-event turn must NOT carry a clock (never proactively injected):\n${textOf(req1)}"
+          s"system-event turn must NOT persist a clock into history:\n${textOf(req1)}"
         )
         assert(
           clockRe.findFirstIn(textOf(req1)).isEmpty,
-          s"system-event turn must NOT carry a Now: clock line:\n${textOf(req1)}"
+          s"system-event turn must NOT persist a Now: clock line into history:\n${textOf(req1)}"
         )
         assert(!textOf(req1).contains("Current Tasks"), s"system-event turn must not inject tasks:\n${textOf(req1)}")
         assert(!textOf(req1).contains("Tasks unchanged"), s"system-event turn must not inject tasks:\n${textOf(req1)}")
@@ -231,19 +241,31 @@ class ReminderWiringSpec extends CatsEffectSuite:
           !textOf(req3).contains("## Current Tasks"),
           s"task redesign: Nebula no longer gets the task reminder:\n${textOf(req3)}"
         )
-        // ④ 时钟简化批（作者令 2026-11-06 22:26/22:29）：**动态段时钟零残留**——
-        // 三个请求（含 system-event 轮）的 systemDynamic 一律不带任何时钟（「永不
-        // 主动注入」）；真用户轮的时钟在**消息历史**里（随消息持久化，append-only）；
-        // 且 **systemStable 里绝不许出现任何时间戳**——写进稳定前缀 = 时间冻结
+        // ⑤ 方案 A 行为回归（回合可 Finish、零唤醒）：三轮都正常结束（mock 回复
+        // 无工具调用），宽限窗内请求计数不得增长——请求尾锚不是输入，不产生续轮。
+        assertEquals(settledCount, 3, "request-tail clock must not spawn extra rounds after the turn Finishes")
+        // ④ 时间感知方案 A 批（作者令 2026-12-20「只做方案 A」）：三个请求（含
+        // system-event 轮）的 systemDynamic 恰带一条当次请求尾锚（`[request clock]
+        // Now: …`，request-only、永不进 messages——持久面断言见上）；且
+        // **systemStable 里绝不许出现任何时间戳**——写进稳定前缀 = 时间冻结
         // （它只在生命周期节点重建）。
         val stampRe = raw"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{2}:\d{2}".r
         List(req1, req2, req3).zipWithIndex.foreach { case (req, i) =>
-          req.systemDynamic.foreach { dyn =>
-            assert(
-              !dyn.contains("epoch_ms") && !dyn.contains("Current time") && clockRe.findFirstIn(dyn).isEmpty,
-              s"request #${i + 1}: systemDynamic must carry NO clock (retired, never proactively injected): $dyn"
-            )
-          }
+          val dyn = req.systemDynamic.getOrElse("")
+
+          assert(
+            req.systemDynamic.isDefined,
+            s"request #${i + 1}: every main reasoning request must carry the request-tail clock (systemDynamic)"
+          )
+          assertEquals(
+            clockRe.findAllIn(dyn).size,
+            1,
+            s"request #${i + 1}: systemDynamic must carry EXACTLY ONE request-tail clock: $dyn"
+          )
+          assert(
+            dyn.contains("[request clock]"),
+            s"request #${i + 1}: tail clock must carry the request-only marker: $dyn"
+          )
           req.systemStable.foreach { st =>
             assert(
               stampRe.findFirstIn(st).isEmpty,

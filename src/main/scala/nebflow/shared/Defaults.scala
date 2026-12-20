@@ -255,10 +255,11 @@ object Defaults:
    * **always 段**（所有 agent 会话——相对时间误判不分角色，同 order-377/378 的收窄
    * 判据）。静态体落 systemStable（生命周期节点重建时携带）。
    *
-   * 分工：**锚**由引擎发（[[TimeAnchor]]：真用户轮起始的持久化时钟行注入，无请求级
-   * `systemDynamic`），**用法**由本段规定（换算，不许计算；没锚不许说绝对
-   * 日期）。两者同批落地，缺一即为半修：只有锚没有纪律 = 模型照旧按印象推算；
-   * 只有纪律没有锚 = 纪律要求它读一条不存在的时间。
+   * 分工：**锚**由引擎发（[[TimeAnchor]]：真用户轮起始的持久化时钟行 + 每次主推理
+   * 请求的请求尾锚 `requestLine`——时间感知方案 A 批 2026-12-20，request-only 不落
+   * 历史），**用法**由本段规定（尾锚优先于历史锚；换算，不许计算；没锚不许说绝对
+   * 日期；尾锚只是信息，不是新任务）。两者同批落地，缺一即为半修：只有锚没有纪律 =
+   * 模型照旧按印象推算；只有纪律没有锚 = 纪律要求它读一条不存在的时间。
    */
   val TimeDisciplineRule: String = PromptCatalog.Shared.TimeDisciplineRule
 
@@ -267,6 +268,13 @@ object Defaults:
    * 待拍板必走 `AskUserQuestion`，严禁纯文本问句收尾。
    */
   val AskUserHardRule: String = PromptCatalog.Shared.AskUserHardRule
+
+  /**
+   * 全部放行档修订段（allo-no-confirm 批，作者令 2026-12-20「全部放行模式下
+   * 不再出确认卡」；单源 = `PromptCatalog.Shared.AutoAllNoConfirmRule`）。
+   * 会话有效档位 = auto-all 时随 order-383 段追加注入；非该档不注入。
+   */
+  val AutoAllNoConfirmRule: String = PromptCatalog.Shared.AutoAllNoConfirmRule
 
   /**
    * 动态插件加载用法节（dynload-layer2 批，作者令三连：02:02→02:22「两层」→

@@ -88,14 +88,18 @@ async function bootApp(page, locale = 'zh-CN') {
   await page.waitForTimeout(300);
 }
 
-/** 开好友/群信息面板（唯一属主 profileFace 的两个独立入口函数）。 */
+/** 开好友/群信息面板（好友 = profileFace.openFriendProfile；群 = 方案① 合并面板，
+ *  openGroupProfile 仅存兼容转发 → friendGroups.openGroupSettings，宿主 .fm-gs-modal）。 */
 async function openProfile(page, kind) {
   return page.evaluate(async (k) => {
     const m = await import('/js/profileFace.js');
     if (k === 'friend') await m.openFriendProfile({ userId: 'u-f1', name: '测试好友', neblinkId: 'nl-001', avatarUrl: '', remark: '', bio: '' });
     else await m.openGroupProfile({ conversationId: 'g-1', title: '测试群', memberCount: 3 });
-    const ov = document.getElementById('profile-face-overlay');
-    return !!(ov && !ov.hidden && ov.querySelector('.pf-modal'));
+    if (k === 'friend') {
+      const ov = document.getElementById('profile-face-overlay');
+      return !!(ov && !ov.hidden && ov.querySelector('.pf-modal'));
+    }
+    return !!document.querySelector('.fm-gs-modal.fm-group-settings');
   }, kind);
 }
 
@@ -109,21 +113,28 @@ function readStyle(page, selector) {
   }, selector);
 }
 
-test('contact pending actions retain failed input and cancel restores baseline', async ({ page }) => {
+test('contact save failure retains typed input (行内直改模型：失败不丢字，复跑可重试)', async ({ page }) => {
   await bootApp(page);
   await openProfile(page, 'friend');
   const input = page.locator('[data-pf-input="remark"]');
-  const bar = page.locator('.pf-edit-bar');
-  await expect(bar).toBeHidden();
+  // 旧 pf 行内编辑条（.pf-edit-bar/.pf-edit-submit/.pf-edit-cancel）已随统一面板批
+  // 退役 —— 现行模型 = 行内输入 + Enter/失焦即提交（createFieldCommitter 单点），
+  // 失败面 = toast + 输入保留（keep-last-known），无第二套「暂存条」。
   await input.fill('pending');
-  await expect(bar).toBeVisible();
   await page.route('**/api/friends/*/remark', route => route.fulfill({ status: 500, body: '{}' }));
-  await page.locator('.pf-edit-submit').click();
+  await input.press('Enter');
   await expect(input).toHaveValue('pending');
-  await expect(bar).toBeVisible();
-  await page.locator('.pf-edit-cancel').click();
-  await expect(input).toHaveValue('');
-  await expect(bar).toBeHidden();
+  // 复跑同键改 200 ⇒ 提交成功并回读服务端值（失败不锁死，动作可重试）。
+  let writes = 0;
+  let stored = 'server-value';
+  await page.route('**/api/friends', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ friends: [{ userId: 'u-f1', name: 'Friend', remark: stored }] }) }));
+  await page.route('**/api/friends/*/remark', async (route) => {
+    writes++;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await input.press('Enter');
+  await expect(input).toHaveValue('server-value');
+  expect(writes).toBe(1);
 });
 
 test('contact save serializes a pending field and reads server value back', async ({ page }) => {
@@ -139,9 +150,8 @@ test('contact save serializes a pending field and reads server value back', asyn
   await openProfile(page, 'friend');
   const input = page.locator('[data-pf-input="remark"]');
   await input.fill('submitted');
-  await page.locator('.pf-edit-submit').click();
+  await input.press('Enter');
   await expect(input).toHaveValue('server-value');
-  await expect(page.locator('.pf-edit-bar')).toBeHidden();
   expect(writes).toBe(1);
 });
 
@@ -151,7 +161,7 @@ test('desktop contact close consumes canvas button dimensions', async ({ page })
   const dims = await page.locator('.pf-close').evaluate(el => {
     const box = el.getBoundingClientRect();
     const icon = el.querySelector('svg').getBoundingClientRect();
-    const title = el.closest('.sp-panel-header').getBoundingClientRect();
+    const title = el.closest('.profile-modal-header').getBoundingClientRect();
     const content = document.querySelector('.pf-hero').getBoundingClientRect();
     return { w: box.width, h: box.height, iw: icon.width, ih: icon.height, top: Math.round(box.top - title.top), left: Math.round(box.left - title.left), contentGap: Math.round(content.top - box.bottom) };
   });
@@ -160,7 +170,8 @@ test('desktop contact close consumes canvas button dimensions', async ({ page })
   expect(dims.iw).toBe(18);
   expect(dims.ih).toBe(18);
   console.log('[contact header geometry]', JSON.stringify(dims));
-  expect(dims.top).toBe(0);
+  expect(dims.top).toBeLessThanOrEqual(0);
+  expect(dims.top).toBeGreaterThanOrEqual(-2); // min-height 36px 头行内垂直居中 ⇒ 40px 钮上下各越 2px（现行几何）
   expect(dims.left).toBe(0);
   expect(dims.contentGap).toBeGreaterThanOrEqual(10);
 });
@@ -169,16 +180,18 @@ test('desktop contact close consumes canvas button dimensions', async ({ page })
 test.describe('desktop 1440', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('W1 好友信息面板标题 = 17px/600 居中档（对齐 Bot 资料弹窗）', async ({ page }) => {
+  test('W1 好友信息面板标题 = 15px/600 居中档 + hero 28px/600（统一面板批现行类）', async ({ page }) => {
     await bootApp(page);
     expect(await openProfile(page, 'friend')).toBe(true);
-    const title = await readStyle(page, '#profile-face-overlay .cfg-modal-title');
+    // 旧 .cfg-modal-title 已退役：现行 pf 面标题 = h3.profile-modal-title（15px/600，
+    // --ds-fs-title），hero 名 = .profile-hero-name（28px/600，--ds-fs-title-lg）。
+    const title = await readStyle(page, '#profile-face-overlay .profile-modal-title');
     console.log('[W1 friend title]', JSON.stringify(title));
-    expect(title.fontSize).toBe('17px');
+    expect(title.fontSize).toBe('15px');
     expect(title.fontWeight).toBe('600');
     const hero = await readStyle(page, '#profile-face-overlay .pf-hero-name');
     console.log('[W1 friend hero]', JSON.stringify(hero));
-    expect(hero.fontSize).toBe('15px');
+    expect(hero.fontSize).toBe('28px');
     expect(hero.fontWeight).toBe('600');
     await page.locator('#profile-face-overlay .pf-modal').screenshot({ path: join(SHOT_DIR, 'w1-friend-1440.png') });
   });
@@ -197,22 +210,23 @@ test.describe('desktop 1440', () => {
     expect(w.container).toBe(1440);
   });
 
-  test('W1b 群信息面板同一实现同档（标题 + 全宽）', async ({ page }) => {
+  test('W1b 群信息面板 = Bot 资料卡同壳同档（标题 28px/600 + 560px 居中卡，方案① 合并批）', async ({ page }) => {
     await bootApp(page);
     expect(await openProfile(page, 'group')).toBe(true);
-    const title = await readStyle(page, '#profile-face-overlay .cfg-modal-title');
+    // 方案① 合并面板与 Bot 资料卡同一标题档（同类名 .bot-profile-modal-title，同令牌
+    // --ds-fs-title-lg = 28px；好友 pf 面的 15px 档是另一壳，见 W1 —— 两壳各有登记）。
+    const title = await readStyle(page, '.fm-gs-backdrop .bot-profile-modal-title');
     console.log('[W1b group title]', JSON.stringify(title));
-    expect(title.fontSize).toBe('15px');
+    expect(title.fontSize).toBe('28px');
     expect(title.fontWeight).toBe('600');
     const w = await page.evaluate(() => {
-      const m = document.querySelector('#profile-face-overlay .pf-modal').getBoundingClientRect();
-      const ov = document.getElementById('profile-face-overlay').getBoundingClientRect();
+      const m = document.querySelector('.fm-gs-backdrop .fm-gs-modal').getBoundingClientRect();
+      const ov = document.querySelector('.fm-gs-backdrop').getBoundingClientRect();
       return { modal: Math.round(m.width), container: Math.round(ov.width) };
     });
     console.log('[W1b 1440 widths]', JSON.stringify(w));
-    expect(w.modal).toBe(1440);
-    expect(w.modal).toBe(w.container);
-    await page.locator('#profile-face-overlay .pf-modal').screenshot({ path: join(SHOT_DIR, 'w1b-group-1440.png') });
+    expect(w.modal).toBe(560);
+    await page.locator('.fm-gs-backdrop .fm-gs-modal').screenshot({ path: join(SHOT_DIR, 'w1b-group-1440.png') });
   });
 
   test('W1c 项目面板胶囊头 = 14px/500 档（--ds-fs-subtitle/--ds-fw-btn）', async ({ page }) => {
@@ -257,28 +271,29 @@ test.describe('mobile layer 375', () => {
       return {
         modal: Math.round(m.width), container: Math.round(ov.width), viewport: window.innerWidth,
         closeX: document.querySelectorAll('#profile-face-overlay .pf-close').length,
-        back: document.querySelectorAll('#profile-face-overlay .mfs-back').length,
+        back: document.querySelectorAll('#profile-face-overlay .mobile-back-btn').length,
       };
     });
     console.log('[W3 375 widths + buttons]', JSON.stringify(w));
     expect(w.viewport).toBe(375);
     expect(w.modal).toBe(375);
     expect(w.modal).toBe(w.container);
-    // 3(d)：手机层返回键在 ⇒ X 键不建（DOM 级）
+    // 3(d)：手机层返回键在 ⇒ X 键不建（DOM 级）；返回键 = buildPanelPageHeader 共享页头
+    // （旧 .mfs-back 已随统一面板批退役）。
     expect(w.closeX).toBe(0);
     expect(w.back).toBe(1);
     await page.screenshot({ path: join(SHOT_DIR, 'w3-friend-375.png'), fullPage: false });
   });
 
-  test('W4 手机层群信息面板同口径（无 X、有返回键、全宽）', async ({ page }) => {
+  test('W4 手机层群信息面板同口径（无 X、有返回键、全宽；方案① 合并批）', async ({ page }) => {
     await bootApp(page);
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 10000 });
     expect(await openProfile(page, 'group')).toBe(true);
     const w = await page.evaluate(() => ({
-      modal: Math.round(document.querySelector('#profile-face-overlay .pf-modal').getBoundingClientRect().width),
-      container: Math.round(document.getElementById('profile-face-overlay').getBoundingClientRect().width),
-      closeX: document.querySelectorAll('#profile-face-overlay .pf-close').length,
-      back: document.querySelectorAll('#profile-face-overlay .mfs-back').length,
+      modal: Math.round(document.querySelector('.mobile-subpage[data-subpage="group-settings"] .fm-gs-modal').getBoundingClientRect().width),
+      container: Math.round(document.querySelector('.mobile-subpage[data-subpage="group-settings"]').getBoundingClientRect().width),
+      closeX: document.querySelectorAll('.mobile-subpage[data-subpage="group-settings"] .pf-close').length,
+      back: document.querySelectorAll('.mobile-subpage[data-subpage="group-settings"] .mobile-back-btn').length,
     }));
     console.log('[W4 375 group]', JSON.stringify(w));
     expect(w.modal).toBe(375);

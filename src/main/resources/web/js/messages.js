@@ -23,7 +23,11 @@ import { attachPetAvatar } from './petAvatar.js';
 // 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
 // 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
 import { extractBotMentions } from './composerBotChips.js';
-import { getMentionTargetsSnapshot } from './botComplete.js';
+import { getMentionTargetsSnapshot, createBotMentionAvatarElement } from './botComplete.js';
+import { mentionKindLabel } from './mentionKindLabels.js';
+import { renderBotAvatar } from './components/botIdentityPill.js';
+// 群资料单面板批（2026-12-20，FIX-1）：群 @ 候选合并纯函数单点（名册优先去重）。
+import { mergeGroupMentionTargets } from './messages/groupMentionTargets.js';
 // 批3（群内问题卡）：聚合卡唯一装配/解析/签名单点（js/chat/groupAskCard.js）——
 // messages.js 只做「行 → 卡视图」的数据面交接（friendRowSpec / keyedDiff /
 // appendMessage / sendGroupAskAnswer），禁复制卡内逻辑。
@@ -50,7 +54,7 @@ import { bindComposerDrop } from './input/pasteDrop.js';
 import { stackGroupFooter } from './chatItem.js';
 // bubble-side-color 批（2026-11-06）：气泡归属方判定/类名工厂单点。本文件行结构已交
 // messageRow（词表里自行取用），此处**零**气泡类拼装（禁第二处）。
-import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown, appendTextWithRefs } from './utils.js';
+import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown, appendTextWithRefs, reportFaceText } from './utils.js';
 import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
@@ -151,6 +155,10 @@ import { readPreviewField, previewDataUrlOf } from './attachPreviewField.js';
 // 上移到跨天居中日期行 fm-day-sep，formatFooterDay 单点）——formatFooterTime 的
 // 分层日期档不再进本文件。
 import { formatHm, formatFooterDay, TIME_FORMAT_CHANGED } from './timeFormat.js';
+// UI 时间标签跨午夜批（2026-12-20）：本地日历日翻转的调度单点在 timeDayRefresh.js
+// （零 import 叶子）；本模块消费它派发的日变事件（列表行时间 + 开窗日期行，
+// 见 LOCAL_DAY_CHANGED 监听），并复用它的本地日历日键做日期行身份（dayKeyOf 并入）。
+import { LOCAL_DAY_CHANGED, localDayKey } from './timeDayRefresh.js';
 // ⑩ 合并期滚动位保持（与 Dropbox 面**共用一份实现**，无第二个公式）。
 // follow 批（2026-10-08）：贴底判定 `isAtBottom`（AT_BOTTOM_PX 单源）也从这一份
 // 实现出 —— 到达跟随、锚点补偿、回底胶囊三处共用同一判据，本面内禁第二个数。
@@ -3019,6 +3027,23 @@ function markConvRead(conv) {
   renderList();
 }
 
+/** 群 Bot 未读去重（作者令 2026-12-20 项1）：清掉**绑定到本群**的 Bot 会话已有的未读
+ *  （本地计数 + `state.unreadSessions` + 服务端 `hasUnread` 位，`clearBotUnread` 单点
+ *  全包）。绑定判据 = `SessionMeta.bridges["neblink-group"].conversationId` 命中本群
+ *  （对账器写的唯一绑定面，进 `state.sessions` 的 meta 随行）。非群会话零动作；键
+ *  缺席（旧 meta / 未对账）⇒ 无可清，静默。 */
+function clearGroupBoundBotUnread(conv) {
+  if (!conv || conv.kind !== 'group' || !conv.conversationId) return;
+  const convId = String(conv.conversationId);
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  for (const s of sessions) {
+    if (!s || !s.id) continue;
+    const bind = s.bridges && s.bridges['neblink-group'];
+    const boundConv = bind && typeof bind === 'object' ? bind.conversationId : null;
+    if (boundConv && String(boundConv) === convId) clearBotUnread(s.id, { respectManual: true });
+  }
+}
+
 /** ⑨ 把当前已加载窗口写进本地层（水位 = 已见到过的最大数值 id）。
  *  sessperf Phase B：写路径收口到 `localStore`（IndexedDB）；本地层不可用（L1）
  *  ⇒ 回落 legacy L2（`fmMessageCache.saveConversation`）—— 两者**不双写**
@@ -3147,6 +3172,11 @@ export async function openConversation(conversationId, rowEl) {
   // 上，而手动标未读的会话必然有末条消息 ⇒ 该 `if` 恒假 ⇒ `conv-manual-unread.json`
   // 永不清除，刷新后 `syncManualUnreadConversations()` 原样复活绿标（僵尸位）。
   clearServerManualUnread(conversationId, wasManualUnread);
+  // 群 Bot 未读去重（作者令 2026-12-20 项1）：进入群会话 ⇒ 该群绑定的 Bot 会话
+  // （SessionMeta.bridges["neblink-group"] 命中本群）已有的未读**一并清掉** —— 群里的
+  // @ 消息只在群会话计一次未读，原 Bot 会话不再多出/残留计数（清前历史存量）。手动
+  // 「标为未读」是用户显式意图，不撤（respectManual 同关窗/回前台腿）。
+  clearGroupBoundBotUnread(conv);
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
   if (modalEls && modalEls.inMain && openConvId === conversationId) {
     // 早退同步服务端（作者 2026-12-12 批 ②-c）：本分支只清了本地手动未读，服务端
@@ -3452,7 +3482,9 @@ function renderChatModal(conv) {
     if (isGroupHead) {
       paintGroupAvatarInto(headAvatarSlot, conv, groupMemberAvatars.get(String(conv.conversationId)));
       bindClickableAvatar(headAvatarSlot, `${convTitleLabel(conv)} ${t('profile.open')}`, () => {
-        void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {});
+        // 群资料单面板批（2026-12-20，方案①）：头像入口并入同一「群资料」面板
+        // （openSettingsPanel = openGroupSettings 唯一开合腿，声明见下方群窗分支）。
+        openSettingsPanel?.();
       });
     } else if (isDeviceHead) {
       headAvatarSlot.appendChild(deviceAvatarEl(conv.device, 40));
@@ -3510,18 +3542,19 @@ function renderChatModal(conv) {
     title.appendChild(el('span', 'fm-modal-id', conv.friend?.neblinkId || ''));
   }
   header.appendChild(title);
-  // 群聊配置面板入口（仅群窗；friendGroups.openGroupSettings 唯一属主，#4810 阶段 2）：
-  // 面板 = Bot 资料卡同壳（主页 / 移出模式 / 群 Bot / 成员），取代旧下拉抽屉与旧浮层。
+  // 群资料面板入口（仅群窗；friendGroups.openGroupSettings 唯一属主，#4810 阶段 2；
+  // 群资料单面板批 2026-12-20 方案①：面板头统一叫「群资料」）。
   // 入口位置不变：① 窗头 `.fm-gs-open` 图标钮；② 窗头群名热区（点击 / Enter|Space）；
-  // ③ 手机层右上三点菜单「群设置」——三处共用同一个 `openSettingsPanel`。
+  // ③ 窗头组合头像；④ 手机层右上三点菜单「群资料」（原「查看资料」+「群设置」两项
+  // 并成一项）——四处共用同一个 `openSettingsPanel`。
   /** @type {null | (() => void)} 群聊配置面板的唯一开合腿（群窗才赋值）。 */
   let openSettingsPanel = null;
   if (conv.kind === 'group') {
     const settingsBtn = el('button', 'fm-gs-open');
     settingsBtn.type = 'button';
     setHtmlTree(settingsBtn, '<i data-lucide="users"></i>');
-    settingsBtn.title = t('messages.groupSettings');
-    settingsBtn.setAttribute('aria-label', t('messages.groupSettings'));
+    settingsBtn.title = t('profile.groupTitle');
+    settingsBtn.setAttribute('aria-label', t('profile.groupTitle'));
     openSettingsPanel = () => {
       if (!modalEls) return;
       openGroupSettings(conv, {
@@ -3553,7 +3586,7 @@ function renderChatModal(conv) {
     nameEl.classList.add('fm-modal-title-btn');
     nameEl.setAttribute('role', 'button');
     nameEl.setAttribute('tabindex', '0');
-    nameEl.title = t('messages.groupSettings');
+    nameEl.title = t('profile.groupTitle');
     nameEl.addEventListener('click', () => { openSettingsPanel?.(); });
     nameEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSettingsPanel?.(); }
@@ -3620,13 +3653,10 @@ function renderChatModal(conv) {
         const r = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect();
         const items = [];
         if (conv.kind === 'group') {
+          // 群资料单面板批（2026-12-20，方案①）：三点菜单原「查看资料」+「群设置」
+          // 两项并成一项「群资料」——与窗头三入口同一 openSettingsPanel，无第二面板。
           items.push({
-            label: t('profile.open'),
-            onClick: () => { void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {}); },
-          });
-          // ② 群设置（与窗头 `.fm-gs-open` / 群名热区**共用同一个 openSettingsPanel**）。
-          items.push({
-            label: t('messages.groupSettings'),
+            label: t('profile.groupTitle'),
             onClick: () => { openSettingsPanel?.(); },
           });
         } else if (conv.kind === 'device') {
@@ -3783,6 +3813,13 @@ function renderChatModal(conv) {
       setDraft(convDraftKey(conv), composer.input.value);
     },
     toast: modalToast,
+    // 群资料单面板批（2026-12-20，FIX-1）：仅群窗挂 @ 弹层数据面 —— 候选 = 本群
+    // active Bot（tokenLoad view 级替换），chips / 整块退格用同一份同步 targets；
+    // 好友/设备窗不传 ⇒ fmComposer 不绑补全（主会话全局候选零影响）。
+    ...(conv.kind === 'group' ? {
+      mentionLoader: () => groupMentionCompleteItemsOf(conv),
+      mentionTargets: () => groupMentionTargetsOf(conv),
+    } : {}),
   });
   const bar = composer.bar;
   const input = composer.input;
@@ -5864,12 +5901,18 @@ function fmBodyParts(m, conv, atts) {
   const raw = (m && m.body) || '';
   const quote = parseQuoteBody(raw);
   const body = quote ? quote.reply : raw;
+  // report 外壳剔除（作者令 2026-12-20 项4，IMG_2761 验收）：**仅群会话**渲染面剥掉
+  // `<report>…</report>` 外壳只显示正文（utils#reportFaceText 单点：配对 ⇒ 取内芯；
+  // 游离标签 ⇒ 剔标签不吞正文；无 report ⇒ 原文逐字）。存储面不动：`m.body` /
+  // dataset.body / 复制腿仍走原文；非群会话（好友/设备/bot 窗）与 bot 窗流式渲染的
+  // 既有 report 处理面（chat.js reportFaceText 消费点）不受影响。
+  const displayBody = (conv && conv.kind === 'group') ? reportFaceText(body, false) : body;
   // 占位正文（媒体独占消息的路径占位串）在附件在场时不上屏（既有口径逐字保留）。
   const hidePlaceholder = atts.length > 0 && body !== '' && body === attPlaceholderBody(atts);
   const quoteNodes = quote
     ? [quoteBlockEl(quote, quoteCoordOf(m, conv))].filter(Boolean)
     : [];
-  const textNode = hidePlaceholder ? null : fmTextNode(body, {
+  const textNode = hidePlaceholder ? null : fmTextNode(displayBody, {
     looksLikeMarkdown,
     bindExtLinks: bindMdExtGate,
   });
@@ -5943,10 +5986,20 @@ function oursBySenderId(m, conv) {
   // （返回 false = 左侧），不落「单侧在场 ⇒ out」的 direct 兜底（群行兜底
   // 会把他人消息画到右侧，比 P5 的 direct 残余更常见）。
   if (conv && conv.kind === 'group') {
+    // 群 Bot 代发行（作者令 2026-12-20，IMG_2761 验收「回复应该是对方视角的白色气泡」）：
+    // 行带 `senderBot` ⇒ **恒为对方视角**（左侧白），不再「按 owner 判方向」——
+    // 本机 Bot 代发回群时服务端落库的 sender_id = 本人（鉴权发送者），旧判据把回复
+    // 画成我方绿气泡；批3 的「senderId 权威第一腿」口径自此对本形态让位（owner 人
+    // 判据仅保留给**无 senderBot** 的普通行）。footer「Agent 代发｜时间｜已送达」
+    // 不变（fmFooterSpec 的 bot 档），未读口径不受影响（countsAsUnreadInbound 恒
+    // 排除 isAgentSent）。
+    if (senderBotOf(m)) return false;
     if (sid === 'me') return true;
     // 批3（senderBot 行 · 设计 §9「按 owner 判方向」）：`senderBot.owner.userId` 是
     // **第二证据腿**（服务端盖章的归属者；senderId 缺席的帧形态兜底）。两者都在场时
     // senderId 仍是权威第一腿（服务端群发落库的 sender_id = 鉴权发送者 = owner）。
+    // 🔴 2026-12-20 起，带 senderBot 的行已在上方整支短路（作者新令覆盖本判据）；
+    // 本腿只剩「senderBot.owner 在场但行键缺席」的旧数据兜底形态，保留不动。
     const ownerId = (m && m.senderBot && m.senderBot.owner && m.senderBot.owner.userId)
       ? String(m.senderBot.owner.userId) : '';
     const eff = sid || ownerId;
@@ -6367,11 +6420,8 @@ export function bubbleEl(m, conv) {
 //     「居中放行」，样式宿主档在 friends.css `.fm-day-sep`；
 //   · 节点身份 = `data-day-key`（本地 Y-M-D），同日重复插入被幂等吸收；消息撤走
 //     后不再被任何日期行引用 ⇒ 顺带清掉孤儿行。
-/** 本地日历日键（Y-M-D 元组串；时区安全——永不过 UTC）。 */
-function dayKeyOf(ms) {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
+// （日键单点 = timeDayRefresh.js 的 localDayKey，与调度侧「日期是否变了」同一条
+//   本地 Y-M-D 口径；UI 时间标签跨午夜批 2026-12-20 并入，禁第二份实现。）
 
 /** 日期行节点（壳 = 主会话 `.duration-badge` 同一枚；非时钟切换热区）。 */
 function daySepEl(dayKey, label) {
@@ -6398,7 +6448,7 @@ function syncDayLines(flow) {
     const tsEl = node.querySelector('[data-ts]');
     const ms = tsEl ? (Number(tsEl.getAttribute('data-ts')) || 0) : 0;
     if (!ms) continue;
-    const dayKey = dayKeyOf(ms);
+    const dayKey = localDayKey(ms);
     const label = formatFooterDay(ms);
     if (label && dayKey !== prevKey && !wanted.has(dayKey)) {
       wanted.set(dayKey, { label, anchor: node });
@@ -8166,20 +8216,114 @@ function groupMentionRefsOf(conv, body) {
 
 /** 群 @ 候选集（发送组装腿专用；**禁**改全局 `getMentionTargetsSnapshot` 的既有形状）：
  *  · 名册腿 = `{kind:'bot', id:botId, name:displayName, ownerUserId}`（服务端权威）；
- *  · 既有快照腿 = 本机 Bot（ownerUserId 由组装函数按 viewer 身份补 —— 此处不造）。 */
+ *  · 既有快照腿 = 本机 Bot（ownerUserId 由组装函数按 viewer 身份补 —— 此处不造）。
+ *  群资料单面板批（2026-12-20，FIX-1）：合并/去重收口到 `messages/groupMentionTargets.js`
+ *  纯函数（名册优先、按 botId 去重），发送腿与 @ 弹层同源。 */
 function groupMentionTargetsOf(conv) {
-  const out = [];
-  for (const b of cachedGroupBotRoster(conv && conv.conversationId)) {
-    if (b && b.botId && b.displayName) {
-      out.push({ kind: 'bot', id: String(b.botId), name: String(b.displayName), ownerUserId: String(b.ownerUserId || ''), raw: b });
+  return mergeGroupMentionTargets(
+    cachedGroupBotRoster(conv && conv.conversationId),
+    getMentionTargetsSnapshot()
+  );
+}
+
+// ── 群 @ 弹层与未命中解释卡（群资料单面板批 2026-12-20，FIX-1/S3）──────────────
+/** 群窗 @ 弹层候选（tokenComplete `CompleteItem` 形状）：**只含本群** Bot（S1——
+ *  修掉全局候选混入好友/群/设备行的问题）。头像两条腿各走既有单点：
+ *  · 名册腿 = `renderBotAvatar`（botId 实时解析，与群资料面板 Bot 格同一渲染器）；
+ *  · 本机 Bot 腿 = `createBotMentionAvatarElement`（与主会话 @ 选择器同一渲染器）。 */
+function groupMentionCompleteItemsOf(conv) {
+  if (!conv || conv.kind !== 'group') return [];
+  return groupMentionTargetsOf(conv).map((tgt) => {
+    const raw = tgt.raw || {};
+    const intro = typeof raw.intro === 'string' ? raw.intro.trim() : '';
+    const subParts = [];
+    if (intro) subParts.push(intro);
+    if (tgt.fromRoster && raw.hostDeviceId) {
+      subParts.push(t(raw.hostDeviceOnline ? 'messages.groupBotHostOnline' : 'messages.groupBotHostOffline'));
     }
+    return {
+      kind: 'bot',
+      name: tgt.name,
+      badges: [{ text: mentionKindLabel('bot'), kind: 'bot' }],
+      subtitle: subParts.join(' · '),
+      detail: tgt.name,
+      createdAt: 0,
+      renderAvatar: () => (tgt.fromRoster
+        ? renderBotAvatar(tgt.id, 20, { name: tgt.name })
+        : createBotMentionAvatarElement(raw, 20)),
+      ref: tgt,
+    };
+  });
+}
+
+/** S3 未命中候选扫描（@ 了**本群不存在**的 Bot 名字）：取正文中每个 `@` 起始词
+ *  （前置字符非字母/数字 = 与 composer 分词同一开口），未命中本群候选（大小写
+ *  不敏感）⇒ 记为未命中名。返回去重后的名字列表（保留首现顺序）。 */
+function groupMentionMissesOf(conv, body) {
+  if (!conv || conv.kind !== 'group' || typeof body !== 'string' || !body) return [];
+  const known = new Set(groupMentionTargetsOf(conv).map((x) => String(x.name || '').toLowerCase()));
+  const misses = [];
+  const seen = new Set();
+  for (let at = body.indexOf('@'); at >= 0; at = body.indexOf('@', at + 1)) {
+    if (at > 0 && /[a-zA-Z0-9]/.test(body[at - 1])) continue; // 词中 @（邮件等）不是提及
+    let end = at + 1;
+    while (end < body.length && !/\s/.test(body[end])) end++;
+    const name = body.slice(at + 1, end).trim();
+    if (!name) continue;
+    if (known.has(name.toLowerCase())) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    misses.push(name);
   }
-  for (const tgt of getMentionTargetsSnapshot()) {
-    if (tgt && tgt.kind === 'bot' && tgt.id) {
-      out.push({ kind: 'bot', id: String(tgt.id), name: String(tgt.name || ''), ownerUserId: '', avatarUrl: tgt.avatarUrl, avatar: tgt.avatar, raw: tgt.raw });
-    }
+  return misses;
+}
+
+/** S3 就地解释卡（右对齐系统卡）：消息**照发**（服务端只裁决命中项），发送确认后
+ *  挂一张本地呈现卡——「没有叫「X」的群 Bot · 消息已发送，但不会触发任何 Bot ·
+ *  本群可 ＠提及：A、B」。不进 chatMsgs 持久层（回显/重开窗不带它），附着在发送气泡
+ *  之后即走；窗口已关/已切会话 ⇒ 静默 no-op。 */
+function appendGroupMentionMissCard(win, conv, body) {
+  if (!win || !win.flow || !win.flow.isConnected) return;
+  const misses = groupMentionMissesOf(conv, body);
+  if (!misses.length) return;
+  const names = groupMentionTargetsOf(conv).map((x) => x.name).filter(Boolean);
+  const card = el('div', 'fm-mention-miss-card');
+  card.setAttribute('role', 'status');
+  const line1 = el('span', 'fm-mention-miss-title');
+  // amber 感叹图标（样稿 S3 卡；内联 SVG 单点装配，零 lucide 依赖、零 innerHTML）。
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(svgNS, 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('class', 'fm-mention-miss-icon');
+  icon.setAttribute('aria-hidden', 'true');
+  /** @type {Array<[string, Record<string, string>]>} */
+  const iconParts = [
+    ['circle', { cx: '12', cy: '12', r: '10', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' }],
+    ['line', { x1: '12', y1: '7', x2: '12', y2: '13', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }],
+    ['line', { x1: '12', y1: '16.5', x2: '12', y2: '17', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }],
+  ];
+  for (const [tag, attrs] of iconParts) {
+    const node = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    icon.appendChild(node);
   }
-  return out;
+  line1.appendChild(icon);
+  line1.appendChild(document.createTextNode(t('messages.groupMentionMiss', { name: misses.join('」「') })));
+  card.appendChild(line1);
+  card.appendChild(el('span', 'fm-mention-miss-note', t('messages.groupMentionMissNote')));
+  if (names.length) {
+    // 可 @ 清单：前缀 + 逐个 <b>名字</b>（bot 名是服务端数据，禁拼 innerHTML）。
+    const avail = el('span', 'fm-mention-miss-avail', t('messages.groupMentionMissPrefix'));
+    names.forEach((nm, i) => {
+      if (i) avail.appendChild(document.createTextNode('、'));
+      const b = el('b', '', nm);
+      avail.appendChild(b);
+    });
+    card.appendChild(avail);
+  }
+  win.flow.appendChild(card);
+  win.flow.scrollTop = win.flow.scrollHeight;
 }
 
 /** 群发 extras（sendCurrent 第五位；命中空 ⇒ undefined = 请求体逐字节同形）。 */
@@ -8243,6 +8387,9 @@ async function sendCurrent(conv, opts) {
     // S6 送达（uxconsist Phase B）：摘载面 = 既有 `fm-sending`（**无痕**，无「已发送」残条）
     // ＋ `data-send-phase="confirmed"` —— 单一槽位由 `applyPhase` 收口（禁各处手改类）。
     applyPhase(wrap, PHASE.SENT);
+    // S3 未命中解释卡（群 @ 优化 2026-12-20）：群腿发送确认后就地挂卡（消息照发、
+    // 名字没命中任何本群 Bot ⇒ 明示「不会触发任何 Bot」并列出可 @ 清单）。
+    if (conv.kind === 'group') appendGroupMentionMissCard(win, conv, body);
     // U-b 唯一锚定点：回显已先到时此处**幂等**（同一后置条件，节点/条目数不变）；
     // 回显未到时即既有的「temp id → 服务端 id」换键。
     if (!anchorSendToRealId(pending, realId)) {
@@ -8910,6 +9057,9 @@ async function onFriendEvent(msg, retried = false) {
     //
     // P5：方向由**事件类型**正向确证（self 事件恒为本机所发）。补拉回放帧另按逐条
     // `senderId` 判（`backfill` 帧恒带该字段），证据缺席才回落事件级极性。
+    // 群 Bot 代发行（作者令 2026-12-20）：self 事件里带 `senderBot` 的行 = 本机 Bot
+    // 代发回群，**不标记 ours**（resolveOut 走 oursBySenderId 的群分支 senderBot 短路
+    // ⇒ 对方视角白气泡）；否则优先级①的显式标记会把回复锁死在我方绿气泡。
     if (msg.backfill === true) {
       markOurs(m, frameOursHint(m, conv) === true);
       if (openConvId === msg.conversationId) appendMessage(m, false);
@@ -8917,7 +9067,7 @@ async function onFriendEvent(msg, retried = false) {
       updateBadge();
       return;
     }
-    markOurs(m, true);
+    markOurs(m, !senderBotOf(m));
     if (openConvId === msg.conversationId) appendMessage(m, true); // 复用既有 append 腿
     // 未开会话：仅下方刷新（列表预览 + 角标），不 append、不计未读。
     resortAndRender();
@@ -9357,6 +9507,28 @@ export function initMessages() {
   // clientconn item 2：回前台 / 回网即增量拉（唤醒源 = ws.js 的 `fm-wake`）。
   // 只在登录态 + 前台动作（wakeResync 内部守卫）。
   window.addEventListener('fm-wake', () => { void wakeResync(); });
+  // ── 跨日重算腿（UI 时间标签跨午夜批 2026-12-20）────────────────────────────
+  // 好友/群/设备两个面的日期分桶文案在 render 时按「当时」的 now 计算，跨午夜/跨周
+  // 后没有新数据到达就停旧桶（fm-wake 只补拉数据，数据不变不会触发重渲）。本腿由
+  // timeDayRefresh.js 在本地日历日翻转（一次性午夜 timer / 回前台·回网补刷，全过
+  // 「日键真的变了」闸）时派发的 `nf:local-day-changed` 触发，**只就地重算文案**：
+  //   · 会话列表行时间（`.fm-conv-time`，fmtTime 桶：今天 HH:mm / 昨天 / M-D）——
+  //     行数据仍挂在 row.__conv / row.__session，就地更新走两条既有单点
+  //     （updateConvRowInPlace / updateBotSessionRowInPlace：头像签名闸、摘要、徽标
+  //     全是幂等重算，不变字段逐字落回原值）；不用第二份「时间槽专属」实现。
+  //   · 开窗日期行（`.fm-day-sep`，formatFooterDay 桶梯）—— syncDayLines 幂等收敛：
+  //     既有行就地改文案；跨午夜后原「今天」档（无日期行）会新落一行「昨天」。
+  //   零请求、零数据面动作（数据补拉仍归上面 fm-wake 的 wakeResync）。
+  window.addEventListener(LOCAL_DAY_CHANGED, () => {
+    // 行载荷钩子（`__conv` / `__session`）是本模块私有的行身份件：querySelectorAll
+    // 的 Element 型不认得 ⇒ 行集按 any 遍历（与两条就地更新单点的无型行参数同口径）。
+    const rows = /** @type {any} */ (document.querySelectorAll('#fm-conversations .fm-conv-row'));
+    for (const row of rows) {
+      if (row.__conv) updateConvRowInPlace(row, row.__conv);
+      else if (row.__session) updateBotSessionRowInPlace(row, row.__session);
+    }
+    if (modalEls) syncDayLines(modalEls.flow);
+  });
   // 本地层冷启动 hydrate 落位（本地优先批 2026-12-14）：首帧头像必然「未命中」
   // （IDB 异步、渲染同步），hydrate 完成后**重解析一次头像** —— 有缓存的那些此刻
   // 直接拿到 objectURL（零网络、零解码），这就是「有缓存即秒显」的落点。

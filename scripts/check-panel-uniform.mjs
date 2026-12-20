@@ -18,7 +18,9 @@ const errors = [];
 const check = (condition, message) => { if (!condition) errors.push(message); };
 check(/mf-me-card sp-identity/.test(me) && /mf-me-avatar-frame huge/.test(me), 'personal identity must use shared centered structure and huge avatar');
 // Profile hero redesign (34290f172) intentionally enlarged profile identity hero avatars to 72px.
-check(/pf-hero sp-identity/.test(profile) && (profile.match(/avatarNode\([^\n]+, 72\)/g) || []).length === 2, 'profile identities must use shared structure and 72px hero avatars');
+// 群资料单面板批（2026-12-20，方案①）：pf 侧群面退役 → avatarNode(…, 72) 只剩好友
+// 一处；群 Hero（72px）已由 friendGroups.openGroupSettings 用 createAvatarElement 自建。
+check(/pf-hero sp-identity/.test(profile) && (profile.match(/avatarNode\([^\n]+, 72\)/g) || []).length === 1, 'profile identity (friend) must use the shared structure and the 72px hero avatar');
 check(/\.sp-identity\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*center;/s.test(design), 'shared identity column must center');
 check(/ui-panel-fab-bar/.test(profile) && /createUiPillGroup/.test(profile) && /mountCornerFabs/.test(profile), 'registered profile controls must use unified pill group on desktop and corner fabs on mobile');
 check(/createProfileSectionCard/.test(profile) && /createProfileDangerCard/.test(profile), 'profile cards must use shared profileCardKit section and danger cards');

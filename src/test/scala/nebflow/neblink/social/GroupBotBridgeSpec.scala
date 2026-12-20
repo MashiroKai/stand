@@ -8,7 +8,7 @@ import ch.qos.logback.core.read.ListAppender
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.{BotGroupInfo, BotRecord, BotStore, SocialMentionRef}
-import nebflow.neblink.core.FriendCodecs.{MyGroupBotRow, MyGroupBotsPage}
+import nebflow.neblink.core.FriendCodecs.{GroupMemberName, MyGroupBotRow, MyGroupBotsPage}
 import nebflow.neblink.core.{
   AgentMessagingConfig,
   MessageSummary,
@@ -319,6 +319,7 @@ class GroupBotBridgeSpec extends munit.FunSuite:
     bots: BotStore,
     bot: BotRecord,
     injected: Ref[IO, List[(String, String, Option[String])]],
+    memberFetchCalls: Ref[IO, List[String]],
     cleanup: os.Path
   )
 
@@ -328,10 +329,12 @@ class GroupBotBridgeSpec extends munit.FunSuite:
     roleAllows: () => Boolean = () => true,
     nowMs: () => Long = () => System.currentTimeMillis(),
     localDeviceId: Option[String] = Some("dev-A"),
-    contextN: Int = GroupBotBridge.ContextN
+    contextN: Int = GroupBotBridge.ContextN,
+    memberNames: String => IO[List[GroupMemberName]] = _ => IO.pure(Nil)
   ): IO[EngineFixture] =
     for
       injected <- Ref.of[IO, List[(String, String, Option[String])]](Nil)
+      memberFetchCalls <- Ref.of[IO, List[String]](Nil)
       selfRef <- Ref.of[IO, Option[String]](Some("self-u"))
       store = new SocialHistoryStore(() => root)
       bots = new BotStore(root / "bots" / "bots.json")
@@ -355,9 +358,10 @@ class GroupBotBridgeSpec extends munit.FunSuite:
         titleOf = _ => IO.pure("群A"),
         inject = (sid, content, sender) => injected.update(_ :+ ((sid, content, sender))),
         nowMs = nowMs,
-        contextN = contextN
+        contextN = contextN,
+        memberNames = convId => memberFetchCalls.update(_ :+ convId) *> memberNames(convId)
       )
-    yield EngineFixture(engine, store, bots, bot, injected, root)
+    yield EngineFixture(engine, store, bots, bot, injected, memberFetchCalls, root)
 
   /** 触发消息构造见各用例（mentions 元素类型 = `nebflow.core.SocialMentionRef`，与 wire 同源）。 */
 
@@ -481,6 +485,214 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       f.engine.onPulledMessages("conv-1", List(msg)).unsafeRunSync()
       f.engine.onPulledMessages("conv-1", List(msg)).unsafeRunSync()
       assertEquals(f.injected.get.unsafeRunSync().size, 1, "第二次到达必须仅跳过")
+    }
+  }
+
+  // ─────────── 上下文增量注入（群 Bot 会话缺陷修复批 2026-12-20，作者令项5/6）───────────
+
+  test("增量注入：首次冷启动带最近 N 条并建游标；第二次只带游标之后的新消息，不重复") {
+    withTempRoot { root =>
+      val f = newEngine(root).unsafeRunSync()
+      val now = System.currentTimeMillis()
+      f.store
+        .upsertMessages(
+          "conv-1",
+          "group",
+          "u-alice",
+          "群A",
+          List(
+            MessageSummary(1L, "u-alice", "text", "cold-one", now - 3000L),
+            MessageSummary(2L, "u-alice", "text", "cold-two", now - 2000L)
+          )
+        )
+        .unsafeRunSync()
+      val first = MessageSummary(
+        id = 3L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 第一次",
+        createdAt = now - 1000L,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(first)).unsafeRunSync()
+      val firstContent = f.injected.get.unsafeRunSync().head._2
+      assert(firstContent.contains("cold-one") && firstContent.contains("cold-two"), s"冷启动带最近 N 条：$firstContent")
+      assertEquals(
+        f.store.groupContextCursor("conv-1", f.bot.id).unsafeRunSync(),
+        Some(3L),
+        "注入成功后游标 = 触发消息 id"
+      )
+      // 两条新群消息（中间无 @）后第二次 @
+      f.store
+        .upsertMessages(
+          "conv-1",
+          "group",
+          "u-alice",
+          "群A",
+          List(
+            MessageSummary(4L, "u-alice", "text", "fresh-a", now - 800L),
+            MessageSummary(5L, "u-alice", "text", "fresh-b", now - 600L)
+          )
+        )
+        .unsafeRunSync()
+      val second = MessageSummary(
+        id = 6L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 第二次",
+        createdAt = now - 500L,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(second)).unsafeRunSync()
+      val calls = f.injected.get.unsafeRunSync()
+      assertEquals(calls.size, 2, "两次触发各注入一次")
+      val secondContent = calls(1)._2
+      assert(secondContent.contains("fresh-a") && secondContent.contains("fresh-b"), s"增量带新消息：$secondContent")
+      assert(!secondContent.contains("cold-one") && !secondContent.contains("cold-two"), s"首次已注入内容不得重复：$secondContent")
+      assert(secondContent.contains("u-alice @了你：@Bot 第二次"), s"触发本体行仍在：$secondContent")
+      assertEquals(f.store.groupContextCursor("conv-1", f.bot.id).unsafeRunSync(), Some(6L))
+    }
+  }
+
+  test("增量注入：游标后无新消息 ⇒ 无上下文块（注入退化为单条形态）") {
+    withTempRoot { root =>
+      val f = newEngine(root).unsafeRunSync()
+      val now = System.currentTimeMillis()
+      val first = MessageSummary(
+        id = 3L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 一次",
+        createdAt = now - 1000L,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(first)).unsafeRunSync()
+      val second = MessageSummary(
+        id = 4L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 紧接着",
+        createdAt = now,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(second)).unsafeRunSync()
+      val calls = f.injected.get.unsafeRunSync()
+      assertEquals(calls.size, 2)
+      val secondContent = calls(1)._2
+      assert(!secondContent.contains("[群上下文"), s"无新消息不出上下文块：$secondContent")
+      assert(secondContent.contains("u-alice @了你：@Bot 紧接着"), s"仅触发本体行：$secondContent")
+    }
+  }
+
+  test("游标 MAX 守恒：旧消息补投不得把游标拉回；missed/失败不建游标") {
+    withTempRoot { root =>
+      val f = newEngine(root).unsafeRunSync()
+      f.store.saveGroupContextCursor("conv-1", f.bot.id, 9L).unsafeRunSync()
+      f.store.saveGroupContextCursor("conv-1", f.bot.id, 4L).unsafeRunSync()
+      assertEquals(f.store.groupContextCursor("conv-1", f.bot.id).unsafeRunSync(), Some(9L), "游标只增不回退")
+      // 窗口外 @（missed）不注入也不建游标
+      val now = System.currentTimeMillis()
+      val stale = MessageSummary(
+        id = 2L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 太晚了",
+        createdAt = now - 40L * 60L * 1000L,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(stale)).unsafeRunSync()
+      assertEquals(f.injected.get.unsafeRunSync().size, 0, "窗外只记 missed")
+      assertEquals(f.store.groupContextCursor("conv-1", f.bot.id).unsafeRunSync(), Some(9L), "missed 不动游标")
+      assertEquals(f.store.groupTriggerState(2L).unsafeRunSync(), Some((f.bot.id, "missed")))
+    }
+  }
+
+  test("注入失败 ⇒ 台账翻 failed 且游标不推进（下一拍还能补齐上下文）") {
+    withTempRoot { root =>
+      val f = newEngine(root).unsafeRunSync()
+      val now = System.currentTimeMillis()
+      f.store
+        .upsertMessages("conv-1", "group", "u-alice", "群A", List(MessageSummary(1L, "u-alice", "text", "ctx", now - 1000L)))
+        .unsafeRunSync()
+      val msg = MessageSummary(
+        id = 2L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 注入会失败",
+        createdAt = now,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      // 注入缝直接失败（模拟会话写入异常），复用同一 store / botStore
+      val selfRef = cats.effect.Ref.of[IO, Option[String]](Some("self-u")).unsafeRunSync()
+      val failingEngine = new GroupBotTriggerEngine(
+        f.store,
+        f.bots,
+        selfRef,
+        roleAllows = () => true,
+        localDeviceId = Some("dev-A"),
+        titleOf = _ => IO.pure("群A"),
+        inject = (_, _, _) => IO.raiseError(new RuntimeException("boom")),
+        nowMs = () => now
+      )
+      failingEngine.onPulledMessages("conv-1", List(msg)).unsafeRunSync()
+      assertEquals(f.store.groupTriggerState(2L).unsafeRunSync(), Some((f.bot.id, "failed")), "台账=failed")
+      assertEquals(f.store.groupContextCursor("conv-1", f.bot.id).unsafeRunSync(), None, "失败不建游标")
+    }
+  }
+
+  test("人名解析链：成员名册 fetch-on-miss ⇒ 显示名进上下文；命中缓存后零二次拉取") {
+    withTempRoot { root =>
+      val f = newEngine(
+        root,
+        memberNames = convId =>
+          if convId == "conv-1" then
+            IO.pure(
+              List(
+                GroupMemberName("u-alice", displayName = Some("鱼哥")),
+                GroupMemberName("u-bob", displayName = None, remark = Some("小萌的备注"), username = Some("bob-w")),
+                GroupMemberName("u-carol", displayName = None, remark = None, username = Some("carol-u"))
+              )
+            )
+          else IO.pure(Nil)
+      ).unsafeRunSync()
+      val now = System.currentTimeMillis()
+      f.store
+        .upsertMessages(
+          "conv-1",
+          "group",
+          "u-alice",
+          "群A",
+          List(
+            MessageSummary(1L, "u-bob", "text", "hello from bob", now - 2000L),
+            MessageSummary(2L, "u-carol", "text", "hello from carol", now - 1000L)
+          )
+        )
+        .unsafeRunSync()
+      val msg = MessageSummary(
+        id = 3L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 你们好",
+        createdAt = now,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(msg)).unsafeRunSync()
+      val content = f.injected.get.unsafeRunSync().head._2
+      assert(content.contains("- 小萌的备注 · "), s"备注回退链（u-bob 无显示名 ⇒ 备注）: $content")
+      assert(content.contains("- carol-u · "), s"用户名回退链（u-carol = username）: $content")
+      assert(content.contains("鱼哥 @了你：@Bot 你们好"), s"触发行发言人 = 显示名: $content")
+      assertEquals(f.memberFetchCalls.get.unsafeRunSync(), List("conv-1"), "缺名才拉一次名册")
+      // 名字已全部入缓存 ⇒ 第二次触发不再拉名册（fetch-on-miss）
+      val second = MessageSummary(
+        id = 4L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "@Bot 再来",
+        createdAt = now + 1000L,
+        mentions = Some(List(SocialMentionRef("self-u", f.bot.id)))
+      )
+      f.engine.onPulledMessages("conv-1", List(second)).unsafeRunSync()
+      assertEquals(f.memberFetchCalls.get.unsafeRunSync(), List("conv-1"), "命中本地缓存 ⇒ 零二次拉取")
     }
   }
 

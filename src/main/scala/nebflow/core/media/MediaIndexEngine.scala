@@ -1166,6 +1166,10 @@ object MediaIndexEngine:
           val n = MediaIndexStore.withWriteTx(dataRoot) { c =>
             var count = 0
             drafts.foreach { d =>
+              // 外观行唯一化（上滑循环修复批 2026-12-20）：先删同 (msg_key, ord) 的
+              // 旧键行（如 psha 占位行），再落本次行 —— 未镜像→已镜像换键后同一张图
+              // 不得留两行（旧 psha 行不删 = /api/media 同图两行 = 查看器上滑重复）。
+              MediaIndexStore.deleteSupersededAppearance(c, d.item)
               MediaIndexStore.writeOccurrence(c, d.item, d.mime, d.bytes, d.locations)
               count += 1
             }

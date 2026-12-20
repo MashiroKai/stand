@@ -131,13 +131,17 @@ function removeBotMentionFromInput(input, bot) {
 
 /**
  * 同步 `#composer-bot-chips` 里的 Bot 头像 + 名字芯片。
+ * 宿主查找（群资料单面板批 2026-12-20，FIX-1 泛化）：主会话 = `#input-wrap`
+ * 内 `#composer-bot-chips`；fm 群窗 = `.fm-input-wrap` 内 `.composer-bot-chips`
+ * （fm 侧只挂 class，id 全页唯一不重复占用）。两者皆缺席 ⇒ 全页 class 兜底。
  * @param {HTMLTextAreaElement | null | undefined} input
  * @param {Array<any>} [bots]
  */
 export function syncComposerBotChips(input, bots = getMentionTargetsSnapshot()) {
   if (!input) return;
-  const wrap = input.closest('#input-wrap');
-  const host = wrap ? wrap.querySelector('#composer-bot-chips') : document.getElementById('composer-bot-chips');
+  const wrap = input.closest('#input-wrap, .fm-input-wrap');
+  const host = (wrap && wrap.querySelector('.composer-bot-chips'))
+    || document.querySelector('.composer-bot-chips');
   if (!host) return;
   const hits = extractBotMentions(input.value || '', bots);
   if (hits.length === 0) {

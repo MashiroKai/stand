@@ -108,6 +108,12 @@ export const REVIEWED_ADDITIONS = new Map([
     '归属：lightbox.js「更多」溢出菜单弹层（台账 #5591，2026-12-20）——宽度不足时收次级动作（下载），锚在 ⋯ 钮下右对齐；js 定位、ESC/外点收合，主动作永不入菜单。挂 .nf-lightbox 浮层内，不占文档流。'],
   ['src/main/resources/web/css/lightbox.css|.nf-archive-overlay :: fixed',
     '归属：chatArchiveWindow.js 只读归档窗口叠层（#nf-archive-overlay，挂 document.body 的独立模态面，不嵌 #chat）。理由：2026-12-18 任务 #5264 前端批 P6；覆盖视口并隔离原视图（#chat DOM/分页/滚动状态零触碰），关闭即卸载，内层消息列表自滚、不占页面滚动域。'],
+  ['src/main/resources/web/css/chat.css|.wsp-mkdir-fab :: absolute',
+    '归属：workspacePicker.js「选择工作区」面板左下「新建文件夹」纯图标 FAB 的桌面档座位（.wsp-list-wrap relative 包裹层内，悬浮在列表左下角上方，不占流）。理由：台账 #4651 方案 B（作者 2026-12-20 11:46 裁定「做，派单实施」）；列表滚动末距由 .wsp-list padding-bottom 让位（panel-spec §3.3），几何断言钉在 tests/workspace-picker-plan-b.spec.mjs T1。'],
+  ['src/main/resources/web/css/mobileLayer.css|body.mobile-layer .wsp-overlay .wsp-foot :: sticky',
+    '归属：「选择工作区」面板手机档底栏（铺满面 Sheet 内 sticky 悬浮条，短目录/长列表两态都贴视口底，透明→底色渐变 scrim，panel-spec §3.3.3 只许渐变遮罩）。理由：台账 #4651 方案 B「修溢出与 safe-area」；原流内尾行会随长列表滚出屏（主钮不可达），且原 .wsp-actions 选择器指向不存在节点 = safe-area 从未生效，本批修正锚点；断言钉在 tests/workspace-picker-plan-b.spec.mjs T5。'],
+  ['src/main/resources/web/css/mobileLayer.css|body.mobile-layer .wsp-overlay .wsp-mkdir-fab :: fixed',
+    '归属：「选择工作区」面板手机档左下 FAB（铺满面内锚视口左下，悬在 sticky 底栏上缘）。理由：台账 #4651 方案 B；底距 = --mtap + --ds-space-3 ×2 + --ds-space-4 缝 + env(safe-area-inset-bottom) 派生，不占页面滚动域（面板自滚、瞬态覆盖面）；断言钉在 tests/workspace-picker-plan-b.spec.mjs T5。'],
 ]);
 export function audit({ content, previous, name, kind }) {
   const extract = kind === 'css' ? cssCandidates : dynamicCandidates;

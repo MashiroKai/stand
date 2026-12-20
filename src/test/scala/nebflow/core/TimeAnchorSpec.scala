@@ -192,8 +192,8 @@ class TimeAnchorSpec extends FunSuite:
     assert(rule.contains("Now: <local time and UTC offset> <weekday> | epoch_ms <ms>"), "必须点明极简时钟行格式")
     assert(rule.contains("Current time:"), "必须点明历史里的回合锚")
     assert(rule.contains("epoch_ms"), "必须点明算术底座")
-    // 禁止无依据推断（硬规则原文）
-    assert(rule.contains("MUST be derived from that anchor"), rule)
+    // 禁止无依据推断（硬规则原文；#5638 教义改写后锚 = the winning anchor，请求尾锚优先）
+    assert(rule.contains("MUST be derived from the winning anchor"), rule)
     assert(rule.contains("Never from memory, never from feeling, never from a training prior"), rule)
     assert(rule.contains("you may NOT state an absolute date, a weekday, or an elapsed duration"), rule)
     assert(rule.contains("A long turn does not freeze time"), rule)

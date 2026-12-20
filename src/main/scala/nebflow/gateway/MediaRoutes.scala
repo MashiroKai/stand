@@ -104,7 +104,10 @@ private[gateway] object MediaRoutes:
                       "msg_key" -> it.msgKey.asJson,
                       "msgKey" -> it.msgKey.asJson,
                       "ord" -> it.ord.asJson,
-                      "role" -> it.role.asJson
+                      "role" -> it.role.asJson,
+                      // 上滑循环修复批 2026-12-20：字节身份键（同图跨来源换键行
+                      // —— 如社交 psha→真实 sha —— 客户端分页层据前去重跳过）。
+                      "sha256" -> it.sha256.asJson
                     )
                     Json.obj((leg.fold(base)(rel => base :+ "path" -> rel.asJson))*)
                   }

@@ -57,7 +57,8 @@ import { fetchBotPet, petSheetUrl, probePetSheetShared, resolvePetAction } from 
 
 /**
  * @typedef {Object} AttachOpts
- * @property {number} [size]
+ * @property {number} [size] 单帧盒边长（槽位内径）
+ * @property {number} [tierSize] 分档输入 = 挂载槽位外径；缺省用 size 回落
  * @property {() => string} [getStateKey]
  */
 
@@ -226,21 +227,59 @@ function bindReducedMotion() {
 /* ── 建节点 / 挂载 ──────────────────────────────────────────────────────── */
 
 /**
- * 建宠物头像节点（单帧盒；尺寸 = 头像槽位内径，整帧等比映射到该盒子）。
+ * 尺寸分档判定（#5512，作者 2026-12-20 11:12 裁定；唯一档位边界落点）。
+ * 输入 = 头像挂载槽位边长（槽位外径优先，无槽位读数时用单帧盒边长回落）：
+ *   ≥40 full（H1 全参：双层贴身影 + 落地椭圆 + 浮起）；28–39 single（单层贴身影）；
+ *   24–27 faint（极淡单层，作者裁定 24 是极淡影不是无影）；≤23 none（不画影，
+ *   产品面即 ≤20 胶囊 / @提及）。
+ * 档位值写进节点的 data-pet-shadow 属性，CSS 端唯一分档落点在 botMode.css。
+ * @param {number} px 槽位/节点边长
+ * @returns {'full'|'single'|'faint'|'none'}
+ */
+export function petShadowTier(px) {
+  const v = Number(px);
+  if (!Number.isFinite(v) || v <= 0) return 'full';
+  if (v >= 40) return 'full';
+  if (v >= 28) return 'single';
+  if (v >= 24) return 'faint';
+  return 'none';
+}
+
+/**
+ * 建宠物头像节点（三件套：容器 + 剪影层 + 动画帧层；尺寸 = 头像槽位内径，整帧等比
+ * 映射到该盒子）。贴身影画在剪影层（静态 idle 首帧 + brightness(0) + drop-shadow，
+ * botMode.css 分档规则管剂量）——影恒定不随帧抖，动画帧层零 filter；帧位移只写
+ * 帧层（paint() 唯一写点），剪影层只在建节点时写一次 idle 首帧。
  * @param {BotPetConfig} pet
  * @param {string} url
  * @param {number} size
- * @returns {HTMLElement}
+ * @param {number} [tierSize] 槽位边长（分档输入；缺省用 size 回落）
+ * @returns {HTMLElement} 容器（.bot-avatar-pet；帧层用 .bot-avatar-pet-frame 取）
  */
-function buildPetEl(pet, url, size) {
+function buildPetEl(pet, url, size, tierSize) {
   const s = Number.isFinite(size) && size > 0 ? Math.floor(size) : 36;
   const el = document.createElement('span');
   el.className = 'bot-avatar-pet';
   el.setAttribute('aria-hidden', 'true');
+  el.dataset.petShadow = petShadowTier(Number(tierSize) > 0 ? Number(tierSize) : s);
   el.style.width = `${s}px`;
   el.style.height = `${s}px`;
-  el.style.backgroundImage = `url("${url}")`;
-  el.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
+
+  // 剪影层（z 0）：静态 idle 首帧，影的唯一来源（恒定）。
+  const shadow = document.createElement('i');
+  shadow.className = 'bot-avatar-pet-shadow';
+  shadow.style.backgroundImage = `url("${url}")`;
+  shadow.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
+  const idle = resolvePetAction(pet, 'idle');
+  shadow.style.backgroundPosition = `0px ${-(idle ? idle.row : 0) * s}px`;
+
+  // 动画帧层（z 1）：paint() 写 backgroundPosition，零 filter。
+  const frame = document.createElement('i');
+  frame.className = 'bot-avatar-pet-frame';
+  frame.style.backgroundImage = `url("${url}")`;
+  frame.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
+
+  el.append(shadow, frame);
   return el;
 }
 
@@ -259,6 +298,7 @@ export function attachPetAvatar(fallbackNode, bot, opts = {}) {
   if (!id) return;
 
   const size = Number(opts && opts.size) > 0 ? Number(opts.size) : 36;
+  const tierSize = Number(opts && opts.tierSize) > 0 ? Number(opts.tierSize) : 0;
   const getStateKey = opts && typeof opts.getStateKey === 'function'
     ? opts.getStateKey
     : () => 'idle';
@@ -281,10 +321,12 @@ export function attachPetAvatar(fallbackNode, bot, opts = {}) {
       const reduced = !!REDUCED.matches;
       const stateKey = reduced ? 'idle' : safeKey(getStateKey);
       const action = reduced ? idle : (resolvePetAction(entry.pet, stateKey) || idle);
-      const el = buildPetEl(entry.pet, url, size);
+      const el = buildPetEl(entry.pet, url, size, tierSize);
+      // paint() 写点 = 动画帧层（剪影层建节点时已写死 idle 首帧，此后不再动）。
+      const frameEl = /** @type {HTMLElement} */ (el.querySelector('.bot-avatar-pet-frame'));
       /** @type {PetAvatarAnim} */
       const anim = {
-        el,
+        el: frameEl || el,
         pet: entry.pet,
         action,
         stateKey,

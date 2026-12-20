@@ -322,9 +322,11 @@ export async function fetchProjectChanges(projectName, target) {
  *  branches = 本地分支名列表（GitWorktrees.branchTips；非本机项目为空）；
  *  currentBranch = 当前 git 分支名（GitWorktrees.currentBranch；未知/非 git 项目为 null）；
  *  gateCandidates = 门禁候选 [{source,label,command}]（package.json / Makefile /
- *  scripts/run-checks.mjs / AGENTS.md / README.md；非本机项目为空）。
+ *  scripts/run-checks.mjs / AGENTS.md / README.md；非本机项目为空）；
+ *  gateTiers = 三档登记 [{tier,label,command,present}]（台账 #5608；未配置为空）；
+ *  gateTierDecision = 最近一次分档审计 {chosenTier,...} 或 null。
  *  @param {string} projectName
- *  @returns {Promise<{config:any, numbers:any, branches:string[], currentBranch:string|null, gateCandidates:Array<{source:string,label:string,command:string}>}>} */
+ *  @returns {Promise<{config:any, numbers:any, branches:string[], currentBranch:string|null, gateCandidates:Array<{source:string,label:string,command:string}>, gateTiers:Array<{tier:string,label:string,command:string,present:boolean}>, gateTierDecision:object|null}>} */
 export async function fetchDeliveryConfig(projectName) {
   const r = await fetch(API.deliveryConfig(projectName), { headers: authHeaders() });
   if (r.status === 401 || r.status === 403) noteAuthRejected('delivery-config');
@@ -335,7 +337,7 @@ export async function fetchDeliveryConfig(projectName) {
 
 /** 保存项目交付配置（expectedVersion CAS 写穿）。409 = 拒绝（Error.message = 服务端人话，无码）。
  *  @param {string} projectName
- *  @param {{expectedVersion: number, mode?: string, developmentLine?: string, integrationLine?: string, acceptCheck?: string, protectedTargets?: string[]}} body
+ *  @param {{expectedVersion: number, mode?: string, developmentLine?: string, integrationLine?: string, acceptCheck?: string, protectedTargets?: string[], gateTier?: string, gateSource?: string, gateBudgetMs?: number}} body
  *  @returns {Promise<{saved: boolean, config: any}>} */
 export async function putDeliveryConfig(projectName, body) {
   const r = await fetch(API.deliveryConfig(projectName), {
@@ -346,6 +348,24 @@ export async function putDeliveryConfig(projectName, body) {
   if (r.status === 401) noteAuthRejected('delivery-config-save');
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(String(data.error || '保存被拒绝'));
+  return data;
+}
+
+/** 门禁登记实测（台账 #5608 2026-12-20）：在隔离 HEAD 工作树实测推导档命令，
+ *  绿 = {verified:true, durationMs, durationText, command}；红/超时 = verified:false（含 outputTail）。
+ *  409 = 该档推不出候选命令（Error.message = 服务端人话）。
+ *  @param {string} projectName
+ *  @param {string} tier 'fast' | 'standard' | 'full'
+ *  @returns {Promise<{verified: boolean, tier: string, command: string, exit: number, durationMs: number, durationText: string, outputTail: string}>} */
+export async function verifyGateDeliveryConfig(projectName, tier) {
+  const r = await fetch(`${API.deliveryConfig(projectName)}/verify-gate`, {
+    method: 'POST',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tier })
+  });
+  if (r.status === 401) noteAuthRejected('delivery-config-verify');
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(String(data.error || '实测失败'));
   return data;
 }
 

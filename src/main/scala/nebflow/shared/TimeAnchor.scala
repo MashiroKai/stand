@@ -117,4 +117,28 @@ object TimeAnchor:
    */
   def userLine(at: ZonedDateTime = now()): String =
     s"Now: ${StampFormatter.format(at)} ${ZhWeekday.getOrElse(at.getDayOfWeek, "")} | epoch_ms ${at.toInstant.toEpochMilli}"
+
+  /**
+   * 请求尾锚（时间感知方案 A 批，作者令 2026-12-20「只做方案 A」）：**每次实际
+   * agent 主推理请求**在 request-only 临时尾段（`LlmRequest.systemDynamic`）搭载的
+   * 当次时钟。格式 = `[request clock]` 标记 + [[userLine]] 同源行，整体套既有
+   * `<system-reminder>` 通道：
+   * {{{
+   * <system-reminder>[request clock] Now: 2026-12-20 13:31:00 +08:00 周日 | epoch_ms 179…</system-reminder>
+   * }}}
+   *
+   * 与 [[userLine]]（随真人消息持久化）的两条硬边界：
+   *  - 本形态**永不落持久历史**——只活在单次请求的临时尾段（两适配器都把它排在
+   *    持久历史断点之后），下一请求重新现取；不写 `state.messages` / SessionStore /
+   *    `systemStable`。
+   *  - 语义 = **信息锚，不是新任务**：模型不得因它回复、续跑或追问（行为纪律由
+   *    systemStable 的 `TimeDisciplineRule` 承担——尾锚优先于历史最新锚）。
+   *
+   * 排除面：compact 摘要、标题生成、search 探针、mail 评审、pingpong 影子摘要等
+   * 辅助单发腿不携带（不经 `AgentSessionExecution` 主构造点，或按设计显式排除）。
+   *
+   * 🔴 取值每次现取（[[now]]），永不缓存——与全对象纪律一致。
+   */
+  def requestLine(at: ZonedDateTime = now()): String =
+    s"<system-reminder>[request clock] ${userLine(at)}</system-reminder>"
 end TimeAnchor

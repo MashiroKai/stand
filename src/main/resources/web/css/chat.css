@@ -5183,7 +5183,13 @@ body.mobile-layer #notification-banner .notif-item {
   cursor: pointer;
 }
 .wsp-crumb:hover { text-decoration: underline; }
-/* List etched container — app directory-browser baseline values */
+/* List etched container — app directory-browser baseline values.
+   方案 B（台账 #4651）：列表包进 relative 包裹层，「新建文件夹」纯图标 FAB 悬浮其
+   左下角——浮层不占位、内容从按钮下方穿过（panel-spec §3.3），滚动末距写进滚动
+   容器自己的 padding/scroll-padding（--fab-size 令牌，禁写死像素）。 */
+.wsp-list-wrap {
+  position: relative;
+}
 .wsp-list {
   flex: 1;
   min-height: 200px;
@@ -5192,6 +5198,18 @@ body.mobile-layer #notification-banner .notif-item {
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-input);
   background: var(--glass-etched-bg);
+  padding-bottom: calc(var(--fab-size, 40px) + var(--ds-space-1h, 6px));
+  scroll-padding-bottom: calc(var(--fab-size, 40px) + var(--ds-space-1h, 6px));
+}
+/* 方案 B：左下纯图标 FAB（浮现按钮）——材质/几何/六态全归 glass.css `.g2-fab`
+   基准类（40px 圆钮 + var(--btn-shadow)，本块只给座位），图标 = folder-plus
+   单色线性（currentColor 描边，禁渐变）。z-index 取浮件档 var(--z-overlay, 20)
+   （check-fab-unify：悬浮钮禁低 z 被列表文字压盖）。 */
+.wsp-mkdir-fab {
+  position: absolute;
+  left: var(--fab-corner-left, 16px);
+  bottom: var(--fab-corner-bottom, 16px);
+  z-index: var(--z-overlay, 20);
 }
 /* List row — hairline separators, no rounded hover pills (baseline row shape) */
 .wsp-row {
@@ -5276,8 +5294,9 @@ body.mobile-layer #notification-banner .notif-item {
   padding: var(--ds-space-half) var(--ds-space-1h);
 }
 .wsp-mkdir-no:hover { color: var(--color-frame-text); }
-/* Footer action row — neutral button family; new-folder entry on the left
-   (rules-modal-delete margin-right:auto pattern), cancel/clear/select right */
+/* Footer action row — cancel/clear + the gem-blue primary on the right; the
+   new-folder entry moved out to the bottom-left icon FAB (方案 B, ledger
+   #4651). Current-path echo / read-only note keep the flexible left seat. */
 .wsp-foot {
   display: flex;
   align-items: center;
@@ -5294,7 +5313,10 @@ body.mobile-layer #notification-banner .notif-item {
   white-space: nowrap;
 }
 .wsp-foot-btns { display: flex; gap: var(--ds-space-2); flex: 0 0 auto; }
-.wsp-cancel, .wsp-pick, .wsp-mkdir {
+/* 方案 B：原 `.wsp-cancel/.wsp-pick/.wsp-mkdir` 三钮共族拆分——cancel 保留中性
+   描边档；pick 升格 ui-kit 宝石蓝主钮（视觉全权归 .ui-btn/.ui-btn-primary，
+   ui-kit.css 后加载自然接管）；mkdir 升格左下纯图标 FAB（见 .wsp-mkdir-fab）。 */
+.wsp-cancel {
   font-size: var(--ds-fs-hint);
   padding: var(--ds-space-1h) var(--ds-space-4);
   border-radius: var(--ds-radius-input);
@@ -5303,35 +5325,21 @@ body.mobile-layer #notification-banner .notif-item {
   border: 1px solid var(--glass-border);
   background: rgba(91, 127, 191, 0.03);
   color: var(--color-frame-text-dim);
-  /* 手机面板卡顿诊断批（2026-11-21）：显式白名单（同 .wsp-mkdir-ok 档：
-     hover 只动 background/border-color/color/box-shadow，见 :4650 块）。 */
+  /* 手机面板卡顿诊断批（2026-11-21）：显式白名单（hover 只动 background/
+     border-color/color/box-shadow）。 */
   transition:
     background-color 0.25s ease,
     border-color 0.25s ease,
     color 0.25s ease,
     box-shadow 0.25s ease;
 }
-.wsp-cancel:hover, .wsp-pick:hover, .wsp-mkdir:hover {
+.wsp-cancel:hover {
   background: rgba(91, 127, 191, 0.08);
   border-color: var(--sapphire-edge-strong);
   color: var(--color-frame-text-bright);
   box-shadow:
     0 0 8px rgba(120, 160, 220, 0.08),
     0 0 20px rgba(120, 160, 220, 0.04);
-}
-/* Primary button — sapphire outline family */
-.wsp-pick {
-  border-color: rgba(91, 127, 191, 0.35);
-  color: rgb(91, 127, 191);
-  background: rgba(91, 127, 191, 0.06);
-}
-.wsp-pick:hover {
-  background: rgba(91, 127, 191, 0.14);
-  border-color: rgba(91, 127, 191, 0.55);
-  box-shadow:
-    0 0 12px rgba(120, 160, 220, 0.15),
-    0 0 24px rgba(120, 160, 220, 0.08);
-  color: rgb(91, 127, 191);
 }
 
 /* ── ui-device-faces 批（2026-10-10）面A/A4：选择器 device 模式只读脚注 ─────
@@ -7882,4 +7890,115 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 .nf-igph-dot { fill: var(--accent); transform-box: fill-box; transform-origin: center; }
 @media (prefers-reduced-motion: reduce) {
   .nf-igph-dot { transform: scale(0.92); opacity: calc(var(--o, 0.6) * 0.55); }
+}
+
+/* ── Bot 入群只读跳转条（方案 A · 2026-12-20 追加范围 · GBP-REQ-006）────────────
+   Bot 在群里 active（bot.group 绑定在）⇒ 原会话输入族隐藏、chips 胶囊带保留，
+   输入位换只读跳转条：Users 图标圆 + 「{Bot} 在「{群}」待命」+ 副句 + 28px 绿圆箭头。
+   判据与装配单点 = js/chat/botGroupReadonly.js（syncMainSessionChrome 每拍同步）。 */
+#input-bar.is-bot-group-readonly > #mic-orb-wrap,
+#input-bar.is-bot-group-readonly > #input-wrap,
+#input-bar.is-bot-group-readonly > #skip-freeze-btn,
+#input-bar.is-bot-group-readonly > #attach-btn,
+#input-bar.is-bot-group-readonly > #send-btn,
+#input-bar.is-bot-group-readonly > #stop-btn {
+  display: none;
+}
+#input-bar.is-bot-group-readonly .bot-group-readonly-stack {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* 底部让位既有胶囊带（.composer-chips 绝对定位贴底，几何常量同源 input.css）。 */
+  padding-bottom: calc(var(--nf-conc-inset, 9px) + var(--nf-conc-band-h, 22px) + 2px);
+}
+#input-bar.is-bot-group-readonly .bot-group-readonly-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  max-width: 86%;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: var(--etched-bg, rgba(127, 127, 127, 0.06));
+  font-size: var(--ds-fs-hint, 12px);
+  line-height: 1.45;
+  color: var(--color-text-muted, #8a8a8a);
+}
+#input-bar.is-bot-group-readonly .bot-group-readonly-card [data-lucide] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.bot-group-readonly-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bot-group-readonly-bar:hover { background: var(--etched-bg, rgba(127, 127, 127, 0.06)); }
+.bot-group-readonly-bar .bgr-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text, inherit);
+  background: var(--etched-bg, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--color-border, rgba(127, 127, 127, 0.22));
+}
+.bot-group-readonly-bar .bgr-ic [data-lucide] {
+  width: 16px;
+  height: 16px;
+}
+.bot-group-readonly-bar .bgr-tx {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bot-group-readonly-bar .bgr-t1 {
+  font-size: var(--ds-fs-body, 13px);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-text, inherit);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-group-readonly-bar .bgr-t2 {
+  font-size: var(--ds-fs-hint, 11px);
+  line-height: 1.35;
+  margin-top: 1px;
+  color: var(--color-text-muted, #8a8a8a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-group-readonly-bar .bgr-go {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: var(--color-primary, #07c160);
+  box-shadow: 0 2px 6px rgb(7 193 96 / 0.35);
+}
+.bot-group-readonly-bar .bgr-go [data-lucide] {
+  width: 15px;
+  height: 15px;
 }

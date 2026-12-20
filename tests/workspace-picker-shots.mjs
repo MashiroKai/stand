@@ -29,8 +29,10 @@ for (const scheme of ['light', 'dark']) {
   // Stage D: the URL token rail is retired — session comes from the
   // one-time console ticket chain (helpers/session-rail.mjs).
   await establishSession(BASE_URL, TOKEN, page);
-  await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(700);
+  // 同 workspace-picker.spec.mjs 启用修复：networkidle 在当前应用永不满足
+  // （启动阶梯加载 >6s），改等活动条 + WS 就绪的确定性信号。
+  await page.waitForSelector('#activity-bar', { timeout: 20000 });
+  await page.waitForTimeout(1200);
 
   const overlay = page.locator('.onboarding-overlay');
   if (await overlay.isVisible().catch(() => false)) {

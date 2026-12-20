@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.{BotGroupInfo, BotRecord, BotStore}
-import nebflow.neblink.core.FriendCodecs.{MyGroupBotRow, MyGroupBotsPage}
+import nebflow.neblink.core.FriendCodecs.{GroupMemberName, MyGroupBotRow, MyGroupBotsPage}
 import nebflow.neblink.core.MessageSummary
 import nebflow.shared.NebflowLogger
 
@@ -303,9 +303,19 @@ final class GroupBotTriggerEngine(
   // 群聊 Bot 批4 项3（定案 5 可选增强，GBP-REQ-011）：前文附带条数 N 可配置
   // （[[nebflow.shared.GroupBotConfig]]，缺省 10、范围 1..50）。缺省 = 批2 常量
   // [[GroupBotBridge.ContextN]] ⇒ 既有构造点/测试零改动。
-  contextN: Int = GroupBotBridge.ContextN
+  contextN: Int = GroupBotBridge.ContextN,
+  // 群 Bot 会话缺陷修复批（2026-12-20，作者令 #5「上下文去重与增量推送」/#2「用户名
+  // 显示」）：群成员名册取数缝（生产 = `NeblinkClient.listGroupMembers`，live 读
+  // `NeblinkDiscovery.currentClient`；缺省 = 恒空 ⇒ 行为与批4 逐字一致）。返回原始
+  // 名册行，显示名链解析（显示名 → 备注 → 用户名 → 缺席回退 senderId）在本引擎单点。
+  memberNames: String => IO[List[GroupMemberName]] = _ => IO.pure(Nil)
 ):
   private val logger = NebflowLogger.forName("stand.group-bot")
+
+  /** 群成员名册拉取的负缓存间隔（同群失败/空结果不重试轰炸；命中本地缓存时不拉）。 */
+  private val MemberFetchIntervalMs: Long = 60L * 1000L
+
+  private val memberFetchAt: Ref[IO, Map[String, Long]] = Ref.unsafe[IO, Map[String, Long]](Map.empty)
 
   /**
    * 服务端群消息线字段 `createdAt` 是**秒**（线上实测 `1797607859`，同帧另有
@@ -348,31 +358,53 @@ final class GroupBotTriggerEngine(
                   // GBP-SCN-019：窗口外只记 missed，不注入。
                   case Right(true) if !within => IO.unit
                   case Right(true) =>
-                    buildContent(conversationId, m).flatMap { case (content, senderName) =>
-                      inject(bot.sessionId, content, Some(senderName))
-                        .handleErrorWith { e =>
+                    buildContent(conversationId, bot.id, m).flatMap { case (content, senderName) =>
+                      inject(bot.sessionId, content, Some(senderName)).attempt.flatMap {
+                        case Right(_) =>
+                          // 注入成功 ⇒ 游标推进到触发消息 id（增量注入批 2026-12-20）：
+                          // 此后该 (群, Bot) 的注入只带游标之后的新群消息；失败（Left）
+                          // 不推进 —— 下一次触发仍能补齐本次没送到的上下文。游标写失败
+                          // 只落日志（下一拍冷启动重带最近 N 条，不丢消息、可容忍）。
+                          historyStore.saveGroupContextCursor(conversationId, bot.id, m.id).flatMap {
+                            case Right(_) => IO.unit
+                            case Left(err) =>
+                              logger.warn(
+                                s"group_bot_context_cursor_failed messageId=${m.id} bot=${bot.id} err=${err.message}"
+                              )
+                          }
+                        case Left(e) =>
                           logger.warn(
                             s"group_bot_inject_failed messageId=${m.id} bot=${bot.id} err=${e.getMessage}"
                           ) *> historyStore.markGroupTriggerFailed(m.id).void
-                        }
+                      }
                     }
                 }
           }
       }
   end evaluateOne
 
-  /** §6.1 注入体装配：本地 social.db 取前文 + 人名缓存渲染 + 触发消息本体；连同发言人显示名一并交出。 */
-  private def buildContent(conversationId: String, m: MessageSummary): IO[(String, String)] =
+  /**
+   * §6.1 注入体装配（增量注入批 2026-12-20 修订）：本地 social.db 取前文 + 人名缓存
+   * 渲染 + 触发消息本体；连同发言人显示名一并交出。
+   *
+   * 上下文取数按 [[bot_group_context_cursor]] 游标二分：
+   *   - 无游标（首次进群 / 游标丢失）⇒ **冷启动**：仍带最近 `contextN` 条（GBP
+   *     增量裁定保留项），注入成功后建游标；
+   *   - 有游标 ⇒ **增量**：只取游标之后的新群消息（`groupContextAfterId`），没有
+   *     新消息 ⇒ 无上下文块（注入退化为原单条形态，GBP-SCN-027 同向）——修掉
+   *     「每次固定附前 N 条」的重复推送。
+   *
+   * @param botId 群绑定 Bot 的 id（游标按 (群会话, Bot) 分账；同群多 Bot 各自独立）
+   */
+  private def buildContent(conversationId: String, botId: String, m: MessageSummary): IO[(String, String)] =
     for
       title <- titleOf(conversationId)
-      rowsE <- historyStore.groupContextBefore(
-        conversationId,
-        m.createdAt,
-        m.id,
-        contextN
-      )
+      cursorOpt <- historyStore.groupContextCursor(conversationId, botId)
+      rowsE <- cursorOpt match
+        case None => historyStore.groupContextBefore(conversationId, m.createdAt, m.id, contextN)
+        case Some(cursor) => historyStore.groupContextAfterId(conversationId, cursor, m.id, contextN)
       rows = rowsE.getOrElse(Nil)
-      names <- historyStore.personNames((rows.map(_.senderId) :+ m.senderId).distinct)
+      names <- resolveNames(conversationId, (rows.map(_.senderId) :+ m.senderId).distinct)
       nameOf = (senderId: String) => names.getOrElse(senderId, senderId)
       block = GroupBotBridge.contextBlock(
         title,
@@ -381,4 +413,42 @@ final class GroupBotTriggerEngine(
       )
       senderName = nameOf(m.senderId)
     yield (GroupBotBridge.injectBody(block, senderName, m.body), senderName)
+
+  /**
+   * 发言人显示名解析（2026-12-20，作者令「用户名显示异常」）：本地双源
+   * （`roster_people_names` 缓存 → `roster_friends` 好友名）优先；缺席的 id 按需拉
+   * 一次群成员名册（fetch-on-miss + 60s 负缓存），按 显示名 → 备注 → 用户名 链解析
+   * 后整批覆盖写回缓存。拉取失败 / 全缺席 ⇒ 渲染回退 senderId（不阻断注入）。
+   */
+  private def resolveNames(conversationId: String, senderIds: List[String]): IO[Map[String, String]] =
+    historyStore.personNames(senderIds).flatMap { local =>
+      val missing = senderIds.filterNot(local.contains)
+      if missing.isEmpty then IO.pure(local)
+      else
+        memberFetchAt.get.flatMap { lastAt =>
+          val now = nowMs()
+          if now - lastAt.getOrElse(conversationId, 0L) < MemberFetchIntervalMs then IO.pure(local)
+          else
+            // 负缓存先记（失败/空结果同拍不重试）；取到即整批覆盖写缓存（改名的成员
+            // 下一拍收敛），写成功才并入本次渲染。
+            memberFetchAt.update(_.updated(conversationId, now)) *>
+              memberNames(conversationId).flatMap { members =>
+                val resolved = members.flatMap(memberNameEntry)
+                if resolved.isEmpty then IO.pure(local)
+                else
+                  historyStore.upsertPersonNames(resolved).flatMap {
+                    case Right(_) => IO.pure(local ++ resolved.toMap)
+                    case Left(_) => IO.pure(local)
+                  }
+              }
+        }
+    }
+
+  /** 单成员行的显示名链解析（显示名 → 备注 → 用户名；全缺 ⇒ 不出缓存行）。 */
+  private def memberNameEntry(m: GroupMemberName): Option[(String, String)] =
+    val id = m.userId.trim
+    if id.isEmpty then None
+    else
+      m.displayName.orElse(m.remark).orElse(m.username).map(_.trim).filter(_.nonEmpty).map(id -> _)
+  end memberNameEntry
 end GroupBotTriggerEngine

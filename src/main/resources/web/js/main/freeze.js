@@ -7,6 +7,9 @@ import { formatResumeClock } from '../chat.js';
 import { chatViews, activeView } from '../chatView.js';
 // 段 1 ①：超窗只读降级与冻结态共存——解冻不得把只读禁用的输入/发送键重新放开。
 import { isClientReadOnly } from '../clientReadOnly.js';
+// 方案 A 只读跳转条（2026-12-20）：Bot 群绑定在场时 #input.disabled = 只读条属主——
+// 解冻腿同样**不得**把它放开（同一条让位纪律；botGroupReadonly 卸载时自己归还）。
+import { isBotGroupReadonlyEngaged } from '../chat/botGroupReadonly.js';
 
 // ── ⑩ Local schedule freeze (2026-08-24 ruling) ───────────────────────────
 // "处于冻结时间段，如果没有在工作过程（idle），也应该立即冻结消息输入框" —
@@ -60,7 +63,10 @@ export function setFrozenBarState(v, frozen) {
   const input = v.dom.input;
   if (input) {
     if (inert) { input.setAttribute('disabled', ''); input.setAttribute('aria-disabled', 'true'); }
-    else { input.removeAttribute('disabled'); input.setAttribute('aria-disabled', 'false'); }
+    // 解冻让位链（同族先例 clientReadOnly）：Bot 群只读条在场 ⇒ disabled 归只读条
+    // 属主，解冻腿不清（否则每次解冻拍都会抹掉只读关闸，group-panel-merge D1b 钉住）。
+    else if (!isBotGroupReadonlyEngaged()) { input.removeAttribute('disabled'); input.setAttribute('aria-disabled', 'false'); }
+    else { input.setAttribute('aria-disabled', 'false'); }
   }
   // 🔴 #quote-item-btn 随 2026-11-03 10:11 ②（输入框引用图标移除）退出冻结名单。
   for (const sel of ['#voice-btn', '#attach-btn', '#send-btn', '#stop-btn']) {

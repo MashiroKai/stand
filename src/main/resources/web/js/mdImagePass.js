@@ -233,12 +233,14 @@ export function mdImageFailHtml(ref, status, detail) {
 
 /** 终局失败面：把坏掉的 <img> 换成一块**明确**的占位（原因 + 原路径），
  *  绝不留白。视频/文档里作者能立刻读到「哪张图、哪条路径、为什么」。
- *  @param {HTMLImageElement} img */
+ *  返回换上的占位节点（调用方据此挂自愈腿；提前返回/链接回退时为 null）。
+ *  @param {HTMLImageElement} img
+ *  @returns {HTMLElement|null} */
 export function showMdImageFailure(img) {
-  if (!img || !img.isConnected) return;
+  if (!img || !img.isConnected) return null;
   const ds = img.dataset || {};
   // 链接图（md-link-image 批）：失败回退成原普通链接，不落图片失败占位。
-  if (ds.nfLinkHref && replaceWithLinkImageFallback(img)) return;
+  if (ds.nfLinkHref && replaceWithLinkImageFallback(img)) return null;
   const authored = ds.nfMdEmbed ? `![[${ds.nfMdEmbed}]]` : (ds.nfMdSrc || img.getAttribute('src') || '');
   const box = document.createElement('div');
   box.className = 'nf-md-img-fail';
@@ -265,6 +267,7 @@ export function showMdImageFailure(img) {
       reason.textContent = mdImageFailReason(status, '');
     }).catch(() => { /* 占位已经在，探测器失败不改结论 */ });
   }
+  return box;
 }
 
 /** 失败占位的 **DOM 节点**形态（DOM 级 pass 用——askDialog 那条腿改的是已落地的
@@ -499,9 +502,75 @@ function mdImgFail(img) {
     img.src = alts[0];
     return;
   }
-  // ③ 终局：明确失败占位。
+  // ③ 终局：明确失败占位（原因 + 原路径，绝不留白）；占位落位后再挂
+  // **最后一次**有界自愈腿（见 scheduleTerminalHeal——隧道瞬断窗内级联整体
+  // 失明时的恢复路径，md-embed-image-load 批 2026-12-20）。
   img.title = t('canvas.imgFailed') + ': ' + stripCredentialParams(ds.nfMdSrc || img.src || '');
-  showMdImageFailure(img);
+  const box = showMdImageFailure(img);
+  scheduleTerminalHeal(img, box);
+}
+
+/**
+ * 终局占位的**最后一次自愈腿**（md-embed-image-load 批 2026-12-20 · 作者报
+ * 「图文并茂里嵌入的图片突然会失效」， PsCube Bot 会话 8 图消息末位的
+ * fig5_channel_cost.png 实证）：
+ *
+ * 生产 relay 日志还原（2026-12-20）：手机经门户隧道渲染该消息，8 张图各自
+ * **恰一次**字节请求、无一重试（13:02:32.9→36.4 串行出票+取数，网关侧全部
+ * 200）；紧随其后的失败级联**零追加请求** ⇒ 占位带着 **status 0**（无任何
+ * HTTP 诊断）冻结在旧文案「路径无效或无权限」——而同一路径在桌面端同版
+ * bundle 下实测出图、服务端四条腿（铸票/describe/nf-file/nf-obj）逐条 200。
+ * 同日 13:29:44 同一消息的 fig1/fig1b **首击失败、重试即愈**——同一条隧道的
+ * 瞬断是常态；级联耗尽恰逢断窗（13:02:36.4→40.9 之间隧道无任何活动）才是
+ * 罕见态：断窗里连重铸/探测也死，级联的每条腿都在窗内打空。
+ *
+ * 修法：终局占位落位后，若失败**无诊断状态**（status 0）或 401/403（重铸
+ * 耗尽——断窗里铸票腿同样死了），安排**恰一次**延迟重试（默认 5s，覆盖观测
+ * ≈4.5s 断窗；测试 seam `window.__NF_MD_TERMINAL_HEAL_MS`）：重铸新票 ⇒ 成功
+ * 则把**原 <img> 节点**（监听与 dataset 原样——wrapFigure 的 load/error 记
+ * 账、级联、灯箱路由全部保持）换回占位处并赋新票 URL；重铸失败/占位已不在
+ * ⇒ 占位原样保留。确定性拒（404/415 等已知非瞬态）不重试。有界：每图至多
+ * 一次（nfMdLastResort），换回后的 <img> 再失败走既有终局（无第二次排程）。
+ *
+ * @param {HTMLImageElement} img 已被 showMdImageFailure 摘下的原节点（脱管但存活）
+ * @param {HTMLElement|null} placeholder 终局占位（showMdImageFailure 的返回值）
+ * @returns {void}
+ */
+function scheduleTerminalHeal(img, placeholder) {
+  if (!img || !img.dataset || !placeholder) return;
+  const ds = img.dataset;
+  const known = Number(ds.nfMdErr || 0);
+  if (!ds.nfMdPath || ds.nfMdLastResort === '1') return;
+  if (known !== 0 && known !== 401 && known !== 403) return;
+  ds.nfMdLastResort = '1';
+  const path = ds.nfMdPath;
+  const delay = Math.max(
+    0,
+    Number(
+      (typeof window !== 'undefined' && /** @type {any} */ (window).__NF_MD_TERMINAL_HEAL_MS) || 5000
+    )
+  );
+  setTimeout(() => {
+    // 占位探测器（showMdImageFailure 的 !known 腿）若在延迟窗内把失败确诊为
+    // **确定性拒**（404/410/415/400），重铸必然同拒 ⇒ 就地收手，占位原样保留。
+    const diagnosed = Number(placeholder.getAttribute('data-nf-md-img-status') || 0);
+    if (diagnosed === 404 || diagnosed === 410 || diagnosed === 415 || diagnosed === 400) return;
+    reMint(path)
+      .then((ticketUrl) => {
+        const fresh = String(ticketUrl || '');
+        if (!fresh || !placeholder.isConnected) return; // 拿不到新票 / 占位已不在 ⇒ 原样保留
+        // 自愈计数清零：换回的 <img> 的级联从头起（nfMdLastResort 已置位 ⇒ 不再排程）。
+        delete ds.nfMdRetried;
+        delete ds.nfMdRerolls;
+        delete ds.nfMdErr;
+        delete ds.nfMdErrUrl;
+        // 先回位再赋 src：加载/失败事件都在**在册**节点上发生 —— 失败 ⇒ 既有级联
+        // 落回新占位（不产生脱管 img 的静默坏态）。
+        placeholder.replaceWith(img);
+        img.setAttribute('src', fresh);
+      })
+      .catch(() => { /* 隧道仍死 ⇒ 占位原样保留，等下一次渲染 */ });
+  }, delay);
 }
 
 /** 把级联发布到 window.__nfMdImgFail（幂等）。字符串级 pass 注入的内联 onerror

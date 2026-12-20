@@ -1,3 +1,64 @@
+# Worktree Manifest — 合入列车 20261220b：十二支成员批量并入 feat/base（#4706 续派）
+
+（本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）
+
+- Branch: `merge/train-20261220-b`（worktree `.stand/worktrees/merge-train-20261220b`，起点 `feat/base` @ `285d372dd`；CAS 合入 `feat/base`，未 push、未 tag、未改 VERSION、未碰 ：6138 与 sidecar）
+- Task: 台账 #4706 续派——上一趟列车（CAS 验收 `285d372dd`）之后调度方令「编下一趟合入列车」，12 支已验收成员按序并入；本趟期间无别的 sbt/前端全量插队（调度方背书）。
+- 成员与结论（12/12 合入、0 剔除，列车提交序）：
+  1. #5650 `d984da018` 零冲突；
+  2. #5641 `9200fb8fd` 零冲突；
+  3. #5638 `7d8b484f0` MANIFEST.md 冲突（并集=新批置顶+`---`+#4706 记录）；**自带潜伏红**：TimeDisciplineRule 教义正文改成 "the winning anchor" 而其自带 PromptSectionsSpec 断言仍找旧短语——列车验出，断言随教义改写对齐（簇 1 修复，76/76 复跑）；
+  4. #5639 `8d7715191` MANIFEST.md 冲突（同并集法）；
+  5. #5642 `f68362b65` 零冲突；
+  6. #5646 `1ee41c3b8` 零冲突；
+  7. #5612 `517f6e5fd` deliveryConfigPanel.css 整文件冲突：其 868 行重写版早于基线红七批、缺 no-clip 语义 → 取 theirs + 回填 ours 两处（`.cq-kpi-val` 截断、`.cq-panel` overflow 面改 min-width:0），另补一笔修复提交（heredoc 工具失败但 git 提交照跑后的补正）；
+  8. #5615 `b0f2a17e9` 零冲突；
+  9. #5623 `1d527b4a7` mediaApi.js 冲突：ours favPath + theirs ord/sha256 同点不同字段 → 并集（提交 `89bdf093e`）；
+  10. #5610 `93946785c` 零冲突；
+  11. #5613 `583687ec9` 零冲突（30 文件）；
+  12. #4651 `6c711c750` 零冲突。
+- 簇定向验证（不加支跑全量，禁中途插队）：簇 1 testOnly 10 套件 → 修复后 76/76；簇 2 Scala testOnly 11 套件 **138/138** + media-cursor / pet-avatar-cache 23 / reply-md-image-load-fail / pet-avatar-h1-shadow 269 全绿；簇 3 check-circular（435 文件无环）/ check-chat-ui PASS、Scala 2 套件 **37/37**、group-mention-targets exit0、group-bot-session-fix **11/11**、msg-footer-align 31 断言 GREEN、group-panel-merge **67/67**、workspace-picker-plan-b **7/7**；旧 workspace-picker.spec 3 例 = instance-backed（harness 启动即需真实实例铸票，fetch failed 零断言执行，环境类非列车引入，本机不可跑）。
+- 静态九腿（列车尖全绿）：copy-budget / resource-field-surfaces / sidebar-top / select-unify / settings-ios-rows / check-circular / check-chat-ui 直接 PASS；四红修复（提交 `fdceadc27`，全为成员批潜伏红被列车门验出）：
+  - **check-js-types**（EXIT 2→0）：messages.js TS1003 实为 JSDoc `@：` 被 tsc 当空名 tag 起始解析 + TS2769 SVG 装配数组宽联合 + TS2353 scrollPill.js `@returns` sync 类型漏 `allowReturn`（#5638/#5610/#5613 引入，#5610 调用点已传参）；fmComposer.js @param 独立 `//` 续行断类型（TS1003/TS8024）+ @returns 缺 chipsHost + CompleteItem 未导入；botGroupReadonly.js HTMLElement 裸用 disabled/type（TS2339）；groupMentionTargets.js 累积器缺 @type（TS2322）；tokenComplete.js `renderAvatar` 放宽 `HTMLElement|SVGElement`（名册腿可回 SVG，唯一消费点 appendChild 兼容）。修后 **0 新增、较基线 -301**。
+  - **check-noclip-floating**（3 条→台账豁免）：`.bot-group-readonly-bar .bgr-t1/.bgr-t2` 省略号（#5613 有意紧凑条形态，群名全量在群资料面板可见）+ botMode.css 宠物柔影 `::after`（#5615 纯装饰渐变，无内容可裁）——三条台账 P3 记 owner=成员批，作者可翻案。
+  - **check-component-contract**（2 处→0）：profileFace.js 两处 `new CustomEvent('fm-friends-changed')` 裸字面量（#5613 引入）转 `EVENTS.FM_FRIENDS_CHANGED`（常量已存在 events.js:27）。
+  - **check-dead-copy-keys**（2 键→0）：`messages.groupTitleLabel` / `profile.leaveGroup` 消费端被 #5613 删除而键残留（pickaxe 归因实证）→ zh/en 对称删键。
+- 全量门 `sbt test` 串行 **58m27s：Total 13599 / Failed 1 / Errors 0 / Passed 13444**（evidence/fullgate-sbt-test.log）：唯一红 `nebflow.core.TimeAnchorSpec.scala:196` 断言旧短语 "MUST be derived from that anchor"——#5638 教义改写的第二处断言滞后（该套件不在其定向名单，簇 1 只修了 PromptSectionsSpec 同类）；test-only 对齐 "the winning anchor"（提交 `66f47b408`）+ 重跑 **13/13 PASS**（evidence/timeanchor-rerun.log），产品面零改动；其余 13444 全绿，无宿主环境类红。
+- 旧列车台账对照：#5650/#5641/#5642/#5646/#5615/#5610/#4651 各自 MANIFEST 记录的定向验证读数沿用（本趟复验其中被后支触碰面均绿）。
+- 证据：`D:\stand\stand\.stand\tmp\merge-train-20261220b\evidence\`（cluster1/2 testonly、cluster3-scala、cluster3-frontend-final、fullgate-sbt-test、timeanchor-rerun）。
+- CAS 合入：`merge-tree --write-tree 285d372dd <列车尖>` 预演树 == 列车尖树（逐字节）→ 合并提交双亲 `285d372dd` × 列车尖 → `git update-ref refs/heads/feat/base <new> 285d372dd`（读数见最终回报）。
+
+---
+
+# Worktree Manifest — UI 时间标签跨午夜自动重算（小批 2026-12-20）
+
+（本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）
+
+- Branch: `feat/time-label-midnight-refresh-20261220`（worktree `.stand/worktrees/time-label-midnight`，基线 `feat/base` @ `5e4911bc7`；未合入、未 push）
+- Task: 作者 2026-12-20 13:31 裁定「单独排个小批」——跨午夜/跨周/跨年后可见时间标签与日期分隔条自动重算文案（设计报告 §5 / §6 缺口 P2 / §8.5 UI 小批）。
+- 根因（报告实证）：日期分桶文案全部在 render 时按「当时」now 计算，全仓无周期刷新——`refreshAllTimestamps` 只有时制/locale 两调用点（timeFormat.js:162-222）、侧栏相同 fingerprint 整表跳重建（sidebar.js:1838-1854）、好友/群 `fm-wake` 只补拉数据（messages.js:9359）、Ask 分隔线只在 render 时取 `Date.now()`（askDialog.js:679）。
+- 修法（纯前端，调度单点 + 各面就地重算）：① 新模块 `web/js/timeDayRefresh.js`（零 import，Node 可真跑）：`nextLocalMidnightMs`（本地日历算术，DST 安全，恰午夜顺延禁 0 延迟连发）+ `localDayKey`（本地 Y-M-D 日键闸）+ `startTimeDayRefresh`（一次性午夜 timer 到点重臂 + `visibilitychange` 可见 + `fm-wake` 回网三腿，全过日键闸幂等）；到点派发 `nf:local-day-changed`。② 四面各自监听、只就地重算文案（零数据面/零请求/零布局）：sidebar `.session-time`（formatSessionTime 单点）、timeFormat `refreshAllTimestamps()`（`[data-ts-text]` 全量，分层档按新 now 重落桶）、messages 列表行时间（既有 updateConvRowInPlace/updateBotSessionRowInPlace 单点）+ 开窗日期行（syncDayLines 幂等收敛，跨午夜后原今天档新落一行「昨天」）、askDialog 分隔线标签（col+tt 与 render 同源）。③ `messages.js` 私有 `dayKeyOf` 并入 `localDayKey`（禁第二份实现）；`main.js` 武装调度（嵌入式守卫之后）。
+- 红线遵守：不许高频轮询（唯一 timer 恒指下一本地午夜，单测锚定六连午夜每拍恰一枚 ~24h timer）；只重算文案不动数据不发请求；主检出只读；未 merge、未 push、未 tag、未跑 sbt、未跑全量门。
+- 验证：定向单测 `scripts/tests/time-day-refresh.test.mjs` 12/12 绿（纯函数 + 打桩推过午夜的调度四态 + 同 epoch 23:59→00:01 桶翻转 + 静态接线）；check-circular（433 文件无环）/ check-ask-time-divider（24 项）/ check-chat-ui / check-js-types（无新增，-85）/ build-web orphan guard（orphans: 0）全绿；check-askpanel-facade 3 条 G2 为基线既有（git stash 复跑同红，非本批引入）；check:wt manifest 绿。
+- 证据：`D:\stand\stand\.stand\tmp\time-label-midnight\{delivery,evidence}\`（REPORT.md + static-and-tests.log）。
+
+---
+
+# Worktree Manifest — 时间感知方案 A：每请求临时时钟（2026-12-20）
+
+- Branch: `feat/time-sense-request-clock-20261220`（worktree `.stand/worktrees/time-sense-request-clock`，基线 `feat/base` @ `5e4911bc7`；**未合入、未 push、未跑全量门**——合入由下一趟列车统一跑全量门）
+- Task: 作者 2026-12-20 13:31 裁定「只做方案 A」（不做方案 C 压缩补锚、不做时区统一、不做 UI 跨午夜）；设计件 `D:\stand-data\projects\stand\.stand\docs\Stand时间感知_只读取证与方案_20261220.md` §0/§6/§7.2。
+- 改动（提交 `dc13ee60d`，10 文件 +240/−64）：
+  1. `TimeAnchor.requestLine()` 新增（请求尾锚格式单源：`<system-reminder>[request clock] Now: … | epoch_ms …</system-reminder>`，现取永不缓存）；
+  2. `AgentSessionExecution.pipeLlmCallDirect` 主构造点：`requestClock = Option.unless(isCompactTurn)(TimeAnchor.requestLine())` → `LlmRequest.systemDynamic`（全仓唯一生产写入点）——主 Bot / Temp / Canvas Ask / delegate / subagent / system-event 轮 / 工具往返轮 / 冻结唤醒全部经 `pipeLlmCall` 单漏斗覆盖；pingpong 影子摘要、标题生成、search 探针、mail 评审、OpenAI 兼容 shim 为排除面不动；
+  3. `PromptCatalog.TimeDisciplineRule` 改写：请求尾锚优先于历史最新锚；尾锚只是信息——不是新任务、不回复、不续跑、不追问；
+  4. 硬边界：不写 `state.messages` / SessionStore / `systemStable`；无新增 actor message / wakeup / pingpong / idle 轮 / scheduler；服务器时区语义不变。
+- 测试（定向 sbt，7 套件 46/46 绿）：`ReminderWiringSpec` 3（含 system-event 轮持久面零时钟 + 每请求恰一尾锚 + 第三轮后 2s 宽限窗零续轮）、`RequestContextAssemblySpec` 1（C-CHAIN-3 改判 + SessionStore 落盘零尾锚）、`RequestContextCacheSpec` 6（新增 2：双适配器 requestOnlyContext→尾锚次序 / 前缀逐字节不变 / messages 不被改写 / 空串不产生空尾消息）、`CachePrefixAssemblySpec` 9、`CacheBreakpointSpec` 10、`LlmKernelContractSpec` 15、`DeviceInfoCacheIsolationSpec` 2。
+- 红线遵守：主检出只读；未 merge、未 push、未 tag、未改 VERSION、未重启生产实例；交付/证据在 `.stand/tmp/time-sense-request-clock/{delivery,evidence}/`。
+- 证据：`evidence/test-final.log`（7 套件 46/46）、`evidence/test-rerun-full.log`（首轮 4 败中 2 败为并发负载下 waitUntil 抖动、复跑即绿；另 2 败为本批测试自身夹具错、已修）。
+
+---
+
 # Worktree Manifest — 基线红七清理批补合（台账 #4706 续派 2026-12-20）
 
 （本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）

@@ -115,6 +115,13 @@ const RULES = [
     allowOther: [],
     why: '全用户对话型 Bot 共享的 AskUserQuestion 硬约束单源，禁止在其他文件复制。',
   },
+  {
+    id: 'S11 全部放行档不弹卡修订段（allo-no-confirm 批 2026-12-20）',
+    literal: '── Auto-all mode (全部放行): no confirmation cards ──',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: '全部放行档「不再出确认卡」修订段单源（order-383 段与 safety-mode 提醒共用；提醒侧经 linesIterator 裁头引用，非字面复制），禁止在其他文件复制。',
+  },
 
   // ── 压缩提示（PromptCatalog.Compact）──
   {

@@ -32,10 +32,14 @@ import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { attachPetAvatar, syncPetAvatars } from './petAvatar.js';
+import { fetchBotPet, resolvePetAction } from './petAssets.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
 import { syncSessionLiveWatch } from './main/sessionLiveWatch.js';
+// 方案 A（2026-12-20 追加范围 · GBP-REQ-006）：Bot 入群后原 1:1 会话只读跳转条
+// 的呈现单点（判据 = bot.group；本文件 syncMainSessionChrome 每拍交数据）。
+import { syncBotGroupReadonlyChrome } from './chat/botGroupReadonly.js';
 import { ensureVendorQr } from './vendorQr.js';
 // 作者令 2026-12-14 19:02「调整的时候也要问，是只是调整未来派发，还是全部一起换」：
 // 复用设置页模型面板的同一张确认卡（modal.js 的 showConfirm，词面 = model.switch*），
@@ -1542,6 +1546,35 @@ export async function cropSquareAvatarDataUrl(file) {
   return canvas.toDataURL('image/jpeg', 0.88);
 }
 
+/**
+ * #5465 H1「落地柔影」：Bot 资料卡头部头像环的宠物标记。
+ * 判据与 js/petAvatar.js 同一条（GET /api/bots/:id 的 pet 过 normalizePet 且能解析
+ * idle），且头像为图片（img）时给环加 `bot-profile-avatar-ring--pet` 并清掉 inline
+ * 圆角/cover，让 CSS 走无边框 + 落地柔影；无形象 / 像素头像（svg）/ 网络失败一律不动
+ * （保持原圆框）。普通头像与无形象 Bot 零命中。
+ * @param {HTMLElement} ring
+ * @param {any} bot
+ */
+function markPetProfileRing(ring, bot) {
+  const rawId = bot && bot.id;
+  if (typeof rawId !== 'string' && typeof rawId !== 'number') return;
+  const id = String(rawId).trim();
+  if (!id) return;
+  const img = ring.querySelector('img');
+  if (!img) return;
+  const ver = Number(bot.updatedAt) || 0;
+  fetchBotPet(id, ver > 0 ? { version: ver } : undefined)
+    .then((entry) => {
+      if (!entry || !entry.pet) return;
+      if (!resolvePetAction(entry.pet, 'idle')) return;
+      if (!ring.isConnected || !img.isConnected) return;
+      ring.classList.add('bot-profile-avatar-ring--pet');
+      img.style.borderRadius = '0';
+      img.style.objectFit = 'contain';
+    })
+    .catch(() => {});
+}
+
 /** Unified Bot Profile Sheet: Avatar (crop/upload) + Name + per-bot Soul.md only (no User/Memory). */
 export function openBotProfileModal(bot) {
   if (!bot) return;
@@ -1625,6 +1658,7 @@ export function openBotProfileModal(bot) {
     setHtmlTree(badge, CAMERA_BADGE_SVG);
     ring.appendChild(badge);
     avatarBtn.replaceChildren(ring);
+    markPetProfileRing(ring, currentBot);
   };
   renderAvatar();
   avatarWrap.appendChild(avatarBtn);
@@ -3302,6 +3336,10 @@ export function syncMainSessionChrome() {
 
   const isBotSession = isSpecial && kind === 'bot';
   const isTempSession = isSpecial && kind === 'temp';
+  // 方案 A（2026-12-20 追加范围 · GBP-REQ-006「原会话只读」）：Bot 在群里 active
+  // （bot.group 绑定在）⇒ 原会话输入族关闸 + 只读跳转条；非 Bot 会话 / 出群 ⇒ 卸载。
+  // 判据与呈现单点 = chat/botGroupReadonly.js（本拍只交数据，禁第二套 DOM 链）。
+  syncBotGroupReadonlyChrome(isBotSession ? botMatch : null);
   const headerEl = document.getElementById('header');
   if (headerEl) {
     headerEl.classList.toggle('bot-frameless-header', isSpecial);
@@ -3344,6 +3382,9 @@ export function syncMainSessionChrome() {
       const petSize = Math.max(24, Math.round(avatarEl.clientWidth || 40));
       attachPetAvatar(fallbackAvatar, botMatch, {
         size: petSize,
+        // 分档输入（#5512）= 槽位外径（桌面 40 / 手机 48）→ ≥40 恒为 full 档（=H1 同参）；
+        // 内径 38 只是旧圆框时代的贴合余量，不作档位依据。
+        tierSize: Math.round(avatarEl.getBoundingClientRect().width) || undefined,
         // 状态源 = composerCapsules.petStateKeyForSession（经 uiBridge 注入，见该文件）；
         // 未注入/未到首帧 ⇒ idle。
         getStateKey: () => /** @type {any} */ (uiBridge).petStateKeyForSession?.(state.activeSessionId || '') || 'idle',
@@ -3412,6 +3453,18 @@ export function syncMainSessionChrome() {
     window.dispatchEvent(new CustomEvent(EVENTS.NF_SESSION_SWITCHED, { detail: { sessionId: nextSid } }));
   }
 }
+
+// 方案 A（2026-12-20 追加范围）：群 Bot 名册变化（group_bot_changed 帧 →
+// FM_GROUPS_CHANGED 广播）⇒ Bot 档案里的群绑定（`bot.group`，只读跳转条的判据）
+// 需要重取 /api/bots 才能跟上。2s 节流防广播风暴；取数走既有单点 ensureBotsLoaded
+// （force 绕 60s TTL），成功后 setCachedBots → syncMainSessionChrome → 只读条重判。
+let groupBotResyncAt = 0;
+window.addEventListener(EVENTS.FM_GROUPS_CHANGED, () => {
+  const now = Date.now();
+  if (!botEnabled() || now - groupBotResyncAt < 2000) return;
+  groupBotResyncAt = now;
+  ensureBotsLoaded({ force: true }).catch(() => { /* 缓存保持旧值，下个节拍再试 */ });
+});
 
 uiBridge.getBotForSession = (sid) => {
   if (!sid) return null;

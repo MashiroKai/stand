@@ -202,3 +202,90 @@ class DeliveryConfigStoreSpec extends FunSuite:
       assertEquals(readOk(dir).version, v, "rejected patterns must not bump version")
       assertEquals(readPolicy(dir), before, "rejected patterns must not touch the file")
     }
+
+  // ── 台账 #5608（2026-12-20）：gateSource 三态 / 档位三元组 / 耗时写回 ──
+
+  test("read: 老配置缺 gateSource/gateBudgetMs/gateDurationMs 字段不报错（缺省 manual / 15 分钟）"):
+    withRepo("legacy-fields") { dir =>
+      writeOk(dir, 1, DeliveryConfigStore.WritePatch(integrationLine = Some("feat/base")))
+      val c = readOk(dir)
+      assertEquals(c.gateSource, "manual")
+      assertEquals(c.gateBudgetMs, 15L * 60L * 1000L)
+      assertEquals(c.gateDurationMs, None)
+    }
+
+  test("write: gateSource 三态可写；域外值人话拒绝"):
+    withRepo("gate-source") { dir =>
+      writeOk(dir, 1, DeliveryConfigStore.WritePatch(integrationLine = Some("feat/base")))
+      for s <- List("manual", "derived-verified", "derived-unverified") do
+        val c = writeOk(dir, readOk(dir).version, DeliveryConfigStore.WritePatch(gateSource = Some(s)))
+        assertEquals(c.gateSource, s)
+      val before = readPolicy(dir)
+      val reason = writeRejected(dir, readOk(dir).version, DeliveryConfigStore.WritePatch(gateSource = Some("derived-guessed")))
+      assert(reason.contains("derived-verified"), reason)
+      assertEquals(readPolicy(dir), before, "rejected gateSource must not touch the file")
+    }
+
+  test("write: gateTier 只接受 auto/fast/standard/full；gateBudgetMs 非负（0 = 不限）"):
+    withRepo("gate-tier-values") { dir =>
+      writeOk(dir, 1, DeliveryConfigStore.WritePatch(integrationLine = Some("feat/base")))
+      for t <- List("auto", "fast", "standard", "full") do
+        val c = writeOk(dir, readOk(dir).version, DeliveryConfigStore.WritePatch(gateTier = Some(t)))
+        assertEquals(c.gateTier, t)
+      val badTier = writeRejected(dir, readOk(dir).version, DeliveryConfigStore.WritePatch(gateTier = Some("gigantic")))
+      assert(badTier.contains("固定档"), badTier)
+      val ok0 = writeOk(dir, readOk(dir).version, DeliveryConfigStore.WritePatch(gateBudgetMs = Some(0L)))
+      assertEquals(ok0.gateBudgetMs, 0L)
+      val badBudget = writeRejected(dir, readOk(dir).version, DeliveryConfigStore.WritePatch(gateBudgetMs = Some(-1L)))
+      assert(badBudget.contains("负数"), badBudget)
+      // 老值 two-tier-format-affected-tests 不经写路径触碰就原样保留（写校验只管显式写入）
+      val file = DeliveryConfigStore.primaryRoot(wsPath(dir)).resolve(".nebflow/branch-policy.json")
+      Files.writeString(file, Files.readString(file).replaceAll("\\}\\s*$", ",\"gateTier\": \"two-tier-format-affected-tests\"}\n"))
+      assertEquals(readOk(dir).gateTier, "two-tier-format-affected-tests", "legacy gateTier values read back untouched")
+    }
+
+  test("write: derived-verified 登记档可切 B（手填 acceptCheck 之外的等价门禁登记）"):
+    withRepo("derived-b") { dir =>
+      writeOk(
+        dir, 1,
+        DeliveryConfigStore.WritePatch(integrationLine = Some("feat/base"), developmentLine = Some("feat/base"))
+      )
+      // 无 acceptCheck、无登记档 ⇒ 仍拒绝
+      val reason = writeRejected(dir, 2, DeliveryConfigStore.WritePatch(mode = Some("B")))
+      assert(reason.contains("门禁"), reason)
+      // derived-verified + 具体档位 ⇒ 放行
+      val b = writeOk(
+        dir, 2,
+        DeliveryConfigStore.WritePatch(mode = Some("B"), gateTier = Some("fast"), gateSource = Some("derived-verified"))
+      )
+      assertEquals(b.mode, "B")
+      assertEquals(b.gateTier, "fast")
+      assertEquals(b.gateSource, "derived-verified")
+      // derived-unverified 不算登记 ⇒ 清空 acceptCheck 后切不回（已是 B 则 humanReason 不再拦——验证 unverified 单独写入不报错即可）
+      val unv = writeOk(dir, 3, DeliveryConfigStore.WritePatch(gateSource = Some("derived-unverified")))
+      assertEquals(unv.gateSource, "derived-unverified")
+    }
+
+  test("recordGateDuration: 原位写回 gateDurationMs[<tier>]，不 bump version，其他字段保全"):
+    withRepo("record-duration") { dir =>
+      writeOk(
+        dir, 1,
+        DeliveryConfigStore.WritePatch(
+          integrationLine = Some("feat/base"),
+          gateTier = Some("fast"),
+          gateSource = Some("derived-verified")
+        )
+      )
+      val vBefore = readOk(dir).version
+      DeliveryConfigStore.recordGateDuration(wsPath(dir), "fast", 331000L)
+      val c = readOk(dir)
+      assertEquals(c.version, vBefore, "duration write-back must not bump version")
+      assertEquals(c.gateDurationMs, Some(Map("fast" -> 331000L)))
+      assertEquals(c.gateSource, "derived-verified", "other fields preserved")
+      // 第二档写回合流进同一对象；非法档位 / 非正值 = 忽略
+      DeliveryConfigStore.recordGateDuration(wsPath(dir), "standard", 2802000L)
+      DeliveryConfigStore.recordGateDuration(wsPath(dir), "gigantic", 5L)
+      DeliveryConfigStore.recordGateDuration(wsPath(dir), "full", 0L)
+      val c2 = readOk(dir)
+      assertEquals(c2.gateDurationMs, Some(Map("fast" -> 331000L, "standard" -> 2802000L)))
+    }

@@ -741,7 +741,7 @@ class PromptSectionsSpec extends munit.FunSuite:
       )
       // 「禁止无依据的日期推断」+「允许引用时间锚」两条都在段体里（规则原文面）
       val body = nebflow.shared.Defaults.TimeDisciplineRule
-      assert(body.contains("MUST be derived from that anchor"), body)
+      assert(body.contains("MUST be derived from the winning anchor"), body)
       assert(body.contains("Never from memory, never from feeling, never from a training prior"), body)
       assert(body.contains("you may NOT state an absolute date"), body)
       assert(body.contains("epoch_ms"), "让模型用精确底座换算，而不是凭印象")
@@ -1070,6 +1070,61 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(!tempWithoutTool.contains(nebflow.shared.Defaults.AskUserHardRule))
     }
 
+  // ── allo-no-confirm 批（作者令 2026-12-20「全部放行模式下不再出确认卡」）────
+  // order-383 段体按会话有效档位渲染：auto-all（全部放行）⇒ 硬约束后追加
+  // 「不再出确认卡」修订段；非 auto-all（含 safetyMode=None 旧调用点）⇒ 渲染体
+  // 与改前逐字节相同（前缀缓存零失效）。
+
+  test("order 383 in auto-all mode appends the no-confirmation-cards amendment after the base rule"):
+    withIsolatedDataRoot {
+      val blocks = buildConditionalBlocks(
+        PromptContext(isMainBot = true, availableTools = Set("AskUserQuestion"), safetyMode = Some("auto-all"))
+      )
+      assert(blocks.contains(nebflow.shared.Defaults.AskUserHardRule), blocks)
+      assert(blocks.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), "auto-all 档必须追加修订段")
+      assert(blocks.contains("Do NOT emit confirmation/permission/authorization cards"), blocks)
+      assert(blocks.contains("EXCEPTION (unchanged)"), "选型对比卡例外必须在场")
+      assert(blocks.contains("still require explicit user authorization"), "危险/不可逆操作红线必须在场")
+      // 修订段紧跟硬约束之后（同段内追加，不拆两个段）
+      assert(
+        blocks.indexOf(nebflow.shared.Defaults.AskUserHardRule) <
+          blocks.indexOf(nebflow.shared.Defaults.AutoAllNoConfirmRule),
+        "修订段必须在硬约束之后"
+      )
+    }
+
+  test("order 383 outside auto-all renders byte-identically to the pre-change body (None / confirm-edits / auto-edits)"):
+    withIsolatedDataRoot {
+      val base = nebflow.shared.Defaults.AskUserHardRule
+      val none = buildConditionalBlocks(PromptContext(availableTools = Set("AskUserQuestion")))
+      val confirm = buildConditionalBlocks(
+        PromptContext(availableTools = Set("AskUserQuestion"), safetyMode = Some("confirm-edits"))
+      )
+      val autoEdits = buildConditionalBlocks(
+        PromptContext(availableTools = Set("AskUserQuestion"), safetyMode = Some("auto-edits"))
+      )
+      // 未知/拼错的档位值同样按非 auto-all 处理（不放大行为）
+      val unknown = buildConditionalBlocks(
+        PromptContext(availableTools = Set("AskUserQuestion"), safetyMode = Some("yolo"))
+      )
+      for (label, blocks) <- List("none" -> none, "confirm-edits" -> confirm, "auto-edits" -> autoEdits, "unknown" -> unknown) do
+        assert(blocks.contains(base), s"$label 必须仍携带硬约束")
+        assert(!blocks.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), s"$label 不得追加修订段: $blocks")
+      // 前缀缓存不变量：同 ctx 重复构建逐字节相同
+      assertEquals(confirm, confirm)
+    }
+
+  test("auto-all amendment only rides the AskUserQuestion tool face (background workers never get it)"):
+    withIsolatedDataRoot {
+      val worker = buildConditionalBlocks(
+        PromptContext(availableTools = Set("Read", "Bash", "AskHost"), safetyMode = Some("auto-all"))
+      )
+      val tempNoTool = buildConditionalBlocks(PromptContext(isTempSession = true, safetyMode = Some("auto-all")))
+      assert(!worker.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), worker)
+      assert(!worker.contains(nebflow.shared.Defaults.AskUserHardRule), worker)
+      assert(!tempNoTool.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), tempNoTool)
+    }
+
   test(
     "temp session receives the handoff rule but NOT # Mounted Projects (root-only project list)"
   ):
@@ -1141,12 +1196,14 @@ class PromptSectionsSpec extends munit.FunSuite:
     assert(sec.contains("chart >8 labels / >3 series"), sec)
     assert(sec.contains("the whole block stays as a code block"), sec)
 
-  test("#5210 presentation section covers all nine scenarios"):
+  test("#5210 presentation section covers all eleven scenarios (2026-12-20 media-delivery order adds 2)"):
     val sec = PromptSections.uiCardSelectionSection
     List(
       "流程/层级/对比/指标/数据图表",
       "复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）",
-      "要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）",
+      "图片/视频交付（默认图文并茂 Markdown）",
+      "选型/方案对比（需要作者拍板选一个）",
+      "要留存的交付物（报告/文档/数据/图文并茂 Markdown/可复用 HTML 工具）",
       "文件树/握手图",
       "少量多维数据",
       "真实截图/生成示意图",
@@ -1161,6 +1218,14 @@ class PromptSectionsSpec extends munit.FunSuite:
       sec.contains("Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`"),
       sec
     )
+    // 2026-12-20 13:33 作者令：媒体默认图文并茂 md、选型对比可视化 askuser、豁免裸 Pop。
+    assert(sec.contains("不再默认把裸图片/视频文件直接 `Pop`"), sec)
+    assert(sec.contains("帮我找一张配图"), sec)
+    assert(sec.contains("选项带内嵌预览"), sec)
+    assert(
+      !sec.contains("Images/videos/audio render directly in chat"),
+      "old bare-media default sentence must be reworded into the item-3 exemption"
+    )
 
   test("temp session conditional block carries Default Plain Visual Output requirement"):
     withIsolatedDataRoot {
@@ -1171,6 +1236,10 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(tempBlocks.contains("Markdown tables"), tempBlocks)
       assert(tempBlocks.contains("plain, simple"), tempBlocks)
       assert(tempBlocks.contains("说人话"), tempBlocks)
+      // 2026-12-20 13:33 作者令：temp 段 + 共享展示节都带「选型对比 → 可视化 AskUserQuestion」。
+      assert(tempBlocks.contains("选型/拍板类对比走可视化 `AskUserQuestion`"), tempBlocks)
+      assert(tempBlocks.contains("选型/方案对比（需要作者拍板选一个）"), tempBlocks)
+      assert(tempBlocks.contains("不再默认把裸图片/视频文件直接 `Pop`"), tempBlocks)
     }
 
 end PromptSectionsSpec

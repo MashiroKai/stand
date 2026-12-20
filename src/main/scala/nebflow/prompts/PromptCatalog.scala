@@ -281,28 +281,30 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
 
     /**
      * 时间纪律（时间感知修复批，作者指令 2026-11-05 18:48；时钟简化批改写
-     * 2026-11-06 22:26/22:29）。
+     * 2026-11-06 22:26/22:29；方案 A 请求尾锚改写，作者令 2026-12-20「只做方案 A」）。
      *
      * 病根不是「没有时间」而是「有时间也不用 / 不在场」：引擎发时间锚，模型仍按
      * 印象推算相对时间（实录：把 10 天前的两次提交说成「两年」）。故本段是
      * **输出纪律**，与锚本身（[[nebflow.shared.TimeAnchor]]）分工：
-     *  - 锚 = 引擎面（取值 + 格式，单源；时钟简化批起**只随真用户轮的消息持久化
-     *    注入**——`Now: … | epoch_ms …` 极简形 append-only 进历史，动态段请求级
-     *    时钟已整体退役「永不主动注入」）；
-     *  - 本段 = 模型面（怎么用历史里最新的锚：换算，不许计算；没锚不许说绝对日期）。
+     *  - 锚 = 引擎面（取值 + 格式，单源）。两个携带面：①真用户轮的持久化时钟行
+     *    （`Now: … | epoch_ms …` 极简形 append-only 进历史）；②**每次实际主推理
+     *    请求**的 request-only 临时尾段搭载当次请求尾锚
+     *    （`[request clock] Now: …`，`TimeAnchor.requestLine`，现取、不持久化）。
+     *  - 本段 = 模型面（尾锚优先于历史锚；怎么换算：算，不许猜；没锚不许说绝对日期；
+     *    尾锚只是信息——不是新任务，不回复、不续跑、不追问）。
      *
      * 注入面：`PromptSections` order-379 **always** 段（所有 agent 会话——相对时间
      * 误判不分角色：root / 分发器 / delegate / 节点 / team 成员 / 子代理都会输出
      * 「刚才/昨天」）。静态体落 systemStable（生命周期节点重建时携带，前缀缓存友好）。
-     * 行为文案只在本段（system prompt）出现一次，不逐消息重复——这正是时钟简化批
-     * 把锚内容砍到极简形的前提。
+     * 行为文案只在本段（system prompt）出现一次，不逐消息重复。
      */
     val TimeDisciplineRule: String =
       """── Time discipline (iron rule) ──
-        |Every real-user input turn carries a clock line in the conversation history: a `<system-reminder>` reading `Now: <local time and UTC offset> <weekday> | epoch_ms <ms>` (older sessions may keep legacy `Current time:` lines). The NEWEST clock line in history is the ONLY source of "now" — there is no per-request clock; with no fresh input, the last clock in history is the freshest there is.
-        |- Relative wording (`today/今天`, `yesterday/昨天`, `just now/刚才`, `N minutes ago/N 分钟前`, `last time/上次`, `this week/本周`) and EVERY absolute date, weekday or duration you write MUST be derived from that anchor — or from a timestamp that already exists on the object you are discussing (a commit, a file, a message, a report) — by arithmetic (epoch_ms is the single time base). Never from memory, never from feeling, never from a training prior.
-        |- No anchor and no object timestamp ⇒ you may NOT state an absolute date, a weekday, or an elapsed duration ("two years ago"). Read the newest clock line first; if the history genuinely has none, say plainly that you do not know the date instead of guessing one.
-        |- A long turn does not freeze time: each new user turn brings a fresh clock line. Trust the newest one; never assume an earlier value still holds.
+        |Every real-user input turn carries a persisted clock line in the conversation history: a `<system-reminder>` reading `Now: <local time and UTC offset> <weekday> | epoch_ms <ms>` (older sessions may keep legacy `Current time:` lines). Additionally, every main reasoning request carries a request-tail anchor: a `<system-reminder>[request clock] Now: … | epoch_ms …</system-reminder>` line in the ephemeral tail AFTER the full history, generated fresh at send time.
+        |- When a request-tail anchor is present it WINS: it is "now" for this request and supersedes the newest historical clock line (a long tool-running turn makes history anchors stale). The tail anchor is INFORMATION ONLY — it is NOT a new task, NOT a new user input, and NEVER a reason to reply to it, keep working, ask a question, or start any extra interaction; read it as the current time and continue answering the actual conversation.
+        |- Relative wording (`today/今天`, `yesterday/昨天`, `just now/刚才`, `N minutes ago/N 分钟前`, `last time/上次`, `this week/本周`) and EVERY absolute date, weekday or duration you write MUST be derived from the winning anchor — or from a timestamp that already exists on the object you are discussing (a commit, a file, a message, a report) — by arithmetic (epoch_ms is the single time base). Never from memory, never from feeling, never from a training prior.
+        |- No anchor of either kind and no object timestamp ⇒ you may NOT state an absolute date, a weekday, or an elapsed duration ("two years ago"). Read the newest available anchor first; if there genuinely is none, say plainly that you do not know the date instead of guessing one.
+        |- A long turn does not freeze time: each new request re-anchors "now" via the tail anchor, and each new real-user turn also persists a fresh clock line. Trust the newest one; never assume an earlier value still holds.
         |- Never turn "how it feels" into "how long ago". If you did mis-state a date or a duration, correct it explicitly in the next message — do not silently continue as if it were right.""".stripMargin
 
     /** 全用户对话型 Bot 共享硬约束：待拍板必走 `AskUserQuestion`，严禁纯文本问句收尾。 */
@@ -311,6 +313,21 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
         |Whenever a matter requires the user's decision, confirmation, choice, or authorization (whether it blocks the current turn or not), you MUST call `AskUserQuestion` to present clickable options instead of asking in plain text.
         |- NEVER end a plain-text reply with soft questions or open-ended prompts such as "是否需要…", "你决定", "需要的话随时说", "要不要…", or "let me know if you want…".
         |- Plain-text replies may ONLY state completed facts, observations, and one-way notifications; every pending decision belongs in `AskUserQuestion`.""".stripMargin
+
+    /**
+     * 全部放行档修订段（allo-no-confirm 批，作者令 2026-12-20「全部放行模式下
+     * 不再出确认卡」）：会话有效档位 = auto-all 时，order-383 段在
+     * [[AskUserHardRule]] 之后追加本段——确认/许可/授权类卡禁止，能自判的
+     * 直接做完并在回复里说明决定与风险；选型对比卡（带预览的选择题）保留；
+     * 真正危险/不可逆操作照旧只在明确授权下做。非 auto-all 档 ⇒ 不注入
+     * （提示词字节零变化）。单源本文件；与 [[AskUserHardRule]] 同一注入点。
+     */
+    val AutoAllNoConfirmRule: String =
+      """── Auto-all mode (全部放行): no confirmation cards ──
+        |The session's approval mode is auto-all: the author has opted out of being asked for permission in this mode. While it is active, this paragraph supersedes the confirmation part of the rules above (the discipline paragraph and any base-prompt rule).
+        |- Do NOT emit confirmation/permission/authorization cards: no `AskUserQuestion` asking "是否需要…", "要不要…", "可以吗", "shall I do X?" and no `AskHost` confirmation/请示 asking for a go-ahead. When the matter is yours to judge: decide, act, and state plainly in your reply what you decided and what risks it carries — do not interrupt, do not wait for a nod.
+        |- EXCEPTION (unchanged): selection/comparison choice cards — `AskUserQuestion` options WITH previews ("方案 A 还是方案 B") — still go through `AskUserQuestion`. That is the visual choice channel, not a confirmation card.
+        |- Genuinely dangerous or irreversible operations (irrecoverable deletion of user data, publishing, production restarts, spending money) still require explicit user authorization, as always.""".stripMargin
 
   end Shared
 

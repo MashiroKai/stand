@@ -57,7 +57,18 @@ async function setup(page, item = DIR_PICK_ITEM, requestId = RID) {
   // Stage D: the URL token rail is retired — establish the session through
   // the one-time console ticket chain (helpers/session-rail.mjs).
   await establishSession(BASE_URL, TOKEN, page);
-  await page.waitForLoadState('networkidle');
+  // 方案 B 批（台账 #4651）启用修复：`networkidle` 在当前应用形态永不满足——
+  // 启动后阶梯加载长于 6s（plugins/daemons/projects/canvas-writer claim 等延迟批，
+  // 实测首 6s 70 个非静态请求），等待恒超时、setup 进不了正题。改为等**确定性
+  // 信号**：应用壳（活动条）在场 + 真实 WS 分发入口可捕获（下方兜底校验同一判据）。
+  await page.waitForSelector('#activity-bar', { timeout: 20000 });
+  await page.waitForFunction(async () => {
+    const s = (await import('/js/state.js')).default;
+    const cv = await import('/js/chatView.js');
+    // 主 ChatView（main.js DOM ready 后 initChatView 建）就位 + WS 分发入口可捕获。
+    return !!(cv.chatViews.primary && cv.chatViews.primary.mounted
+      && s.ws && s.ws.onmessage);
+  }, null, { timeout: 20000 }).catch(() => {});
   await page.waitForTimeout(600);
 
   // 首跑 onboarding 向导拦截指针 —— 先关（askuser.spec.mjs 同款）
