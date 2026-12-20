@@ -176,6 +176,11 @@ function mergeOne(dom, api) {
   out.ts = Number(dom.ts) || Number(api.ts) || 0;
   out.name = dom.name || api.name || '';
   out.available = true;
+  // 台账 #5591：合并项的画面是 DOM 自己的视觉源（多为压缩预览，零延迟腿）——
+  // 「已在展示原字节」不成立，API 行的 atOriginal 不得漏进合并项；否则「查看原图
+  // N MB」会错落成「原图」chip（原件资格仍由该项自己的 originalSize/fetchOriginal
+  // /path 判）。
+  out.atOriginal = false;
   // DOM 已水合的视觉源优先（零延迟）；DOM 无 src 才落到接口字节地址。
   if (!out.src) out.src = api.src || dom.src || '';
   if (!out.previewSrc && dom.previewSrc) out.previewSrc = dom.previewSrc;

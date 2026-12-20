@@ -50,15 +50,40 @@ body.nf-lightbox-open { overflow: hidden; }
   transform: scale(1);
 }
 
-.nf-lightbox-close {
+/* ── 顶部动作条（台账 #5591，2026-12-20）────────────────────────────────
+   修前：close/fav/quote/opentab/locate 逐钮 absolute + 手工像素档位（right:16/54/
+   92/128 随 data-* 级联），每加一枚钮都要改一串档位——统一索引批加「定位到消息」
+   后该体系到顶，作者报障「很多功能按钮被挤掉」。修后：左右两组 flex（左 = 关闭 +
+   定位；右 = 引用 + 收藏 + 下载 + ⋯），按钮数量变化零 CSS 改动；宽度不足时次要
+   动作（下载）由 js syncTopbarOverflow 移入「更多」菜单（见下方菜单块），主动作
+   一屏直出、禁止裁切。z-index 取原关闭钮档（3，舞台之上）。 */
+.nf-lightbox-topbar {
   position: absolute;
   top: 16px;
   left: 16px;
-  /* 层级：舞台（.nf-lightbox-stage，inset:0）在 DOM 里排在关闭钮之后 ⇒ 无 z-index
-     时它会盖住右上角这枚钮（mermaid-inline-center 批实测：图形模式下真实点击落到
-     舞台身上，关闭钮永远收不到 click）。看图模式因此显式抬到舞台之上（缩放条
-     z-index:2 同理，本钮在它之上）。 */
+  right: 16px;
   z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  pointer-events: none;   /* 组间空档让位给遮罩点按关闭语义 */
+}
+.nf-lightbox-topbar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  /* 不收缩：组宽必须恒等于内容宽——溢出测量（js syncTopbarOverflow）读的是组盒宽，
+     可收缩时按钮会溢出组盒、读数偏小、溢出被误判为「放得下」（280px 实测）。 */
+  flex: none;
+  pointer-events: auto;   /* 容器 none（组间空档让位遮罩点按），组内恢复可点 */
+}
+
+.nf-lightbox-close {
+  /* 层级：舞台（.nf-lightbox-stage，inset:0）在 DOM 里排在顶栏之后 ⇒ 无 z-index
+     时它会盖住这排钮（mermaid-inline-center 批实测：真实点击落到舞台身上）。看图
+     模式因此在顶栏抬到舞台之上（缩放条 z-index:2 同理）。 */
+  z-index: 1;
   width: 30px;
   height: 30px;
   display: flex;
@@ -311,19 +336,13 @@ body.mobile-layer .nf-lightbox .nf-lightbox-close { display: flex; }
 }
 body.mobile-layer .nf-lightbox-nav { display: none; }
 
-/* 「定位到消息」钮（媒体统一索引批 P6；作者 2026-12-18 16:28 退回重做）：查看器
-   顶部同款图标圆钮——规格逐项对齐 .nf-lightbox-fav/.nf-lightbox-quote（30×30、
-   透明底、50% 圆、opacity .65、hover .92/scale 1.08、内缩焦点环）。桌面左起第二枚
-   （关闭钮 left16 + 30 钮 + 8 缝 = left54），手机层由 .g2-fab 与 mobileLayer.css
-   同组规则接管。 */
+/* 「定位到消息」钮（媒体统一索引批 P6；作者 2026-12-18 16:28 退回重做；台账 #5591
+   2026-12-20 换图标并收进顶栏左组）：查看器顶部同款图标圆钮——规格逐项对齐
+   .nf-lightbox-fav/.nf-lightbox-quote（30×30、透明底、50% 圆、opacity .65、
+   hover .92/scale 1.08、内缩焦点环）。手机层由顶栏容器与 .g2-fab 同组规则接管。 */
 .nf-lightbox-locate {
-  position: absolute;
-  top: 16px;
-  left: 54px;
-  z-index: 3;
   width: 30px;
   height: 30px;
-  overflow-y: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -344,12 +363,9 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   .nf-lightbox-locate { transition: none; }
 }
 
-/* 「在标签页打开」次级入口（P16 直开能力的显式保留）：关闭钮同族圆钮，居其左。 */
+/* 「在标签页打开」次级入口（P16 直开能力的显式保留）：顶栏右组成员；宽度不足时由
+   js 移入「更多」菜单（.nf-lightbox-menu 行样式接管）。 */
 .nf-lightbox-opentab {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  z-index: 3;
   width: 30px;
   height: 30px;
   display: flex;
@@ -373,16 +389,12 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   .nf-lightbox-opentab { transition: none; }
   .nf-lightbox-fav { transition: none; }
   .nf-lightbox-quote { transition: none; }
+  .nf-lightbox-more { transition: none; }
 }
 
 .nf-lightbox-fav {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  z-index: 3;
   width: 30px;
   height: 30px;
-  overflow-y: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -394,9 +406,10 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   opacity: 0.65;
   transition: opacity 150ms ease, transform 150ms ease;
 }
-.nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-fav {
-  right: 54px;
-}
+/* 置灰态（台账 #5591）：无本地 path 的项（游标/API 项）收藏钮保持在场但不可点，
+   工具栏形状跨滑稳定——点不了 ≠ 看不见。 */
+.nf-lightbox-fav:disabled { cursor: default; opacity: 0.28; }
+.nf-lightbox-fav:disabled:hover { opacity: 0.28; transform: none; }
 .nf-lightbox-fav:hover { opacity: 0.92; transform: scale(1.08); }
 .nf-lightbox-fav:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
@@ -411,10 +424,6 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
 }
 
 .nf-lightbox-quote {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  z-index: 3;
   width: 30px;
   height: 30px;
   display: flex;
@@ -426,18 +435,92 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   color: var(--ds-ink-inverse);
   cursor: pointer;
   opacity: 0.65;
-  transition: opacity 150ms ease, transform 150ms ease; overflow-y: auto;
+  transition: opacity 150ms ease, transform 150ms ease;
 }
 .nf-lightbox-quote svg {
   width: 16px;
   height: 16px;
 }
-.nf-lightbox[data-nf-lb-fav="on"] .nf-lightbox-quote,
-.nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-quote {
-  right: 54px;
+.nf-lightbox-quote:disabled { cursor: default; opacity: 0.28; }
+.nf-lightbox-quote:disabled:hover { opacity: 0.28; transform: none; }
+
+/* 「更多」溢出钮（台账 #5591）：宽度不足时 ⋯ 才出现在右组尾；同族圆钮规格。 */
+.nf-lightbox-more {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ds-ink-inverse);
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 150ms ease, transform 150ms ease;
 }
-.nf-lightbox[data-nf-lb-gallery="on"][data-nf-lb-fav="on"] .nf-lightbox-quote {
-  right: 92px;
+.nf-lightbox-more:hover { opacity: 0.92; transform: scale(1.08); }
+.nf-lightbox-more:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
+/* 「更多」菜单弹层（台账 #5591）：收纳被移入的次级动作钮本体（监听器/状态随节点
+   走，不造第二份腿）。面 = 表面卡（亮暗同令牌），全面圆角走卡档；行 = 图标 + 文案，
+   键盘可达（Tab/Shift+Tab/Enter，ESC 收）。 */
+.nf-lightbox-menu {
+  position: absolute;
+  top: 54px;
+  right: 16px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 148px;
+  padding: var(--ds-space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--ds-radius-card-lg);
+  background: var(--color-surface);
+  box-shadow: var(--ds-shadow-media-card);
+}
+.nf-lightbox-menu .nf-lightbox-opentab {
+  width: 100%;
+  height: auto;
+  min-height: 32px;
+  justify-content: flex-start;
+  gap: var(--ds-space-2);
+  padding: 6px 10px;
+  border-radius: var(--ds-radius-button);
+  opacity: 1;
+  color: var(--color-text);
+  text-align: left;
+}
+/* 菜单行通用复位：行内钮不继承顶栏圆钮的淡显档与 g2-fab 投影（菜单行是行不是浮钮）。 */
+.nf-lightbox-menu > button {
+  opacity: 1;
+  box-shadow: none;
+}
+.nf-lightbox-menu .nf-lightbox-opentab:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); transform: none; }
+.nf-lightbox-menu .nf-lightbox-locate {
+  width: 100%;
+  height: auto;
+  min-height: 32px;
+  justify-content: flex-start;
+  gap: var(--ds-space-2);
+  padding: 6px 10px;
+  border-radius: var(--ds-radius-button);
+  color: var(--color-text);
+  text-align: left;
+}
+.nf-lightbox-menu .nf-lightbox-locate:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); transform: none; }
+.nf-lightbox-menu .nf-lightbox-opentab:focus-visible,
+.nf-lightbox-menu .nf-lightbox-locate:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.nf-lightbox-menu-label {
+  font-size: var(--ds-fs-meta);
+  line-height: 1.3;
+  white-space: nowrap;
 }
 .nf-lightbox-quote:hover { opacity: 0.92; transform: scale(1.08); }
 .nf-lightbox-quote:focus-visible {

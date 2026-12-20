@@ -29,11 +29,12 @@ for (const [name, kind, input, diagnostic] of [
 
 test('reviewed additions allowlist is file- and selector-exact (no wildcard)', () => {
   const lightbox = 'src/main/resources/web/css/lightbox.css';
-  const both = '.nf-lightbox-locate { position: absolute; top: 16px }\n.nf-archive-overlay { position: fixed; inset: 0 }';
-  assert.equal(REVIEWED_ADDITIONS.size, 2);
+  // 台账 #5591（2026-12-20）：顶栏容器 + 「更多」菜单入表，locate 逐钮定位随容器化退役。
+  const both = '.nf-lightbox-topbar { position: absolute; top: 16px }\n.nf-lightbox-menu { position: absolute; top: 54px }\n.nf-archive-overlay { position: fixed; inset: 0 }';
+  assert.equal(REVIEWED_ADDITIONS.size, 3);
   assert.deepEqual(audit({ name: lightbox, kind: 'css', previous: '', content: both }), []);
   // Same selectors in another file stay unreviewed.
-  assert.equal(audit({ name: 'src/main/resources/web/css/other.css', kind: 'css', previous: '', content: both }).length, 2);
+  assert.equal(audit({ name: 'src/main/resources/web/css/other.css', kind: 'css', previous: '', content: both }).length, 3);
   // Any other new positioned selector in the registered file still fails.
   const extra = audit({ name: lightbox, kind: 'css', previous: '', content: both + '\n.nf-new-box { position: sticky; top: 0 }' });
   assert.equal(extra.length, 1);

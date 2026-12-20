@@ -169,7 +169,7 @@ function galState(page) {
       pagerText: pager ? pager.textContent.trim() : '',
       pagerShown: !!pager && pager.style.display !== 'none',
       opentab: !!document.querySelector('.nf-lightbox .nf-lightbox-opentab'),
-      back: !!document.querySelector('.nf-lightbox > .nf-lightbox-close'),
+      back: !!document.querySelector('.nf-lightbox .nf-lightbox-close'),
       imgLoaded: !!document.querySelector('.nf-lightbox .nf-lightbox-img.loaded'),
       bodyLock: document.body.classList.contains('nf-lightbox-open'),
       scrollLocked: scroller ? getComputedStyle(scroller).overflow : null,
@@ -459,7 +459,7 @@ test.describe('mobile image gallery (WeChat-style overlay)', () => {
       const lb = document.querySelector('.nf-lightbox');
       return lb && lb.classList.contains('on');
     }, null, { timeout: 8000 });
-    await page.locator('.nf-lightbox > .nf-lightbox-close').click();
+    await page.locator('.nf-lightbox .nf-lightbox-close').click();
     await page.waitForFunction(() => !document.querySelector('.nf-lightbox.on'), null, { timeout: 5000 });
     const st = await galState(page);
     expect(st.on).toBe(false);

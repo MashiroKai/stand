@@ -75,6 +75,9 @@ function normalizeApiItem(raw) {
     available: raw.available !== false,
     msgKey: String(raw.msgKey || raw.msg_key || raw.mid || ''),
     src: mediaItemUrl(itemId),
+    // 台账 #5591：/api/media/{itemId}（不带 w）给的就是原字节 —— 画廊「查看原图」
+    // 对该类项以「原图」chip 呈现（已在本面），不再整钮消失（视频件另有画质 chip 面）。
+    atOriginal: kind === 'image',
   };
 }
 

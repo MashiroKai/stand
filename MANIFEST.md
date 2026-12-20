@@ -1,3 +1,17 @@
+# Worktree Manifest — 图片查看器功能按钮回归修复（台账 #5591）
+
+（本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）
+
+- Branch: `bug/lightbox-actions-restore-20261220`（worktree `.stand/worktrees/lightbox-actions-20261220`，基线 `feat/base` @ `b511096e4`；未合入、未 push）
+- Task: 作者 2026-12-20 09:34 逐字令「现在合入了 无限上滑图片之后 很多功能按钮被挤掉了 比如查看原图 引用收藏等 需要回滚补回来 定位到聊天的那个按钮再换个图标 美化一下」
+- 根因（实证）：媒体统一索引批 44e6ff460 引入 mediaCursor 后，游标/API 项（上滑加载的更早媒体）无 path/onQuote/fetchOriginal 三条数据腿，galGo 据此把 收藏/引用/查看原图 三钮 display:none——上滑越深钮越少（基线取证矩阵：4 宽度 × API 项三钮全 hidden）；布局侧顶栏为逐钮 absolute + right:16/54/92/128 手工档位，加钮须改档。
+- 修法（纯前端）：① 顶栏动作条化（`.nf-lightbox-topbar` 左右两组 flex，删手工档位）；② 宽度不足降级序列 下载→定位 收进「更多」溢出菜单（主动作 查看原图/引用/收藏/关闭 永不降级，≥320px 全钮直出实测）；③ 游标项补腿：收藏=置灰+原因（无本地 path 不造假收藏，popFavoriteStar 纪律）、引用=`onQuoteMessage` 按项自己的消息腿（messages.quoteMessageAround：around 定位→复用行级引用）、查看原图=atOriginal「原图」chip（mergeOne 防 API 字段漏进合并项）；④ 定位钮图标换 lucide MessageCircleReply（气泡+回箭头，vendor 同源）；⑤ 门禁同步：check-floating-discovery 登记表两条新定位面、floating-discovery 自测夹具、mobile-image-gallery/md-link 的 close 钮选择器随容器化更新（断言强度不降）。
+- 红线遵守：主检出只读；未 merge feat/base、未 push、未 tag、未改 VERSION、未跑 sbt、未碰 ：6138/8787；无限上滑与「去底部计数」两项产品裁定逐字保留。
+- 验证：build 绿、check-js-types 无新增、P5/P6+手机画廊 13 用例、连续上滑、pop 画廊、md 链接图、media-cursor 9 单测全绿；check-panel-uniform / check-notice-unify / check-round-corners / check-noclip-floating / check-focus-ring-runtime（P-1–P-6）/ check-floating-discovery 全 exit 0；script-tests 全量 636/636；check:wt manifest 绿。
+- 截图证据：`D:\stand\stand\.stand\tmp\lightbox-actions-20261220\evidence\`（before-* 基线挤掉面 / final-* 四宽度修复面 / after-narrow280-menu-open 菜单展开 / after-locate-icon-closeup-390 新图标特写）。
+
+---
+
 # Worktree Manifest — 独立App段2M手机端套壳（iOS 优先）
 
 （本节为本批（段2M）记录；文末另附基线 `feat/base`（ecd4b475d）自带的历史 Manifest 原文——5429 先例：逐任务流程文档并存，未经改写。）

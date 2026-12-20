@@ -3189,6 +3189,9 @@ export default {
   'lightbox.originalProgress': 'Loading original {pct}%',
   // Media viewer unified index batch (2026-12-18): locate message (P6) + social around window (P5).
   'lightbox.locateMessage': 'Locate message',
+  'lightbox.more': 'More',
+  'lightbox.favUnavailable': 'No local file for this media — cannot favorite',
+  'lightbox.quoteUnavailable': 'Message is not in the current window — cannot quote',
   'media.locateNotFound': 'Message is not in local history',
   'media.locateFailed': 'Could not locate the message in the session',
   'media.archiveBanner': 'History archive · read-only excerpt · Back to conversation',
