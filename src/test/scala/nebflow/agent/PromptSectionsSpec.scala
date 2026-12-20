@@ -1193,7 +1193,10 @@ class PromptSectionsSpec extends munit.FunSuite:
     assert(sec.contains("values: [numbers]`"), sec)
     assert(sec.contains("single series shows value labels"), sec)
     assert(sec.contains("multi-series shows a legend + tooltips"), sec)
-    assert(sec.contains("chart >8 labels / >3 series"), sec)
+    // 列车 20261220f 适配（#5672 降级阶梯改写限额表述）：旧句「chart >8 labels / >3 series」
+    // 拆成降级档 + 硬上限两句——限额仍然入档，且分级更明确。
+    assert(sec.contains("chart 9–20 labels / 4–6 series"), sec)
+    assert(sec.contains(">20 labels / >6 series"), sec)
     assert(sec.contains("the whole block stays as a code block"), sec)
 
   test("#5210 presentation section covers all eleven scenarios (2026-12-20 media-delivery order adds 2)"):
