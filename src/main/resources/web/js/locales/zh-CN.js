@@ -522,6 +522,8 @@ export default {
   'messages.loading': '加载中…',
   // ⑩ 消息流状态行（消息区永不为空）：冷路径回包为空 ⇒ 空态（不是永远转圈）。
   'messages.noMessages': '暂无消息',
+  // 冷路径**取数失败** ⇒ 错误态（empty-state-must-not-lie 同族纪律：失败不许伪装成空态）。
+  'messages.flowLoadFailed': '消息加载失败，请重进会话重试',
   'messages.attachUnsupported': '好友窗暂无附件发送入口（附件可正常接收与下载）',
   // attachcl 批（2026-09-16）：**发送面**上传卡文案（与上面「接收面」的 attach* 文案
   // 同族但**不共用键**——接收态「上传中，暂不可下载」与本处「我方上传进度」是两件事）。

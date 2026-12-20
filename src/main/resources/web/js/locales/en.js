@@ -502,6 +502,9 @@ export default {
   // ⑩ message-flow status row (the area is never blank): a cold-path empty
   // response shows the empty state (not an endless spinner).
   'messages.noMessages': 'No messages',
+  // Cold-path fetch FAILURE shows the error state (empty-state-must-not-lie family rule:
+  // a failure must never be disguised as an empty state).
+  'messages.flowLoadFailed': 'Failed to load messages — reopen the conversation to retry',
   'messages.attachUnsupported': 'No attachment entry point in the friend window yet (attachments can be received and downloaded)',
   // attachcl batch (2026-09-16): SEND-face upload-card strings (same family as the
   // receive-face `attach*` keys above but deliberately NOT shared — "uploading, not
