@@ -34,10 +34,10 @@ for (const [file, patterns] of [
 // 钉死先于该位移，属主线侧无意漂移），列车成员 f0a9a0b0d（desktop-mobile stage1）又上移
 // 6 行至 988（门禁去注释后实测 950）。按闸纪律人工核值后重钉 943→950，未新增/放宽条目。
 const baseline = [
-  { file: 'split.css', line: 395, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 10px var(--ds-space-1)', reason: '48d0689ac 侧栏头部窄宽防截断，旧水平间距 14→10px' },
-  { file: 'split.css', line: 438, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'padding', value: '2px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
-  { file: 'split.css', line: 438, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'gap', value: '1px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
-  { file: 'split.css', line: 950, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距' },
+  { file: 'split.css', line: 385, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 10px var(--ds-space-1)', reason: '48d0689ac 侧栏头部窄宽防截断，旧水平间距 14→10px（2026-12-20 reland 合并随 split.css 截断删除重钉行号）' },
+  { file: 'split.css', line: 428, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'padding', value: '2px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）（2026-12-20 reland 重钉）' },
+  { file: 'split.css', line: 428, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'gap', value: '1px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）（2026-12-20 reland 重钉）' },
+  { file: 'split.css', line: 939, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距（2026-12-20 reland 重钉）' },
 ];
 const seen = new Set();
 const dir = join(web, 'css');

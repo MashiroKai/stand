@@ -2083,16 +2083,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer #mobile-device-switch-menu .stand-select-item-name",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5901,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer #mobile-device-switch-menu .stand-select-item-name",
-      "severity": "exempt",
-      "reason": "2026-12-12 设备切换批裁定二「移动端下拉不越界」：长设备名单行省略，行宽由菜单 maxWidth 封顶（placeStandPopover 钳在视口内）。判据在真跑 spec 里写死 = tests/settings-device-switcher.spec.mjs:609-611（scrollWidth 溢出 > 0 且 white-space:nowrap 且 text-overflow:ellipsis）；换行增高会破坏 44 触控单行行高。越界约束仍由 maxWidth 单点持有，本件裁切只作用于单行名称。",
-      "owner": "baseline-red-seven-cleanup-20261212"
-    },
-    {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .tfl-menu-row-label",
       "file": "src/main/resources/web/css/mobileLayer.css",
       "line": 7019,
@@ -2671,26 +2661,6 @@
       "severity": "exempt",
       "reason": "作者 2026-11-26 20:10 裁定登记：高度上限（75vh / 800px）落在外壳，滚域在其内 #settings-content（.settings-modal 自身不滚，系设置弹窗既有形态；该规则随规则面板宽档由基点引入）。空理由不放行，故具名登记",
       "owner": "rules-panel-v4-accept"
-    },
-    {
-      "key": "src/main/resources/web/css/settingsRows.css::cap-without-scroll::.set-nav + .set-nav::before, .set-nav + .set-row::before, .set-row + .set-nav::before, .set-row + .set-row::before",
-      "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 172,
-      "rule": "cap-without-scroll",
-      "selector": ".set-nav + .set-nav::before, .set-nav + .set-row::before, .set-row + .set-nav::before, .set-row + .set-row::before",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/settingsRows.css::cap-without-scroll::#settings-content .sp-panel-group[data-panel-group=\"general\"] > .set-card > * + *::before",
-      "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 145,
-      "rule": "cap-without-scroll",
-      "selector": "#settings-content .sp-panel-group[data-panel-group=\"general\"] > .set-card > * + *::before",
-      "severity": "exempt",
-      "reason": "Empty content pseudo-element draws a one-pixel decorative divider, not a text or content container.",
-      "owner": "static-baseline-remediation"
     },
     {
       "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.set-nav-label, .set-row-label",

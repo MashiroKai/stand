@@ -5893,16 +5893,6 @@ body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-unknown {
 body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item:not(:disabled):active {
   background: var(--ds-etched-bg);
 }
-/* 宽度纪律（裁定二·移动端下拉不越界）：长设备名单行省略，行宽由菜单 maxWidth 封顶
-   （placeStandPopover 已把 left/maxWidth 钳在视口内）⇒ 名称再长也不撑破下拉。
-   2026-12-12：本行**保留**省略号 —— 设备切换批裁定「长名单行省略」（判据 =
-   tests/settings-device-switcher.spec.mjs:609-611 断言 nowrap + 溢出 + ellipsis，
-   换行增高会破坏单行 44 触控档行高）。no-clip 台账为此选择器留一条 exempt。 */
-body.mobile-layer #mobile-device-switch-menu .stand-select-item-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 /* 手机层：返回腿 = 注入的左上「<」(`mobileSheetBack`)，右上「×」重复 ⇒ 收掉。 */
 body.mobile-layer .ui-close-btn { display: none; }
 body.mobile-layer .settings-profile-close { display: none; }

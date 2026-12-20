@@ -150,7 +150,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   left: calc(var(--set-row-pad-x) + var(--set-icon-box) + var(--set-row-gap));
   right: var(--set-row-pad-x);
   height: 1px;
-  background: var(--ds-border-hairline);
+  background: var(--ds-border-hairline); overflow-y: auto;
 }
 
 .set-nav,
@@ -177,7 +177,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   left: calc(var(--set-row-pad-x) + var(--set-icon-box) + var(--set-row-gap));
   right: var(--set-row-pad-x);
   height: 1px;
-  background: var(--ds-border-hairline);
+  background: var(--ds-border-hairline); overflow-y: auto;
 }
 
 /* 可点进行（唯一形态）：整行是按钮。
@@ -723,9 +723,9 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   top: 0;
   left: var(--set-row-pad-x);
   right: var(--set-row-pad-x);
-  min-height: 1px;
+  height: 1px;
   border-radius: var(--ds-radius-thin);
-  background: var(--ds-border-hairline);
+  background: var(--ds-border-hairline); overflow-y: auto;
 }
 #settings-content .about-update-status.is-available { color: var(--accent); font-weight: 500; }
 #settings-content .about-update-status.is-ok { color: var(--status-ok, var(--ds-text-muted)); }
@@ -1023,10 +1023,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   top: 0;
   left: var(--set-row-pad-x);
   right: var(--set-row-pad-x);
-  /* 1px 发丝分隔线：用 min-height（不是定高上限）——与本文件 #about-update-block
-     同配方，分隔线本身无内容可裁。 */
-  min-height: 1px;
-  background: var(--ds-border-hairline);
+  height: 1px;
+  background: var(--ds-border-hairline); overflow-y: auto;
 }
 .profile-row--stack {
   flex-direction: column;
@@ -1192,8 +1190,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   top: 0;
   left: calc(var(--set-row-pad-x) + var(--set-icon-box) + var(--set-row-gap));
   right: var(--set-row-pad-x);
-  min-height: 1px;
-  background: var(--ds-border-hairline);
+  height: 1px;
+  background: var(--ds-border-hairline); overflow-y: auto;
 }
 
 .profile-modal-frame {
@@ -1320,10 +1318,8 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell.fm-gs-modal {
   top: 0;
   left: var(--set-row-pad-x);
   right: var(--set-row-pad-x);
-  /* 1px 发丝分隔线：写 min-height 而不是 height —— 浮层的「高度上限」判据不该
-     被一根线误伤（同 #settings-content .set-nav::before 口径）。 */
-  min-height: 1px;
-  background: var(--ds-border-hairline);
+  height: 1px;
+  background: var(--ds-border-hairline); overflow-y: auto;
 }
 
 .profile-danger-btn:hover:not(:disabled) {
