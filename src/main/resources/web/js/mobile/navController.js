@@ -103,7 +103,7 @@ import { avatarImgNode } from '../avatarRender.js';
 import { quoteEntryIconNode } from '../quoteLogo.js';
 import state, { uiBridge } from '../state.js';
 import { clearBotUnread, isBotOrTempSessionId, isBotSessionFocused } from '../botUnread.js';
-import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
+import { createSwipeAxisLock } from '../gesture/axisLock.js';
 
 /**
  * 底 dock 四栏（Phase 2 微信式 4 入口：消息 / 联系人 / 看板 / 工作台）。
@@ -1112,6 +1112,39 @@ function releaseDocPane(stale, home) {
   if (home && home.isConnected) home.appendChild(stale);
 }
 
+/** 手机页收编 pane 时 Chromium 会把滚动盒 scrollTop 归零（re-parent artifact）。
+ *  #5433（作者 2026-12-19 01:54「切换标签页要记住上次阅读位置」）：在 pane 上记一份
+ *  滚动读数（捕获阶段收后代滚动盒），换签重新 append 后写回；同时重派
+ *  canvas-tab-activated 让 md/txt/epub 各自的阅读位记账恢复。 */
+const PANE_READING_SCROLL_SELECTOR = '.canvas-md-scroll, .canvas-txt-scroll, .nf-reader-scroll, .epub-reader-viewport, .pdf-pages';
+function bindPaneReadingMemory(pane) {
+  if (!pane) return;
+  const anyPane = /** @type {any} */ (pane);
+  if (anyPane._mfReadingScrollBound) return;
+  anyPane._mfReadingScrollBound = true;
+  pane.addEventListener('scroll', (e) => {
+    if (!pane.classList.contains('active')) return;
+    const t = e.target;
+    if (t instanceof Element && t.matches(PANE_READING_SCROLL_SELECTOR)) {
+      anyPane._mfReadingTop = /** @type {HTMLElement} */ (t).scrollTop;
+    }
+  }, true);
+}
+function restorePaneReadingPosition(pane) {
+  if (!pane || !pane.isConnected) return;
+  bindPaneReadingMemory(pane);
+  const anyPane = /** @type {any} */ (pane);
+  if (anyPane._mdScrollPos !== undefined || anyPane._nfTxtScrollPos !== undefined
+      || anyPane._nfReaderScrollPos !== undefined) {
+    pane.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_ACTIVATED));
+  }
+  const remembered = anyPane._mfReadingTop;
+  if (typeof remembered === 'number' && remembered > 0) {
+    const sc = /** @type {HTMLElement|null} */ (pane.querySelector(PANE_READING_SCROLL_SELECTOR));
+    if (sc && Math.abs(sc.scrollTop - remembered) > 1) sc.scrollTop = remembered;
+  }
+}
+
 function adoptActiveDoc() {
   const id = activeDocId();
   const pane = id ? getTabPane(id) : null;
@@ -1136,6 +1169,7 @@ function adoptActiveDoc() {
     canvasDocAnchor = { pane, parent: pane.parentElement, next: pane.nextSibling };
     logEvent('canvas-page-adopt', { tab: id });
     host.appendChild(pane);
+    restorePaneReadingPosition(pane);
   }
 }
 
@@ -1608,12 +1642,30 @@ function hapticTap(ms = 8) {
   try { navigator.vibrate?.(ms); } catch { /* 无 API / 被策略拒 */ }
 }
 
+/** Canvas 按钮统一触感面（作者报障 2026-12-19 01:46「canvas 的按钮没有触感
+ *  反馈」）：此前只有小点/堆叠手势调 hapticTap，按钮点击腿全部零调用。选择器
+ *  涵盖 .canvas-button 族（ask/记事本/文档笔记/搜索/收藏/关闭/堆叠/源码/引用等
+ *  动态重建的钮，排除消息页 bot-fab-btn 族）与 Canvas 页上不带该族的按钮，外加
+ *  底 dock 看板键与桌面活动栏 Canvas 键。 */
+const CANVAS_HAPTIC_SELECTOR = [
+  '.canvas-button:not(.bot-fab-btn)',
+  '.mf-strip-chip',
+  '.mf-strip-quote',
+  '.mf-cv-filter',
+  '.mf-cv-empty-reset',
+  '.mf-stack-x',
+  '.mf-deck-x',
+  '.mf-deck-card',
+  '#canvas-toggle-btn',
+  '#mobile-dock .dock-key[data-dock="canvas"]',
+].join(', ');
+
 /** 小点手势区（作者令 2026-11-02 21:47 §二「三点区手势化……不用长按才响应」）：
  *  一上手即响应 —— 左右滑换签（快弹/位移双判据）、上滑进堆叠、下滑关标签
  *  （作者 21:54 裁定：关标签零确认）、轻触点跳签。阈值常量见上方 DOT_* 注释。 */
 function bindDots(dotsEl) {
   /** @type {{id: number, x0: number, y0: number, t0: number, lx: number, lt: number,
-   *          vx: number, axis: string|null, bucket: number}|null} */
+   *          vx: number, axis: string|null, bucket: number, lock: any}|null} */
   let g = null;
   const endGrip = () => dotsEl.classList.remove('is-grip');
   dotsEl.addEventListener('pointerdown', (e) => {
@@ -1637,6 +1689,7 @@ function bindDots(dotsEl) {
       id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(),
       lx: e.clientX, lt: performance.now(), vx: 0,
       axis: null, bucket: bucket0,
+      lock: createSwipeAxisLock({ horizontalPx: DOT_AXIS_PX, verticalPx: DOT_AXIS_PX }),
     };
     try { dotsEl.setPointerCapture(e.pointerId); } catch { /* 合成事件无 capture */ }
   });
@@ -1649,10 +1702,13 @@ function bindDots(dotsEl) {
     g.vx = 0.6 * g.vx + 0.4 * ((e.clientX - g.lx) / dt);
     g.lx = e.clientX;
     g.lt = performance.now();
-    if (!g.axis && (Math.abs(dx) > DOT_AXIS_PX || Math.abs(dy) > DOT_AXIS_PX)) {
-      g.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-      // 横划即放大态（不等长按 —— 「抓住了」的读感保留，零等待）。
-      if (g.axis === 'x') dotsEl.classList.add('is-grip');
+    if (!g.axis) {
+      const axis = g.lock.decide(dx, dy);
+      if (axis) {
+        g.axis = axis;
+        // 横划即放大态（不等长按 —— 「抓住了」的读感保留，零等待）。
+        if (g.axis === 'x') dotsEl.classList.add('is-grip');
+      }
     }
     if (g.axis !== 'x') return;
     // 横划**不在拖动中逐签换**（一次滑 = 一张，松手提交）：早期实现按
@@ -1862,7 +1918,7 @@ function buildDeckView(wrap) {
  *  · 横轴 = 卡列跟手平移，松手过 DECK_SWITCH_PX 换中央卡，不过阈回弹；
  *  · 纵轴任一方向 = 中央卡跟手移动 + 渐淡，松手过 DECK_SWIPE_Y_PX 关闭当前标签。 */
 function bindDeckSwipe(stage) {
-  /** @type {{id: number, x0: number, y0: number, axis: string|null}|null} */
+  /** @type {{id: number, x0: number, y0: number, axis: string|null, lock: any}|null} */
   let g = null;
   /** 只读 QA 探针：本次手势锁定的轴（x|y|null）与累计判轴次数。 */
   const probe = { axis: /** @type {string|null} */ (null), claims: 0 };
@@ -1872,7 +1928,8 @@ function bindDeckSwipe(stage) {
     if (performance.now() < deckDragEndedAt) return;  // 拖后松手的 click 抑制窗内不再武装
     const t = /** @type {Element} */ (e.target);
     if (t.closest('button')) return;         // 卡内 ✕ 不参与翻页
-    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null };
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null,
+      lock: createSwipeAxisLock({ horizontalPx: DECK_AXIS_PX, verticalPx: DECK_AXIS_PX }) };
     probe.axis = null;
     // capture 延到轴锁后才抢：一上手就 setPointerCapture 会把 pointerup 整体
     // 重定向到舞台 ⇒ 卡面（含卡内 ✕ / 点卡换入）的 click 永不触发（探针实证）。
@@ -1881,13 +1938,14 @@ function bindDeckSwipe(stage) {
     if (!g || e.pointerId !== g.id) return;
     const dx = e.clientX - g.x0;
     const dy = e.clientY - g.y0;
-    // 一次性判轴：越出死区（合位移 max(|dx|,|dy|) > DECK_AXIS_PX）那一刻取主导轴，
-    // 之后 g.axis 不再改写 ⇒ 本次手势内轴恒定（不因后续斜向分量翻转）。
-    if (!g.axis && Math.max(Math.abs(dx), Math.abs(dy)) > DECK_AXIS_PX) {
-      g.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-      probe.axis = g.axis;
-      probe.claims += 1;
-      if (g.axis) {
+    // 一次性起手方向锁（#5433）：起手竖向 ⇒ 后续再大的横向漂移也恒为 y；
+    // 起手横向须横向主导并越过死区才认 x；锁定后本次手势生命周期不再改写。
+    if (!g.axis) {
+      const axis = g.lock.decide(dx, dy);
+      if (axis) {
+        g.axis = axis;
+        probe.axis = g.axis;
+        probe.claims += 1;
         try { stage.setPointerCapture(e.pointerId); } catch { /* 合成事件无 capture */ }
         stage.dataset.dragging = '1';             // CSS 关过渡（直写变量即跟手）
       }
@@ -2293,7 +2351,7 @@ const STRIP_BOUNCE_K = 0.35;    // 端点越界段阻尼（跟手 0.35 折 = 回
  *  ⇒ 真回弹（不靠 JS 补间）。探针 `window.__nfStripSwipe` = 只读判据面。
  *  @param {HTMLElement} strip */
 function bindStripSwipe(strip) {
-  /** @type {{id: number, x0: number, y0: number, axis: 'x'|'y'|null, captured: boolean}|null} */
+  /** @type {{id: number, x0: number, y0: number, axis: 'x'|'y'|null, captured: boolean, lock: any}|null} */
   let g = null;
   /** 横滑后必须吞掉的那一次 click（否则松手瞬间 chip 的 click 腿会把刚切好的
    *  签再切一次 / 展开中签全名）。 */
@@ -2315,7 +2373,7 @@ function bindStripSwipe(strip) {
 
   const lockStripAxis = (dx, dy, pointerId) => {
     if (!g || g.axis) return g?.axis || null;
-    const axis = resolveHorizontalPriorityAxis(dx, dy);
+    const axis = g.lock.decide(dx, dy);
     if (!axis) return null;
     g.axis = axis;
     probe.axis = axis;
@@ -2342,7 +2400,7 @@ function bindStripSwipe(strip) {
     if (g) return;
     swallowClick = false;
     probe.axis = null;
-    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, captured: false };
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, captured: false, lock: createSwipeAxisLock() };
   });
 
   strip.addEventListener('touchmove', (e) => {
@@ -2585,7 +2643,7 @@ function bindDocSwipe(host) {
   };
   const lockDocAxis = (dx, dy, pointerId) => {
     if (!g || g.axis) return g?.axis || null;
-    const axis = resolveHorizontalPriorityAxis(dx, dy);
+    const axis = g.lock.decide(dx, dy);
     if (!axis) return null;
     // ── A1(b)：按住期间进入选择态（长按选词 → 同指继续拖）⇒ 归选区；并复检
     // 起手点是否已落进（按住期间才生成/扩张的）选区行盒。
@@ -2632,7 +2690,7 @@ function bindDocSwipe(host) {
     if (textFaceAt(target, e.pointerType)) { bail('selection'); return; }
     g = {
       id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, axis: null,
-      target, selGen: selGeneration, captured: false,
+      target, selGen: selGeneration, captured: false, lock: createSwipeAxisLock(),
     };
     paneEl = /** @type {HTMLElement|null} */ (host.querySelector(':scope > .canvas-tab-pane'));
     // ⚠️ capture **不在这里抢**（修前缺陷 = 作者报障的根因）：A1/A2 判定完、
@@ -3454,6 +3512,14 @@ export function activateNav() {
   watchOverlayClose();
   watchCanvasEvents();
   watchChatModal();
+  // Canvas 按钮触感反馈（捕获阶段代理：按钮自身 stopPropagation 不拦触感，
+  // 且动态重建的钮零漏绑）。见 CANVAS_HAPTIC_SELECTOR 注。
+  const onCanvasHapticClick = (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (t && t.closest(CANVAS_HAPTIC_SELECTOR)) hapticTap(8);
+  };
+  document.addEventListener('click', onCanvasHapticClick, true);
+  unsubs.push(() => document.removeEventListener('click', onCanvasHapticClick, true));
   initSettingsSub({ push: pushPage });
   // 激活即收编启动恢复已建成的面板 pane（同步路径；异步路径走 watchCanvasContent）。
   for (const def of PAGES) if (def.tabId) adoptPane(def.id);

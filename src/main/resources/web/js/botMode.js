@@ -3431,7 +3431,12 @@ export function createTempSession(opts = {}) {
   const lazy = opts?.lazy === true;
   const prevId = state.activeSessionId;
   // 重复点「发起临时会话」：当前已在假壳上 ⇒ 复用同一假壳（不再开第二个）。
-  if (isPendingTempSessionId(prevId) && pendingTempShells.has(prevId)) {
+  // 但带 boundTarget 的文档 Ask（#5429，作者报障 2026-12-19 01:46「进不了文档的
+  // 临时会话」）绝不能复用通用假壳：否则会把旧壳按「新对话」无 boundTarget 起成
+  // 普通临时会话，文档绑定会话根本没建、也不切进聊天。走下方新壳路径，旧的
+  // 未输入假壳由 openSessionInMainWindow 的 cleanupPendingTempShell 清掉。
+  const wantsBoundDoc = !!(opts?.boundTarget && typeof opts.boundTarget === 'object');
+  if (!wantsBoundDoc && isPendingTempSessionId(prevId) && pendingTempShells.has(prevId)) {
     const activeShell = pendingTempShells.get(prevId);
     if (lazy) return activeShell.waiter;
     activeShell.start().catch(() => {});
