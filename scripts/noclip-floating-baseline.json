@@ -1383,16 +1383,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/lightbox.css::cap-without-scroll::.nf-lightbox-close",
-      "file": "src/main/resources/web/css/lightbox.css",
-      "line": 53,
-      "rule": "cap-without-scroll",
-      "selector": ".nf-lightbox-close",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/lightbox.css::float-overflow-hidden::.nf-lightbox-stage",
       "file": "src/main/resources/web/css/lightbox.css",
       "line": 136,
@@ -1420,16 +1410,6 @@
       "selector": ".nf-lightbox[data-nf-lb-gallery=\"on\"]",
       "severity": "P1",
       "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/lightbox.css::cap-without-scroll::.nf-lightbox-opentab",
-      "file": "src/main/resources/web/css/lightbox.css",
-      "line": 348,
-      "rule": "cap-without-scroll",
-      "selector": ".nf-lightbox-opentab",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
