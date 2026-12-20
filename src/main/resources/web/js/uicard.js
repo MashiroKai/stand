@@ -1,4 +1,12 @@
 // Catalog v0 uicard renderer & fallbackMarkdown generator (2026-12-08)
+// Degrade ladder (2026-12-21, #5672): a fence whose payload is shape-valid but
+// over a display cap (flow >6 steps, compare >4 points, chart >8 labels /
+// >3 series) no longer silently stays a code block — it renders as a readable
+// degraded list/table with an explicit degrade note. Entry-level noise (empty
+// placeholder objects, untitled entries, scalar entries) is tolerated instead
+// of failing the whole card. Only unparseable JSON / unknown type / broken
+// shape keeps the code-block fallback. Mirrored in UiCardFallback.scala (text
+// channels) and PromptSections.uiCardSelectionSection (schema text).
 
 export const UICARD_ICON_WHITELIST = Object.freeze([
   'chip',
@@ -20,6 +28,15 @@ const MAX_FLOW_STEPS = 6;
 const MAX_COMPARE_POINTS = 4;
 const MAX_CHART_POINTS = 8;
 const MAX_CHART_SERIES = 3;
+
+// Degrade ladder bounds (#5672): how far past the display cap a shape-valid
+// payload still downgrades to a readable list/table instead of a code block.
+// Beyond these it is not "slightly over" — it is a wrong-shape payload and
+// keeps the code-block fallback. Kept in sync with PromptSections.scala.
+const DEGRADE_MAX_FLOW_STEPS = 15;
+const DEGRADE_MAX_COMPARE_POINTS = 12;
+const DEGRADE_MAX_CHART_POINTS = 20;
+const DEGRADE_MAX_CHART_SERIES = 6;
 
 // P1-B #5180: chart (bar/line) caps — kept in sync with PromptSections.scala schema text.
 export const UICARD_CHART_LIMITS = Object.freeze({
@@ -110,7 +127,58 @@ function _arrowSvg(vertical = false) {
     : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
 }
 
-function _validateAndNormalize(spec) {
+// Entry-level tolerance (#5672, 缺省字段/占位垃圾): production failure 2026-12-21
+// carried a trailing empty placeholder step `{"t":"","s":"","icon":""}` that
+// killed the whole 7-step card. Rules, uniform for flow steps / tree children /
+// compare points:
+//   - scalar entry (string/number/boolean) → coerced to the title;
+//   - entry with no title and no body (empty placeholder / null / array) → dropped;
+//   - entry with a body but no title → body promoted to title (nothing lost).
+function _entryTexts(entry) {
+  if (typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean') {
+    const s = String(entry).trim();
+    return s ? { t: s, s: null } : null;
+  }
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  let t = _nonEmptyStr(entry.t);
+  let s = _nonEmptyStr(entry.s);
+  if (!t && !s) return null;
+  if (!t) { t = s; s = null; }
+  return { t, s };
+}
+
+// kv items: k/v are semantic halves — an item missing either half carries no
+// information and is dropped; an item with both survives (subtitle optional).
+function _kvEntry(it) {
+  if (!it || typeof it !== 'object' || Array.isArray(it)) return null;
+  const k = _nonEmptyStr(it.k);
+  const v = _scalarStr(it.v);
+  if (!k || !v) return null;
+  return { k, v, s: _nonEmptyStr(it.s) };
+}
+
+// Fence-noise salvage (#5672): models occasionally leave prose around the JSON
+// inside the fence ("（最后一步图标可忽略…）" was emitted after the object in the
+// wild). Direct parse first; on failure slice the outermost {...} and retry.
+// The slice still goes through full validation, so this only widens acceptance
+// of card-intent payloads — prose alone can never render as a card.
+function _parseFenceJson(rawJson) {
+  if (typeof rawJson === 'object' && rawJson !== null && !Array.isArray(rawJson)) return rawJson;
+  if (typeof rawJson !== 'string') return null;
+  try {
+    return JSON.parse(rawJson);
+  } catch (_) { /* fall through to salvage */ }
+  const start = rawJson.indexOf('{');
+  const end = rawJson.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(rawJson.slice(start, end + 1));
+  } catch (_) {
+    return null;
+  }
+}
+
+function _validateAndNormalize(spec, lenient = false) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return null;
   const type = _nonEmptyStr(spec.type);
   if (!type) return null;
@@ -118,14 +186,15 @@ function _validateAndNormalize(spec) {
   const cap = _nonEmptyStr(spec.cap);
 
   if (type === 'flow-h' || type === 'flow-v') {
-    if (!Array.isArray(spec.steps) || spec.steps.length === 0 || spec.steps.length > MAX_FLOW_STEPS) return null;
+    if (!Array.isArray(spec.steps)) return null;
+    const maxSteps = lenient ? DEGRADE_MAX_FLOW_STEPS : MAX_FLOW_STEPS;
     const steps = [];
     for (const st of spec.steps) {
-      if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
-      const t = _nonEmptyStr(st.t);
-      if (!t) return null;
-      steps.push({ t, s: _nonEmptyStr(st.s), icon: _nonEmptyStr(st.icon) });
+      const e = _entryTexts(st);
+      if (!e) continue; // empty placeholder / garbage entry → dropped, not fatal
+      steps.push({ t: e.t, s: e.s, icon: _nonEmptyStr(st.icon) });
     }
+    if (steps.length === 0 || steps.length > maxSteps) return null;
     return { type, title, cap, steps };
   }
 
@@ -135,11 +204,10 @@ function _validateAndNormalize(spec) {
     if (!rootT || !Array.isArray(spec.children)) return null;
     const children = [];
     for (const ch of spec.children) {
-      if (!ch || typeof ch !== 'object' || Array.isArray(ch)) return null;
-      if (ch.children !== undefined) return null; // v0 strictly 2 levels
-      const t = _nonEmptyStr(ch.t);
-      if (!t) return null;
-      children.push({ t, s: _nonEmptyStr(ch.s), icon: _nonEmptyStr(ch.icon) });
+      if (ch && typeof ch === 'object' && !Array.isArray(ch) && ch.children !== undefined) return null; // v0 strictly 2 levels
+      const e = _entryTexts(ch);
+      if (!e) continue;
+      children.push({ t: e.t, s: e.s, icon: _nonEmptyStr(ch && typeof ch === 'object' ? ch.icon : null) });
     }
     return {
       type,
@@ -151,23 +219,22 @@ function _validateAndNormalize(spec) {
   }
 
   if (type === 'compare') {
+    const pointCap = lenient ? DEGRADE_MAX_COMPARE_POINTS : MAX_COMPARE_POINTS;
     const parseCol = (col) => {
       if (!col || typeof col !== 'object' || Array.isArray(col)) return null;
       const t = _nonEmptyStr(col.t);
-      if (!t || !Array.isArray(col.points) || col.points.length > MAX_COMPARE_POINTS) return null;
+      if (!t || !Array.isArray(col.points) || col.points.length > pointCap) return null;
       const points = [];
       for (const p of col.points) {
         const s = _scalarStr(p);
         if (s) {
-          points.push(s);
+          points.push(s); // empty-string scalar → dropped (no information)
         } else if (p && typeof p === 'object' && !Array.isArray(p)) {
-          const pt = _nonEmptyStr(p.t);
-          if (!pt) return null;
-          const ps = _nonEmptyStr(p.s);
-          points.push(ps ? `${pt} (${ps})` : pt);
-        } else {
-          return null;
+          const e = _entryTexts(p);
+          if (!e) continue;
+          points.push(e.s ? `${e.t} (${e.s})` : e.t);
         }
+        // non-scalar non-object (null/array) → dropped
       }
       return { t, s: _nonEmptyStr(col.s), icon: _nonEmptyStr(col.icon), points };
     };
@@ -178,22 +245,23 @@ function _validateAndNormalize(spec) {
   }
 
   if (type === 'kv') {
-    if (!Array.isArray(spec.items) || spec.items.length === 0) return null;
+    if (!Array.isArray(spec.items)) return null;
     const items = [];
     for (const it of spec.items) {
-      if (!it || typeof it !== 'object' || Array.isArray(it)) return null;
-      const k = _nonEmptyStr(it.k);
-      const v = _scalarStr(it.v);
-      if (!k || !v) return null;
-      items.push({ k, v, s: _nonEmptyStr(it.s) });
+      const e = _kvEntry(it);
+      if (e) items.push(e);
     }
+    if (items.length === 0) return null;
     return { type, title, cap, items };
   }
 
   if (type === 'chart') {
+    // chart stays strict apart from the count caps: labels and values are
+    // position-aligned, so dropping "empty" entries would silently shift data.
     const kind = _nonEmptyStr(spec.kind);
     if (kind !== 'bar' && kind !== 'line') return null;
-    if (!Array.isArray(spec.labels) || spec.labels.length === 0 || spec.labels.length > MAX_CHART_POINTS) return null;
+    const pointCap = lenient ? DEGRADE_MAX_CHART_POINTS : MAX_CHART_POINTS;
+    if (!Array.isArray(spec.labels) || spec.labels.length === 0 || spec.labels.length > pointCap) return null;
     const labels = [];
     for (const l of spec.labels) {
       const s = _scalarStr(l);
@@ -218,7 +286,8 @@ function _validateAndNormalize(spec) {
       if (!values) return null;
       series = [{ label: null, values }];
     } else {
-      if (!Array.isArray(spec.series) || spec.series.length === 0 || spec.series.length > MAX_CHART_SERIES) return null;
+      const seriesCap = lenient ? DEGRADE_MAX_CHART_SERIES : MAX_CHART_SERIES;
+      if (!Array.isArray(spec.series) || spec.series.length === 0 || spec.series.length > seriesCap) return null;
       for (const sr of spec.series) {
         if (!sr || typeof sr !== 'object' || Array.isArray(sr)) return null;
         const values = parseValues(sr.values);
@@ -232,14 +301,9 @@ function _validateAndNormalize(spec) {
   return null;
 }
 
-export function uicardToFallbackMarkdown(rawOrObj) {
-  let obj = rawOrObj;
-  if (typeof rawOrObj === 'string') {
-    try { obj = JSON.parse(rawOrObj); } catch (_) { return null; }
-  }
-  const n = _validateAndNormalize(obj);
-  if (!n) return null;
-
+// Markdown body from an ALREADY-normalized card (no re-validation): the single
+// downgrade generator shared by the strict public API and the degrade ladder.
+function _fallbackMarkdownFrom(n) {
   const escCell = (s) => String(s).replace(/\|/g, '\\|').replace(/\r/g, '').replace(/\n/g, ' ');
   let body = '';
   if (n.type === 'flow-h' || n.type === 'flow-v') {
@@ -288,6 +352,16 @@ export function uicardToFallbackMarkdown(rawOrObj) {
   out += body;
   if (n.cap) out += `\n\n> ${n.cap}`;
   return out;
+}
+
+export function uicardToFallbackMarkdown(rawOrObj) {
+  let obj = rawOrObj;
+  if (typeof rawOrObj === 'string') {
+    try { obj = JSON.parse(rawOrObj); } catch (_) { return null; }
+  }
+  const n = _validateAndNormalize(obj);
+  if (!n) return null;
+  return _fallbackMarkdownFrom(n);
 }
 
 function _renderChart(n) {
@@ -413,14 +487,22 @@ function _renderChart(n) {
 }
 
 export function renderUiCard(rawJson) {
-  let parsed;
-  try {
-    parsed = JSON.parse(rawJson);
-  } catch (_) {
-    return null;
-  }
+  const parsed = _parseFenceJson(rawJson);
+  if (!parsed) return null;
   const n = _validateAndNormalize(parsed);
-  if (!n) return null;
+  if (!n) {
+    // Degrade ladder: shape-valid but over a display cap → readable degraded
+    // card instead of the silent code block. Anything else (unparseable JSON,
+    // unknown type, broken shape) keeps the code-block fallback.
+    const nl = _validateAndNormalize(parsed, true);
+    if (!nl) return null;
+    return {
+      html: _renderDegraded(nl),
+      type: nl.type,
+      degraded: true,
+      fallbackMarkdown: _fallbackMarkdownFrom(nl),
+    };
+  }
 
   let inner = '';
   if (n.type === 'flow-h') {
@@ -507,7 +589,80 @@ export function renderUiCard(rawJson) {
 
   const titleHtml = n.title ? `<div class="nf-uicard-title">${_esc(n.title)}</div>` : '';
   const capHtml = n.cap ? `<div class="nf-uicard-cap">${_esc(n.cap)}</div>` : '';
-  const fallbackMarkdown = uicardToFallbackMarkdown(n);
+  const fallbackMarkdown = _fallbackMarkdownFrom(n);
   const html = `<div class="nf-uicard" data-uicard-type="${_esc(n.type)}">${titleHtml}${inner}${capHtml}</div>`;
   return { html, type: n.type, fallbackMarkdown };
+}
+
+// ── Degrade ladder (#5672) ────────────────────────────────────────────────
+// Shape-valid payload over a display cap → readable list/table inside the same
+// card chrome + an explicit degrade note (明确的降级信号), instead of the silent
+// raw-JSON code block the author saw on 2026-12-21 (7-day flow + trailing empty
+// placeholder step). Only flow / compare / chart carry display caps (tree and
+// kv are uncapped, so they can never enter this ladder); charts degrade to the
+// same table shape the text channels show, flows to an ordered list.
+
+function _degradeNote(n) {
+  const parts = [];
+  let tail;
+  if (n.type === 'flow-h' || n.type === 'flow-v') {
+    parts.push(`流程 ${n.steps.length} 步 > ${MAX_FLOW_STEPS} 步上限`);
+    tail = '已改为列表';
+  } else if (n.type === 'compare') {
+    const over = Math.max(n.left.points.length, n.right.points.length);
+    parts.push(`对比每列 ${over} 点 > ${MAX_COMPARE_POINTS} 点上限`);
+    tail = '已改为表格';
+  } else if (n.type === 'chart') {
+    if (n.labels.length > MAX_CHART_POINTS) parts.push(`类目 ${n.labels.length} 个 > ${MAX_CHART_POINTS} 个上限`);
+    if (n.series.length > MAX_CHART_SERIES) parts.push(`系列 ${n.series.length} 个 > ${MAX_CHART_SERIES} 个上限`);
+    tail = '已改为表格';
+  }
+  return parts.length ? `卡片降级显示：${parts.join('，')}，${tail}` : '卡片降级显示';
+}
+
+function _degradedTable(head, rows) {
+  const th = head.map((h) => `<th>${_esc(h)}</th>`).join('');
+  const trs = rows
+    .map((r) => `<tr>${r.map((c) => `<td>${_esc(c)}</td>`).join('')}</tr>`)
+    .join('');
+  return `<table class="nf-uicard-degraded-table"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
+}
+
+function _renderDegraded(n) {
+  let body = '';
+  if (n.type === 'flow-h' || n.type === 'flow-v') {
+    body =
+      `<ol class="nf-uicard-degraded-list">` +
+      n.steps
+        .map(
+          (st) =>
+            `<li>` +
+              `<span class="nf-uicard-t">${_esc(st.t)}</span>` +
+              (st.s ? `<span class="nf-uicard-s">${_esc(st.s)}</span>` : '') +
+            `</li>`
+        )
+        .join('') +
+      `</ol>`;
+  } else if (n.type === 'compare') {
+    const rows = Math.max(n.left.points.length, n.right.points.length);
+    const table = [];
+    for (let i = 0; i < rows; i++) {
+      table.push([
+        i < n.left.points.length ? n.left.points[i] : '',
+        i < n.right.points.length ? n.right.points[i] : '',
+      ]);
+    }
+    body = _degradedTable([n.left.t, n.right.t], table);
+  } else if (n.type === 'chart') {
+    const unit = n.unit || '';
+    const single = n.series.length === 1;
+    const head = ['类别', ...n.series.map((sr, i) => sr.label || (single ? '值' : `系列 ${i + 1}`))];
+    const rows = n.labels.map((lab, i) => [lab, ...n.series.map((sr) => _fmtValue(sr.values[i], unit))]);
+    body = _degradedTable(head, rows);
+  }
+
+  const titleHtml = n.title ? `<div class="nf-uicard-title">${_esc(n.title)}</div>` : '';
+  const noteHtml = `<div class="nf-uicard-cap nf-uicard-degraded-note">${_esc(_degradeNote(n))}</div>`;
+  const capHtml = n.cap ? `<div class="nf-uicard-cap">${_esc(n.cap)}</div>` : '';
+  return `<div class="nf-uicard nf-uicard-degraded" data-uicard-type="${_esc(n.type)}">${titleHtml}${body}${noteHtml}${capHtml}</div>`;
 }

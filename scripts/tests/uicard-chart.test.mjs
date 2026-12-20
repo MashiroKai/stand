@@ -168,34 +168,68 @@ test('chart escapes title, labels, series labels and cap', () => {
   assert.ok(res.fallbackMarkdown.includes('<script>alert("x")</script>'));
 });
 
-test('chart rejects malformed or over-limit specs: render and fallback both return null', () => {
+test('chart rejects malformed or broken specs: render and fallback both return null', () => {
   const bad = [
     null,
     'not-json',
     { type: 'chart', labels: ['a'], values: [1] }, // missing kind
     { type: 'chart', kind: 'pie', labels: ['a'], values: [1] }, // invalid kind
     { type: 'chart', kind: 'bar', labels: [], values: [] }, // no labels
-    { type: 'chart', kind: 'bar', labels: ['1', '2', '3', '4', '5', '6', '7', '8', '9'], values: [1, 2, 3, 4, 5, 6, 7, 8, 9] },
     { type: 'chart', kind: 'bar', labels: ['a', 'b'] }, // neither values nor series
     { type: 'chart', kind: 'bar', labels: ['a'], values: [1], series: [{ values: [1] }] }, // both
     { type: 'chart', kind: 'bar', labels: ['a', 'b'], values: [1] }, // length mismatch
     { type: 'chart', kind: 'bar', labels: ['a', 'b'], values: [1, '2'] }, // non-number
     { type: 'chart', kind: 'line', labels: ['a', 'b'], series: [] }, // empty series
+    { type: 'chart', kind: 'line', labels: ['a', 'b'], series: [{ values: [1, 2, 3] }] }, // series length mismatch
+    { type: 'chart', kind: 'line', labels: ['a'], series: [{ values: ['x'] }] },
+    { type: 'chart', kind: 'bar', labels: [''], values: [1] }, // empty label
+    // beyond the #5672 degrade bounds → code block again
+    {
+      type: 'chart',
+      kind: 'bar',
+      labels: Array.from({ length: 21 }, (_, i) => String(i + 1)),
+      values: Array.from({ length: 21 }, (_, i) => i + 1),
+    },
     {
       type: 'chart',
       kind: 'line',
       labels: ['a'],
-      series: [{ values: [1] }, { values: [2] }, { values: [3] }, { values: [4] }], // >3 series
+      series: Array.from({ length: 7 }, (_, i) => ({ values: [1] })), // >6 series
     },
-    { type: 'chart', kind: 'line', labels: ['a', 'b'], series: [{ values: [1, 2, 3] }] }, // series length mismatch
-    { type: 'chart', kind: 'line', labels: ['a'], series: [{ values: ['x'] }] },
-    { type: 'chart', kind: 'bar', labels: [''], values: [1] }, // empty label
   ];
   for (const spec of bad) {
     const raw = typeof spec === 'string' ? spec : JSON.stringify(spec);
     assert.equal(renderUiCard(raw), null, `render should reject: ${raw}`);
     assert.equal(uicardToFallbackMarkdown(raw), null, `fallback should reject: ${raw}`);
   }
+});
+
+// #5672 degrade ladder: slightly over the display caps (9–20 labels, 4–6 series)
+// downgrades to a readable table with an explicit note instead of raw JSON.
+test('chart over display caps degrades to a table with an explicit note', () => {
+  const nine = renderUiCard(
+    JSON.stringify({
+      type: 'chart',
+      kind: 'bar',
+      labels: Array.from({ length: 9 }, (_, i) => String(i + 1)),
+      values: Array.from({ length: 9 }, (_, i) => i + 1),
+    })
+  );
+  assert.ok(nine && nine.degraded, '9 labels degrade instead of raw code block');
+  assert.match(nine.html, /nf-uicard-degraded-table/);
+  assert.match(nine.html, /卡片降级显示：类目 9 个 &gt; 8 个上限，已改为表格/);
+  const four = renderUiCard(
+    JSON.stringify({
+      type: 'chart',
+      kind: 'line',
+      labels: ['a', 'b'],
+      series: [1, 2, 3, 4].map((i) => ({ label: `S${i}`, values: [i, i] })),
+    })
+  );
+  assert.ok(four && four.degraded, '4 series degrade instead of raw code block');
+  assert.match(four.html, /卡片降级显示：系列 4 个 &gt; 3 个上限，已改为表格/);
+  // strict public text-channel fallback stays over-limit-rejecting
+  assert.equal(uicardToFallbackMarkdown(nine), null);
 });
 
 test('chart accepts boundary limits: 8 labels and 3 series', () => {
@@ -227,11 +261,12 @@ test('chart accepts boundary limits: 8 labels and 3 series', () => {
 test('prompt schema sync: chart rules and limits appear in the prompt sources', () => {
   const ps = read('src/main/scala/nebflow/agent/PromptSections.scala');
   // #5210 把 uicard 图表段按九场景重写：schema 头与档位措辞随迁（限值 8 类 / 3 系不变）。
+  // #5672 degrade ladder: 卡内限值 8/3 不变，9–20 类 / 4–6 系降级为表格进档。
   assert.ok(ps.includes('`chart` = `{"kind":"bar"|"line","labels":[...]'));
   assert.ok(ps.includes('labels 1–8 categories'));
   assert.ok(ps.includes('series 1–3'));
   assert.ok(ps.includes('values: [numbers]`'));
-  assert.ok(ps.includes('chart >8 labels / >3 series'));
+  assert.ok(ps.includes('chart 9–20 labels / 4–6 series'));
   assert.ok(ps.includes('流程/层级/对比/指标/数据图表'));
 
   const ask = read('src/main/scala/nebflow/core/ask/AskContextAssembler.scala');
@@ -239,6 +274,7 @@ test('prompt schema sync: chart rules and limits appear in the prompt sources', 
   const gitviz = read('src/main/scala/nebflow/core/ask/AskGitVizPrompt.scala');
   assert.ok(gitviz.includes('`uicard`（含 `chart` 柱状/折线图）'));
 
-  // limits text mirrors the exported JS constants
-  assert.ok(ps.includes(`chart >${UICARD_CHART_LIMITS.maxPoints} labels / >${UICARD_CHART_LIMITS.maxSeries} series`));
+  // limits text mirrors the exported JS constants (display caps unchanged 8/3;
+  // degrade bounds 9–20 / 4–6 per #5672)
+  assert.ok(ps.includes(`chart 9–20 labels / 4–6 series`));
 });
