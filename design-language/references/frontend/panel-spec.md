@@ -222,3 +222,24 @@ node scripts/check-canvas-viewer-floating.mjs --root=<dir>  # 改前/改后对�
   `isMobileLayer(` 守卫）；**改后 = 0 红**（5 槽 + 9 面 + 3 例外全绿）。真渲染读数 =
   `tests/panel-language.spec.mjs`（四面板标题 computed 读数 + 375/1440 宽度 +
   手机层无 `.pf-close`）。
+
+## 10. 列表选中态（消息列表与同族会话行）
+
+作者令（2026-12-19）：「侧边栏的消息列表，应该要有选中态的显示，就是较深一点的灰色就行」。
+
+- **判据单源**：`role="option"` 的列表行（`#fm-conversations` 内的消息列表行：
+  Bot 会话、临时会话、好友单聊、群聊、设备会话；转发目标选择器复用同一行族
+  `.fm-row.fm-conv-row` 一并生效）当前打开/激活的那一条 `aria-selected="true"`。
+- **底色令牌**：`var(--ds-row-active)`（`css/design-system.css` §⑪ 行激活洗选槽
+  = `--color-frame-active` 一跳别名；亮 `#d8d9dd` / 暗 `#2a2d36`，比列表/面板底
+  深一档的灰，亮暗各自成立）。禁止在组件里写裸灰度值；换色只改令牌层。
+- **形态红线**：只换底色——**无边框、无加粗、无内阴影/外发光等任何装饰**；
+  行高、圆角、内距、字阶不随选中态变化。
+- **三态可区分**：静息（透明/行底）< `:hover`（`--glass-control-bg-hover`）<
+  `[aria-selected="true"]`（`--ds-row-active`）；置顶行选中同样取
+  `--ds-row-active`（压过 `--conv-pinned-bg` 与 hover）。
+- **互斥**：会话窗（好友/群/设备）开着时仅该会话行选中；否则仅当前
+  `activeSessionId` 的 Bot/临时会话行选中；已删除（回收站）行永不选中。
+- **同步**：点击、键盘上下（`ArrowUp`/`ArrowDown`/`Home`/`End`，选中随焦点切换）
+  与从别处跳转会话（切换会话 / 打开 Bot 会话 / 搜索跳转 / 恢复会话）都经统一
+  判据与内容签名闸刷新选中态。

@@ -1212,7 +1212,8 @@ button.glass-control.fm-login-btn:disabled {
 }
 #fm-conversations .fm-conv-row[aria-selected="true"],
 #fm-conversations .fm-conv-row.is-pinned[aria-selected="true"] {
-  background: var(--color-frame-active);
+  /* 列表选中态单一口径 = --ds-row-active（panel-spec §10；亮暗各自成立）。 */
+  background: var(--ds-row-active);
 }
 
 /* ── 图标幽灵面（附件小键等，与文字幽灵同档）──────────────────────────────

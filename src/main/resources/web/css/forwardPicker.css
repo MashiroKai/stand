@@ -181,7 +181,7 @@
 
 .nf-fwd-overlay .nf-fwd-item[aria-selected="true"],
 .nf-fwd-overlay .nf-fwd-item[aria-selected="true"]:hover {
-  background: var(--color-frame-active);
+  background: var(--ds-row-active);
 }
 
 .nf-fwd-overlay .nf-fwd-item[aria-selected="true"] {
