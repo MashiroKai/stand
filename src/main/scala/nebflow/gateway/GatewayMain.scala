@@ -3228,6 +3228,13 @@ object GatewayMain extends IOApp:
                                                           // peer 变化对账推。与 DeviceDelegate 同缝同序；
                                                           // 未接线（NebLink 未配置）⇒ initialize 内显式
                                                           // WARN + 跳过（单机形态零行为）。
+                                                          // 跨设备 Bot 交办（SendMessage to=`bot:<name>@<device>`）收件面：
+                                                          // data channel handler 注册（kind=bot-deliver/bot-deliver-ack），与
+                                                          // DeviceDelegate 同缝同序；NebLink 未配置 ⇒ initialize 内 fail-soft 跳过。
+                                                          nebflow.core.device.RemoteBotDeliver.initialize(
+                                                            sharedResourcesFinal
+                                                          )
+
                                                           nebflow.neblink.sync.AgentIdentitySync.initialize(
                                                             Some(neblinkService),
                                                             (json: io.circe.Json) => wsHub.broadcast(json)

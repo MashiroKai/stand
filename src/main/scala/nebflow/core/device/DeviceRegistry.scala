@@ -33,7 +33,12 @@ final case class DeviceEntry(
   /** 是否接受来自该设备的 delegate-spawn（设备级白名单，v2 §A.3「工具白名单」的设备粒度档）。 */
   allowSpawn: Boolean = true,
   createdAt: Long,
-  note: String = ""
+  note: String = "",
+  /**
+   * 是否接受来自该设备的跨设备 Bot 交办（`bot:<name>@<device>` 的 bot-deliver 帧）。
+   * 默认 true（已配对设备默认允许）；旧 devices.json 缺该键按 true 解码。
+   */
+  allowBotDeliver: Boolean = true
 )
 
 object DeviceRegistry:
@@ -52,7 +57,8 @@ object DeviceRegistry:
       "sharedKey" -> e.sharedKey.asJson,
       "allowSpawn" -> e.allowSpawn.asJson,
       "createdAt" -> e.createdAt.asJson,
-      "note" -> e.note.asJson
+      "note" -> e.note.asJson,
+      "allowBotDeliver" -> e.allowBotDeliver.asJson
     )
   }
 
@@ -64,7 +70,8 @@ object DeviceRegistry:
       allowSpawn <- c.downField("allowSpawn").as[Option[Boolean]].map(_.getOrElse(true))
       createdAt <- c.downField("createdAt").as[Option[Long]].map(_.getOrElse(0L))
       note <- c.downField("note").as[Option[String]].map(_.getOrElse(""))
-    yield DeviceEntry(deviceId, deviceName, sharedKey, allowSpawn, createdAt, note)
+      allowBotDeliver <- c.downField("allowBotDeliver").as[Option[Boolean]].map(_.getOrElse(true))
+    yield DeviceEntry(deviceId, deviceName, sharedKey, allowSpawn, createdAt, note, allowBotDeliver)
   }
 
   /** 现读盘（同步核；失败按空表继续——信任判据绝不抛）。 */

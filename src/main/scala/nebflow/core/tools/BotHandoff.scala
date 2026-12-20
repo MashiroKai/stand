@@ -5,6 +5,7 @@ import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.ask.{AskGatewayServices, AskSessions}
+import nebflow.core.device.RemoteBotDeliver
 import nebflow.core.{BotRecord, BotStore, HandoffToBotPort, SessionStorePort}
 import nebflow.shared.{SessionScope, UiMessage}
 
@@ -31,8 +32,14 @@ object BotHandoff:
     val replyLine =
       if replyTo.isEmpty then ""
       else s"""\n回报地址：Mail(address="$replyTo")"""
+    val sourceBot = req.sourceBotName.trim
+    val sourceDevice = req.sourceDeviceName.trim
+    val sourceAddress = if sourceBot.isEmpty then "" else s"bot:$sourceBot@$sourceDevice"
+    val sourceLine =
+      if sourceAddress.isEmpty then ""
+      else s"\n发件方地址：$sourceAddress"
     val rendered =
-      s"来自会话转交（${req.sourceSessionId}）\n\n【任务】${req.taskTitle}\n· 详情：${req.taskDetail}$refsLine$replyLine"
+      s"来自会话转交（${req.sourceSessionId}）\n\n【任务】${req.taskTitle}\n· 详情：${req.taskDetail}$refsLine$replyLine$sourceLine"
     val metadata = JsonObject(
       "sourceSessionId" -> req.sourceSessionId.asJson,
       "replyTo" -> replyTo.asJson,
@@ -40,9 +47,87 @@ object BotHandoff:
       "targetBotName" -> req.targetBotName.asJson,
       "taskTitle" -> req.taskTitle.asJson,
       "taskDetail" -> req.taskDetail.asJson,
-      "contextRefs" -> Json.fromValues(req.contextRefs).asJson
+      "contextRefs" -> Json.fromValues(req.contextRefs).asJson,
+      "sourceBotName" -> sourceBot.asJson,
+      "sourceDeviceName" -> sourceDevice.asJson,
+      "sourceAddress" -> sourceAddress.asJson
     )
     (rendered, metadata)
+
+  /**
+   * 发件会话所属 Bot 显示名（信封「发件方地址」行）：
+   * session meta.botId → BotStore.findBySessionId → Canvas/Ask 绑定单 Bot → 默认 Bot
+   * （仍取不到回落主 Bot 名 `Nebula`——第 3 条作者裁定：对端看到地址即可回投）。
+   */
+  private[nebflow] def resolveSenderBotName(ctx: ToolContext, botStore: BotStore): IO[String] =
+    resolveSenderBotNameParts(ctx.sessionId, ctx.sessionStore, botStore)
+
+  private def resolveSenderBotNameParts(
+    sessionId: Option[String],
+    sessionStore: Option[SessionStorePort],
+    botStore: BotStore
+  ): IO[String] =
+    val sid = sessionId.map(_.trim).filter(_.nonEmpty)
+
+    def fromMeta: IO[Option[BotRecord]] =
+      (sid, sessionStore) match
+        case (Some(s), Some(store)) =>
+          store
+            .getSessionMeta(s)
+            .map(_.flatMap(_.botId).map(_.trim).filter(_.nonEmpty))
+            .handleError(_ => None)
+            .flatMap {
+              case Some(bid) => botStore.get(bid).handleError(_ => None)
+              case None => IO.pure(None)
+            }
+        case _ => IO.pure(None)
+
+    def fromSession: IO[Option[BotRecord]] =
+      sid match
+        case Some(s) => botStore.findBySessionId(s).handleError(_ => None)
+        case None => IO.pure(None)
+
+    def fromAsk: IO[Option[BotRecord]] =
+      sid match
+        case Some(s) if AskSessions.isAskSession(s) => resolveAskBoundBot(s, botStore)
+        case _ => IO.pure(None)
+
+    def defaultName: IO[String] =
+      botStore.defaultBot
+        .handleError(_ => None)
+        .map(_.map(_.name.trim).filter(_.nonEmpty).getOrElse(nebflow.actor.MainBotIdentity.Name))
+
+    def pick(io: IO[Option[BotRecord]]): IO[Option[String]] =
+      io.map(_.map(_.name.trim).filter(_.nonEmpty))
+
+    pick(fromMeta)
+      .flatMap {
+        case Some(n) => IO.pure(n)
+        case None =>
+          pick(fromSession).flatMap {
+            case Some(n) => IO.pure(n)
+            case None =>
+              pick(fromAsk).flatMap {
+                case Some(n) => IO.pure(n)
+                case None => defaultName
+              }
+          }
+      }
+
+  private def resolveAskBoundBot(sid: String, botStore: BotStore): IO[Option[BotRecord]] =
+    AskGatewayServices.instance match
+      case Some(svc) =>
+        svc.registry
+          .byId(sid)
+          .flatMap {
+            case Some(binding) =>
+              AskSessions
+                .resolveProjectBotsForFile(binding.file, botStore = botStore)
+                .map(r => if r.boundBots.size == 1 then Some(r.boundBots.head) else None)
+            case None => IO.pure(None)
+          }
+          .handleError(_ => None)
+      case None => IO.pure(None)
 
   private[tools] def isAuthorizedSession(ctx: ToolContext): Boolean =
     ctx.isMainBot ||
@@ -92,12 +177,38 @@ object BotHandoff:
     else
       val botStore = botStoreOverride.getOrElse(BotStore.default)
       botStore.list.handleError(_ => Nil).flatMap { bots =>
-        bots.find(b => b.id == clean || b.sessionId == clean) match
-          case Some(bot) =>
+        resolveTargetBotForQuery(clean, bots) match
+          case Left(err) => IO.pure(Left(err))
+          case Right(Right(bot)) =>
             executeHandoff(Some(bot.id), None, taskTitle, taskDetail, contextRefs, ctx, Some(botStore))
-          case None =>
+          case Right(Left(_)) =>
+            // 多命中：沿用 selection_required 候选点选（executeHandoff 的既有分支）。
             executeHandoff(None, Some(clean), taskTitle, taskDetail, contextRefs, ctx, Some(botStore))
       }
+
+  /**
+   * 目标 Bot 查询串解析唯一实现点（本机 SendMessage 与跨设备对端收件共用）：
+   * id/sessionId 精确 → 显示名精确（唯一）→ 显示名包含（唯一）；多命中回候选集。
+   */
+  private[nebflow] def resolveTargetBotForQuery(
+    query: String,
+    bots: List[BotRecord]
+  ): Either[ToolError, Either[List[BotRecord], BotRecord]] =
+    val clean = query.trim
+    if clean.isEmpty then Left(ToolError("SendMessage: bot target after `bot:` must be non-empty. (TARGET_BOT_NOT_FOUND)"))
+    else
+      bots.find(b => b.id == clean || b.sessionId == clean) match
+        case Some(bot) => Right(Right(bot))
+        case None =>
+          val lower = clean.toLowerCase
+          val exact = bots.filter(_.name.toLowerCase == lower)
+          if exact.size == 1 then Right(Right(exact.head))
+          else if exact.size > 1 then Right(Left(exact))
+          else
+            val partial = bots.filter(_.name.toLowerCase.contains(lower))
+            if partial.size == 1 then Right(Right(partial.head))
+            else if partial.size > 1 then Right(Left(partial))
+            else Left(ToolError(s"HandoffToBot: target Bot '$clean' not found. (TARGET_BOT_NOT_FOUND)"))
 
   private[tools] def executeHandoff(
     targetBotId: Option[String],
@@ -153,16 +264,22 @@ object BotHandoff:
               case None => IO.unit
             pushWs.as(Right(payload.spaces2))
           case Right(Right(bot)) =>
-            val req = HandoffToBotPort.Request(
-              sourceSessionId = ctx.sessionId.getOrElse(""),
-              targetBotId = bot.id,
-              targetBotName = bot.name,
-              targetSessionId = bot.sessionId,
-              taskTitle = taskTitle,
-              taskDetail = taskDetail,
-              contextRefs = contextRefs
-            )
-            HandoffToBotPort.deliver(req).flatMap {
+            val requestIo =
+              for
+                sourceBotName <- resolveSenderBotName(ctx, botStore).handleError(_ => nebflow.actor.MainBotIdentity.Name)
+                sourceDeviceName <- RemoteBotDeliver.resolveLocalDeviceName(ctx.sharedResources)
+              yield HandoffToBotPort.Request(
+                sourceSessionId = ctx.sessionId.getOrElse(""),
+                targetBotId = bot.id,
+                targetBotName = bot.name,
+                targetSessionId = bot.sessionId,
+                taskTitle = taskTitle,
+                taskDetail = taskDetail,
+                contextRefs = contextRefs,
+                sourceBotName = sourceBotName,
+                sourceDeviceName = sourceDeviceName
+              )
+            requestIo.flatMap(req => HandoffToBotPort.deliver(req).flatMap {
               case Left(err) => IO.pure(Left(err))
               case Right(_) =>
                 val now = System.currentTimeMillis()
@@ -197,7 +314,7 @@ object BotHandoff:
                   "handoffReceipt" -> receiptObj
                 )
                 pushWs.as(Right(ReceiptSentinel + outPayload.noSpaces))
-            }
+            })
       yield res
 
   private def resolveTargetBot(
@@ -360,15 +477,22 @@ object BotHandoff:
                         val effDetail =
                           storedDetail.getOrElse(if taskDetail.trim.nonEmpty then taskDetail.trim else effTitle)
                         val effRefs = storedRefs.getOrElse(contextRefs)
-                        val req = HandoffToBotPort.Request(
-                          sourceSessionId = cleanSessionId,
-                          targetBotId = bot.id,
-                          targetBotName = bot.name,
-                          targetSessionId = bot.sessionId,
-                          taskTitle = effTitle,
-                          taskDetail = effDetail,
-                          contextRefs = effRefs
-                        )
+                        resolveSenderBotNameParts(Some(cleanSessionId), Some(sessionStore), botStore)
+                          .handleError(_ => nebflow.actor.MainBotIdentity.Name)
+                          .map(sourceBotName =>
+                            HandoffToBotPort.Request(
+                              sourceSessionId = cleanSessionId,
+                              targetBotId = bot.id,
+                              targetBotName = bot.name,
+                              targetSessionId = bot.sessionId,
+                              taskTitle = effTitle,
+                              taskDetail = effDetail,
+                              contextRefs = effRefs,
+                              sourceBotName = sourceBotName,
+                              sourceDeviceName = RemoteBotDeliver.localDeviceName
+                            )
+                          )
+                          .flatMap { req =>
                         val deliverFn = deliverOverride.getOrElse(HandoffToBotPort.deliver)
                         deliverFn(req).flatMap {
                           case Left(err) =>
@@ -437,6 +561,7 @@ object BotHandoff:
                               SelectionOutcome.Delivered(cleanHandoffId, bot.id, bot.name, now, receiptObj)
                             )
                         }
+                          }
                   }
             yield outcome
           run.handleErrorWith { err =>

@@ -569,7 +569,11 @@ object HandoffToBotPort:
     targetSessionId: String,
     taskTitle: String,
     taskDetail: String,
-    contextRefs: List[io.circe.Json] = Nil
+    contextRefs: List[io.circe.Json] = Nil,
+    /** 发件方 Bot 显示名（信封「发件方地址」行；空 = 不渲染该行）。 */
+    sourceBotName: String = "",
+    /** 发件方本机设备显示名（信封「发件方地址」行）。 */
+    sourceDeviceName: String = ""
   ):
     def replyTo: String = sourceSessionId
   end Request
