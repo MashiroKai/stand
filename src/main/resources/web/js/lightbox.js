@@ -2002,7 +2002,10 @@ function galGo(i) {
   if (galCursor && typeof galCursor.setIndex === 'function') galCursor.setIndex(galIndex);
   updateGalChrome();
   const item = /** @type {any} */ (galItems[galIndex]);
-  syncLightboxFav({ path: item.path || nfPathOf(item.src), title: item.name || '' });
+  // 收藏真腿接线（2026-12-20）：API 行（/api/media 列表）带后端 path 腿时
+  // （normalizeApiItem 存为 favPath）并入收藏目标——显示腿不变（src 仍
+  // /api/media/{itemId}），只有收藏身份用本地文件路径；无腿保持置灰 + 原因。
+  syncLightboxFav({ path: item.path || item.favPath || nfPathOf(item.src), title: item.name || '' });
   syncLightboxQuote(typeof item.onQuote === 'function' ? item.onQuote : galQuoteHandler);
   // 换图 = 回到初始态（作者令「再次打开同一张时回到初始态」，横向切图同理）：
   // 缩放/平移档与捏合会话一并清零，再绘画一次落下 data-* 读数。

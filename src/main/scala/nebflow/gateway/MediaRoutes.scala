@@ -16,7 +16,9 @@ import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 /**
  * 媒体查看器统一索引 REST 面（#5276 / 方案 v3 §2.3）：
  *   - `GET /api/media?scope=…&id=…&before=…&limit=100`
- *       → `{items:[{itemId, ts, media_kind, origin, name, available, msg_key, ord}], hasMore, nextCursor, status}`
+ *       → `{items:[{itemId, ts, media_kind, origin, name, available, msg_key, ord,
+ *       role[, path]}], hasMore, nextCursor, status}`；`path` 仅在媒体本地确有独立
+ *       文件时出现（本地绝对路径，收藏真腿；收藏真腿接线 2026-12-20）。
  *   - `GET /api/media/{itemId}?w=<px>` → 字节流（ETag=sha256、Cache-Control: private、
  *       视频支持 Range；归档字节按区间 seek + base64 解码 + 内存 LRU 64MiB；
  *       好友/群聊未镜像未过期附件按需上游取回后落 social-media 并登记 media_locations）。
@@ -73,7 +75,11 @@ private[gateway] object MediaRoutes:
             lazyIndex *> IO
               .blocking {
                 MediaIndexStore.withRead(dataRoot) { conn =>
-                  MediaIndexStore.listPage(conn, sessionKey, scope, before, limit)
+                  val page = MediaIndexStore.listPage(conn, sessionKey, scope, before, limit)
+                  // 收藏真腿接线（2026-12-20）：同一读连接内按行解析本地文件腿，
+                  // 行内媒体在本地确有文件时补 path（本地绝对路径；无则不给字段）。
+                  val legs = page.items.map(it => localMediaPath(dataRoot, MediaIndexStore.locationsFor(conn, it.sha256)))
+                  (page, legs)
                 }
               }
               .flatMap {
@@ -86,9 +92,9 @@ private[gateway] object MediaRoutes:
                       "status" -> "ready".asJson
                     )
                   )
-                case Some(page) =>
-                  val items = page.items.map { it =>
-                    Json.obj(
+                case Some((page, legs)) =>
+                  val items = page.items.zip(legs).map { (it, leg) =>
+                    val base = Seq[(String, Json)](
                       "itemId" -> it.itemId.asJson,
                       "ts" -> it.ts.asJson,
                       "media_kind" -> it.mediaKind.asJson,
@@ -100,6 +106,7 @@ private[gateway] object MediaRoutes:
                       "ord" -> it.ord.asJson,
                       "role" -> it.role.asJson
                     )
+                    Json.obj((leg.fold(base)(rel => base :+ "path" -> rel.asJson))*)
                   }
                   Ok(
                     Json.obj(
@@ -148,6 +155,37 @@ private[gateway] object MediaRoutes:
       candidates.find(p => Files.isRegularFile(p))
 
   private def parseJsonObj(raw: String): Option[io.circe.Json] = parser.parse(raw).toOption
+
+  /**
+   * 列表行本地文件腿（收藏真腿接线 2026-12-20）：媒体在本地确有独立文件时给出
+   * 该文件的本地绝对路径（= 全客户端收藏身份既有口径：popFavoriteStar / canvas
+   * 收藏都存绝对路径，favKeyOf 只认 absPath 形），文件不存在/非独立文件存储 ⇒ None
+   * （响应不给该字段，前端保持置灰 + 原因）。只认 upload 与已镜像落盘的
+   * social_mirror；archive（字节在归档内）与 external 不构成独立本地文件，永不给
+   * path。path 只指向媒体文件本身，不含凭据或任何媒体文件之外的机器信息。
+   */
+  private[gateway] def localMediaPath(
+    dataRoot: os.Path,
+    locations: List[MediaIndexStore.LocationRow]
+  ): Option[String] =
+    locations.view
+      .map {
+        case loc if loc.storage == "upload" => localFileLeg(dataRoot, Option(loc.ref).getOrElse(""))
+        case loc if loc.storage == "social_mirror" =>
+          parseJsonObj(loc.ref)
+            .flatMap(_.hcursor.downField("path").as[String].toOption)
+            .flatMap(localFileLeg(dataRoot, _))
+        case _ => None
+      }
+      .find(_.isDefined)
+      .flatten
+
+  private def localFileLeg(dataRoot: os.Path, raw: String): Option[String] =
+    val rel = Option(raw).getOrElse("").trim.replace('\\', '/').stripPrefix("/")
+    if rel.isEmpty then None
+    else
+      val p = dataRoot.toNIO.resolve(rel)
+      if Files.isRegularFile(p) then Some(p.toAbsolutePath.normalize().toString) else None
 
   private def socialMirrorTarget(dataRoot: os.Path, convId: String, attId: String, name: String): os.Path =
     val mediaRoot = dataRoot / "social-media"
