@@ -6,6 +6,13 @@
 // （403/500 等不确定状态不得置灰）。服务端依据：NfFilePolicy.scala not-found = 404，
 // 全仓不产 410（见 .batch-reports 终报）。
 //
+// #5670 批（2026-12-21「收藏里有些文档打不开」）：失效判定再认**铸票端点自己的
+// `not-found` 判决**——nf-ticket 对不存在的路径回 rejected not-found 且不出票，
+// 无票 Range 探针必吃 401（missing ticket，生产 :6138 实录）⇒ 旧判据把它读成
+// 「不确定」，被 TTL 清扫/已删除的文档在收藏里永远看着「活着」。装桩新增两条：
+// 铸票被拒 not-found（须置灰 + 点击给提示，本批回归主断言）与铸票被拒
+// credential-*（仍不确定，不得置灰）。
+//
 // 装置：scripts/lib/visual-harness.mjs（同 mobile-overlap-sweep）。/api/nf-ticket 与
 // /api/nf-file 由本文件的 page.route 装桩（后注册 = 先匹配，不 fallback）。
 // 截图落 <primary>/.stand/tmp/canvas-favorites/evidence/screenshots/（工作区外，符合产物规则）。
@@ -22,16 +29,29 @@ const BOOT = { config: { llm: { providers: {} }, features: {} }, sessionId: 'fav
 
 /** 服务端状态装桩：missing→404（真实判据），forbidden→403，flaky→500（均不得置灰）。 */
 const FILE_STATUS = { '/w/gone.md': 404, '/w/forbidden.md': 403, '/w/flaky.md': 500 };
+/** 铸票拒绝装桩（#5670）：端点判决 = 文件不存在的确定性读数（not-found）或
+ *  位置不许读（credential-*）；被拒路径不出票 ⇒ 后续 nf-file 请求无票 ⇒ 401。 */
+const MINT_REJECT = { '/w/swept.md': 'not-found', '/w/cred.md': 'credential-path' };
 
 async function wireFileStubs(page) {
   await page.route('**/api/nf-ticket', (route) => {
     const body = JSON.parse(route.request().postData() || '{}');
     const tickets = {};
-    for (const p of body.paths || []) tickets[p] = { t: `tok${p.length}`, exp: Date.now() + 1800000, size: 1 };
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tickets }) });
+    const rejected = [];
+    for (const p of body.paths || []) {
+      if (MINT_REJECT[p]) rejected.push({ path: p, reason: MINT_REJECT[p] });
+      else tickets[p] = { t: `tok${p.length}`, exp: Date.now() + 1800000, size: 1 };
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tickets, rejected }) });
   });
   await page.route(/\/api\/nf-file/, (route) => {
-    const p = new URL(route.request().url()).searchParams.get('path');
+    const url = route.request().url();
+    // 无票 = 生产形态的 401（nf-file unauthorized: missing ticket）——鉴权闸在
+    // 存在性判据之前，不给无票请求泄露 404/200 的存在性信号。
+    if (!/[?&]ticket=/.test(url)) {
+      return route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"missing ticket"}' });
+    }
+    const p = new URL(url).searchParams.get('path');
     const status = FILE_STATUS[p] ?? 200;
     if (status !== 200) return route.fulfill({ status, contentType: 'application/json', body: '{"error":"x"}' });
     return route.fulfill({ status: 200, contentType: 'text/markdown', body: '# doc' });
@@ -200,6 +220,8 @@ async function mobileCase(browser, failures) {
     m.toggleFavoritePath({ path: '/w/gone.md', title: '已删文档' });
     m.toggleFavoritePath({ path: '/w/forbidden.md', title: '无权文档' });
     m.toggleFavoritePath({ path: '/w/flaky.md', title: '抖动文档' });
+    m.toggleFavoritePath({ path: '/w/swept.md', title: '被清扫文档' });
+    m.toggleFavoritePath({ path: '/w/cred.md', title: '涉密位置文档' });
     (await import('/js/mobile/navController.js')).dockTo('workbench');
   });
   await s.page.waitForSelector('.mobile-page[data-page="workbench"].live .mf-hub-row[data-hub-page="favorites"]', { timeout: 15000 });
@@ -216,6 +238,14 @@ async function mobileCase(browser, failures) {
   check('mobile: 有效条目不置灰', (await s.page.locator(HUB + ' .cfp-row[data-fav-path="/w/a.md"]').getAttribute('class')).indexOf('is-invalid') < 0);
   check('mobile: 403 不置灰（非 404/410 不判失效）', (await s.page.locator(HUB + ' .cfp-row[data-fav-path="/w/forbidden.md"]').getAttribute('class')).indexOf('is-invalid') < 0);
   check('mobile: 500 不置灰（非 404/410 不判失效）', (await s.page.locator(HUB + ' .cfp-row[data-fav-path="/w/flaky.md"]').getAttribute('class')).indexOf('is-invalid') < 0);
+  // #5670 回归主断言：铸票判决 not-found = 确定性「不存在」⇒ 置灰（修前该路径
+  // 走无票探针吃 401 被读成「不确定」，永远不置灰、点开吃 canvas 不可读骨架）。
+  const sweptWait = await s.page.waitForSelector(HUB + ' .cfp-row[data-fav-path="/w/swept.md"].is-invalid', { timeout: 20000 }).then(() => true, () => false);
+  check('mobile: 铸票 not-found 判决条目在限期内完成失效判定', sweptWait);
+  check('mobile: 铸票 not-found 条目置灰（is-invalid + aria-disabled）', (await s.page.locator(HUB + ' .cfp-row[data-fav-path="/w/swept.md"]').getAttribute('aria-disabled')) === 'true');
+  check('mobile: 铸票 not-found 条目失效标签文案', ((await textOf(s.page, HUB + ' .cfp-row[data-fav-path="/w/swept.md"]')) || '').includes('已失效'));
+  // credential-* 判决 = 位置不许读 ≠ 不存在 ⇒ 仍不得置灰（不误杀）。
+  check('mobile: 铸票 credential 拒绝不置灰（不确定状态不判失效）', (await s.page.locator(HUB + ' .cfp-row[data-fav-path="/w/cred.md"]').getAttribute('class')).indexOf('is-invalid') < 0);
   for (const [name, width, height] of [['mobile', 390, 844], ['tablet', 768, 1024], ['desktop', 1280, 800]]) {
     await s.page.setViewportSize({ width, height });
     // 手机面板顶栏单源批（2026-11-30）：返回键 = 共享 48 圆 g2-fab。几何/取色
@@ -247,6 +277,12 @@ async function mobileCase(browser, failures) {
   const toasts = await s.page.evaluate(() => window.__favToasts || []);
   check('mobile: 点失效条目弹可读提示', toasts.some((m) => m.includes('已删文档')), JSON.stringify(toasts));
   check('mobile: 点失效条目不切到 canvas 页', (await s.page.locator('.mobile-page[data-page="canvas"].live').count()) === 0);
+  // #5670：点「铸票 not-found」条目同样给可读提示、不开 canvas（fresh 判定走判决腿）。
+  await clickRow(s.page, '/w/swept.md', 'mobile: 铸票 not-found 条目可点击（未被遮挡）', { force: true });
+  await settle(s.page, 400);
+  const sweptToasts = await s.page.evaluate(() => window.__favToasts || []);
+  check('mobile: 点铸票 not-found 条目弹可读提示', sweptToasts.some((m) => m.includes('被清扫文档')), JSON.stringify(sweptToasts));
+  check('mobile: 点铸票 not-found 条目不切到 canvas 页', (await s.page.locator('.mobile-page[data-page="canvas"].live').count()) === 0);
   await s.page.screenshot({ path: join(SHOT_DIR, 'mobile-invalid-click-toast.png') });
 
   // 点有效条目：打开并切到 canvas 页。
