@@ -29,12 +29,14 @@ import { formatFooterTime } from '../timeFormat.js';
 /** 完整牌面读取器（与 utils.js RE_DELEGATE_REF_NAMED/BARE、引擎 validId 同一条规则）。 */
 const RE_REF_PARSE = /^\{\{delegate:([a-zA-Z0-9._-]{1,128})(?:\|([^{}\n|]{1,40}))?\}\}$/;
 
-/** 状态值域 → i18n 键（引擎 wire 值；未知值也必须出文案，不许留空）。 */
+/** 状态值域 → i18n 键（引擎 wire 值；未知值也必须出文案，不许留空）。
+ *  partial = 三态批（2026-12-20 作者裁定①）「部分完成」：有交付但有被拒动作/非零退出。 */
 const STATUS_KEYS = {
   running: 'chat.delegateRefStatusRunning',
   interrupted: 'chat.delegateRefStatusInterrupted',
   restarting: 'chat.delegateRefStatusRestarting',
   completed: 'chat.delegateRefStatusCompleted',
+  partial: 'chat.delegateRefStatusPartial',
   failed: 'chat.delegateRefStatusFailed',
   cancelled: 'chat.delegateRefStatusCancelled',
   'ready-to-merge': 'chat.delegateRefStatusReadyMerge',
@@ -43,9 +45,16 @@ const STATUS_KEYS = {
   unknown: 'chat.delegateRefStatusUnknown',
 };
 
-/** 状态的本地化文案（纯函数；未知 wire 值回落「状态未知」而不是空白）。 */
-export function statusLabel(status) {
+/**
+ * 状态的本地化文案（纯函数；未知 wire 值回落「状态未知」而不是空白）。
+ * `notes`（可选）= 已完成备注条数（引擎 cardJson.diagnosticNotes）——completed 且
+ * notes>0 时显示「已完成（备注 N 条）」，别让下游把带备注的完成当成全绿。
+ */
+export function statusLabel(status, notes) {
   const key = STATUS_KEYS[String(status || '')] || STATUS_KEYS.unknown;
+  if (String(status || '') === 'completed' && Number(notes) > 0) {
+    return t('chat.delegateRefStatusCompletedNotes', { n: Number(notes).toLocaleString() });
+  }
   return t(key);
 }
 
@@ -207,10 +216,10 @@ function renderHead(data, name) {
   if (statusEl) {
     const status = String(data.status || 'unknown');
     statusEl.dataset.status = status;
-    statusEl.textContent = statusLabel(status);
+    statusEl.textContent = statusLabel(status, data.diagnosticNotes);
   }
   if (timeEl) {
-    const ts = Number(data.status === 'completed' || data.status === 'failed' || data.status === 'cancelled'
+    const ts = Number(data.status === 'completed' || data.status === 'partial' || data.status === 'failed' || data.status === 'cancelled'
       ? Number(data.completedAt) || Number(data.createdAt) || 0
       : Number(data.createdAt) || 0);
     timeEl.textContent = ts ? formatFooterTime(ts) : '';
@@ -244,11 +253,14 @@ function renderBody(data, name) {
     items.forEach((el) => rows.appendChild(el));
   }
   // 失败/阻塞原因首行（引擎现读；只在真有原因时出现——不写「无」占位）。
+  // 三态批（2026-12-20）：partial（部分完成）与 completed 不进本行——partial 的
+  // denied 说明走 resultSummary 备注面，写成「失败原因」是撒谎。
   const errEl = popEl.querySelector('.delegate-ref-pop-error');
   if (errEl) {
     const reason = String(data.errorFirstLine || '').trim();
-    errEl.hidden = !reason;
-    errEl.textContent = reason ? t('chat.delegateRefFailReason') + '：' + reason : '';
+    const showReason = reason && ['failed', 'blocked', 'cancelled'].includes(String(data.status || ''));
+    errEl.hidden = !showReason;
+    errEl.textContent = showReason ? t('chat.delegateRefFailReason') + '：' + reason : '';
   }
   // brief 原文（**任务具体内容**；默认按 12 行/400 字夹取并带显式 …，按钮展开全文——
   // 不做 CSS 裁切，也不许静默截断）。
@@ -299,6 +311,17 @@ function renderBody(data, name) {
     const text = noRow ? t('chat.delegateRefBriefCleared') : archived ? t('chat.delegateRefArchived') : '';
     noteEl.hidden = !text;
     noteEl.textContent = text;
+  }
+  // 代提交标注（2026-12-20 作者裁定④）：外部执行器不做 git 收尾（提交通道在
+  // 执行器边界硬禁）；根会话代提交时回执报告须写明提交者通道。外部腿卡片固定
+  // 注记一行（928ae4af4 事故的可见性面——引擎无法可靠判定代提交者，不猜、只
+  // 告知约定）。
+  const gitEl = popEl.querySelector('.delegate-ref-pop-gitnote');
+  if (gitEl) {
+    const external = String(data.id || '').startsWith('external-');
+    const show = external && ['completed', 'partial'].includes(String(data.status || ''));
+    gitEl.hidden = !show;
+    gitEl.textContent = show ? t('chat.delegateRefGitClosureNote') : '';
   }
   const foot = popEl.querySelector('.msg-token-pop-foot');
   if (foot) {
@@ -478,6 +501,10 @@ export function openDelegateRefCard(chip, rawToken) {
   noteEl.className = 'delegate-ref-pop-note';
   noteEl.hidden = true;
 
+  const gitEl = document.createElement('div');
+  gitEl.className = 'delegate-ref-pop-gitnote';
+  gitEl.hidden = true;
+
   const missEl = document.createElement('div');
   missEl.className = 'delegate-ref-pop-miss';
   missEl.hidden = true;
@@ -507,7 +534,7 @@ export function openDelegateRefCard(chip, rawToken) {
   digestNote.className = 'delegate-ref-pop-digest-note';
   digestEl.append(digestLabel, digestTitle, digestSummary, digestNote);
 
-  popEl.append(head, titleEl, digestEl, rowsEl, missEl, noteEl, errEl, briefLabel, briefBody, toggle, resultEl, body, foot);
+  popEl.append(head, titleEl, digestEl, rowsEl, missEl, noteEl, gitEl, errEl, briefLabel, briefBody, toggle, resultEl, body, foot);
   document.body.appendChild(popEl);
   popCurrentChip = chip;
   positionCard(chip);
