@@ -75,6 +75,9 @@ object MailTool extends Tool:
   //                          could NEITHER be cold-activated NOR durably retained in
   //                          its session mailbox — nothing was delivered; the error
   //                          names the cause and the retry advice
+  //   MAIL_DELEGATE_NO_MAIL  a delegate session called Mail => explicit refusal
+  //                          (#5516 author ruling: delegates hold no Mail — escalate
+  //                          via AskHost, deliver via the Finish receipt)
   // ============================================================
   val ErrTargetMissing: String = "MAIL_TARGET_MISSING"
   val ErrDeviceLegRetired: String = "MAIL_DEVICE_UNSUPPORTED"
@@ -88,6 +91,14 @@ object MailTool extends Tool:
   val ErrAskNotRoutable: String = "MAIL_ASK_NOT_ROUTABLE"
   val ErrAskUnavailable: String = "MAIL_ASK_UNAVAILABLE"
   val ErrTargetNotLive: String = "MAIL_TARGET_NOT_LIVE"
+  val ErrDelegateNoMail: String = "MAIL_DELEGATE_NO_MAIL"
+
+  /** Delegate-session refusal (#5516: delegates hold no Mail; fail-closed on every leg). */
+  private[tools] def delegateNoMailError(address: String): ToolError =
+    ToolError(
+      s"[$ErrDelegateNoMail] A delegate session holds no Mail — delegate 不持有 Mail：" +
+        "需要根会话裁决用 AskHost，交付结果用 Finish 回执。 Nothing was sent (address='" + address + "')."
+    )
 
   /** Project-address refusal (pure constructor, for direct spec testing). */
   private[tools] def projectTriggerUnsupportedError(address: String): ToolError =
@@ -452,8 +463,6 @@ already finished is an explicit error (MAIL_KERNEL_NOT_LIVE) — its result was 
 delivered; start a new one with Delegate. A bare `kernel` address is an explicit error
 (MAIL_KERNEL_SPAWN_UNSUPPORTED) — never a spawn.
 
-- **Delegate session (a chain's creator)**: `node:<id|name>` — a node in YOUR OWN
-  scope chain map (its chain-registered id OR name; ambiguous name = explicit error).
 - **Project dispatcher**: `Nebula` — the root session; `node:<id|name>` — a node in
   your current project (from NodeList; the node's id OR its name). You do not mail
   your own project.
@@ -477,12 +486,6 @@ is no silent fallback and no fuzzy matching.
   flow-map-events.jsonl audit log (type=node-message).
 - `node:` routing takes no delivery-mode choice — the engine decides inject-at-turn-boundary
   vs append-to-task.
-
-Registered task chains resolve this address through the chain ledger: `node:<…>` may carry a chain
-node's id OR its name (exact id match wins; an ambiguous name is an explicit error listing the
-candidates). Authorization: the creating delegate and the root — pending nodes get the text
-appended to their brief, running nodes receive it at their next turn boundary, finished nodes
-refuse (re-run via a fresh chain instead).
 
 Images (optional `images` parameter — up to 5 absolute local image paths,
 PNG/JPG/JPEG/GIF/WEBP/BMP), injected as **vision blocks**. **Agent targets (`address`)
@@ -547,9 +550,6 @@ Delivery follows recipient state (there is no delivery parameter to set):
 
   private[nebflow] val AddressFaceRoot: String =
     "- **Nebula (root)**: `delegate:<id>` — continue THAT live Delegate-started session\n  (the Delegate receipt carries its id; starting one is Delegate's job, never\n  Mail's); `kernel:<id>` — continue\n  THAT live Delegate-started Kernel instance; `node:<id|name>` — a node in a\n  registered delegate chain (its chain-registered id OR name). Project addresses\n  (`project:<name>` or a bare mounted project name) are NOT Mail targets — task\n  dispatching is Delegate's face (MAIL_PROJECT_TRIGGER_UNSUPPORTED). No bare\n  `kernel` address and no self-address. `ask:<sessionId>` — continue a canvas\n  file-QA (ask) session (the ask panel / handoff receipt carries the address;\n  root-only, the same face as the delegate leg).\n\n## Kernel continuation leg (Nebula-exclusive)\nOnly the Nebula root session may mail a kernel — a dispatcher, team agent or node that\nmails `kernel:<id>` gets MAIL_KERNEL_EXCLUSIVE and nothing is sent. Mail does not\nSTART kernels: triggering is Delegate-only, and the Delegate result carries the\ninstance's continuation address (`kernel:<id>`). `address=\"kernel:<id>\"` continues THAT\nlive instance (injected at its next turn boundary). A `kernel:<id>` whose instance has\nalready finished is an explicit error (MAIL_KERNEL_NOT_LIVE) — its result was already\ndelivered; start a new one with Delegate. A bare `kernel` address is an explicit error\n(MAIL_KERNEL_SPAWN_UNSUPPORTED) — never a spawn.\n\n"
-
-  private[nebflow] val AddressFaceDelegate: String =
-    "- **Delegate session (a chain's creator)**: `node:<id|name>` — a node in YOUR OWN\n  scope chain map (its chain-registered id OR name; ambiguous name = explicit error).\n"
 
   private[nebflow] val AddressFaceDispatcher: String =
     "- **Project dispatcher**: `Nebula` — the root session; `node:<id|name>` — a node in\n  your current project (from NodeList; the node's id OR its name). You do not mail\n  your own project.\n"
@@ -826,10 +826,9 @@ Delivery follows recipient state (there is no delivery parameter to set):
 
   /**
    * 发送者角色（授权面分层判据 = **引擎侧身份**，不用 senderName 字符串匹配）。
-   * S6=C（N1 刀3 · v3 §7.2）新增 Delegate 面：delegate 会话（引擎侧
-   * `DelegateSessions.isDelegateSession` 前缀判据单点）的地址面 = 自己作用域的
-   * `node:<id|name>` 腿（挂载面授权在 buildAllowedToolSet 尾段，工具内本枚举
-   * 分层为第二保险——双保险同 TaskBoard 纪律）。
+   * #5516 作者裁定（2026-12-19）：Delegate 会话不持有 Mail（工具面已摘除，
+   * 此处识别 Delegate 身份只为给出显式 fail-closed 拒绝——裁决用 AskHost、
+   * 交付用 Finish 回执）。
    */
   private enum SenderRole:
     case Root, Dispatcher, Delegate, Standalone
@@ -891,34 +890,39 @@ Delivery follows recipient state (there is no delivery parameter to set):
     "\"delegate:<id>\"/\"kernel:<id>\"（续聊）、\"node:<节点id或名>\"（已登记 delegate 链）、\"ask:<会话id>\"（canvas 文件问答会话）或 \"<replyTo>\"（已存在的 Bot/Root 会话 id）——项目地址（project:<名> 或裸挂载项目名）不是 Mail 面，派发走 Delegate"
   private def dispatcherFace: String = "\"Nebula\"（root）或 \"node:<节点id或名>\""
 
-  private def delegateFace: String =
-    "\"node:<节点id或名>\"（你自己作用域链图内的节点）或 \"Nebula\"（向根会话汇报中间读数/阻断——续命派生实例同享此腿）"
-
   /** 普通会话 / Bot 会话可通过已存在的 Bot/Root 会话 id（replyTo / botSessionId）投递转交回执与催办。 */
   private def standaloneFace: String =
     "\"<replyTo>\"（已存在的 Bot/Root 会话 id，用于转交回执与催办）"
 
+  /**
+   * 角色的合法地址面（#5516：delegate 不持有 Mail ⇒ None，所有地址面报错统一落
+   * [[delegateNoMailError]] 的显式拒绝）。
+   */
+  private def roleFace(role: SenderRole): Option[String] =
+    role match
+      case SenderRole.Root => Some(rootFace)
+      case SenderRole.Dispatcher => Some(dispatcherFace)
+      case SenderRole.Standalone => Some(standaloneFace)
+      case SenderRole.Delegate => None
+
   /** 分层地址面的显式越界报错（细则：错误消息必须指明**该角色的合法地址面**）。 */
   private def outOfFaceError(address: String, role: SenderRole): ToolError =
-    val face = role match
-      case SenderRole.Root => rootFace
-      case SenderRole.Dispatcher => dispatcherFace
-      case SenderRole.Delegate => delegateFace
-      case SenderRole.Standalone => standaloneFace
-    ToolError(
-      s"Address '$address' is outside your address face. Your role may only mail: $face. " +
-        "There is no silent fallback and no fuzzy matching — use one of the listed forms."
-    )
+    roleFace(role) match
+      case None => delegateNoMailError(address)
+      case Some(face) =>
+        ToolError(
+          s"Address '$address' is outside your address face. Your role may only mail: $face. " +
+            "There is no silent fallback and no fuzzy matching — use one of the listed forms."
+        )
 
   private def unresolvableError(address: String, role: SenderRole): ToolError =
-    ToolError(
-      s"Cannot resolve address '$address' — it is not a recognizable target in your address face (${role match
-          case SenderRole.Root => rootFace
-          case SenderRole.Dispatcher => dispatcherFace
-          case SenderRole.Delegate => delegateFace
-          case SenderRole.Standalone => standaloneFace
-        }). No fallback was applied."
-    )
+    roleFace(role) match
+      case None => delegateNoMailError(address)
+      case Some(face) =>
+        ToolError(
+          s"Cannot resolve address '$address' — it is not a recognizable target in your address face ($face). " +
+            "No fallback was applied."
+        )
 
   /**
    * 分层地址分派。返回 Some(结果) = 本地址形态属分层面（已处理，含显式报错）；
@@ -941,6 +945,10 @@ Delivery follows recipient state (there is no delivery parameter to set):
     system: ActorSystem
   ): Option[IO[Either[ToolError, String]]] =
     val role = roleOf(ctx)
+    // #5516 作者裁定（2026-12-19）：delegate 会话不持有 Mail——所有地址腿（含
+    // Nebula 腿与 node: 腿）在路由前统一显式拒绝（fail-closed，零副作用）。
+    // 参数墓碑（device/delivery/task）与 project: 地址种类拒码仍由 call() 前置判定。
+    if role == SenderRole.Delegate then return Some(IO.pure(Left(delegateNoMailError(address))))
     // ── delegate leg: the Nebula-exclusive
     // continuation address ── `delegate:<id>` 续聊/补充；旧 `kernel:<id>` 形态
     // 作为别名同路（同一 id 空间，存量回执不打断），裸 `kernel` 保持墓碑。
@@ -1028,21 +1036,10 @@ Delivery follows recipient state (there is no delivery parameter to set):
           // `ctx.isDispatcher` —— 而 Standalone 按定义就不是分发器 ⇒ 显式拒绝
           // （零静默兜底，文案给出面）。
           Some(IO.pure(Left(rootDeniedError(ctx.agentDef.map(_.name).getOrElse("")))))
-        // 会话续命名与位修正批（2026-11-03 · 作者 16:53 缺陷⑧）：delegate 会话的
-        // **Nebula 腿**回归——此前 delegate 面上 Nebula 地址 = 显式越界，续命派生
-        // 实例（乃至原 delegate）连向根会话汇报中间读数/阻断报告的通道都没有
-        // （作者截图实证：派生体只被允许 `node:*`，损失全部实时可见性）。现按
-        // **dispatcher 同款腿**投递（同一 `deliverToRootAgent` 单点：root 会话解析
-        // 走 `ctx.rootSessionId` 优先 → session meta 唯一 Nebula 兜底，零新机制）。
-        // 落点仍是 root 议会话，不是「自己给自己发」（发信者恒排除，见 resolveRoots）。
+        // #5516（2026-12-19）：delegate 不持有 Mail（layeredRoute 顶部已统一拒绝；
+        // 此处保留同款显式拒绝以维持穷尽匹配，零投递）。
         case SenderRole.Delegate =>
-          Some(
-            countMailUsage(
-              deliverToRootAgent(address, withChainAnnotation(message, chainId), blocks, ctx, system),
-              chainId,
-              ctx
-            )
-          )
+          Some(IO.pure(Left(delegateNoMailError(address))))
     else if role == SenderRole.Root then
       Some(
         deliverToSessionOrReject(

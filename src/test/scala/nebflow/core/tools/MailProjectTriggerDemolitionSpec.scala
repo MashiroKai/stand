@@ -250,7 +250,7 @@ class MailProjectTriggerDemolitionSpec extends FunSuite:
   // ── 3. 裸名 short-name 瀑布腿（delegate 会话 / 无团队语境——旧 D-4 泄漏面）──
 
   test(
-    "bare mounted project name via the short-name waterfall (delegate session and teamless sender) => refused, D-4 closed"
+    "bare mounted project name via the short-name waterfall (delegate session refused #5516; teamless sender refused D-4 closed)"
   ):
     val ws = tempRoot / "ws-demo-d4"
     os.makeDir.all(ws)
@@ -275,7 +275,20 @@ class MailProjectTriggerDemolitionSpec extends FunSuite:
         yield (resDelegate, resPlain, record, entriesBefore)
 
       val (resDelegate, resPlain, record, entriesBefore) = program.unsafeRunSync()
-      assertDemolished(resDelegate, record, entriesBefore)
+      // #5516：delegate 会话不持有 Mail ⇒ 在 routing 瀑布之前即被显式拒绝（零副作用）
+      resDelegate match
+        case Left(err) =>
+          assert(
+            err.message.contains(MailTool.ErrDelegateNoMail),
+            s"delegate: must carry DELEGATE_NO_MAIL (#5516), got: ${err.message}"
+          )
+          assert(
+            err.message.contains("AskHost") && err.message.contains("Finish"),
+            s"delegate refusal must point at AskHost / the Finish receipt: ${err.message}"
+          )
+        case Right(v) => fail(s"delegate: must be refused, got: $v")
+      assertEquals(record.get.unsafeRunSync(), Nil, "no ProjectCommand may reach the project actor for a refused delegate")
+      assertEquals(ledgerEntryCount(), entriesBefore, "the ledger must gain no entry (delegate refused)")
       assertDemolished(resPlain, record, entriesBefore)
     finally
       system.stopAll.handleErrorWith(_ => IO.unit).unsafeRunSync()

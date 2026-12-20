@@ -147,14 +147,15 @@ class DualModeToolFaceSpec extends FunSuite:
   private val NodeFace = Set("NodeEdit", "NodeList", "NodeCancel", "ChainWrite")
 
   /**
-   * Kernel-leg expected face = `NebflowFixedTools` (file/shell six + BgWait + AskUserQuestion + Subagent)
-   * + `Mail`. The kernel gets Subagent (read-only reconnaissance leg) by ruling. The four Node tools and
+   * Kernel-leg expected face = `NebflowFixedTools` (file/shell six + AskHost + Subagent).
+   * #5516 author ruling (2026-12-19): delegates hold no Mail (drop `+ "Mail"`).
+   * The kernel gets Subagent (read-only reconnaissance leg) by ruling. The four Node tools and
    * the terminal report tools are not on this leg.
    * static-layers-fix 批 2026-12-02 断言同步：+request_plugin_mount——dynload-layer2 第二层挂载面
    * （55d99fb3e）把挂载请求件注入全部角色面（AgentSessionExecution buildAllowedToolSet 单点）。
    */
   private val ExpectedKernelFace =
-    nebflow.agent.AgentCore.NebflowFixedTools + "Mail"
+    nebflow.agent.AgentCore.NebflowFixedTools
 
   /** Dispatcher delegates retain reconnaissance alongside the node orchestration face. */
   private val ExpectedDispatcherFace: Set[String] = ExpectedKernelFace ++ NodeFace
@@ -185,7 +186,8 @@ class DualModeToolFaceSpec extends FunSuite:
       s"the AgentFlow tool is retired — no face may carry the name (got: ${set.toList.sorted})"
     )
     assert(!nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("AgentFlow"), "AgentFlow must be unregistered")
-    assert(set.contains("Mail"), "kernel delegate keeps Mail (node:<id> continuation leg)")
+    assert(!set.contains("Mail"), "#5516: delegate holds no Mail (撤掉 Mail，只留 AskHost)")
+    assert(set.contains("AskHost"), "#5516: delegate face keeps AskHost (NebflowFixedTools)")
     assert(set.contains("Read") && set.contains("Bash"), "kernel delegate keeps the executor base face")
     // 读数：面值恰 10 件（不照抄任务书，按本读数核）
     println(s"[FACE-KERNEL] n=${set.size} => ${set.toList.sorted.mkString(", ")}")

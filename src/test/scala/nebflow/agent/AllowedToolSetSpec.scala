@@ -740,7 +740,7 @@ class AllowedToolSetSpec extends FunSuite:
     )
 
   test(
-    "N1 刀3 S6=C: the delegateSession tail carries Mail and no retired node/chain tools; the default face gains nothing"
+    "#5516 (flipped from N1 刀3 S6=C): the delegateSession tail carries no Mail; delegate face keeps AskHost; no retired node/chain tools"
   ):
     val probe = mkDef("nebflow", Nil)
     val withTail = CoreProbe.allowedWithDelegateSession(probe, delegateSession = true)
@@ -751,8 +751,19 @@ class AllowedToolSetSpec extends FunSuite:
         s"retired node/chain tool must not be on delegate face: $t (got: ${withTail.toList.sorted})"
       )
     }
-    assert(withTail.contains("Mail"), "S6=C: the delegate face carries Mail")
+    assert(!withTail.contains("Mail"), "#5516: delegate face must not carry Mail (撤掉 Mail，只留 AskHost)")
+    assert(withTail.contains("AskHost"), "#5516: delegate face keeps AskHost (NebflowFixedTools)")
     assert(!plain.contains("Mail"), "non-delegate nebflow sessions gain nothing (no over-grant)")
+    assertEquals(withTail, plain, "#5516: delegateSession tail grants no extra tool")
+
+  test("#5516 static pin: delegate tool face excludes Mail and includes AskHost"):
+    val face = CoreProbe.allowedWithDelegateSession(mkDef("nebflow", Nil), delegateSession = true)
+    assert(!face.contains("Mail"), s"delegate face must exclude Mail (got: ${face.toList.sorted})")
+    assert(face.contains("AskHost"), s"delegate face must include AskHost (got: ${face.toList.sorted})")
+    assert(
+      AgentCore.NebflowFixedTools.contains("AskHost") && !AgentCore.NebflowFixedTools.contains("Mail"),
+      "AskHost stays on the fixed face; Mail never enters it"
+    )
 
   test("the six remain mechanism-fixed for non-converged agents — cannot be configured away"):
     // 阶段 2c 只收敛 Nebula/dispatcher/general 三定义；team/flow/普通 standalone

@@ -4644,15 +4644,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // Batch 1 (dispatcher + FlowMap removal): TaskBoard, isDispatcher AskUserQuestion, and
     // the retired node tool face (ChainWrite/NodeEdit/NodeList/NodeCancel) are no longer granted.
     val _ = delegateMode
+    // #5516 作者裁定（2026-12-19）：撤掉 delegate 的 Mail，只留 AskHost——
+    // delegate 会话不再追加任何工具（向上裁决用 AskHost，交付结果用 Finish 回执）；
+    // MailTool 侧对 SenderRole.Delegate fail-closed 拒绝作纵深防御。
     val withDelegateFace = pluginGranted
-    // S6=C（N1 刀3 · v3 §7.2 ①授权面扩＝创建者 delegate＋root）：delegate 会话挂
-    // Mail——地址面经 MailTool.layeredRoute 分层判据收窄为自己作用域的
-    // `node:<id|name>` 腿（SenderRole.Delegate 单点；其余形态显式越界报错）。同段
-    // 追加（全部角色过滤与 NebulaExclusiveTools 剥离之后）：挂载面授权 + 工具内
-    // 地址面分层 = 双保险（TaskBoard 同款纪律）；kernel-def 的极简内核
-    // 纪律不受扰——本授能只对 delegateSession 身份生效，Subagent/AgentFlow 步会话
-    // 不经此腿。
-    val withDelegateMail = if delegateSession then withDelegateFace + "Mail" else withDelegateFace
     // Strip only the two Ask-exclusive message/history tools from other roles.
     // Shared lookup tools and Bash retain their existing role permissions.
     // B3：`SubTask` 工具名已退役（不在注册表）⇒ 剥离集不再需要它。
@@ -4670,7 +4665,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     val stripSet =
       if isRoot then nebflow.core.ask.AskSessions.AskStripTools
       else nebflow.core.ask.AskSessions.AskStripTools ++ nebflow.core.ask.AskSessions.UserFacingOnlyTools
-    val ordinary = (withDelegateMail ++ pluginEngineGrant) -- stripSet
+    val ordinary = (withDelegateFace ++ pluginEngineGrant) -- stripSet
     val imagegenTools = if imagegenEnabled then Set("GenerateImage") else Set.empty[String]
     val baseResult =
       // 九动词全会话层面放行批（2026-12-11）：Canvas Ask / GitViz 的**封闭工具面**照旧，

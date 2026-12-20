@@ -589,7 +589,7 @@ class SessionResumptionSpec extends CatsEffectSuite:
     exercise.guarantee(system.stopAll)
   }
 
-  test("B6 delegate 会话（含派生实例）可 Mail 根会话——派生批的中间读数/阻断报告不再无门") {
+  test("#5516 delegate 会话（含派生实例）不持有 Mail —— Mail 根会话被显式拒绝（零注入）") {
     val system = ActorSystem("session-resumption-b6")
     val rootSid = "b6-root-sid"
     val derivedId = "delegate-nebflow-b6deriv01"
@@ -607,13 +607,18 @@ class SessionResumptionSpec extends CatsEffectSuite:
       events <- rootEvents.get
       _ <- system.stopAll
     yield
-      val receipt = res match
-        case Right(r) => r
-        case Left(e) => fail(s"a delegate MUST be able to mail the root session (face defect ⑧), got: ${e.message}")
-      assert(receipt.contains("Message sent to Nebula"), receipt)
-      val injected = events.collect { case i: AgentCommand.ImmediateInput => i }
-      assertEquals(injected.size, 1, s"exactly one root injection expected, got: $events")
-      assert(injected.head.text.contains("intermediate reading"), injected.head.text)
+      res match
+        case Left(e) =>
+          assert(
+            e.message.contains(MailTool.ErrDelegateNoMail),
+            s"delegate must be refused with DELEGATE_NO_MAIL (#5516): ${e.message}"
+          )
+          assert(
+            e.message.contains("AskHost") && e.message.contains("Finish"),
+            s"refusal must point at AskHost / the Finish receipt: ${e.message}"
+          )
+        case Right(r) => fail(s"a delegate must NOT be able to mail the root session (#5516), got: $r")
+      assertEquals(events, Nil, "a refused delegate call must inject nothing into the root session")
     end for
   }
 

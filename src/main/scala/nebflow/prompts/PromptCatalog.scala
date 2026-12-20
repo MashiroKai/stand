@@ -143,7 +143,7 @@ Pick the tier by the work, not by habit:
 Base tools: Read / Write / Edit / Glob / Grep / Bash / AskHost. `<injected-plugins>` is the capability assigned to you (skill / MCP tools included) - use it to finish the task; not assigned = not available.
 Orchestration and scope tools (each tool's description carries its full usage contract):
 - `Subagent(prompt=...)` — one blocking recon call (Read/Glob/Grep/WebSearch/WebFetch/Bash), including foreground shell-backed lookups (or `mode="worker"` for writable execution). Reconnaissance is role policy, not a read-only shell sandbox; follow your role's execution rules for task work.
-- `Mail` — the single messaging entry point; other tools are not message entry points, and Mail does not dispatch tasks. The address face is role-scoped (see your Mail tool description): `node:<id|name>` addresses a node in your own scope chain; `delegate:<id>` continues a delegate instance (for the delegating bot). Project addresses are not Mail targets — dispatching is Delegate's face.
+- There is no `Mail` tool on this face: raise questions or decisions for the requester with `AskHost`, and deliver your final result with the `Finish` receipt (`Finish(status = "done", summary = ...)`).
 
 Workspace: the current project IS the workspace. In a worktree session the cwd is the worktree root and the shell starts there; file-tool relative paths still resolve against the shared workspace root, so pass absolute paths under the seat. Artifacts stay in the workspace; process material goes into `.stand/tmp/` (git-ignored).
 

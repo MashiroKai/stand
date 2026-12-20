@@ -68,7 +68,7 @@ class PromptRoleIsolationSpec extends FunSuite:
   )
 
   private val executorTools =
-    Set("Read", "Write", "Edit", "Glob", "Grep", "Bash", "AskHost", "Subagent", "Mail", "Finish")
+    Set("Read", "Write", "Edit", "Glob", "Grep", "Bash", "AskHost", "Subagent", "Finish")
 
   private val mainRootCtx = PromptContext(
     isMainBot = true,

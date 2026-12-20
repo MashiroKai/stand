@@ -607,7 +607,7 @@ class PromptSectionsSpec extends munit.FunSuite:
         !node.contains(nebflow.shared.Defaults.SendMessageScopeRule),
         "flow-node sessions carry neither tool — section must not leak"
       )
-      val delegateCtx = PromptContext(depth = 1, availableTools = Set("Mail", "Finish"))
+      val delegateCtx = PromptContext(depth = 1, availableTools = Set("AskHost", "Finish"))
       assert(
         !buildConditionalBlocks(delegateCtx).contains(nebflow.shared.Defaults.SendMessageScopeRule),
         "delegate sessions carry neither tool — section must not leak"

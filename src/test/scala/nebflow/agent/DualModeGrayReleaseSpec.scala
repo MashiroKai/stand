@@ -124,7 +124,10 @@ class DualModeGrayReleaseSpec extends FunSuite:
     }
     assert(!face.contains("AgentFlow"), "the retired AgentFlow tool never appears on any face")
     assert(face.contains("Subagent"), "kernel keeps the read-only recon leg (author ruling 2026-11-05)")
-    assert(face.contains("Mail") && face.contains("Read"), "kernel keeps the executor continuation face")
+    assert(
+      !face.contains("Mail") && face.contains("AskHost") && face.contains("Read"),
+      "#5516: kernel delegate keeps AskHost/Read but holds no Mail"
+    )
   }
 
   // ── GR5 分配器不存在 ───────────────────────────────────────────────────────
