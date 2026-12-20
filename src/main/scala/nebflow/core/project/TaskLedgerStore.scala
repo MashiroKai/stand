@@ -264,6 +264,36 @@ class TaskLedgerStore private ():
           case Some(reason) => Left(ToolError(s"Task: delivery-accepted ledger append failed: $reason (${Codes.Storage})"))
   }
 
+  /**
+   * 自动分档审计行（台账 #5608，2026-12-20）：每次 B 模式自动合入的分档决策落一行
+   * `gate-tier-decided`（project 级事件，无 task id）。审计面尽力而为——写失败只留
+   * WARN，绝不阻断合入流程。
+   */
+  def recordGateTierDecidedSync(project: String, decision: GateTiering.Decision, source: String): Unit =
+    fileLock.synchronized {
+      val event = TaskLedgerEvent(
+        at = nowStr,
+        kind = TaskLedgerHistory.Kinds.GateTierDecided,
+        actor = TaskLedgerHistory.Actors.System,
+        project = Some(project),
+        detail = Some(s"source=$source; ${decision.reason}"),
+        gateTier = Some(decision.chosenTier.id),
+        targetLine = Some(decision.targetLine),
+        tierDurations = Some(decision.tierDurations),
+        budgetMs = Some(decision.budgetMs),
+        hardCapMs = Some(decision.hardCapMs),
+        chosenTier = Some(decision.chosenTier.id)
+      )
+      history.appendSync(event) match
+        case None => ()
+        case Some(reason) =>
+          logger.warnSync(s"[taskledger] gate-tier-decided append failed ($reason) — audit row lost, landing unaffected")
+    }
+
+  /** 面板理由行数据源：最近一条本项目的 `gate-tier-decided`（读侧 fail-soft，无则 None）。 */
+  def readLatestGateTierDecision(project: String): Option[TaskLedgerEvent] =
+    history.latestGateTierDecision(project)
+
   private def histNoteFor(id: String): String =
     s" History: ${history.file} (see it with action=show id=$id)."
 

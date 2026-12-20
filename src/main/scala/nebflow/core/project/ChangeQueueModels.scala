@@ -366,6 +366,9 @@ object ChangeQueueModels:
     fixedFailures: List[String] = Nil,
     unknownFailures: List[String] = Nil,
     unexecutedConstraints: List[String] = Nil,
+    /** 门检真实耗时（毫秒，台账 #5608 耗时记录点 2026-12-20）：None = 本次未跑到门检。
+      * 喂 GateTiering 分档与 branch-policy.json gateDurationMs 写回；旧数据缺字段 = None。 */
+    gateDurationMs: Option[Long] = None,
     recordedAt: String
   )
 

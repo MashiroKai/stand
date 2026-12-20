@@ -35,7 +35,17 @@ object DeliveryMergeCoordinator:
       * （7 天）及 scripts/stand-wt.py 默认 TTL 同口径，避免陈旧队列条目无限挂起。 */
     queueExpiryHours: Int = 168,
     /** 目标线合并租约 TTL（分钟）。默认 30 分钟（design.md §4.3 / 已裁定 8）。 */
-    leaseTtlMinutes: Int = 30
+    leaseTtlMinutes: Int = 30,
+    /** 门禁档位来源（台账 #5608 2026-12-20）：manual = 手填（最高，acceptCheck 直用）；
+      * derived-verified = 推导且本仓实测跑绿（执行链按档消费）；derived-unverified = 仅推导、
+      * 未实测（不参与自动合入）。缺省 manual，老配置缺字段不报错。 */
+    gateSource: String = "manual",
+    /** 平时档预算（毫秒）。0 = 不限（仍被引擎门检硬上限截断）。缺省 15 分钟（作者裁定
+      * 2026-12-20 11:01：预算默认 15 分钟、可改）。 */
+    gateBudgetMs: Long = 15L * 60L * 1000L,
+    /** 各档实测耗时（毫秒，{"fast":…,"standard":…,"full":…}；缺档/缺字段 = 无实测，
+      * 由耗时记录点写回，绝不写死参照值）。 */
+    gateDurationMs: Option[Map[String, Long]] = None
   )
 
   object BranchPolicy:
@@ -59,7 +69,11 @@ object DeliveryMergeCoordinator:
         acceptCheck <- c.downField("acceptCheck").as[Option[String]]
         queueExpiryHours <- c.downField("queueExpiryHours").as[Option[Int]].map(_.getOrElse(168))
         leaseTtlMinutes <- c.downField("leaseTtlMinutes").as[Option[Int]].map(_.getOrElse(30))
-      yield BranchPolicy(version, integrationLine, developmentLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck, mode, queueExpiryHours, leaseTtlMinutes)
+        // 台账 #5608（2026-12-20）：缺省 manual / 15 分钟；老配置缺字段零迁移。
+        gateSource <- c.downField("gateSource").as[Option[String]].map(_.getOrElse("manual"))
+        gateBudgetMs <- c.downField("gateBudgetMs").as[Option[Long]].map(_.getOrElse(15L * 60L * 1000L))
+        gateDurationMs <- c.downField("gateDurationMs").as[Option[Map[String, Long]]]
+      yield BranchPolicy(version, integrationLine, developmentLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck, mode, queueExpiryHours, leaseTtlMinutes, gateSource, gateBudgetMs, gateDurationMs)
     }
 
   final case class DeliveryAccepted(

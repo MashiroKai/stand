@@ -21,6 +21,36 @@ import org.http4s.dsl.io.*
  */
 private[gateway] object ProjectsRoutes:
 
+  /** 交付配置下发 JSON（GET/PUT 共用；台账 #5608 2026-12-20 加 gateSource/gateBudgetMs/gateDurationMs）。 */
+  private def deliveryConfigJson(config: DeliveryConfigStore.DeliveryConfig): Json =
+    Json.obj(
+      "version" -> config.version.asJson,
+      "mode" -> config.mode.asJson,
+      "developmentLine" -> config.developmentLine.asJson,
+      "integrationLine" -> config.integrationLine.asJson,
+      "protectedTargets" -> config.protectedTargets.asJson,
+      "gateTier" -> config.gateTier.asJson,
+      "gateSource" -> config.gateSource.asJson,
+      "gateBudgetMs" -> config.gateBudgetMs.asJson,
+      "gateDurationMs" -> config.gateDurationMs.asJson,
+      "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
+      "mergeOnComplete" -> config.mergeOnComplete.asJson,
+      "policyFileMissing" -> config.policyFileMissing.asJson,
+      "policySearchedPaths" -> config.policySearchedPaths.asJson
+    )
+
+  /** 最近一次自动分档审计行 → 面板理由行 JSON（无 = null；台账 #5608）。 */
+  private def gateDecisionJson(ev: TaskLedgerEvent): Json =
+    Json.obj(
+      "targetLine" -> ev.targetLine.map(_.asJson).getOrElse(Json.Null),
+      "chosenTier" -> ev.chosenTier.map(_.asJson).getOrElse(Json.Null),
+      "reason" -> ev.detail.map(_.asJson).getOrElse(Json.Null),
+      "budgetMs" -> ev.budgetMs.map(_.asJson).getOrElse(Json.Null),
+      "hardCapMs" -> ev.hardCapMs.map(_.asJson).getOrElse(Json.Null),
+      "tierDurations" -> ev.tierDurations.map(_.asJson).getOrElse(Json.Null),
+      "decidedAt" -> ev.at.asJson
+    )
+
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
@@ -794,16 +824,22 @@ private[gateway] object ProjectsRoutes:
       // ── 交付配置面板（#4801 批 2026-12-14）：branch-policy.json 的面板读写面 ──
       // GET /projects/<name>/delivery-config
       //   → 200 {config:{version,mode,developmentLine,integrationLine,protectedTargets,
-      //             gateTier,acceptCheck,mergeOnComplete},
+      //             gateTier,gateSource,gateBudgetMs,gateDurationMs,acceptCheck,mergeOnComplete},
       //             numbers:{branches,worktrees,readAt}（数字 = git 实读快照）,
       //             branches:[本地分支名]（GitWorktrees.branchTips；非本机项目为空）,
       //             currentBranch:当前 git 分支名或 null（GitWorktrees.currentBranch；未知/非 git 为 null）,
-      //             gateCandidates:[{source,label,command}]（门禁候选，按来源；非本机项目为空）}
+      //             gateCandidates:[{source,label,command}]（门禁候选，按来源；非本机项目为空）,
+      //             gateTiers:[{tier,label,command,present}]（约定名推导三档候选，台账 #5608；
+      //             present=false = 未识别出，如实缺档）,
+      //             gateTierDecision:{targetLine,chosenTier,reason,budgetMs,hardCapMs,
+      //             tierDurations,decidedAt}|null（最近一次自动分档审计行，台账 #5608）}
       // PUT /projects/<name>/delivery-config  body {expectedVersion, mode?, developmentLine?,
-      //   integrationLine?, acceptCheck?, protectedTargets?} → 200 {saved:true, config} /
-      //   400 {error:人话}（缺 expectedVersion / protectedTargets 形状非法）/ 409 {error:人话}
-      //   校验 = DeliveryConfigStore（CAS + A→B 门禁校验 + protectedTargets 归一/拒绝）；
-      //   protectedTargets 追加式可选：请求体不带该字段时保护目标保持原值不动。
+      //   integrationLine?, acceptCheck?, protectedTargets?, gateTier?, gateSource?, gateBudgetMs?}
+      //   → 200 {saved:true, config} / 400 {error:人话}（缺 expectedVersion / protectedTargets
+      //   形状非法 / gateTier·gateSource 值域外）/ 409 {error:人话}
+      //   校验 = DeliveryConfigStore（CAS + A→B 门禁校验 + protectedTargets 归一/拒绝 +
+      //   gateSource 三态，台账 #5608）；protectedTargets / 档位三元组均追加式可选：
+      //   请求体不带该字段时保持原值不动。
       //   成功后 DeliveryNotify 推责任 Bot（0 命中升级 Nebula），异步发射、不拖垮响应。
       case req @ GET -> Root / "projects" / name / "delivery-config" =>
         withAuth(req) {
@@ -824,24 +860,15 @@ private[gateway] object ProjectsRoutes:
                 val branches = DeliveryConfigHints.branchNamesFor(project, ws)
                 val currentBranch = nebflow.core.GitWorktrees.currentBranch(wsock)
                 val gateCandidates = DeliveryConfigHints.gateCandidatesFor(project, ws)
-                (config, numbers, branches, currentBranch, gateCandidates)
+                val gateTiers = DeriveGateCandidates.deriveCandidates(ws).values.toList
+                val gateTierDecision = TaskLedgerStore.open().readLatestGateTierDecision(name)
+                (config, numbers, branches, currentBranch, gateCandidates, gateTiers, gateTierDecision)
               }.flatMap {
-                case (Left(err), _, _, _, _) => Conflict(Json.obj("error" -> err.asJson))
-                case (Right(config), numbers, branches, currentBranch, gateCandidates) =>
+                case (Left(err), _, _, _, _, _, _) => Conflict(Json.obj("error" -> err.asJson))
+                case (Right(config), numbers, branches, currentBranch, gateCandidates, gateTiers, gateTierDecision) =>
                   Ok(
                     Json.obj(
-                      "config" -> Json.obj(
-                        "version" -> config.version.asJson,
-                        "mode" -> config.mode.asJson,
-                        "developmentLine" -> config.developmentLine.asJson,
-                        "integrationLine" -> config.integrationLine.asJson,
-                        "protectedTargets" -> config.protectedTargets.asJson,
-                        "gateTier" -> config.gateTier.asJson,
-                        "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
-                        "mergeOnComplete" -> config.mergeOnComplete.asJson,
-                        "policyFileMissing" -> config.policyFileMissing.asJson,
-                        "policySearchedPaths" -> config.policySearchedPaths.asJson
-                      ),
+                      "config" -> deliveryConfigJson(config),
                       "numbers" -> numbers,
                       "branches" -> branches.asJson,
                       "currentBranch" -> currentBranch.asJson,
@@ -851,7 +878,16 @@ private[gateway] object ProjectsRoutes:
                           "label" -> c.label.asJson,
                           "command" -> c.command.asJson
                         )
-                      }.asJson
+                      }.asJson,
+                      "gateTiers" -> gateTiers.map { t =>
+                        Json.obj(
+                          "tier" -> t.tier.asJson,
+                          "label" -> t.label.asJson,
+                          "command" -> t.command.map(_.asJson).getOrElse(Json.Null),
+                          "present" -> t.present.asJson
+                        )
+                      }.asJson,
+                      "gateTierDecision" -> gateTierDecision.map(gateDecisionJson).getOrElse(Json.Null)
                     )
                   )
               }
@@ -887,7 +923,11 @@ private[gateway] object ProjectsRoutes:
                   acceptCheck = body.hcursor.downField("acceptCheck").focus.map { v =>
                     v.asString.map(Some(_)).getOrElse(if v.isNull then None else Some(v.noSpaces))
                   },
-                  protectedTargets = protectedTargets
+                  protectedTargets = protectedTargets,
+                  // 台账 #5608（2026-12-20）：档位三元组追加式可选（不带 = 保持原值）。
+                  gateTier = body.hcursor.get[String]("gateTier").toOption,
+                  gateSource = body.hcursor.get[String]("gateSource").toOption,
+                  gateBudgetMs = body.hcursor.get[Long]("gateBudgetMs").toOption
                 )
                 ProjectStore.load(name).flatMap {
                   case None => NotFound(Json.obj("error" -> "Project not found".asJson))
@@ -915,23 +955,53 @@ private[gateway] object ProjectsRoutes:
                             Ok(
                               Json.obj(
                                 "saved" -> true.asJson,
-                                "config" -> Json.obj(
-                                  "version" -> config.version.asJson,
-                                  "mode" -> config.mode.asJson,
-                                  "developmentLine" -> config.developmentLine.asJson,
-                                  "integrationLine" -> config.integrationLine.asJson,
-                                  "protectedTargets" -> config.protectedTargets.asJson,
-                                  "gateTier" -> config.gateTier.asJson,
-                                  "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
-                                  "mergeOnComplete" -> config.mergeOnComplete.asJson,
-                                  "policyFileMissing" -> config.policyFileMissing.asJson,
-                                  "policySearchedPaths" -> config.policySearchedPaths.asJson
-                                )
+                                "config" -> deliveryConfigJson(config)
                               )
                             )
                           )
                     }
                 }
+          }
+        }
+
+      // ── 门禁登记实测（台账 #5608 2026-12-20：约定名推导候选必须实测跑绿才登记）──
+      // POST /projects/<name>/delivery-config/verify-gate  body {tier: fast|standard|full}
+      //   → 200 {verified:bool, tier, command, durationMs, durationText, outputTail}
+      //   （verified=true = 隔离 HEAD 工作树跑绿，含实测耗时；false = 跑红/超时，含原因）
+      //   400 = 档位值域外；404 = 项目缺失；409 = 非本机项目或该档推不出候选命令。
+      //   不落任何 ref，不写 policy（登记由 PUT gateTier+gateSource=derived-verified 完成）。
+      case req @ POST -> Root / "projects" / name / "delivery-config" / "verify-gate" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap { bodyOrErr =>
+            val body = bodyOrErr.getOrElse(Json.obj())
+            val tierId = body.hcursor.get[String]("tier").toOption.map(_.trim).getOrElse("")
+            if !GateTiering.Tier.EffectiveIds.contains(tierId) then
+              BadRequest(Json.obj("error" -> "档位只能是 fast（快速门）、standard（标准门）或 full（全量门）".asJson))
+            else
+              ProjectStore.load(name).flatMap {
+                case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+                case Some(project) if !ProjectStore.isLocalDevice(project) =>
+                  Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+                case Some(project) =>
+                  IO.blocking {
+                    val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                    DeliveryQueueDriver.verifyGateCommand(ws, tierId)
+                  }.flatMap {
+                    case Left(err) => Conflict(Json.obj("error" -> err.asJson))
+                    case Right((cmd, res)) =>
+                      Ok(
+                        Json.obj(
+                          "verified" -> (res.exit == 0 && !res.timedOut).asJson,
+                          "tier" -> tierId.asJson,
+                          "command" -> cmd.asJson,
+                          "exit" -> res.exit.asJson,
+                          "durationMs" -> res.durationMs.asJson,
+                          "durationText" -> GateTiering.fmtMs(res.durationMs).asJson,
+                          "outputTail" -> res.output.take(1200).asJson
+                        )
+                      )
+                  }
+              }
           }
         }
 

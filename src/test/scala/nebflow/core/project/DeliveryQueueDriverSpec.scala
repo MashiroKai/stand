@@ -509,6 +509,53 @@ class DeliveryQueueDriverSpec extends FunSuite:
     finally deleteRecursive(repo)
   }
 
+  // ── 台账 #5608（2026-12-20）：分档执行链 —— derived-verified 登记档真正生效 ──
+
+  test("gate resolution: derived-verified 登记档按约定名推导取命令；manual acceptCheck 永远压过 derived") {
+    val (repo, _, _, _) = initRepo("""{"version":1,"mode":"B","integrationLine":"feat/base"}""")
+    try
+      Files.writeString(repo.resolve("package.json"), """{"scripts":{"lint:tools":"echo lint-ok","test:scripts":"echo test-ok"}}""", StandardCharsets.UTF_8)
+      val derived = BranchPolicy(
+        version = 1, integrationLine = "feat/base",
+        gateTier = "fast", gateSource = "derived-verified", acceptCheck = None
+      )
+      val resolved = resolveGateCommand(repo, derived)
+      assertEquals(resolved.command, Some("npm run lint:tools"), s"derived tier must drive the gate command: $resolved")
+      assert(resolved.source.startsWith("derived:fast"), resolved.source)
+
+      // manual 压过 derived：acceptCheck 在场 = 原行为（命令不变）
+      val manual = derived.copy(acceptCheck = Some("echo manual-gate"))
+      val manualRes = resolveGateCommand(repo, manual)
+      assertEquals(manualRes.command, Some("echo manual-gate"))
+      assertEquals(manualRes.source, "policy.acceptCheck")
+
+      // derived-unverified 不参与执行链：回落默认脚本 / GATE_NOT_CONFIGURED
+      val unverified = derived.copy(gateSource = "derived-unverified")
+      val unvRes = resolveGateCommand(repo, unverified)
+      assertEquals(unvRes.command, None)
+      assert(unvRes.warning.exists(_.contains("GATE_NOT_CONFIGURED")), unvRes.warning)
+
+      // tierOverride（自动分档决策的选中档）优先于登记档
+      val overrideRes = resolveGateCommand(repo, derived, Some(GateTiering.Tier.Standard))
+      assertEquals(overrideRes.command, Some("npm run test:scripts"))
+      assert(overrideRes.source.startsWith("derived:standard"), overrideRes.source)
+
+      // 门禁域外来源（缺省 manual）不带档位消费：历史 two-tier 值不触发推导
+      val legacy = BranchPolicy(version = 1, integrationLine = "feat/base", gateTier = "two-tier-format-affected-tests", gateSource = "manual")
+      assertEquals(resolveGateCommand(repo, legacy).command, None)
+    finally deleteRecursive(repo)
+  }
+
+  test("gate timing: runShell 记录真实耗时；GateResult.durationMs 端到端可读") {
+    val (repo, _, _, _) = initRepo("""{"version":1,"mode":"B","integrationLine":"feat/base"}""")
+    try
+      val res = DeliveryQueueDriver.runShell(repo, "echo gate-timing-ok", 30000L)
+      assertEquals(res.exit, 0)
+      assert(res.durationMs >= 0L, "duration must be recorded (>=0)")
+      assert(res.output.contains("gate-timing-ok"))
+    finally deleteRecursive(repo)
+  }
+
   test("driver merge-result linked worktree passes real check-delivery.py --manifest-only (explicit driver-tree SKIP)") {
     val (repo, baseSha, sourceSha, _) = initRepo(ModeBPolicy, copyCheckDelivery = true)
     try
