@@ -2800,12 +2800,19 @@ object GatewayMain extends IOApp:
                                                       )
                                                     // 出群回复桥：Bot turn 文本腿经 sendGroupBridgeReply 预授权
                                                     // 直发（限速桶沿用 FriendMessagingGuard，20/h·60/h 数值不动）。
+                                                    // group-pop-card 批：富产物腿接 sendGroupBridgeAttachments
+                                                    // （Pop 文件/图片出群 —— toolEnd 分类、done 富腿先行，
+                                                    // 飞书/微信桥同律）。
                                                     val groupBotReplyBridge = new nebflow.social.GroupBotReplyBridge(
                                                       nebflow.core.BotStore.default,
                                                       groupBotLocalDeviceId,
                                                       (groupId, body, senderBot) =>
                                                         friendService.sendGroupBridgeReply(groupId, body, senderBot),
-                                                      askBridge = Some(groupAskBridge)
+                                                      askBridge = Some(groupAskBridge),
+                                                      richReply = Some((groupId, files, senderBot) =>
+                                                        friendService
+                                                          .sendGroupBridgeAttachments(groupId, files, senderBot)
+                                                      )
                                                     )
                                                     // relay tunnel 装配（2026-09-11 常驻）：不再由 boot 期
                                                     // 的 neblinkClient 快照门住 —— 全新 home 也要有隧道

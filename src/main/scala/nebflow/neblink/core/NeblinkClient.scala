@@ -1136,8 +1136,13 @@ class NeblinkClient(
    * `origin` 的 agent 语义由调用侧（[[nebflow.neblink.social.FriendService]]，
    * `origin = Some("agent")`）**唯一**给定——本层不自作判断、不给缺省 "agent"。
    *
-   * 附件腿**不在本批**（补充卡 §6.1 一期文本）：本方法**不发** `attachments` 键
-   * ⇒ 无附件群消息的请求体与「服务端默认」逐字节同形。
+   * 附件腿（**group-pop-card 批，2026-12-20 补齐**）：`attachments` = **已上传**
+   * 的附件 id 列表（顺序 = 展示顺序），与好友腿 [[sendFriendMessage]] 同形
+   * （空列表 ⇒ 省键 ⇒ 请求体逐字节不变）。服务端契约真源 = `groups.rs`
+   * `GroupSendMessageBody.attachments`（E-A：附件经 E1 通道对**群会话 id** 暂存，
+   * 发送时按 id 绑定进消息行）；`body` 为空且带附件时服务端写占位正文
+   * （`attachment_placeholder_body`）。调用面 = [[nebflow.neblink.social.FriendService]]
+   * 的群桥富产物腿（Pop 文件/图片出群）。
    */
   def sendGroupMessage(
     groupId: String,
@@ -1150,12 +1155,16 @@ class NeblinkClient(
      * `text | ask | ask_answer`，缺省 = `text`）。`None` ⇒ 省键 ⇒ 普通消息请求体
      * 逐字节不变。出卡（`ask`）与作答行（`ask_answer`）都经白名单透传。
      */
-    kind: Option[String] = None
+    kind: Option[String] = None,
+    attachments: List[String] = Nil
   ): IO[Either[String, (Int, String)]] =
     withSession { token =>
       val fields = List(
         Some("body" -> body.asJson),
         origin.map(o => "origin" -> o.asJson),
+        // group-pop-card 批：`attachments` = attachmentId 列表，键序对齐好友腿
+        // （`origin` 之后）。空列表 ⇒ 省键（无附件群消息的请求体与改前逐字节同形）。
+        Option.when(attachments.nonEmpty)("attachments" -> attachments.asJson),
         clientMsgId.map(id => "clientMsgId" -> id.asJson),
         // 批5（作者令 2026-12-12）加性可选键：代发 bot 身份 `{id, name?}`。
         // 🔴 本列表是**出站字段白名单** —— 不加这行，身份在本层静默消失。

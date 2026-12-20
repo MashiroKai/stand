@@ -274,3 +274,21 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 
 - `mobile/icons/`：官网官方墨牌 1024 + 纸牌备选 + 白/墨 glyph SVG + 墨牌 SVG（只读源复制入库，Source of Record）。
 - 渲染：Playwright（`scripts/render-glyph.cjs`，透明底白 S）+ PIL（`scripts/gen-icons.py` v2 重写）→ Android mipmap 五密度（launcher/round/foreground）+ 背景色 #000000、iOS AppIcon 1024 无 alpha、www favicon/apple-touch-icon；`index.html` 已接图标位。证据 `mobile/evidence/m0-20261220-015800/icons-plan-a.txt`；npm test 仍 12/12。
+
+## 追加批：Pop → neblink-group 群渠道富产物腿（group-pop-card 批，2026-12-20）
+
+- Branch: `fix/group-pop-card-20261220`（worktree `.stand/worktrees/group-pop-card-20261220`，基线 `feat/base` @ `b511096e4`；未合入、未 push）
+- Task: 作者 2026-12-20 10:29–10:30 群 grp-6fdfae60「@Auto 测试一下卡片工具Pop 工具」→「完全看不到卡片」→「交给 mashiro 修一下」；文件 Pop 与图片 Pop 双缺陷（工具侧均 displayed、无 warning），同群 uicard / AskUserQuestion 正常。
+- 根因: `GroupBotReplyBridge.onAgentEvent` 无 `toolEnd` 臂 —— Pop 载荷（`___POP_JSON___` 哨兵随 ToolEnd 帧）从未被观察，`done` 只发缓冲文本；飞书/微信桥自 2026-10-08 起都有该富产物腿（FeishuBridgePlugin / WeixinIlinkBridgePlugin toolEnd→RichProduct.of→done），neblink-group 桥缺位。
+- Modified / Added Files:
+  - `src/main/scala/nebflow/social/GroupBotReplyBridge.scala`：`toolEnd` 分类臂（RichProduct.of，errored 不出群，pop multi-group APPEND 同律）+ `done` 富腿先行（媒体先行、正文殿后，失败显式日志不抑制文本）+ `interrupted`/`retryStatus` 富记忆同清；ctor 加性 `richReply`/`documentExtensions`（缺省 = 旧行为逐字）。
+  - `src/main/scala/nebflow/neblink/social/FriendService.scala`：新增 `sendGroupBridgeAttachments`（off 直拒 / 一次令牌 / 空件与单件大小本地闸 / 能力探测 fail-closed / `AttachUpload.uploadFile` 对群会话 id E1+E2×n / `attachments` 拆条 ≤9/条）。
+  - `src/main/scala/nebflow/neblink/core/NeblinkClient.scala`：`sendGroupMessage` 加性 `attachments` 键（空列表省键，服务端 `groups.rs GroupSendMessageBody.attachments` 契约既有）。
+  - `src/main/scala/nebflow/gateway/GatewayMain.scala`：装配 `richReply = Some(… sendGroupBridgeAttachments …)`。
+  - `src/test/scala/nebflow/neblink/social/GroupPopCardSpec.scala`（新增，13 用例）：桥层 8 + FriendService 层 5。
+- Verification:
+  - `sbt -batch "testOnly nebflow.neblink.social.GroupPopCardSpec nebflow.neblink.social.GroupBotBridgeSpec nebflow.neblink.social.GroupAskBridgeSpec"` → **47 passed / 0 failed**
+  - `sbt -batch scalafmtCheckAll` → 绿（修后）；本批 5 文件 `Test / scalafix --check` → 绿（全仓 `scalafixAll --check` 基线已有 200 个未过文件，非本批，见 evidence/scalafix-flagged.txt）
+- 服务端/前端零改动：E1 路由 peer 段群支（`is_member_gated`）与群消息 `attachments` 服务端既有；群端渲染 = 好友/群共用附件面（图片直显/文件卡）。
+- Evidence: `.stand/tmp/group-pop-card-20261220/evidence/`（spec-full.log / spec-rerun.log / scalafix-flagged.txt / one-test.log）
+- 全量门：未跑（许可制；定向全绿后回报「待全量门」）。
