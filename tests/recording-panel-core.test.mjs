@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import {
   formatClock, formatBytes, recordStatusView, recordMetaParts, speakerDisplayName,
   transcriptBlocks, transcriptPlainText, voiceprintRowView, voiceprintCandidates,
-  speakerLabelsOf, forwardSourceOf, progressView, engineShortName,
+  speakerLabelsOf, forwardSourceOf, progressView, engineShortName, summaryView,
 } from '../src/main/resources/web/js/recording/recordingPanelCore.js';
 
 test('formatClock：分:秒 与 时:分:秒 两档', () => {
@@ -208,4 +208,32 @@ test('engineShortName：窄栏短名只去末尾括注（不截词、宽处不�
   assert.equal(engineShortName('火山引擎'), '火山引擎');
   assert.equal(engineShortName(''), '');
   assert.equal(engineShortName('（只有括注）'), '（只有括注）'); // 去完变空 ⇒ 不吞全名
+});
+
+test('summaryView：有成稿才可切整理稿；无成稿/空白成稿强制回原文（负控）', () => {
+  const none = summaryView({ segments: [] }, 'summary');
+  assert.deepEqual(none, { hasSummary: false, active: 'original', markdown: '', atMs: 0, model: '' });
+  const blank = summaryView({ summaryMarkdown: '   \n  ', summaryStatus: 'ready' }, 'summary');
+  assert.equal(blank.hasSummary, false);
+  assert.equal(blank.active, 'original');
+  assert.equal(blank.markdown, '');
+  const rec = {
+    summaryMarkdown: '  # 纪要\n\n- 结论  ', summaryStatus: 'ready',
+    summaryAtMs: 1797295770671, summaryModel: 'small-model',
+  };
+  const view = summaryView(rec, 'summary');
+  assert.equal(view.hasSummary, true);
+  assert.equal(view.active, 'summary');
+  assert.equal(view.markdown, '# 纪要\n\n- 结论');
+  assert.equal(view.atMs, 1797295770671);
+  assert.equal(view.model, 'small-model');
+  // 用户选「原文」时即便有成稿也停留在原文
+  assert.equal(summaryView(rec, 'original').active, 'original');
+  // 脏值容错
+  const dirty = summaryView({ summaryMarkdown: 123, summaryAtMs: 'bad', summaryModel: null }, 'summary');
+  assert.equal(dirty.hasSummary, false);
+  assert.equal(dirty.active, 'original');
+  assert.equal(dirty.atMs, 0);
+  assert.equal(dirty.model, '');
+  assert.equal(summaryView(null, 'summary').active, 'original');
 });

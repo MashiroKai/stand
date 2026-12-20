@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Decoder, Json}
 import nebflow.core.wiki.TermDb
+import nebflow.llm.decision.RecordingSummarizeLeg
 import nebflow.shared.{NebflowLogger, PathUtil}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -13,6 +14,7 @@ import org.http4s.dsl.io.*
 import java.io.{BufferedInputStream, ByteArrayInputStream}
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 录音面板批 1 的 REST 面（挂 `/api` 前缀，RestApiRoutes 级联；契约文档
@@ -39,6 +41,9 @@ private[gateway] object RecordingRoutes:
   /** 交给智能体默认整理要求（示意 v2 画面 18：可改可关）。 */
   val DefaultSummarizePrompt: String =
     "请把这份会议记录整理成纪要：先列议题，再给每条的结论，最后汇总待办与需要我做的事。"
+
+  /** 「整理」在飞去重（同一录音同时只允许一次整理；失败/完成即释放）。 */
+  private val summarizing = ConcurrentHashMap.newKeySet[String]()
 
   private def errJson(status: Status, code: String, msg: String): IO[Response[IO]] =
     IO.pure(
@@ -587,6 +592,68 @@ private[gateway] object RecordingRoutes:
             }
         }
 
+      // ── 整理（#5428 小版）：只读已落盘的转写结果，一次文本模型调用；失败不动原记录 ──
+      case req @ POST -> Root / "recordings" / id / "summarize" =>
+        authenticate(ctx, req).flatMap {
+          case Left(resp) => IO.pure(resp)
+          case Right(access) =>
+            access.ownsResource("recording", id).flatMap {
+              case false => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+              case true =>
+                req.attemptAs[Json].value.map(_.toOption.getOrElse(Json.Null)).flatMap { body =>
+                  val prompt = body.hcursor
+                    .downField("prompt")
+                    .as[String]
+                    .toOption
+                    .map(_.trim)
+                    .filter(_.nonEmpty)
+                    .getOrElse(DefaultSummarizePrompt)
+                    .take(2000)
+                  RecordingStore.read(id).flatMap {
+                    case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+                    case Some(rec) if rec.status != RecordingStatus.Completed =>
+                      errJson(Status.Conflict, "TRANSCRIPT_NOT_READY", "transcription has not completed")
+                    case Some(rec) =>
+                      markdownOf(rec).flatMap { md =>
+                        if md.trim.isEmpty then
+                          errJson(Status.Conflict, "TRANSCRIPT_EMPTY", "this recording has no transcript to organize")
+                        else if !summarizing.add(id) then
+                          errJson(
+                            Status.Conflict,
+                            "SUMMARIZE_IN_PROGRESS",
+                            "a summary is already being generated for this recording"
+                          )
+                        else
+                          RecordingSummarizeLeg
+                            .summarize(ctx.sharedResources.providerRegistry, md, prompt)
+                            .guarantee(IO(summarizing.remove(id)).void)
+                            .flatMap {
+                              case Left(reason) =>
+                                errJson(Status.BadGateway, "SUMMARIZE_FAILED", reason)
+                              case Right(result) =>
+                                RecordingStore.read(id).flatMap {
+                                  case None =>
+                                    errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+                                  case Some(latest) =>
+                                    val now = System.currentTimeMillis()
+                                    val next = latest.copy(
+                                      summaryMarkdown = Some(result.markdown),
+                                      summaryStatus = Some("ready"),
+                                      summaryAtMs = Some(now),
+                                      summaryModel = Some(result.model),
+                                      updatedAtMs = now
+                                    )
+                                    RecordingStore.saveAndBroadcast(next, ctx.wsHub).flatMap { saved =>
+                                      Ok(Json.obj("ok" -> true.asJson, "recording" -> saved.asDetail))
+                                    }
+                                }
+                            }
+                      }
+                  }
+                }
+            }
+        }
+
       // ── 引擎配置域 ────────────────────────────────────────────────────────
       case req @ GET -> Root / "recording-engines" =>
         authenticate(ctx, req).flatMap {
@@ -1079,7 +1146,9 @@ private[gateway] object RecordingRoutes:
         IO.blocking(Files.deleteIfExists(target)).void.handleError(_ => ())
     val mdDelete =
       IO.blocking(Files.deleteIfExists(audioRoot.resolve(s"${rec.id}.md"))).void.handleError(_ => ())
-    audioDelete *> mdDelete
+    val summaryDelete =
+      IO.blocking(Files.deleteIfExists(audioRoot.resolve(s"${rec.id}.summary.md"))).void.handleError(_ => ())
+    audioDelete *> mdDelete *> summaryDelete
 
   /** 文稿 Markdown（改名 + 自动认人名字已应用）。 */
   private def markdownOf(rec: RecordingRecord): IO[String] =
@@ -1092,53 +1161,72 @@ private[gateway] object RecordingRoutes:
   private def exportMarkdown(ctx: RestApiCtx, access: OwnerAccess, rec: RecordingRecord): IO[Response[IO]] =
     markdownOf(rec).flatMap { md =>
       val keyName = s"${rec.id}.md"
-      val target = audioRoot.resolve(keyName)
-      val commit: IO[Either[Throwable, java.nio.file.Path]] =
+      def publish(name: String, fallbackKey: String, content: String): IO[Either[Throwable, java.nio.file.Path]] =
+        val fileTarget = audioRoot.resolve(name)
         IO.blocking(Files.createDirectories(audioRoot)) *>
-          IO.blocking(Files.deleteIfExists(target)).attempt *>
+          IO.blocking(Files.deleteIfExists(fileTarget)).attempt *>
           // 已存在的同名导出件删除后重提交（AttachmentCommitService 拒绝覆盖既有目标）。
           Resource
-            .use(IO.blocking(new ByteArrayInputStream(md.getBytes("UTF-8")))) { in =>
+            .use(IO.blocking(new ByteArrayInputStream(content.getBytes("UTF-8")))) { in =>
               AttachmentCommitService
                 .at(audioRoot)
                 .commit(
                   access,
-                  ResourceKey.from(keyName).fold(_ => ResourceKey.from(s"f_${rec.id}").toOption.get, identity),
-                  s"$AudioScope/$keyName",
+                  ResourceKey.from(name).fold(_ => ResourceKey.from(fallbackKey).toOption.get, identity),
+                  s"$AudioScope/$name",
                   in
                 )
             }
             .attempt
+      val commit: IO[Either[Throwable, java.nio.file.Path]] = publish(keyName, s"f_${rec.id}", md)
       commit.flatMap {
         case Left(err) =>
           errJson(Status.InternalServerError, "EXPORT_IO_ERROR", s"failed to publish markdown: ${err.getMessage}")
         case Right(_) =>
-          val terms: IO[List[Json]] = rec.projectId match
-            case None => IO.pure(Nil)
-            case Some(proj) =>
-              TermDb.current
-                .terms(project = Some(proj), limit = 100)
-                .map(res =>
-                  res.terms.map(t => Json.obj("name" -> t.name.asJson, "summary" -> t.definition.take(160).asJson))
-                )
-                .handleError(_ => Nil)
-          terms.flatMap { termJson =>
-            val durationLabel = rec.durationS.map(d => s"${math.round(d / 60.0)} 分钟").getOrElse("")
-            Ok(
-              Json.obj(
-                "ok" -> true.asJson,
-                "markdownPath" -> s"$AudioScope/$keyName".asJson,
-                "markdown" -> md.asJson,
-                "suggestedPrompt" -> DefaultSummarizePrompt.asJson,
-                "promptConfigurable" -> true.asJson,
-                "terms" -> termJson.asJson,
-                "fileCard" -> Json.obj(
-                  "name" -> s"${rec.title}.md".asJson,
-                  "durationLabel" -> durationLabel.asJson,
-                  "speakers" -> rec.speakerLabels.size.asJson
-                )
+          val summaryName = s"${rec.id}.summary.md"
+          val summaryMd = rec.summaryMarkdown.map(_.trim).filter(_.nonEmpty)
+          val summaryCommit: IO[Either[Throwable, Option[String]]] = summaryMd match
+            case None => IO.pure(Right(None))
+            case Some(content) =>
+              publish(summaryName, s"f_${rec.id}_summary", content)
+                .map(_.map(_ => Some(s"$AudioScope/$summaryName")))
+          summaryCommit.flatMap {
+            case Left(err) =>
+              errJson(
+                Status.InternalServerError,
+                "EXPORT_IO_ERROR",
+                s"failed to publish summary markdown: ${err.getMessage}"
               )
-            )
+            case Right(summaryPathOpt) =>
+              val terms: IO[List[Json]] = rec.projectId match
+                case None => IO.pure(Nil)
+                case Some(proj) =>
+                  TermDb.current
+                    .terms(project = Some(proj), limit = 100)
+                    .map(res =>
+                      res.terms.map(t => Json.obj("name" -> t.name.asJson, "summary" -> t.definition.take(160).asJson))
+                    )
+                    .handleError(_ => Nil)
+              terms.flatMap { termJson =>
+                val durationLabel = rec.durationS.map(d => s"${math.round(d / 60.0)} 分钟").getOrElse("")
+                Ok(
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "markdownPath" -> s"$AudioScope/$keyName".asJson,
+                    "markdown" -> md.asJson,
+                    "summaryMarkdownPath" -> summaryPathOpt.map(Json.fromString).getOrElse(Json.Null),
+                    "summaryMarkdown" -> summaryMd.map(Json.fromString).getOrElse(Json.Null),
+                    "suggestedPrompt" -> DefaultSummarizePrompt.asJson,
+                    "promptConfigurable" -> true.asJson,
+                    "terms" -> termJson.asJson,
+                    "fileCard" -> Json.obj(
+                      "name" -> s"${rec.title}.md".asJson,
+                      "durationLabel" -> durationLabel.asJson,
+                      "speakers" -> rec.speakerLabels.size.asJson
+                    )
+                  )
+                )
+              }
           }
       }
     }

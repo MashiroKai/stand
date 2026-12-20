@@ -288,3 +288,23 @@ export function progressView(summary) {
     etaLabel: st.etaS ? formatClock(st.etaS) : '',
   };
 }
+
+/**
+ * 「整理」成稿的视图面：有无成稿、原文/成稿哪个可见（空白成稿不算有）、时间与模型。
+ * 成稿与原文并存：`segments` 永不改写，切换只影响视图。
+ * @param {any} detail 录音详情
+ * @param {string} [view] 用户选择的视图（'original' | 'summary'）
+ * @returns {{hasSummary: boolean, active: string, markdown: string, atMs: number, model: string}}
+ */
+export function summaryView(detail, view) {
+  const markdown = typeof detail?.summaryMarkdown === 'string' ? detail.summaryMarkdown.trim() : '';
+  const hasSummary = markdown.length > 0;
+  const active = view === 'summary' && hasSummary ? 'summary' : 'original';
+  return {
+    hasSummary,
+    active,
+    markdown,
+    atMs: nonNeg(detail?.summaryAtMs),
+    model: String(detail?.summaryModel || ''),
+  };
+}

@@ -709,6 +709,421 @@ async function mobilePass(browser, colorScheme, tag) {
   await s.close();
 }
 
+const SUMMARY_MD = '# 会议纪要\n\n- **结论**：方案已确认，按原计划推进。';
+
+function summaryApiFixture() {
+  const detail = { ...DETAIL, segments: SEGMENTS, summaryMarkdown: null, summaryStatus: null, summaryAtMs: null, summaryModel: null };
+  const summarizeStub = { body: { ok: true, recording: null } };
+  const applySummary = () => {
+    const next = {
+      ...detail,
+      summaryMarkdown: SUMMARY_MD,
+      summaryStatus: 'ready',
+      summaryAtMs: 1797295771000,
+      summaryModel: 'stub-small',
+    };
+    Object.assign(detail, next);
+    summarizeStub.status = 200;
+    summarizeStub.body = { ok: true, recording: next };
+    return next;
+  };
+  const api = {
+    ...API,
+    '/api/recordings/rec-8eff4aea': { body: { ok: true, recording: detail } },
+    '/api/recordings/rec-8eff4aea/summarize': summarizeStub,
+  };
+  return { api, detail, summarizeStub, applySummary };
+}
+
+function summaryGeom(page) {
+  return page.evaluate(() => {
+    const p = document.querySelector('.mobile-page[data-page="recording-detail"]');
+    const bar = p?.querySelector('.rm-summary-row');
+    const btns = bar ? [...bar.querySelectorAll('button')] : [];
+    const vw = window.innerWidth;
+    const rect = (el) => {
+      const r = el.getBoundingClientRect();
+      return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height };
+    };
+    const rects = btns.map(rect);
+    const overlaps = [];
+    for (let i = 0; i < rects.length; i += 1) {
+      for (let j = i + 1; j < rects.length; j += 1) {
+        const a = rects[i];
+        const b = rects[j];
+        if (a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5) overlaps.push([i, j]);
+      }
+    }
+    const clips = btns.map((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1);
+    const cap = p?.closest('.mobile-page')?.querySelector('.mobile-panel-capsule')
+      || document.querySelector('.mobile-panel-capsule');
+    const capR = cap ? rect(cap) : null;
+    const fab = p?.closest('.mobile-page')?.querySelector('.rm-fab-primary');
+    const fabR = fab && !fab.hidden ? rect(fab) : null;
+    const hits = (r, x) => !!x && r.l < x.r - 0.5 && x.l < r.r - 0.5 && r.t < x.b - 0.5 && x.t < r.b - 0.5;
+    return {
+      vw,
+      labels: btns.map((b) => b.textContent.trim()),
+      rects,
+      overlaps,
+      clips,
+      btnOut: rects.some((r) => r.l < 8 || r.r > vw - 8),
+      overCapsule: capR ? rects.some((r) => hits(r, capR)) : false,
+      overFab: fabR ? rects.some((r) => hits(r, fabR)) : false,
+      capText: cap ? cap.textContent.trim() : '',
+      capH: capR ? Math.round(capR.h) : 0,
+      docScrollW: document.documentElement.scrollWidth,
+      pageScrollW: p ? p.scrollWidth : 0,
+    };
+  });
+}
+
+function activeToggleStyle(page) {
+  return page.evaluate(() => {
+    const p = document.querySelector('.mobile-page[data-page="recording-detail"]');
+    const active = p?.querySelector('.rm-summary-row button[aria-pressed="true"]');
+    const inactive = p?.querySelector('.rm-summary-row button[aria-pressed="false"]');
+    if (!active || !inactive) return null;
+    const ca = getComputedStyle(active);
+    const ci = getComputedStyle(inactive);
+    return {
+      activeText: active.textContent.trim(),
+      activeClass: active.className,
+      inactiveClass: inactive.className,
+      activeBg: ca.backgroundColor,
+      activeColor: ca.color,
+      activeShadow: ca.boxShadow,
+      inactiveBg: ci.backgroundColor,
+      inactiveColor: ci.color,
+      inactiveShadow: ci.boxShadow,
+    };
+  });
+}
+
+/** 手机端「整理」小版：390 与 320 宽都要过（次按钮不贴线/不穿字/不重叠/不挤标题胶囊）。 */
+async function mobileSummaryPass(browser, width, tag) {
+  const { api, detail, summarizeStub, applySummary } = summaryApiFixture();
+  const s = await createSession(browser, {
+    width, height: width <= 320 ? 700 : 844, isMobile: true, hasTouch: true, colorScheme: 'dark', apiStubs: api,
+  });
+  const calls = [];
+  s.page.on('request', (req) => {
+    const u = new URL(req.url());
+    if (u.pathname === '/api/recordings/rec-8eff4aea/summarize') calls.push({ method: req.method(), body: req.postData() || '' });
+  });
+  const openDetail = async () => {
+    await s.page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
+    await settle(s.page, 350);
+    await s.page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="recordings"]').click();
+    await settle(s.page, 550);
+    await s.page.locator('.mobile-page[data-page="recordings"] [data-rm-open="rec-8eff4aea"]').click();
+    await settle(s.page, 650);
+  };
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 800);
+  await openDetail();
+
+  const before = await summaryGeom(s.page);
+  ok(`mobile-summary/${tag} 无成稿时只有「整理」次按钮且几何安全`,
+    JSON.stringify(before.labels) === JSON.stringify(['整理']) && before.overlaps.length === 0
+    && before.clips.every((c) => !c) && !before.btnOut && !before.overCapsule && !before.overFab
+    && before.docScrollW <= width && before.pageScrollW <= width + 1
+    && before.capText.includes('上线验证') && before.capH > 0,
+    JSON.stringify(before));
+  ok(`mobile-summary/${tag} 初始原文逐句可见（负控基线）`,
+    await s.page.locator('.mobile-page[data-page="recording-detail"] .rm-seg').count() === 3);
+  await shot(s.page, `recording-mobile-summary-before-${width}-${tag}`);
+
+  applySummary();
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-act="summarize"]').click();
+  await settle(s.page, 650);
+  const after = await summaryGeom(s.page);
+  const sumActive = await activeToggleStyle(s.page);
+  const summary = await s.page.evaluate(() => {
+    const body = document.querySelector('.mobile-page[data-page="recording-detail"] [data-rm-summary]');
+    return {
+      present: !!body,
+      text: body?.innerText?.replace(/\s+/g, ' ').trim() || '',
+      html: body?.innerHTML || '',
+      segs: document.querySelectorAll('.mobile-page[data-page="recording-detail"] .rm-seg').length,
+    };
+  });
+  ok(`mobile-summary/${tag} 点「整理」→ 调一次接口并切到整理稿（三段切换钮几何安全）`,
+    calls.length === 1 && calls[0].method === 'POST'
+    && JSON.stringify(after.labels) === JSON.stringify(['原文', '整理稿', '重新整理'])
+    && after.overlaps.length === 0 && after.clips.every((c) => !c) && !after.btnOut
+    && !after.overCapsule && !after.overFab
+    && after.docScrollW <= width && after.pageScrollW <= width + 1
+    && after.capText.includes('上线验证'),
+    JSON.stringify({ calls, after }));
+  ok(`mobile-summary/${tag} 成稿渲染出来且原文分段未被改写/未显示`,
+    summary.present && summary.text.includes('方案已确认') && /<strong>/i.test(summary.html) && summary.segs === 0,
+    JSON.stringify({ summary: { ...summary, html: summary.html.slice(0, 120) } }));
+  ok(`mobile-summary/${tag} 成稿后原记录 segments 仍在（原文与成稿并存）`,
+    Array.isArray(detail.segments) && detail.segments.length === 3 && String(detail.segments[0].text).includes('第一段第一句话'),
+    JSON.stringify(detail.segments));
+  await shot(s.page, `recording-mobile-summary-after-${width}-${tag}`);
+
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-view="original"]').click();
+  await settle(s.page, 300);
+  ok(`mobile-summary/${tag} 切回原文：逐句复习 + 视角按钮态正确`,
+    await s.page.locator('.mobile-page[data-page="recording-detail"] .rm-seg').count() === 3
+    && await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-view="original"]').getAttribute('aria-pressed') === 'true'
+    && await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-summary]').count() === 0);
+  const origActive = await activeToggleStyle(s.page);
+  ok(`mobile-summary/${tag} 原文与整理稿选中态同源（同一胶囊填充，未选中同一弱化态）`,
+    !!sumActive && !!origActive
+    && sumActive.activeText === '整理稿' && origActive.activeText === '原文'
+    && origActive.activeBg === sumActive.activeBg && origActive.activeColor === sumActive.activeColor
+    && origActive.activeShadow === sumActive.activeShadow
+    && origActive.activeClass === sumActive.activeClass && origActive.inactiveClass === sumActive.inactiveClass
+    && origActive.activeBg !== origActive.inactiveBg && origActive.activeColor !== origActive.inactiveColor
+    && origActive.inactiveBg === sumActive.inactiveBg && origActive.inactiveColor === sumActive.inactiveColor,
+    JSON.stringify({ sumActive, origActive }));
+  await shot(s.page, `recording-mobile-summary-original-${width}-${tag}`);
+
+  // 失败负控：模型失败 → 明确错误提示，原转写仍在，成稿不被清空/覆盖。
+  summarizeStub.status = 502;
+  summarizeStub.body = { ok: false, code: 'SUMMARIZE_FAILED', error: '模型不可用' };
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-act="summarize"]').click();
+  await settle(s.page, 500);
+  const failed = await s.page.evaluate(() => {
+    const p = document.querySelector('.mobile-page[data-page="recording-detail"]');
+    return {
+      err: p?.querySelector('[role="alert"]')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+      segs: p?.querySelectorAll('.rm-seg').length || 0,
+      toggle: !!p?.querySelector('[data-rm-view="summary"]'),
+    };
+  });
+  ok(`mobile-summary/${tag} 失败负控：显示错误码与原因、原文仍在、成稿入口保留`,
+    failed.err.includes('SUMMARIZE_FAILED') && failed.err.includes('模型不可用')
+    && failed.segs === 3 && failed.toggle, JSON.stringify(failed));
+  await shot(s.page, `recording-mobile-summary-failed-${width}-${tag}`);
+
+  // 刷新后成稿仍在（后端已持久化，GET 详情回带 summary 字段）。
+  summarizeStub.status = 200;
+  summarizeStub.body = { ok: true, recording: detail };
+  await s.page.reload({ waitUntil: 'domcontentloaded' });
+  await settle(s.page, 1400);
+  await openDetail();
+  const persisted = await summaryGeom(s.page);
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-view="summary"]').click();
+  await settle(s.page, 300);
+  const persistedText = await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-summary]').innerText().catch(() => '');
+  ok(`mobile-summary/${tag} 刷新后成稿仍在且可切回整理稿`,
+    JSON.stringify(persisted.labels) === JSON.stringify(['原文', '整理稿', '重新整理'])
+    && persistedText.includes('方案已确认'), JSON.stringify({ labels: persisted.labels, persistedText }));
+  ok(`mobile-summary/${tag} 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await s.close();
+}
+
+/** 带延迟的整理桩（覆盖夹具即时桩）：用于断言进行中反馈与重复点击只发一次请求。 */
+function delayedSummarizeRoute(page, delayMs, getNext) {
+  const reqs = [];
+  page.route('**/api/recordings/rec-8eff4aea/summarize', async (route) => {
+    reqs.push({ method: route.request().method(), body: route.request().postData() || '' });
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ ok: true, recording: getNext() }),
+    });
+  });
+  return reqs;
+}
+
+/** 手机端进行中状态：按钮禁用 + 「整理中…」+ 重复点击只发一次请求（整理与重新整理都覆盖）。 */
+async function mobileSummaryBusyPass(browser, width, tag) {
+  const { api, applySummary } = summaryApiFixture();
+  const s = await createSession(browser, {
+    width, height: width <= 320 ? 700 : 844, isMobile: true, hasTouch: true, colorScheme: 'dark', apiStubs: api,
+  });
+  const nextRef = { rec: null };
+  const reqs = delayedSummarizeRoute(s.page, 900, () => nextRef.rec);
+  const openDetail = async () => {
+    await s.page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
+    await settle(s.page, 350);
+    await s.page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="recordings"]').click();
+    await settle(s.page, 550);
+    await s.page.locator('.mobile-page[data-page="recordings"] [data-rm-open="rec-8eff4aea"]').click();
+    await settle(s.page, 650);
+  };
+  const busySnap = () => s.page.evaluate(() => {
+    const p = document.querySelector('.mobile-page[data-page="recording-detail"]');
+    const b = p?.querySelector('.rm-summary-row [data-rm-act="summarize"]');
+    const btns = [...(p?.querySelectorAll('.rm-summary-row button') || [])];
+    const r = b?.getBoundingClientRect();
+    return {
+      labels: btns.map((x) => x.textContent.trim()),
+      disabled: !!b?.disabled,
+      segs: p?.querySelectorAll('.rm-seg').length || 0,
+      summary: !!p?.querySelector('[data-rm-summary]'),
+      clip: b ? (b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1) : false,
+      inView: !!r && r.left >= 8 && r.right <= window.innerWidth - 8,
+      vw: window.innerWidth,
+      scrollW: document.documentElement.scrollWidth,
+    };
+  });
+  const dupClicks = () => s.page.evaluate(() => {
+    const p = document.querySelector('.mobile-page[data-page="recording-detail"]');
+    const b = p?.querySelector('.rm-summary-row [data-rm-act="summarize"]');
+    b?.click(); b?.click();
+    p?.querySelector('.rm-summary-row')?.click();
+  });
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 800);
+  await openDetail();
+
+  nextRef.rec = applySummary();
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-act="summarize"]').click();
+  await settle(s.page, 150);
+  const busy1 = await busySnap();
+  await dupClicks();
+  await settle(s.page, 250);
+  const reqsDuring1 = reqs.length;
+  ok(`mobile-busy/${tag} w${width} 点「整理」→ 按钮禁用 + 「整理中…」且重复点击不重发`,
+    JSON.stringify(busy1.labels) === JSON.stringify(['整理中…']) && busy1.disabled && busy1.segs === 3
+    && !busy1.summary && !busy1.clip && busy1.inView && busy1.scrollW <= width && reqsDuring1 === 1,
+    JSON.stringify({ busy1, reqsDuring1 }));
+  await shot(s.page, `recording-mobile-summary-busy-${width}-${tag}`);
+  await settle(s.page, 900);
+  const done1 = await busySnap();
+  ok(`mobile-busy/${tag} w${width} 整理返回后出成稿且全程只发一次请求`,
+    JSON.stringify(done1.labels) === JSON.stringify(['原文', '整理稿', '重新整理']) && done1.summary
+    && !done1.disabled && reqs.length === 1, JSON.stringify({ done1, reqs: reqs.length }));
+
+  // 重新整理（成稿已在）：同样禁用 + 整理中… + 不重发；成稿正文在进行中保持可见。
+  await s.page.locator('.mobile-page[data-page="recording-detail"] [data-rm-act="summarize"]').click();
+  await settle(s.page, 150);
+  const busy2 = await busySnap();
+  await dupClicks();
+  await settle(s.page, 250);
+  const reqsDuring2 = reqs.length;
+  ok(`mobile-busy/${tag} w${width} 点「重新整理」→ 按钮禁用 + 「整理中…」、成稿不被清空、不重发`,
+    JSON.stringify(busy2.labels) === JSON.stringify(['原文', '整理稿', '整理中…']) && busy2.disabled
+    && busy2.summary && !busy2.segs && !busy2.clip && busy2.inView && busy2.scrollW <= width
+    && reqsDuring2 === 2, JSON.stringify({ busy2, reqsDuring2 }));
+  await settle(s.page, 900);
+  const done2 = await busySnap();
+  ok(`mobile-busy/${tag} w${width} 重新整理返回后恢复三段切换钮且只多发一次请求`,
+    JSON.stringify(done2.labels) === JSON.stringify(['原文', '整理稿', '重新整理']) && done2.summary
+    && !done2.disabled && reqs.length === 2, JSON.stringify({ done2, reqs: reqs.length }));
+  ok(`mobile-busy/${tag} w${width} 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await s.close();
+}
+
+/** 桌面端「整理」小版：入口/切换/负控与手机同源。 */
+async function desktopSummaryPass(browser, tag) {
+  const { api, summarizeStub, applySummary } = summaryApiFixture();
+  const s = await createSession(browser, { width: 1440, height: 900, colorScheme: 'dark', apiStubs: api });
+  const calls = [];
+  s.page.on('request', (req) => {
+    const u = new URL(req.url());
+    if (u.pathname === '/api/recordings/rec-8eff4aea/summarize') calls.push({ method: req.method() });
+  });
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 700);
+  await openRecordingsPanel(s, `summary-desktop/${tag}`);
+  await s.page.locator('[data-recording-open="rec-8eff4aea"]').click();
+  await settle(s.page, 700);
+  const before = await s.page.evaluate(() => {
+    const pane = document.getElementById('recording-doc');
+    return {
+      labels: [...(pane?.querySelectorAll('.recording-doc-summary-row button') || [])].map((b) => b.textContent.trim()),
+      tools: [...(pane?.querySelectorAll('.recording-doc-tool') || [])].map((b) => b.getAttribute('data-recording-act')),
+      segs: pane?.querySelectorAll('.recording-doc-seg').length || 0,
+    };
+  });
+  ok(`desktop-summary/${tag} 入口在正文流内且不改右上工具胶囊`,
+    JSON.stringify(before.labels) === JSON.stringify(['整理']) && before.segs === 3
+    && JSON.stringify(before.tools) === JSON.stringify(['voiceprints', 'terms', 'export']),
+    JSON.stringify(before));
+  applySummary();
+  await s.page.locator('[data-recording-act="summarize"]').click();
+  await settle(s.page, 650);
+  const after = await s.page.evaluate(() => {
+    const pane = document.getElementById('recording-doc');
+    return {
+      labels: [...(pane?.querySelectorAll('.recording-doc-summary-row button') || [])].map((b) => b.textContent.trim()),
+      summaryText: pane?.querySelector('.recording-doc-summary')?.innerText?.replace(/\s+/g, ' ').trim() || '',
+      summaryHtml: pane?.querySelector('.recording-doc-summary')?.innerHTML || '',
+      segs: pane?.querySelectorAll('.recording-doc-seg').length || 0,
+    };
+  });
+  ok(`desktop-summary/${tag} 点「整理」出成稿并切到整理稿（三段切换钮）`,
+    calls.length === 1 && JSON.stringify(after.labels) === JSON.stringify(['原文', '整理稿', '重新整理'])
+    && after.summaryText.includes('方案已确认') && /<strong>/i.test(after.summaryHtml) && after.segs === 0,
+    JSON.stringify({ calls, after: { ...after, summaryHtml: after.summaryHtml.slice(0, 120) } }));
+  await shot(s.page, `recording-desktop-summary-after-${tag}`);
+  await s.page.locator('[data-rec-view="original"]').click();
+  await settle(s.page, 250);
+  ok(`desktop-summary/${tag} 切回原文逐句仍在`,
+    await s.page.locator('#recording-doc .recording-doc-seg').count() === 3
+    && await s.page.locator('#recording-doc .recording-doc-summary').count() === 0);
+  summarizeStub.status = 502;
+  summarizeStub.body = { ok: false, code: 'SUMMARIZE_FAILED', error: '模型不可用' };
+  await s.page.locator('[data-recording-act="summarize"]').click();
+  await settle(s.page, 500);
+  const failed = await s.page.evaluate(() => {
+    const pane = document.getElementById('recording-doc');
+    return {
+      alert: pane?.querySelector('[role="alert"]')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+      segs: pane?.querySelectorAll('.recording-doc-seg').length || 0,
+    };
+  });
+  ok(`desktop-summary/${tag} 失败负控：报错且原转写不动`,
+    failed.alert.includes('SUMMARIZE_FAILED') && failed.alert.includes('模型不可用') && failed.segs === 3,
+    JSON.stringify(failed));
+  ok(`desktop-summary/${tag} 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await s.close();
+}
+
+/** 桌面端进行中状态：按钮禁用 + 「整理中…」+ 重复点击只发一次请求；不进右上工具栏胶囊。 */
+async function desktopSummaryBusyPass(browser, tag) {
+  const { api, applySummary } = summaryApiFixture();
+  const s = await createSession(browser, { width: 1440, height: 900, colorScheme: 'dark', apiStubs: api });
+  const nextRef = { rec: null };
+  const reqs = delayedSummarizeRoute(s.page, 900, () => nextRef.rec);
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 700);
+  await openRecordingsPanel(s, `summary-desktop-busy/${tag}`);
+  await s.page.locator('[data-recording-open="rec-8eff4aea"]').click();
+  await settle(s.page, 700);
+  const snap = () => s.page.evaluate(() => {
+    const pane = document.getElementById('recording-doc');
+    const b = pane?.querySelector('.recording-doc-summary-row [data-recording-act="summarize"]');
+    return {
+      labels: [...(pane?.querySelectorAll('.recording-doc-summary-row button') || [])].map((x) => x.textContent.trim()),
+      disabled: !!b?.disabled,
+      segs: pane?.querySelectorAll('.recording-doc-seg').length || 0,
+      summaryText: pane?.querySelector('.recording-doc-summary')?.innerText?.replace(/\s+/g, ' ').trim() || '',
+      tools: [...(pane?.querySelectorAll('.recording-doc-tool') || [])].map((x) => x.getAttribute('data-recording-act')),
+    };
+  });
+  nextRef.rec = applySummary();
+  await s.page.locator('[data-recording-act="summarize"]').click();
+  await settle(s.page, 150);
+  const busy = await snap();
+  await s.page.evaluate(() => {
+    const b = document.querySelector('.recording-doc-summary-row [data-recording-act="summarize"]');
+    b?.click(); b?.click();
+    document.querySelector('.recording-doc-summary-row')?.click();
+  });
+  await settle(s.page, 250);
+  const reqsDuring = reqs.length;
+  ok(`desktop-busy/${tag} 点「整理」→ 按钮禁用 + 「整理中…」、重复点击不重发、右上工具胶囊不变`,
+    JSON.stringify(busy.labels) === JSON.stringify(['整理中…']) && busy.disabled && busy.segs === 3
+    && !busy.summaryText && JSON.stringify(busy.tools) === JSON.stringify(['voiceprints', 'terms', 'export'])
+    && reqsDuring === 1, JSON.stringify({ busy, reqsDuring }));
+  await settle(s.page, 900);
+  const done = await snap();
+  ok(`desktop-busy/${tag} 整理返回后出成稿且全程只发一次请求`,
+    JSON.stringify(done.labels) === JSON.stringify(['原文', '整理稿', '重新整理'])
+    && done.summaryText.includes('方案已确认') && !done.disabled && reqs.length === 1,
+    JSON.stringify({ done, reqs: reqs.length }));
+  ok(`desktop-busy/${tag} 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await s.close();
+}
+
 const pw = loadPlaywright();
 const { browser } = await launchBrowser(pw.mod);
 try {
@@ -721,6 +1136,12 @@ try {
   await autoStopPass(browser, 'dark');
   await mobilePass(browser, 'dark', 'dark');
   await mobilePass(browser, 'light', 'light');
+  await mobileSummaryPass(browser, 390, 'dark');
+  await mobileSummaryPass(browser, 320, 'dark');
+  await mobileSummaryBusyPass(browser, 390, 'dark');
+  await mobileSummaryBusyPass(browser, 320, 'dark');
+  await desktopSummaryPass(browser, 'dark');
+  await desktopSummaryBusyPass(browser, 'dark');
   console.log(`\nrecording-panel-ui: ${checks} PASS`);
 } finally {
   await browser.close();
