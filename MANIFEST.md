@@ -1,3 +1,22 @@
+# Worktree Manifest — NebLink 文件传输提速与双腿速率死线（台账 #5663，2026-12-20）
+
+- Branch: `feat/neblink-transfer-speed-20261220`（worktree `.stand/worktrees/neblink-transfer-speed-20261220`，基线 `feat/base` @ `3c3ad4e36`；**未合入、未 push、未 tag、未改 VERSION、未碰 ：6138 与 sidecar**——主检出为共享检出，本批不并 `feat/base`，合入由调度方裁定）
+- Task: 台账 #5663——作者 2026-12-20 21:25「能不能把传输提高一点」+ 21:39 飞书补充「上传附件一直上传不上去」（指定为本批第一优先复现目标）。
+- 取证（附件上传失败直接原因）：网页控制台会话给引擎侧文件铸票 `POST /api/nf-ticket` 被拒 `not-found`（判据 `NfFilePolicy.scala:564-572` `nfFileVerdict` exists/isRegularFile；拒绝日志 `NfFileRoutes.scala:931`）。当晚 daemon.out 21:05–21:33 共 8+ 次被拒：`uploads/pickups/<hash>/…`（PointerPickup 7 天 TTL 清扫，`PointerPickup.scala:26-35`；pickups 目录已空、被引文件日期 12-02）、已删 vault 文档、png 路径变体。**上传腿（/api/uploads/*）当晚零请求 = 失败发生在取件/铸票阶段，文件已不存在，引擎拒绝行为正确**；控制台对该面无「从设备重取指针」腿（设计上指针可重取，`PointerPickup.scala:23-24`）——修复方向 = 控制台提示语义/指针重取（前端批，本批不动）。
+- 根因（「传输通道被打死」，两条确定性缺陷，均在 xfer 分块腿）：
+  1. relay 回落腿不传超时 → 吃 `DefaultRelayTimeout = 10 SECONDS`（`PeerModels.scala:29-30`）——4 MiB 块经中继 = 确定性超时死亡（`RemoteExecutor.scala` 改前 relayExec 无 timeout 形参）；
+  2. 速率盲死线：p2p 死线按 0L（假设 24 KiB/s）派生 ⇒ 4 MiB 恒 60s 上限（`AttachContract.scala:53,90,154`）——慢链路（<69.9 KB/s）单块必撞死线，整块重发一次再失败。
+- 改动（本批 5 文件）：
+  1. `DeviceXferService.scala`：对端实测速率记忆 `peerRates`（EWMA，保守方向 `XferRate.nextRate = max(MinRate,(prev+sample)/2)`）+ `effectiveChunkFor`——缺省 `chunkSize=0`（`AutoChunkSize`）按对端速率反解 `AttachContract.adaptiveChunkSize`（24 KiB/s→512 KiB、86 KB/s→1.875 MiB、快链路收敛 4 MiB 上限；显式正值逐字照旧）；push/pull 每成功块采进速率记忆（失败块不采）；`XferTransport.putChunk/getChunk` 加 `rateBytesPerSec` 形参；
+  2. `RemoteExecutor.scala`：`xferDispatch` 双腿死线按速率派生——p2p = `p2pDeadline(chunkBytes, rate)`（:1298）、**relay 回落腿改传 `relayDeadline(chunkBytes, rate)`（:1324，修 10s 死亡缺陷）**；`xferPutChunk`/`xferGetChunk` 透传（:1369,:1401）；
+  3. 测试：新增 `DeviceXferRateSpec`（8 例：采样解析 / EWMA / 各速率档单块死线双腿窗口性质 / 旧形态缺陷钉 / 自环端到端 512 KiB 首传与快样本收敛 4 MiB / 显式块长逐字 / pull 腿生效）；`DeviceXferServiceSpec`、`DeviceFileTransferAutoBackgroundSpec` 桩签名同步 + 首件断言诚实化（自适应后首件 512 KiB，意图 = 部分字节如实上报）+ 两个延迟敏感夹具的完成通知等待死线 15s→45s（自适应后 40 块×400ms≈16s、16 块×1500ms≈24s，超出旧 4 MiB 定块时代的夹具隐含假设；早转后台判定断言不变）。
+- 测试（定向 sbt，4 套件 **50/50 绿**）：`DeviceXferRateSpec` 8、`DeviceXferServiceSpec` 23、`DeviceFileTransferToolSpec` 9、`DeviceFileTransferAutoBackgroundSpec` 10。首轮 48/50（两红 = 上述夹具时序，非产品回归），修后全绿复跑确认。openspec/specs 无 xfer 相关规格，无规格面触碰。
+- 提速的诚实边界：物理链路（tailnet DERP ~86 KB/s）是硬上限，协议层提不了速；本批消除确定性死亡与整块重发浪费，快链路行为不变。
+- 红线遵守：主检出只读；未 merge、未 push、未 tag、未改 VERSION、未重启生产实例、未碰 :6138/sidecar；:6138 实机复现未做（红线）。证据：`D:\stand\stand\.stand\tmp\neblink-transfer-speed-20261220\evidence\test-final.log`。
+- 待定项（本批未做，列给后续批）：控制台附件面「指针重取/提示语义」（前端）；接收端乱序写协议升级（真并发窗口，现接收端强制顺序追加 `FileTransferAction.chunkedPut`）；push 多件并行；browse/capture 腿同族速率盲死线（`RemoteExecutor.scala:1217,:1247` 仍传 0L）未动；旧观测 72–191s 块未超时机制未证实。
+
+---
+
 # Worktree Manifest — 合入列车 20261220c：十支成员批量并入 feat/base（#4706 续派）
 
 （本节为本批记录；下节起为更早批次记录。）
