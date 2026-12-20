@@ -312,12 +312,59 @@ class MediaSocialSpec extends CatsEffectSuite:
       list2 <- get(someFs, "/media?scope=friend&id=friend-1&limit=100")
       list2Json <- bodyJson(list2)
       items2 = list2Json.hcursor.downField("items").as[List[io.circe.Json]].toOption.get
-      _ = assertEquals(
-        items2.map(_.hcursor.get[String]("msg_key").toOption.get).toSet,
-        Set("social:friend-1:13", "social:friend-1:11")
-      )
+      // 上滑循环修复批（2026-12-20）：逐外观位断言行数，不再用 toSet（toSet 会把
+      // 「同 msg_key 两行不同 itemId」的换键重复掩掉）。
+      _ = assertEquals(items2.count(_.hcursor.get[String]("msg_key").toOption.contains("social:friend-1:13")), 1)
+      _ = assertEquals(items2.count(_.hcursor.get[String]("msg_key").toOption.contains("social:friend-1:11")), 1)
       goneAgain <- get(someFs, s"/media/$goneId")
       _ = assertEquals(goneAgain.status, Status.Gone, "missing terminal stays 410 without upstream")
+    yield ()
+
+  test("indexSocialConversation self-heals the psha→real key transition: one row per appearance after the mirror lands"):
+    // 上滑循环修复批（2026-12-20）根因回归：未镜像附件（sha 未知）先以 psha 占位行
+    // 入列（state=ready）；查看后镜像落盘、重扫以真实 sha 重键 —— 旧行不删则
+    // /api/media 同图两行（不同 itemId），查看器上滑即见同一张图重复出现。
+    val root = PathUtil.dataRoot
+    val lateBytes = pngBytes(7)
+    val store = new SocialHistoryStore(() => root)
+    val r = store
+      .upsertMessages(
+        "friend-2",
+        "friend",
+        "u-peer",
+        "Peer",
+        List(msg(41L, 1766000041L, List(att("att-late", "late.png", "", "ready")))),
+        Map.empty
+      )
+      .unsafeRunSync()
+    assert(r.isRight, s"seed friend-2 failed: $r")
+    val clientRef = cats.effect.Ref.unsafe[IO, String => IO[Either[String, AttachmentFetch]]](_ =>
+      IO.pure(Left("HTTP 503: not configured"))
+    )
+    val fake = fakeClient(id => clientRef.get.flatMap(f => f(id)))
+    val someFs = Some(new FriendService(currentClient = IO.pure(Some(fake)), config = AgentMessagingConfig(), historyStore = store))
+    for
+      list1 <- get(someFs, "/media?scope=friend&id=friend-2&limit=100")
+      list1Json <- bodyJson(list1)
+      items1 = list1Json.hcursor.downField("items").as[List[io.circe.Json]].toOption.get
+      _ = assertEquals(items1.size, 1, "首扫：未镜像 ready 行恰一条")
+      pshaId = items1.head.hcursor.get[String]("itemId").toOption.get
+      _ <- clientRef.set { case "att-late" => IO.pure(Right(AttachmentFetch(200, lateBytes))); case other => IO.pure(Left(s"HTTP 404: $other")) }
+      fetch1 <- get(someFs, s"/media/$pshaId")
+      _ = assertEquals(fetch1.status, Status.Ok, "psha 行按需取回 200")
+      _ = assert(os.isFile(root / "social-media" / "friend-2" / "att-late-late.png"), "镜像落盘")
+      list2 <- get(someFs, "/media?scope=friend&id=friend-2&limit=100")
+      list2Json <- bodyJson(list2)
+      items2 = list2Json.hcursor.downField("items").as[List[io.circe.Json]].toOption.get
+      ids2 = items2.map(_.hcursor.get[String]("itemId").toOption.get)
+      _ = assertEquals(items2.size, 1, "镜像落盘重扫后同外观位仍恰一行（旧行不删 = 上滑重复的根因）")
+      _ = assert(!ids2.contains(pshaId), "占位行应被换键自愈删除")
+      freshId = ids2.head
+      _ <- clientRef.set(_ => IO.pure(Left("HTTP 410: expired")))
+      fetch2 <- get(someFs, s"/media/$freshId")
+      bytes2 <- fetch2.body.compile.to(Array)
+      _ = assertEquals(fetch2.status, Status.Ok, "换键后的真实行可本地取字节")
+      _ = assertEquals(bytes2.toList, lateBytes.toList)
     yield ()
 
   test("GET /media/{itemId} without friendService yields 503 for un-mirrored attachments"):

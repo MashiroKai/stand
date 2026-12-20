@@ -233,7 +233,10 @@ class MediaIndexCoreSpec extends munit.FunSuite:
         assertEquals(p1.items.map(_.ord), List(0, 1))
         assert(p1.hasMore)
         val cursor = MediaIndexStore.decodeCursor(p1.nextCursor).getOrElse(fail("cursor must decode"))
-        assertEquals(cursor, (2000L, 1))
+        // 上滑循环修复批（2026-12-20）：游标升为 (ts, ord, item_id) 三元。
+        assertEquals(cursor._1, 2000L)
+        assertEquals(cursor._2, 1)
+        assertEquals(cursor._3, p1.items.last.itemId)
         val p2 = MediaIndexStore.listPage(conn, "sp", "bot", Some(cursor), 2)
         assertEquals(p2.items.map(_.msgKey), List("k2", "k1"))
         assert(p2.hasMore)
@@ -242,6 +245,71 @@ class MediaIndexCoreSpec extends munit.FunSuite:
         assertEquals(p3.items.map(_.ord), List(0))
         assert(!p3.hasMore)
         assertEquals(p3.nextCursor, "")
+      }
+    }
+
+  test("listPage keyset with (ts, ord) ties traverses every tied row exactly once (no skip)"):
+    withRoot { root =>
+      MediaIndexStore.ensureSchema(root)
+      MediaIndexStore.withWriteTx(root) { conn =>
+        // 同秒不同消息（同 ts 同 ord=0）+ 同消息换键副本（同 ts 同 ord 不同 item_id）：
+        // 两元 keyset 的严格 `<` 会把并列行整块跳过；三元（+item_id）必须每行恰好可达一次。
+        val rows = List(
+          item("tie", "m1", 1000L, "s1" + "a" * 60, ord = 0),
+          item("tie", "m2", 1000L, "s2" + "a" * 60, ord = 0),
+          item("tie", "m3", 1000L, "s3" + "a" * 60, ord = 0),
+          item("tie", "m4", 2000L, "s4" + "a" * 60, ord = 0)
+        )
+        rows.foreach(r =>
+          MediaIndexStore.writeOccurrence(
+            conn,
+            r,
+            "image/png",
+            1L,
+            List(("upload", s"uploads/tie/${r.sha256.take(4)}.png"))
+          )
+        )
+      }
+      MediaIndexStore.withRead(root) { conn =>
+        // 逐页走完，页大小故意与并列块错位（2）。
+        val seen = scala.collection.mutable.ListBuffer.empty[String]
+        var cursor: Option[(Long, Int, String)] = None
+        var pages = 0
+        var more = true
+        while more && pages < 10 do
+          val page = MediaIndexStore.listPage(conn, "tie", "bot", cursor, 2)
+          seen ++= page.items.map(_.itemId)
+          pages += 1
+          more = page.hasMore
+          cursor = MediaIndexStore.decodeCursor(page.nextCursor)
+        assertEquals(seen.size, 4, "并列行每行恰好可达一次（无跳过、无重复）")
+        assertEquals(seen.distinct.size, 4)
+        assertEquals(pages, 2)
+      }
+    }
+
+  test("deleteSupersededAppearance keeps only the current row per (session, msg_key, ord)"):
+    withRoot { root =>
+      MediaIndexStore.ensureSchema(root)
+      MediaIndexStore.withWriteTx(root) { conn =>
+        // 社交换键形态：psha 占位行在前，镜像落盘后真实 sha 行换 item_id 重落。
+        val stale = item("soc", "social:c1:13", 1000L, "psha:deadbeef", origin = "social", scope = "friend", itemId = "mi_stale_13")
+        val fresh = item("soc", "social:c1:13", 1000L, "real:beefdead", origin = "social", scope = "friend", itemId = "mi_fresh_13")
+        MediaIndexStore.writeOccurrence(conn, stale, "image/png", 1L, Nil)
+        MediaIndexStore.writeOccurrence(conn, fresh, "image/png", 1L, Nil)
+        assertEquals(
+          MediaIndexStore.queryAll(conn, "SELECT item_id FROM media_items WHERE session_key='soc' AND msg_key='social:c1:13' AND ord=0")(rs => rs.getString(1)).sorted,
+          List("mi_fresh_13", "mi_stale_13"),
+          "前置：换键先后两行并存（缺陷形态）"
+        )
+        assertEquals(MediaIndexStore.deleteSupersededAppearance(conn, fresh), 1)
+        val left = MediaIndexStore
+          .queryAll(conn, "SELECT item_id FROM media_items WHERE session_key='soc' AND msg_key='social:c1:13' AND ord=0")(rs => rs.getString(1))
+        assertEquals(left, List("mi_fresh_13"), "同外观位只保留当前行")
+        // 同 msgKey 不同 ord 不受波及。
+        val other = item("soc", "social:c1:13", 1000L, "real:ord1", origin = "social", scope = "friend", ord = 1, itemId = "mi_fresh_13_ord1")
+        MediaIndexStore.writeOccurrence(conn, other, "image/png", 1L, Nil)
+        assertEquals(MediaIndexStore.deleteSupersededAppearance(conn, fresh), 0, "不同 ord 的行不受影响")
       }
     }
 

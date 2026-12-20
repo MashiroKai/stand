@@ -7,6 +7,13 @@
 // hasMore=false 才给「已经是第一张」边界反馈；hasMore 未知（接口未就绪/失败）不
 // 误报到头。接口失败 ⇒ 退化到 DOM 项，可正常看图（不伪造数据）。
 //
+// 上滑循环修复批（2026-12-20）：
+//   · 分页层防重复兜底 —— 分页去重键从单 itemId 扩为
+//     {itemId, msgKey+ord 外观位, sha256 字节身份} 任一命中已加载集合即跳过
+//     （同图换键副本行：社交 psha→真实 sha 换键先后两行 / 跨来源同字节行）；
+//   · 终止守卫 —— hasMore=true 但 nextCursor 缺席、或游标不前进且无新项 ⇒ 按
+//     到头收口（hasMore=false），「上滑到最早一张」必停住，不空转不重拉首页。
+//
 // 查看器列表只含 available:true 项（state=missing 由接口层剔除，跳过不占位）。
 //
 // 本模块零 DOM，可被 node --test 直接断言；lightbox.js 通过开放接口消费：
@@ -29,10 +36,15 @@ import { MID_TS_TOLERANCE_MS } from './messageIdentity.js';
 
 const PREFETCH_WINDOW = 10;
 
-/** 稳定时间升序（JS 排序稳定；同 ts 保留原顺序）。 @param {any[]} a @returns {any[]} */
+/** 稳定时间升序（上滑循环修复批 2026-12-20：平局键对齐后端 (ts, ord, item_id)
+ *  全序 —— 同秒消息/同消息多图不再按页内倒序反转，上滑序列与分页序一致）。
+ *  @param {any[]} a @returns {any[]} */
 function sortAsc(a) {
   return a.map((it, i) => ({ it, i }))
-    .sort((x, y) => ((Number(x.it.ts) || 0) - (Number(y.it.ts) || 0)) || (x.i - y.i))
+    .sort((x, y) => ((Number(x.it.ts) || 0) - (Number(y.it.ts) || 0))
+      || ((Number(x.it.ord) || 0) - (Number(y.it.ord) || 0))
+      || (String(x.it.itemId || '') < String(y.it.itemId || '') ? -1 : String(x.it.itemId || '') > String(y.it.itemId || '') ? 1 : 0)
+      || (x.i - y.i))
     .map((x) => x.it);
 }
 
@@ -120,9 +132,13 @@ function mergeItems(domItems, apiItems, domKeyMap) {
   }
   // 无 ts 的 DOM 项 = 最新且尚未入索引的尾项：追加在尾（保留 DOM 顺序）。
   if (noTs.length) merged.push(...noTs);
-  // 保证时间升序（无 ts 的尾项不被重排到前面）。
-  const ordered = sortAsc(merged.filter((it) => (Number(it && it.ts) || 0) > 0));
-  const tail = merged.filter((it) => !((Number(it && it.ts) || 0) > 0));
+  // 保证时间升序（上滑循环修复批 2026-12-20）：尾项规则只收「无 itemId 的 DOM 项」
+  // —— 改前 `ts<=0` 的 API 行（归档段缺时间戳的媒体行）也被甩到尾项 = 被排到列表
+  // 末尾（最新端）：上滑方向永远到不了它们（「上滑到最早一张」破洞），回滑又在新
+  // 端撞见早已看过的同一组图（「重复出现同一组图片」的观感来源之一）。API 行
+  // （有 itemId）按 (ts, ord, itemId) 升序正常归位，ts=0 即最早端。
+  const ordered = sortAsc(merged.filter((it) => (Number(it && it.ts) || 0) > 0 || !!it.itemId));
+  const tail = merged.filter((it) => !((Number(it && it.ts) || 0) > 0) && !it.itemId);
   return ordered.concat(tail);
 }
 
@@ -247,13 +263,39 @@ export function createMediaCursor(opts) {
     index = Math.max(0, Math.min(items.length - 1, index));
   }
 
+  /**
+   * 分页层防重复键集合（上滑循环修复批 2026-12-20）。「同一张图的换键副本行」
+   * （如社交未镜像 psha 占位行 → 镜像落盘后的真实 sha 行：不同 itemId、同
+   * msgKey/ord；或跨来源同字节行：不同 msgKey、同 sha256）在任一身份维度命中
+   * 已加载集合即跳过：itemId（行主键）/ `ap:<msgKey>|#<ord>`（外观位：同一消息
+   * 同一附件位只应有一行）/ `sha:<sha256>`（字节身份）。
+   * @param {any} it
+   * @returns {string[]}
+   */
+  function itemDedupeKeys(it) {
+    const keys = [];
+    if (!it || typeof it !== 'object') return keys;
+    const id = String(it.itemId || '');
+    if (id) keys.push('id:' + id);
+    const mk = String(it.msgKey || '');
+    if (mk) keys.push(`ap:${mk}|#${Number(it.ord) || 0}`);
+    const sha = String(it.sha256 || '');
+    if (sha) keys.push('sha:' + sha);
+    return keys;
+  }
+
   function dedupeIds(list) {
-    const seen = new Set(apiItems.map((x) => String(x.itemId || '')));
+    const seen = new Set();
+    for (const x of apiItems) {
+      for (const k of itemDedupeKeys(x)) seen.add(k);
+    }
     const out = [];
     for (const it of list) {
-      const k = String((it && it.itemId) || '');
-      if (!k || seen.has(k)) continue;
-      seen.add(k);
+      const ks = itemDedupeKeys(it);
+      // 无任何身份键的行不可去重也不可追溯：跳过（旧行为同样丢弃无 itemId 行）。
+      if (!ks.length) continue;
+      if (ks.some((k) => seen.has(k))) continue;
+      for (const k of ks) seen.add(k);
       out.push(it);
     }
     return out;
@@ -291,12 +333,23 @@ export function createMediaCursor(opts) {
     loadingOlder = true;
     const p = (async () => {
       try {
-        const page = await fetchPage({ scope, id, before: nextCursor || undefined, limit });
+        const reqCursor = nextCursor;
+        const page = await fetchPage({ scope, id, before: reqCursor || undefined, limit });
         if (disposed) return false;
         const fresh = dedupeIds(Array.isArray(page && page.items) ? page.items : []);
         if (fresh.length) apiItems = sortAsc(fresh).concat(apiItems);
-        hasMore = page && page.hasMore === true ? true : (page && page.hasMore === false ? false : null);
-        nextCursor = page && typeof page.nextCursor === 'string' ? page.nextCursor : '';
+        let more = page && page.hasMore === true ? true : (page && page.hasMore === false ? false : null);
+        const newCursor = page && typeof page.nextCursor === 'string' ? page.nextCursor : '';
+        // 终止守卫（上滑循环修复批 2026-12-20）：保证「上滑到最早一张」能停住，
+        // 不许空转 ——
+        // ① hasMore=true 但未给 nextCursor：无从继续翻页，按到头收口（否则空游标
+        //    会退化成 `before=undefined` 反复重拉第一页）；
+        // ② 游标未前进且本页经去重后无新项：分页无进展，按到头收口（防同一页
+        //    无限重取）。
+        if (more === true && !newCursor) more = false;
+        if (more === true && !fresh.length && newCursor === reqCursor) more = false;
+        hasMore = more;
+        nextCursor = newCursor;
         status = 'ready';
         loaded = true;
         if (fresh.length) {
