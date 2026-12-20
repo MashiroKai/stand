@@ -23,6 +23,7 @@ const FIXED_HOST_ALLOW = new Map([
   ['body.mobile-layer .nf-anchor-menu', '长按菜单浮层（瞬态弹出，锚定视口，不占滚动内容）'],
   ['body.mobile-layer nf-ask-dock > .stand-fab-group--br', 'Ask dock 右下角悬浮按钮组（既有 chrome 族）'],
   ['.mobile-edge-swipe-pill', '手机边缘滑动返回手势手柄（瞬态手势指示）'],
+  ['body.mobile-layer .wsp-overlay .wsp-mkdir-fab', '选择工作区面板左下「新建文件夹」FAB（方案 B，台账 #4651）：modal Sheet（.wsp-overlay 瞬态覆盖面，非页面滚动域）内浮件，锚视口左下；底距 = sticky 底栏档（--mtap + --ds-space-3 ×2）+ --ds-space-4 缝 + env(safe-area-inset-bottom) 派生，列表滚动末距由 .wsp-list padding-bottom 让位；几何断言钉在 tests/workspace-picker-plan-b.spec.mjs T5'],
 ]);
 
 export function check(css) {

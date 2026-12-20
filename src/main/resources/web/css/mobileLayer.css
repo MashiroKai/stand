@@ -7756,14 +7756,48 @@ body.mobile-layer #model-panel-overlay .mp-body {
 }
 body.mobile-layer .wsp-overlay .wsp-panel {
   padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  /* 方案 B：底栏 sticky 要贴住视口底（scrim 铺到 home-indicator 区），面板自身
+     不再留 20px 底 padding（底距职责移交给 .wsp-foot 的 safe-area padding）。 */
+  padding-bottom: 0;
   overflow-y: auto;
 }
 body.mobile-layer .wsp-overlay .wsp-list {
   max-height: none;
   overflow-y: visible;
 }
-body.mobile-layer .wsp-overlay .wsp-actions {
-  padding-bottom: calc(var(--ds-space-4, 16px) + env(safe-area-inset-bottom, 0px));
+/* 方案 B：列表包裹层在铺满面上吃满剩余高度——短目录时底栏仍落在视口底
+   （sticky 无悬空态），FAB（fixed，锚视口左下）与底栏恒相邻；长目录时包裹层
+   随内容撑开、面板整体滚动，底栏 sticky 钉在视口底。 */
+body.mobile-layer .wsp-overlay .wsp-list-wrap {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+/* ── 选择工作区面板重塑批（方案 B，台账 #4651，作者 2026-12-20 11:46）────────
+   手机档两处修复：
+   ① 底栏 = sticky 悬浮条（原流内尾行会随长列表滚出屏，主钮不可达）——透明→底色
+      渐变 scrim 保证可读（panel-spec §3.3.3：只许渐变遮罩、禁实底横带），左右
+      出血铺满，底部吃 env(safe-area-inset-bottom)。原 `.wsp-actions` 选择器指向
+      不存在的节点（foot 实为 .wsp-foot）= 手机端 safe-area 规则从未命中，本批
+      一并修正锚点。
+   ② 「新建文件夹」左下纯图标 FAB 改锚视口（面板铺满屏，fixed 即面板左下角），
+      悬在 sticky 底栏上缘、避让底部安全区；列表滚动末距由 .wsp-list 的
+      padding-bottom（桌面档声明）继续承担。 */
+body.mobile-layer .wsp-overlay .wsp-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-overlay, 20);
+  margin: var(--ds-space-4) calc(-1 * var(--ds-space-5, 20px)) 0;
+  padding: var(--ds-space-3) var(--ds-space-5, 20px) calc(var(--ds-space-3) + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, var(--color-bg) 55%, transparent);
+}
+body.mobile-layer .wsp-overlay .wsp-mkdir-fab {
+  position: fixed;
+  left: var(--fab-corner-left, 16px);
+  /* 底距 = 底栏一档高（--mtap）+ 上下呼吸（--ds-space-3 ×2）+ 一档缝
+     （--ds-space-4）+ 安全区；底栏 sticky 实高 = --mtap + --ds-space-3 ×2，
+     本值恒高出一档缝（16px），不压底栏按钮。 */
+  bottom: calc(var(--mtap, 44px) + var(--ds-space-3, 12px) * 2 + var(--ds-space-4, 16px) + env(safe-area-inset-bottom, 0px));
 }
 body.mobile-layer #rules-overlay #rules-modal {
   padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
