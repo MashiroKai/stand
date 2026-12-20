@@ -307,3 +307,31 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 - BEFORE 引擎伺服验证：`/assets/app-7R7AMJGX.js`（修前 bundle）=200、`/assets/app-534VJKWX.js`（修后）=404
 - 未跑：sbt 全量 test、check:frontend（定向测试纪律）；真面矩阵需真实凭据（隔离实例 social API 401，硬约束禁生产凭据）；桌面好友/群窗 mock 面被 neblink 登录闸挡（桌面由 Bot 主窗 d1/d2 覆盖）
 - 证据：`D:\stand\stand\.stand\tmp\session-enter-swallow-20261220\evidence\repro\<case>\`（01-08 编号截图+readings.json）；入库文档 `D:\stand-data\projects\stand\.stand\docs\进入会话消息被吞根因与修复__20261220_111245.md`（check_wiki_docs 零新增违规）
+
+## 追加批：Pop → neblink-group 群渠道富产物腿（group-pop-card 批，2026-12-20）
+
+- Branch: `fix/group-pop-card-20261220`（worktree `.stand/worktrees/group-pop-card-20261220`，基线 `feat/base` @ `b511096e4`；未合入、未 push）
+- Task: 作者 2026-12-20 10:29–10:30 群 grp-6fdfae60「@Auto 测试一下卡片工具Pop 工具」→「完全看不到卡片」→「交给 mashiro 修一下」；文件 Pop 与图片 Pop 双缺陷（工具侧均 displayed、无 warning），同群 uicard / AskUserQuestion 正常。
+- 根因: `GroupBotReplyBridge.onAgentEvent` 无 `toolEnd` 臂 —— Pop 载荷（`___POP_JSON___` 哨兵随 ToolEnd 帧）从未被观察，`done` 只发缓冲文本；飞书/微信桥自 2026-10-08 起都有该富产物腿（FeishuBridgePlugin / WeixinIlinkBridgePlugin toolEnd→RichProduct.of→done），neblink-group 桥缺位。
+- Modified / Added Files:
+  - `src/main/scala/nebflow/social/GroupBotReplyBridge.scala`：`toolEnd` 分类臂（RichProduct.of，errored 不出群，pop multi-group APPEND 同律）+ `done` 富腿先行（媒体先行、正文殿后，失败显式日志不抑制文本）+ `interrupted`/`retryStatus` 富记忆同清；ctor 加性 `richReply`/`documentExtensions`（缺省 = 旧行为逐字）。
+  - `src/main/scala/nebflow/neblink/social/FriendService.scala`：新增 `sendGroupBridgeAttachments`（off 直拒 / 一次令牌 / 空件与单件大小本地闸 / 能力探测 fail-closed / `AttachUpload.uploadFile` 对群会话 id E1+E2×n / `attachments` 拆条 ≤9/条）。
+  - `src/main/scala/nebflow/neblink/core/NeblinkClient.scala`：`sendGroupMessage` 加性 `attachments` 键（空列表省键，服务端 `groups.rs GroupSendMessageBody.attachments` 契约既有）。
+  - `src/main/scala/nebflow/gateway/GatewayMain.scala`：装配 `richReply = Some(… sendGroupBridgeAttachments …)`。
+  - `src/test/scala/nebflow/neblink/social/GroupPopCardSpec.scala`（新增，13 用例）：桥层 8 + FriendService 层 5。
+- Verification:
+  - `sbt -batch "testOnly nebflow.neblink.social.GroupPopCardSpec nebflow.neblink.social.GroupBotBridgeSpec nebflow.neblink.social.GroupAskBridgeSpec"` → **47 passed / 0 failed**
+  - `sbt -batch scalafmtCheckAll` → 绿（修后）；本批 5 文件 `Test / scalafix --check` → 绿（全仓 `scalafixAll --check` 基线已有 200 个未过文件，非本批，见 evidence/scalafix-flagged.txt）
+- 服务端/前端零改动：E1 路由 peer 段群支（`is_member_gated`）与群消息 `attachments` 服务端既有；群端渲染 = 好友/群共用附件面（图片直显/文件卡）。
+- Evidence: `.stand/tmp/group-pop-card-20261220/evidence/`（spec-full.log / spec-rerun.log / scalafix-flagged.txt / one-test.log）
+- 全量门：未跑（许可制；定向全绿后回报「待全量门」）。
+
+---
+
+## 合并车道附注（group-pop-card 合入批，2026-12-20，additive 本车道补记）
+
+- 合并：`fix/group-pop-card-20261220`（`8310e924b`）→ 本地 `feat/base`，`--no-ff`；worktree
+  `.stand/worktrees/group-pop-merge-20261220`（台账 #5611；作者 2026-12-20 11:48 群 63mdczgnd8gy 放行）。
+- MANIFEST.md 冲突裁决：两侧原文并存（5429 先例，零改写；上两节即两侧原文）。唯一冲突文件即本文件，代码文件零冲突。
+- 全量门在本合并车道补跑（sbt Test / test + npm run check:frontend），读数与证据见 merge commit message
+  与 `D:\stand\stand\.stand\tmp\group-pop-merge-20261220\evidence\`。

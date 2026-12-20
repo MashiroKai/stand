@@ -2240,6 +2240,101 @@ final class FriendService(
           }
 
   /**
+   * 群桥富产物腿（**group-pop-card 批，2026-12-20**）：Pop 文件/图片出群 ——
+   * 上传（E1+E2×n，对**群会话 id** 暂存，E-A 同一判据）→ 以 `origin=agent` +
+   * `senderBot` 发一条带 `attachments` 的群消息（图片群端直显、文件渲染成文件卡，
+   * 渲染 = 好友/群共用的附件面，A4）。调用面 = [[nebflow.social.GroupBotReplyBridge]]
+   * 的 `done` 富产物腿（飞书/微信桥同律：媒体先行、正文殿后）。
+   *
+   * 语义（与 [[sendGroupBridgeReply]] / [[sendGroupAskCard]] 同族）：
+   *  - `off` 档直拒（总闸优先于预授权）；`guard.trySend` **一次占一个令牌** ——
+   *    超 9 件的拆条是**传输形态**（服务端单条附件上限
+   *    `AttachContract.MaxAttachmentsPerMessage`），不是多条消息，不放大令牌消耗；
+   *  - 本地闸 fail-fast（空件 / 单件超 `AttachContract.MaxFileBytes`）后才碰上游；
+   *  - **能力探测（fail-closed）先于任何上传**（同好友腿 doSend 附件腿序：不对齐
+   *    的服务器零字节白传）；上传链 = 桌面腿同一份 [[AttachUpload.uploadFile]]
+   *    （E1 路由 `POST /api/friends/{peer}/attachments` 的 peer 段群支 =
+   *    `is_member_gated`，服务端 E-A 原生支持，无需第二路由）；
+   *  - 正文恒空串：服务端对带附件的空正文写占位（`attachment_placeholder_body`），
+   *    旧客户端降级为可读占位行（不丢行）；
+   *  - 任一步失败 ⇒ 显式 `Left`（调用方落日志），**绝不**静默降级成纯文本发送
+   *    （那正是 §5.1-C 的静默不达；文本回复腿独立，不受本腿失败影响）。
+   */
+  def sendGroupBridgeAttachments(
+    groupId: String,
+    files: List[os.Path],
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, Unit]] =
+    if files.isEmpty then IO.pure(Right(()))
+    else
+      config.mode match
+        case "off" => IO.pure(Left("User has disabled agent messaging"))
+        case _ =>
+          guard.trySend(groupId, System.currentTimeMillis()).flatMap {
+            case Left(reason) =>
+              logger.warn(s"group_bridge_attachments_rate_limited group=$groupId reason=$reason")
+              IO.pure(Left(s"rate limited: $reason"))
+            case Right(()) =>
+              val sizes: IO[Either[String, List[Long]]] =
+                IO.blocking(files.map(p => p -> os.stat(p).size)).attempt.map {
+                  case Right(list) => Right(list.map(_._2))
+                  case Left(e) => Left(s"cannot stat attachment(s): ${Option(e.getMessage).getOrElse(e.toString)}")
+                }
+              sizes.flatMap {
+                case Left(err) => IO.pure(Left(err))
+                case Right(sz) =>
+                  // 空件本地先拒（§B.1 E1 校验表第 4 条）+ 单件大小闸；件数闸在**拆条**
+                  // 后逐条判（≤9/条），一次 Pop 的件数不设 9 上限（拆条是传输形态）。
+                  val gate: Either[String, Unit] =
+                    if sz.exists(_ <= 0L) then
+                      Left(
+                        "Attachment gate rejected: empty file (0 bytes) — the server rejects size <= 0. Nothing was uploaded and no message was sent."
+                      )
+                    else
+                      sz.foldLeft[Either[String, Unit]](Right(())) { (acc, size) =>
+                        acc.flatMap(_ =>
+                          nebflow.shared.AttachContract
+                            .checkFileSize(size)
+                            .left
+                            .map(bad => s"Attachment gate rejected: ${bad.render}")
+                        )
+                      }
+                  gate match
+                    case Left(msg) => IO.pure(Left(msg))
+                    case Right(_) =>
+                      withClient { cli =>
+                        cli.probeAttachmentCapability(groupId).flatMap {
+                          case AttachmentCapability.Supported(ev) =>
+                            logger.info(s"attachment capability probe: supported ($ev)")
+                            uploadAll(cli, groupId, files).flatMap {
+                              case Left(err) => IO.pure(Left(err))
+                              case Right(ids) =>
+                                // 拆条：服务端单条附件上限 9（AttachContract.MaxAttachmentsPerMessage）。
+                                // 一条 Pop 组卡 = 一次令牌，拆条不补令牌（与回复分段同纪律）。
+                                val chunks = ids.grouped(AttachContract.MaxAttachmentsPerMessage).toList
+                                chunks.zipWithIndex
+                                  .traverse { case (chunk, i) =>
+                                    doSendGroup(
+                                      groupId,
+                                      body = "",
+                                      senderBot,
+                                      clientMsgId = Some(s"pop-${java.util.UUID.randomUUID()}-${i + 1}"),
+                                      attachments = chunk
+                                    )
+                                  }
+                                  .map { results =>
+                                    results.collectFirst { case Left(err) => Left(err) }.getOrElse(Right(()))
+                                  }
+                            }
+                          case other =>
+                            logger.warn(s"attachment capability probe: ${other.getClass.getSimpleName} — NOT sent")
+                            IO.pure(Left(AttachmentCapability.refusal(other)))
+                        }
+                      }
+              }
+          }
+
+  /**
    * 确认链（**群支镜像** of [[confirmOrSend]]）：三条 fail-closed 语义逐条同源
    * （无确认实现 ⇒ 显式失败；拒绝 ⇒ 不投递；确认链抛错 ⇒ **既不投递也不伪装成
    * 用户拒绝**），只有「打到哪」的日志标签不同（群会话 id）。
@@ -2294,7 +2389,10 @@ final class FriendService(
     // 前缀对齐（`<base>-<段序>`）。加性可选，缺省 = 缺键（既有调用逐字不变）。
     clientMsgId: Option[String] = None,
     // 群聊 Bot 批4 项2：群消息 kind（`ask` = 群内问题卡；None = 缺键 = 服务端缺省 text）。
-    kind: Option[String] = None
+    kind: Option[String] = None,
+    // group-pop-card 批：已上传附件 id 列表（群桥富产物腿）。空列表 = 缺键 =
+    // 既有形态逐字不变；非空 + 空 body ⇒ 服务端写占位正文（attachment_placeholder_body）。
+    attachments: List[String] = Nil
   ): IO[Either[String, String]] =
     def finish(json: Json): IO[Either[String, String]] =
       val convId = json.hcursor.get[String]("conversationId").toOption
@@ -2324,7 +2422,8 @@ final class FriendService(
         origin = Some("agent"),
         clientMsgId = clientMsgId,
         senderBot = senderBot,
-        kind = kind
+        kind = kind,
+        attachments = attachments
       )
     ).flatMap {
       case Left(err) => IO.pure(Left(err))
