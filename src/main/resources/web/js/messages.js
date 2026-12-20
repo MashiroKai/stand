@@ -151,6 +151,10 @@ import { readPreviewField, previewDataUrlOf } from './attachPreviewField.js';
 // 上移到跨天居中日期行 fm-day-sep，formatFooterDay 单点）——formatFooterTime 的
 // 分层日期档不再进本文件。
 import { formatHm, formatFooterDay, TIME_FORMAT_CHANGED } from './timeFormat.js';
+// UI 时间标签跨午夜批（2026-12-20）：本地日历日翻转的调度单点在 timeDayRefresh.js
+// （零 import 叶子）；本模块消费它派发的日变事件（列表行时间 + 开窗日期行，
+// 见 LOCAL_DAY_CHANGED 监听），并复用它的本地日历日键做日期行身份（dayKeyOf 并入）。
+import { LOCAL_DAY_CHANGED, localDayKey } from './timeDayRefresh.js';
 // ⑩ 合并期滚动位保持（与 Dropbox 面**共用一份实现**，无第二个公式）。
 // follow 批（2026-10-08）：贴底判定 `isAtBottom`（AT_BOTTOM_PX 单源）也从这一份
 // 实现出 —— 到达跟随、锚点补偿、回底胶囊三处共用同一判据，本面内禁第二个数。
@@ -6367,11 +6371,8 @@ export function bubbleEl(m, conv) {
 //     「居中放行」，样式宿主档在 friends.css `.fm-day-sep`；
 //   · 节点身份 = `data-day-key`（本地 Y-M-D），同日重复插入被幂等吸收；消息撤走
 //     后不再被任何日期行引用 ⇒ 顺带清掉孤儿行。
-/** 本地日历日键（Y-M-D 元组串；时区安全——永不过 UTC）。 */
-function dayKeyOf(ms) {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
+// （日键单点 = timeDayRefresh.js 的 localDayKey，与调度侧「日期是否变了」同一条
+//   本地 Y-M-D 口径；UI 时间标签跨午夜批 2026-12-20 并入，禁第二份实现。）
 
 /** 日期行节点（壳 = 主会话 `.duration-badge` 同一枚；非时钟切换热区）。 */
 function daySepEl(dayKey, label) {
@@ -6398,7 +6399,7 @@ function syncDayLines(flow) {
     const tsEl = node.querySelector('[data-ts]');
     const ms = tsEl ? (Number(tsEl.getAttribute('data-ts')) || 0) : 0;
     if (!ms) continue;
-    const dayKey = dayKeyOf(ms);
+    const dayKey = localDayKey(ms);
     const label = formatFooterDay(ms);
     if (label && dayKey !== prevKey && !wanted.has(dayKey)) {
       wanted.set(dayKey, { label, anchor: node });
@@ -9357,6 +9358,28 @@ export function initMessages() {
   // clientconn item 2：回前台 / 回网即增量拉（唤醒源 = ws.js 的 `fm-wake`）。
   // 只在登录态 + 前台动作（wakeResync 内部守卫）。
   window.addEventListener('fm-wake', () => { void wakeResync(); });
+  // ── 跨日重算腿（UI 时间标签跨午夜批 2026-12-20）────────────────────────────
+  // 好友/群/设备两个面的日期分桶文案在 render 时按「当时」的 now 计算，跨午夜/跨周
+  // 后没有新数据到达就停旧桶（fm-wake 只补拉数据，数据不变不会触发重渲）。本腿由
+  // timeDayRefresh.js 在本地日历日翻转（一次性午夜 timer / 回前台·回网补刷，全过
+  // 「日键真的变了」闸）时派发的 `nf:local-day-changed` 触发，**只就地重算文案**：
+  //   · 会话列表行时间（`.fm-conv-time`，fmtTime 桶：今天 HH:mm / 昨天 / M-D）——
+  //     行数据仍挂在 row.__conv / row.__session，就地更新走两条既有单点
+  //     （updateConvRowInPlace / updateBotSessionRowInPlace：头像签名闸、摘要、徽标
+  //     全是幂等重算，不变字段逐字落回原值）；不用第二份「时间槽专属」实现。
+  //   · 开窗日期行（`.fm-day-sep`，formatFooterDay 桶梯）—— syncDayLines 幂等收敛：
+  //     既有行就地改文案；跨午夜后原「今天」档（无日期行）会新落一行「昨天」。
+  //   零请求、零数据面动作（数据补拉仍归上面 fm-wake 的 wakeResync）。
+  window.addEventListener(LOCAL_DAY_CHANGED, () => {
+    // 行载荷钩子（`__conv` / `__session`）是本模块私有的行身份件：querySelectorAll
+    // 的 Element 型不认得 ⇒ 行集按 any 遍历（与两条就地更新单点的无型行参数同口径）。
+    const rows = /** @type {any} */ (document.querySelectorAll('#fm-conversations .fm-conv-row'));
+    for (const row of rows) {
+      if (row.__conv) updateConvRowInPlace(row, row.__conv);
+      else if (row.__session) updateBotSessionRowInPlace(row, row.__session);
+    }
+    if (modalEls) syncDayLines(modalEls.flow);
+  });
   // 本地层冷启动 hydrate 落位（本地优先批 2026-12-14）：首帧头像必然「未命中」
   // （IDB 异步、渲染同步），hydrate 完成后**重解析一次头像** —— 有缓存的那些此刻
   // 直接拿到 objectURL（零网络、零解码），这就是「有缓存即秒显」的落点。

@@ -54,6 +54,12 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
 // 为什么在产品侧：打包后 `/js/xxx.js` 路由不存在、导出名被压成单字母别名，
 // 验证脚本只能从产品自己的模块图取到**同一实例**，否则键盘闸永远只能验源树。
 installProbeSurface();
+// UI 时间标签跨午夜批（2026-12-20）：本地日历日翻转（一次性午夜 timer）与回前台/
+// 回网补刷的**调度单点**在此武装；到点派发 `nf:local-day-changed`，各时间标签面
+// （主聊天 footer / 侧栏会话行 / 好友群列表与日期行 / Canvas Ask 分隔线）各自监听
+// 并就地重算分桶文案。只动文案：零轮询、零数据面动作。
+import { startTimeDayRefresh } from './timeDayRefresh.js';
+startTimeDayRefresh();
 // nf-touchdiag 真机触控取证探针（iOS 输入框内滚批 2026-12-14）：与上一条探针面同
 // 一个挂载纪律（嵌入式守卫之后）。默认**零副作用**——hash 不含 `nf-touchdiag` 时
 // 动态 import 不发起、模块体一行不执行；esbuild 懒边界保留（touchDiag.js 独立
