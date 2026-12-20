@@ -1,3 +1,17 @@
+# Worktree Manifest — UI 时间标签跨午夜自动重算（小批 2026-12-20）
+
+（本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）
+
+- Branch: `feat/time-label-midnight-refresh-20261220`（worktree `.stand/worktrees/time-label-midnight`，基线 `feat/base` @ `5e4911bc7`；未合入、未 push）
+- Task: 作者 2026-12-20 13:31 裁定「单独排个小批」——跨午夜/跨周/跨年后可见时间标签与日期分隔条自动重算文案（设计报告 §5 / §6 缺口 P2 / §8.5 UI 小批）。
+- 根因（报告实证）：日期分桶文案全部在 render 时按「当时」now 计算，全仓无周期刷新——`refreshAllTimestamps` 只有时制/locale 两调用点（timeFormat.js:162-222）、侧栏相同 fingerprint 整表跳重建（sidebar.js:1838-1854）、好友/群 `fm-wake` 只补拉数据（messages.js:9359）、Ask 分隔线只在 render 时取 `Date.now()`（askDialog.js:679）。
+- 修法（纯前端，调度单点 + 各面就地重算）：① 新模块 `web/js/timeDayRefresh.js`（零 import，Node 可真跑）：`nextLocalMidnightMs`（本地日历算术，DST 安全，恰午夜顺延禁 0 延迟连发）+ `localDayKey`（本地 Y-M-D 日键闸）+ `startTimeDayRefresh`（一次性午夜 timer 到点重臂 + `visibilitychange` 可见 + `fm-wake` 回网三腿，全过日键闸幂等）；到点派发 `nf:local-day-changed`。② 四面各自监听、只就地重算文案（零数据面/零请求/零布局）：sidebar `.session-time`（formatSessionTime 单点）、timeFormat `refreshAllTimestamps()`（`[data-ts-text]` 全量，分层档按新 now 重落桶）、messages 列表行时间（既有 updateConvRowInPlace/updateBotSessionRowInPlace 单点）+ 开窗日期行（syncDayLines 幂等收敛，跨午夜后原今天档新落一行「昨天」）、askDialog 分隔线标签（col+tt 与 render 同源）。③ `messages.js` 私有 `dayKeyOf` 并入 `localDayKey`（禁第二份实现）；`main.js` 武装调度（嵌入式守卫之后）。
+- 红线遵守：不许高频轮询（唯一 timer 恒指下一本地午夜，单测锚定六连午夜每拍恰一枚 ~24h timer）；只重算文案不动数据不发请求；主检出只读；未 merge、未 push、未 tag、未跑 sbt、未跑全量门。
+- 验证：定向单测 `scripts/tests/time-day-refresh.test.mjs` 12/12 绿（纯函数 + 打桩推过午夜的调度四态 + 同 epoch 23:59→00:01 桶翻转 + 静态接线）；check-circular（433 文件无环）/ check-ask-time-divider（24 项）/ check-chat-ui / check-js-types（无新增，-85）/ build-web orphan guard（orphans: 0）全绿；check-askpanel-facade 3 条 G2 为基线既有（git stash 复跑同红，非本批引入）；check:wt manifest 绿。
+- 证据：`D:\stand\stand\.stand\tmp\time-label-midnight\{delivery,evidence}\`（REPORT.md + static-and-tests.log）。
+
+---
+
 # Worktree Manifest — 时间感知方案 A：每请求临时时钟（2026-12-20）
 
 - Branch: `feat/time-sense-request-clock-20261220`（worktree `.stand/worktrees/time-sense-request-clock`，基线 `feat/base` @ `5e4911bc7`；**未合入、未 push、未跑全量门**——合入由下一趟列车统一跑全量门）

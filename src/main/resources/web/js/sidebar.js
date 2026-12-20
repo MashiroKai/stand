@@ -11,6 +11,9 @@ import { getDraft, setDraft, clearDraft, draftKeyForSession, formatDraftPreview 
 import { setComposerText } from './input/autosize.js';
 import { unarchiveBotSession, syncBotArchivedFromSessions, persistBotSessionArchive } from './components/convSwipeActions.js';
 import { EVENTS } from './events.js';
+// UI 时间标签跨午夜批（2026-12-20）：本地日历日翻转的调度单点在 timeDayRefresh.js
+// （零 import 叶子），本模块只消费它派发的日变事件（见 refreshSessionListTimes）。
+import { LOCAL_DAY_CHANGED } from './timeDayRefresh.js';
 import { fetchPrimaryHistory } from './chat/primaryHistoryFetch.js';
 import {
   cleanVersion,
@@ -1624,6 +1627,27 @@ export function formatSessionTime(ts) {
   if (isYesterday) return t('time.yesterday') + ' ' + hh + ':' + mm;
   return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hh + ':' + mm;
 }
+
+// ── 跨日重算腿（UI 时间标签跨午夜批 2026-12-20）────────────────────────────
+// 行时间在 render 时按「当时」的 now 分桶（formatSessionTime：今天/昨天/M-D），而
+// 整表 fingerprint（id:updatedAt:unread）不含时间 ⇒ 相同数据走 renderSessionSidebar
+// Inner 的跳过路径整表不重建，跨午夜/跨周后旧分桶文案会一直挂着。本腿由
+// timeDayRefresh.js 在本地日历日翻转（一次性午夜 timer / 回前台·回网补刷）时派发的
+// `nf:local-day-changed` 触发：**只就地重算** .session-time 文案（render 同一条
+// formatSessionTime 单点；草稿态行没有该槽——草稿清除时 updateSessionDraftDisplay
+// 会按当时的 now 现算新值）。零重建、零布局改动、零请求。
+function refreshSessionListTimes() {
+  const list = state.dom.sessionList;
+  if (!list) return;
+  const byId = new Map((state.sessions || []).map(s => [s.id, s]));
+  list.querySelectorAll('.session-item[data-id]').forEach(item => {
+    const timeEl = item.querySelector('.session-time');
+    if (!timeEl) return;
+    const s = byId.get(item.dataset.id);
+    if (s) timeEl.textContent = formatSessionTime(s.updatedAt || s.createdAt);
+  });
+}
+window.addEventListener(LOCAL_DAY_CHANGED, () => { refreshSessionListTimes(); });
 
 /** Render a single session item into the given container. */
 function renderOneSessionItem(s, container, opts = {}) {

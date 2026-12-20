@@ -64,6 +64,10 @@ import { countUnread } from './unreadCount.js';
 import { resolveRelativeImages, neutralizePendingImages } from './mdImagePass.js';
 import { timeDividerIndices, timeDividerLabel, msgTs, carryTs } from './askTimeDivider.js';
 import { formatHm } from './timeFormat.js';
+// UI 时间标签跨午夜批（2026-12-20）：本地日历日翻转的调度单点在 timeDayRefresh.js
+// （零 import 叶子），本内核按实例消费它派发的日变事件（分隔线标签就地重算，
+// 见 createAskDialog 内的 LOCAL_DAY_CHANGED 监听）。
+import { LOCAL_DAY_CHANGED } from './timeDayRefresh.js';
 // card-tool-revive 批（2026-11-18 作者裁定②）：ask 会话里 Card 工具返回的 HTML 卡
 // 由对话列显形——渲染**复用唯一单源** cardRegistry.renderWithRegistry（哨兵解析 +
 // 沙箱 iframe + 主题注入那一套语义原样借用），零第二套渲染、零裸 HTML 内联、零自造
@@ -495,6 +499,24 @@ export function createAskDialog(cfg) {
   // 记事本面）可以并存，不产生第二份几何代码。
   window.addEventListener('resize', () => {
     if (sizeSurface.lastSize) applySize(sizeSurface, sizeSurface.lastSize.w, sizeSurface.lastSize.h);
+  });
+
+  // ── 跨日重算腿（UI 时间标签跨午夜批 2026-12-20）────────────────────────────
+  // 分隔线标签在 render 时按「当时」的 now 分桶（timeDividerLabel：当天 HH:mm /
+  // 昨天 / 本年 MM-DD / 跨年带年份）。挂屏跨边界后面板不重渲 ⇒ 标签停旧桶。
+  // timeDayRefresh.js 在本地日历日翻转（一次性午夜 timer / 回前台·回网补刷，全过
+  // 「日键真的变了」闸）时派发 `nf:local-day-changed`，本实例**只就地重算自己列里**
+  // 的分隔线标签：col + tt + formatHm 与 render 完全同源（分段 indices 不动、消息
+  // 行不动、零数据面动作）；面板已销毁（col 脱离文档）⇒ 空转无害。
+  window.addEventListener(LOCAL_DAY_CHANGED, () => {
+    if (!col.isConnected) return;
+    col.querySelectorAll('.ask-time-divider[data-ts]').forEach((node) => {
+      const label = node.querySelector('.ask-time-divider-label');
+      const ts = Number(node.getAttribute('data-ts')) || 0;
+      if (!label || !ts) return;
+      const next = timeDividerLabel(ts, Date.now(), formatHm, tt);
+      if (label.textContent !== next) label.textContent = next;
+    });
   });
 
   const dlg = {
