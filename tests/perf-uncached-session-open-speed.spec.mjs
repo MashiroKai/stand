@@ -92,9 +92,12 @@ async function setupMockApp(page, {
         const offset = Math.max(0, before - limit);
         const slice = all.slice(offset, before);
         const fp = { total: all.length, offset, last: slice.length ? slice[slice.length - 1].text?.slice(0, 32) : '' };
+        // 追踪请求协议（base #4962）：响应帧必须回显 requestId，否则 matchHistoryResponseState
+        // 视为过期帧丢弃（原 fixture 漏回显 ⇒ 历史加载卡死；成员分支上 match 为旧宽版未暴露）。
+        const rid = msg.requestId;
         const frame = (msg.knownFingerprint && JSON.stringify(msg.knownFingerprint) === JSON.stringify(fp))
-          ? { type: 'historyPage', sessionId: sid, unchanged: true, total: all.length, offset, hasMore: offset > 0, pageFingerprint: fp }
-          : { type: 'historyPage', sessionId: sid, messages: slice, total: all.length, offset, hasMore: offset > 0, pageFingerprint: fp };
+          ? { type: 'historyPage', sessionId: sid, requestId: rid, unchanged: true, total: all.length, offset, hasMore: offset > 0, pageFingerprint: fp }
+          : { type: 'historyPage', sessionId: sid, requestId: rid, messages: slice, total: all.length, offset, hasMore: offset > 0, pageFingerprint: fp };
         const payload = JSON.stringify(frame);
         wsResponses.push({ sessionId: sid, bytes: payload.length, unchanged: !!frame.unchanged, count: slice.length });
         ws.send(payload);
