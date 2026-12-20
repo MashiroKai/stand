@@ -49,6 +49,7 @@ object DelegateCard:
     case Interrupted extends Status("interrupted")
     case Restarting extends Status("restarting")
     case Completed extends Status("completed")
+    case Partial extends Status("partial")
     case Failed extends Status("failed")
     case Cancelled extends Status("cancelled")
     case ReadyToMerge extends Status("ready-to-merge")
@@ -70,9 +71,10 @@ object DelegateCard:
   /** 一次状态读数（status = wire 值；source = 该读数出自哪个权威面）。 */
   final case class Reading(status: Status, source: String)
 
-  /** 任务行终态值域（[[nebflow.shared.SubAgentTask]] status 全集里的终态子集）。 */
+  /** 任务行终态值域（[[nebflow.shared.SubAgentTask]] status 全集里的终态子集；
+    * partial = 三态批 2026-12-20 的「部分完成」（有交付但有被拒动作/非零退出）。 */
   private val TerminalTaskStatuses: Set[String] =
-    Set("completed", "failed", "cancelled", "ready-to-merge")
+    Set("completed", "partial", "failed", "cancelled", "ready-to-merge")
 
   /**
    * 状态判定（纯函数单点）。判据顺序见对象头注「状态不得撒谎」——**改顺序就是改语义**，
@@ -142,6 +144,16 @@ object DelegateCard:
     raw.linesIterator.take(24).mkString("\n")
 
   /**
+   * 已完成备注条数（三态批 2026-12-20：徽章「已完成（备注 N 条）」的 N——引擎
+   * 单点算好，前端只渲染）。diagnostic 的段形态 = distinct 条目 `"; "` 连接
+   * （ExternalSessionRunner 组装口径），段内不含 `"; "`——拆回即条目数。
+   */
+  def diagnosticNotesOf(task: Option[SubAgentTask]): Int =
+    task.flatMap(_.diagnostic).map(_.trim).filter(_.nonEmpty) match
+      case None => 0
+      case Some(text) => text.split("; ").count(_.trim.nonEmpty)
+
+  /**
    * 卡片载荷（`GET /api/delegates/:id/card` 的唯一投影点）。
    *
    * @param rec        [[DelegateRegistry]] 持久记录（现读）
@@ -196,6 +208,7 @@ object DelegateCard:
       "continuation" -> s"delegate:${rec.id}".asJson,
       "status" -> reading.status.wire.asJson,
       "statusSource" -> reading.source.asJson,
+      "diagnosticNotes" -> diagnosticNotesOf(task).asJson,
       "statusAt" -> task.flatMap(_.statusAt).getOrElse(rec.createdAt).asJson,
       "completedAt" -> completedAt.asJson,
       "liveRunning" -> liveRunning.asJson,

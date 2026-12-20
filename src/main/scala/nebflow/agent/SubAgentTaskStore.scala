@@ -136,7 +136,9 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
     end try
   end writeTasksSync
 
-  private val terminalExecutions = Set("finished", "failed", "cancelled", "interrupted")
+  // 状态三态批（2026-12-20 作者裁定①）：外部执行器腿新增 "partial"（有交付但
+  // 有被拒动作/非零退出）终态——terminal-run 首胜语义与 finished 同族。
+  private val terminalExecutions = Set("finished", "partial", "failed", "cancelled", "interrupted")
   private val activeExecutions = Set("starting", "running", "waiting-input", "frozen", "restarting")
 
   private def nextRevision(task: SubAgentTask): Long =
@@ -379,7 +381,10 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
       else
         val now = System.currentTimeMillis()
         val computedChainLoss =
-          if executionStatus == "finished" then readChainLossSync(taskId)
+          // partial 与 finished 同为「有交付」完成轨（三态批 2026-12-20）——
+          // chainLoss 同读；lastError 同置 None（部分完成不是错误，说明走
+          // terminalReason + diagnostic）。
+          if executionStatus == "finished" || executionStatus == "partial" then readChainLossSync(taskId)
           else None
         Right(
           row.copy(
@@ -388,7 +393,7 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
             statusAt = Some(now),
             completedAt = Some(now),
             terminalReason = reason,
-            lastError = if executionStatus == "finished" then None else reason,
+            lastError = if executionStatus == "finished" || executionStatus == "partial" then None else reason,
             resultRef = resultRef,
             incomplete = Some(incomplete),
             diagnostic = diagnostic.orElse(row.diagnostic),

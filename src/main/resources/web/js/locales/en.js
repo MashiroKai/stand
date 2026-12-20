@@ -448,6 +448,9 @@ export default {
   'chat.delegateRefStatusInterrupted': 'Interrupted (no live actor in this instance)',
   'chat.delegateRefStatusRestarting': 'Restarting',
   'chat.delegateRefStatusCompleted': 'Completed',
+  'chat.delegateRefStatusCompletedNotes': 'Completed ({n} notes)',
+  'chat.delegateRefStatusPartial': 'Partially completed',
+  'chat.delegateRefGitClosureNote': 'Git closure: not performed by the external executor; if the parent session commits on its behalf, the completion report states the submitting channel (who / when / which commit)',
   'chat.delegateRefStatusFailed': 'Failed',
   'chat.delegateRefStatusCancelled': 'Cancelled',
   'chat.delegateRefStatusReadyMerge': 'Ready to merge',
@@ -502,6 +505,9 @@ export default {
   // ⑩ message-flow status row (the area is never blank): a cold-path empty
   // response shows the empty state (not an endless spinner).
   'messages.noMessages': 'No messages',
+  // Cold-path fetch FAILURE shows the error state (empty-state-must-not-lie family rule:
+  // a failure must never be disguised as an empty state).
+  'messages.flowLoadFailed': 'Failed to load messages — reopen the conversation to retry',
   'messages.attachUnsupported': 'No attachment entry point in the friend window yet (attachments can be received and downloaded)',
   // attachcl batch (2026-09-16): SEND-face upload-card strings (same family as the
   // receive-face `attach*` keys above but deliberately NOT shared — "uploading, not
@@ -2332,6 +2338,14 @@ export default {
   'externalOutput.empty': 'Waiting for output…',
   'externalOutput.unavailable': 'Output unavailable (no buffer)',
   'externalOutput.lines': '{lines} lines',
+  'externalOutput.readableLines': '{n} readable',
+  'externalOutput.eventLines': '{n} events',
+  'externalOutput.viewRaw': 'View raw',
+  'externalOutput.viewReadable': 'Back to summary',
+  'externalOutput.kindDenied': 'permission denied',
+  'externalOutput.kindTool': 'tool',
+  'externalOutput.kindResult': 'result',
+  'externalOutput.kindNoise': 'noise',
   'bgws.aria': 'What this session is doing',
   'bgws.lastAction': 'Last action',
   'bgws.activityAgo': 'active {dur} ago',
@@ -3178,6 +3192,9 @@ export default {
   'lightbox.originalProgress': 'Loading original {pct}%',
   // Media viewer unified index batch (2026-12-18): locate message (P6) + social around window (P5).
   'lightbox.locateMessage': 'Locate message',
+  'lightbox.more': 'More',
+  'lightbox.favUnavailable': 'No local file for this media — cannot favorite',
+  'lightbox.quoteUnavailable': 'Message is not in the current window — cannot quote',
   'media.locateNotFound': 'Message is not in local history',
   'media.locateFailed': 'Could not locate the message in the session',
   'media.archiveBanner': 'History archive · read-only excerpt · Back to conversation',

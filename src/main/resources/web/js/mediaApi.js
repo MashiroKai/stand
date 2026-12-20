@@ -74,7 +74,15 @@ function normalizeApiItem(raw) {
     origin: String(raw.origin || ''),
     available: raw.available !== false,
     msgKey: String(raw.msgKey || raw.msg_key || raw.mid || ''),
+    // 收藏真腿接线（2026-12-20）：后端列表行在媒体本地确有独立文件时给 path
+    //（本地绝对路径 = 收藏身份既有口径，favKeyOf 只认 absPath 形）。收进 favPath
+    // —— **不占 item.path**：画廊显示腿仍走 /api/media/{itemId}，不因本地路径
+    // 存在而切到票据/内容寻址腿。
+    favPath: String(raw.path || ''),
     src: mediaItemUrl(itemId),
+    // 台账 #5591：/api/media/{itemId}（不带 w）给的就是原字节 —— 画廊「查看原图」
+    // 对该类项以「原图」chip 呈现（已在本面），不再整钮消失（视频件另有画质 chip 面）。
+    atOriginal: kind === 'image',
   };
 }
 

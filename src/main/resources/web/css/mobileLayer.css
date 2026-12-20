@@ -3911,42 +3911,45 @@ body.mobile-layer .note-dock {
 body.mobile-layer .ask-dock.closed .ask-input {
   transform: translate(calc(var(--ask-fab-gap) - 16px + var(--ask-dock-pad)), calc(10px + var(--ask-seed-size) + var(--ask-dock-pad)));
 }
-/* ── 大图查看器顶部悬浮圆钮（item 16：手机层归 48px g2-fab 基准；桌面保持 30px）── */
+/* ── 大图查看器顶部悬浮圆钮（item 16：手机层归 48px g2-fab 基准；桌面保持 30px）──
+   台账 #5591（2026-12-20）：按钮定位收归 .nf-lightbox-topbar 容器（左右两组 flex），
+   删掉逐钮 right:16/72/128 手工档位——按钮数量变化零 CSS 改动；宽度不足由 js
+   syncTopbarOverflow 收「更多」菜单。这里只保留手机档的容器偏移/尺寸/触控热区。 */
+body.mobile-layer .nf-lightbox-topbar {
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  left: var(--mchrome-top, 16px);
+  right: var(--mchrome-top, 16px);
+  gap: var(--ds-space-2, 8px);
+}
+body.mobile-layer .nf-lightbox-topbar-group { gap: var(--ds-space-2, 8px); }
 body.mobile-layer .nf-lightbox-close,
 body.mobile-layer .nf-lightbox-locate,
 body.mobile-layer .nf-lightbox-fav,
 body.mobile-layer .nf-lightbox-quote,
-body.mobile-layer .nf-lightbox-opentab {
-  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+body.mobile-layer .nf-lightbox-opentab,
+body.mobile-layer .nf-lightbox-more {
   width: var(--mtap-lg, 48px);
   height: var(--mtap-lg, 48px);
   opacity: 1;
-}
-body.mobile-layer .nf-lightbox-close { left: var(--mchrome-top, 16px); }
-/* 「定位到消息」钮（媒体统一索引批 P6）：与其余顶部圆钮同一排、同 .g2-fab 规格，
-   左组第二枚（关闭钮 16 + 48 + 8 缝 = 72）。 */
-body.mobile-layer .nf-lightbox-locate {
-  left: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
-}
-body.mobile-layer .nf-lightbox-fav,
-body.mobile-layer .nf-lightbox-quote,
-body.mobile-layer .nf-lightbox-opentab { right: var(--mchrome-top, 16px); }
-body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-fav,
-body.mobile-layer .nf-lightbox[data-nf-lb-fav="on"] .nf-lightbox-quote,
-body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-quote {
-  right: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
-}
-body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"][data-nf-lb-fav="on"] .nf-lightbox-quote {
-  right: calc(var(--mchrome-top, 16px) + (var(--mtap-lg, 48px) + var(--ds-space-2, 8px)) * 2);
 }
 body.mobile-layer .nf-lightbox-close svg,
 body.mobile-layer .nf-lightbox-locate svg,
 body.mobile-layer .nf-lightbox-fav svg,
 body.mobile-layer .nf-lightbox-quote svg,
-body.mobile-layer .nf-lightbox-opentab svg {
+body.mobile-layer .nf-lightbox-opentab svg,
+body.mobile-layer .nf-lightbox-more svg {
   width: var(--micon-sm, 20px);
   height: var(--micon-sm, 20px);
 }
+/* 「更多」菜单：手机档行高落触控热区档（≥44px），贴右缘留安全缝。 */
+body.mobile-layer .nf-lightbox-menu {
+  right: var(--mchrome-top, 16px);
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
+  min-width: 176px;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+body.mobile-layer .nf-lightbox-menu .nf-lightbox-opentab { min-height: 44px; }
 
 /* ── 建群面板（item 21：手机端改用共享 buildPanelPageHeader 零高悬浮带 + 居中胶囊）── */
 body.mobile-layer #fm-group-create-overlay .ui-panel.fm-pick-modal {

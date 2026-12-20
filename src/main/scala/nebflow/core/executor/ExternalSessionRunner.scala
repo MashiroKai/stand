@@ -224,6 +224,7 @@ Executor: ${ex.displayName} (external CLI); workspace: $seatWs${spec.project
                       .map(p => s" (project '$p')")
                       .getOrElse("")}.
 It runs in session $sessionId with no project context and no memory; the brief is its entire context. External executors receive the task text only — no platform tools or plugins are injected.
+The external executor does not run git closure (commit/merge/push are denied at the executor boundary); if you commit on its behalf, state the submitting channel (who committed, when, which commit) in your completion report.
 You will be notified when it completes via a system message. Do NOT duplicate this task — wait for the result or work on something unrelated."""
                 _ <- emitAgentStart(
                   seatedSpec.wsSend,
@@ -655,8 +656,20 @@ You will be notified when it completes via a system message. Do NOT duplicate th
   ): IO[Unit] =
     val collector = new ExternalMessageCollector(run.runId)
     val failures = scala.collection.mutable.ListBuffer.empty[String]
+    // 收集期异常落日志批（2026-12-20 作者裁定 P0.5）：吞异常处必须同时留下
+    // 可定位痕迹——日志一行（sessionId/runId/类名:消息）＋ diagnostic 一条
+    // （类名:消息，替代旧「只有类名」形态——AccessDeniedException 这类瞬时
+    // 文件锁异常没有消息就永远查不到是哪把锁）。消息截断 300 字防巨型堆栈
+    // 文本污染任务行；凭据不经此路径（capture 只碰文件 IO 与解析异常）。
+    def describeError(error: Throwable): String =
+      val message = Option(error.getMessage).getOrElse("").trim.take(300)
+      if message.isEmpty then error.getClass.getSimpleName
+      else s"${error.getClass.getSimpleName}: $message"
     def capture(action: IO[Unit]): Unit = action.attempt.unsafeRunSync() match
-      case Left(error) => failures.synchronized { failures += error.getClass.getSimpleName; () }
+      case Left(error) =>
+        val detail = describeError(error)
+        logger.warn(s"External output capture failed for $sessionId/${run.runId}: $detail")
+        failures.synchronized { failures += detail; () }
       case Right(_) => ()
     val stderr = IO.interruptibleMany {
       val reader = new java.io.BufferedReader(new java.io.InputStreamReader(process.getErrorStream))
@@ -745,10 +758,13 @@ You will be notified when it completes via a system message. Do NOT duplicate th
       )
       _ <- IO(collector.flush())
       flushed <- commitMessages(sessionId, run, spec, collector.messages).attempt
-      errors = failures.toList ++ List(readResult, errResult, flushed).collect { case Left(e) =>
-        e.getClass.getSimpleName
-      }
-      diagnostic = (errors ++ collector.diagnostics).distinct.mkString("; ")
+      errors = failures.toList ++ List(readResult, errResult, flushed).collect { case Left(e) => describeError(e) }
+      // 免审批批 2026-12-20：拒绝账面事实进备注（"Permission denied ×N (tools)"），
+      // 与收集期异常同列 diagnostic；deniedTools 本体另走 metadata。
+      deniedNote = Option.when(collector.deniedCount > 0)(
+        s"Permission denied ×${collector.deniedCount} (${collector.deniedTools.distinct.mkString(", ")})"
+      )
+      diagnostic = (errors ++ collector.diagnostics ++ deniedNote).distinct.mkString("; ")
       _ <- IO
         .blocking {
           val path = rawPath(sessionId, run.runId)
@@ -766,7 +782,8 @@ You will be notified when it completes via a system message. Do NOT duplicate th
         collector.messages,
         collector.hasTerminal,
         Option.when(diagnostic.nonEmpty)(diagnostic),
-        collector.failed
+        collector.failed,
+        collector.deniedTools
       )
     yield ()
 
@@ -782,9 +799,12 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     messages: List[ExternalMessageCollector.CollectedMessage],
     hasTerminal: Boolean,
     diagnostic: Option[String],
-    protocolFailed: Boolean = false
+    protocolFailed: Boolean = false,
+    deniedTools: List[String] = Nil
   ): IO[Unit] = run.gate.lock
-    .surround(settleLocked(sessionId, run, spec, exitCode, messages, hasTerminal, diagnostic, protocolFailed))
+    .surround(
+      settleLocked(sessionId, run, spec, exitCode, messages, hasTerminal, diagnostic, protocolFailed, deniedTools)
+    )
 
   private def settleLocked(
     sessionId: String,
@@ -794,7 +814,8 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     messages: List[ExternalMessageCollector.CollectedMessage],
     hasTerminal: Boolean,
     diagnostic: Option[String],
-    protocolFailed: Boolean = false
+    protocolFailed: Boolean = false,
+    deniedTools: List[String] = Nil
   ): IO[Unit] =
     run.decision
       .modify {
@@ -808,15 +829,18 @@ You will be notified when it completes via a system message. Do NOT duplicate th
           (for
             current <- currentExecution(sessionId, run)
             _ <- IO.raiseWhen(!current)(new IllegalStateException("Stale external completion"))
-            incomplete = !hasTerminal || diagnostic.nonEmpty
-            reason =
-              if cancelled then Some("Cancelled")
-              else if incomplete then Some("Result collection incomplete" + diagnostic.fold("")(d => s": $d"))
-              else if exitCode.exists(_ != 0) || protocolFailed then
-                Some(s"External execution failed (exit ${exitCode.getOrElse(-1)})")
-              else None
-            outcome =
-              if cancelled then Outcome.Cancelled else reason.fold[Outcome](Outcome.Completed)(Outcome.Failed.apply)
+            // 状态三态判定（纯面 settlementOf——口径注释见其定义处）。
+            settlement = settlementOf(
+              cancelled,
+              hasTerminal,
+              messages.exists(_.text.trim.nonEmpty),
+              protocolFailed,
+              deniedTools,
+              exitCode,
+              diagnostic
+            )
+            outcome = settlement.outcome
+            reason = settlement.reason
             committed <- retryWrite(
               spec.resources.subAgentTaskStore.completeRun(
                 spec.parentSessionId,
@@ -824,11 +848,12 @@ You will be notified when it completes via a system message. Do NOT duplicate th
                 run.runId,
                 executionStatus = outcome match
                   case Outcome.Completed => "finished"
+                  case Outcome.Partial(_) => "partial"
                   case Outcome.Cancelled => "cancelled"
                   case _ => "failed",
                 reason = reason,
                 resultRef = Some(s"$sessionId#${run.runId}"),
-                incomplete = incomplete,
+                incomplete = settlement.incomplete,
                 diagnostic = diagnostic,
                 notificationId = Some(s"$sessionId#${run.runId}")
               )
@@ -843,11 +868,24 @@ You will be notified when it completes via a system message. Do NOT duplicate th
               case Left(reason) => IO.raiseError(new IllegalStateException(reason))
             persistedOutcome = row.executionStatus match
               case Some("finished") => Outcome.Completed
+              case Some("partial") =>
+                Outcome.Partial(row.terminalReason.getOrElse("Delivered with denied actions"))
               case Some("cancelled") => Outcome.Cancelled
               case _ => Outcome.Failed(row.terminalReason.getOrElse("External execution failed"))
             text <- storedRunText(spec.resources.sessionStore, sessionId, run.runId)
             _ <- ExternalOutputStore.finalizeRun(sessionId, run.runId, row.status, exitCode, row.terminalReason)
-            _ <- retryWrite(notifyParent(spec, sessionId, persistedOutcome, text, row.terminalReason, Some(run.runId)))
+            _ <- retryWrite(
+              notifyParent(
+                spec,
+                sessionId,
+                persistedOutcome,
+                text,
+                row.terminalReason,
+                Some(run.runId),
+                diagnostic = row.diagnostic,
+                deniedCount = deniedTools.length
+              )
+            )
             _ <- retryWrite(
               spec.resources.subAgentTaskStore
                 .acknowledgeNotification(spec.parentSessionId, sessionId, run.runId, s"$sessionId#${run.runId}")
@@ -903,8 +941,55 @@ You will be notified when it completes via a system message. Do NOT duplicate th
 
   private[executor] enum Outcome:
     case Completed
+    case Partial(reason: String)
     case Failed(reason: String)
     case Cancelled
+
+  /** 一次结算的判定结果（纯数据；reason 落 terminalReason / 回执 heading）。 */
+  private[executor] final case class Settlement(
+    outcome: Outcome,
+    reason: Option[String],
+    /** 结果收集不完整（无协议终局 ∨ 无交付文本）——前端相位呈现的 error 折法判据。 */
+    incomplete: Boolean
+  )
+
+  /**
+   * 三态判定纯面（状态三态批 2026-12-20 作者裁定①；spec 与 settleLocked 共用同一
+   * 口径——改顺序就是改语义，ExternalSettleOutcomeSpec 对照表必须同步）：
+   *   - **失败** = 无协议终局 ∨ 无交付文本 ∨ result is_error（协议报错）；
+   *   - **部分完成** = 有交付，但有被拒动作（deniedCount>0）∨ 退出码非 0；
+   *   - **已完成（有备注）** = 协议终局 success ＋ 交付完整——收集期 diagnostic
+   *     只降为**备注**（任务行 diagnostic ＋ 回执 metadata），绝不再把状态改写为
+   *     failed（「活交付却标失败」事故的修复本体）。
+   */
+  private[executor] def settlementOf(
+    cancelled: Boolean,
+    hasTerminal: Boolean,
+    hasDeliverable: Boolean,
+    protocolFailed: Boolean,
+    deniedTools: List[String],
+    exitCode: Option[Int],
+    diagnostic: Option[String]
+  ): Settlement =
+    if cancelled then Settlement(Outcome.Cancelled, Some("Cancelled"), incomplete = !hasTerminal || !hasDeliverable)
+    else
+      val failureReason =
+        if !hasTerminal then Some("Result collection incomplete" + diagnostic.fold("")(d => s": $d"))
+        else if !hasDeliverable then Some("No deliverable text was captured from the external CLI stream")
+        else if protocolFailed then Some("External CLI result reported an error" + diagnostic.fold("")(d => s": $d"))
+        else None
+      val deniedCount = deniedTools.length
+      val partialReason =
+        if failureReason.isDefined then None
+        else if deniedCount > 0 then
+          Some(s"Delivered with $deniedCount denied action(s) (${deniedTools.distinct.mkString(", ")})")
+        else if exitCode.exists(_ != 0) then Some(s"Delivered with non-zero exit ${exitCode.getOrElse(-1)}")
+        else None
+      val reason = failureReason.orElse(partialReason)
+      val outcome = failureReason.fold(partialReason.fold[Outcome](Outcome.Completed)(Outcome.Partial.apply))(
+        Outcome.Failed.apply
+      )
+      Settlement(outcome, reason, incomplete = !hasTerminal || !hasDeliverable)
 
   private[executor] def notifyParent(
     spec: SpawnSpec,
@@ -912,10 +997,12 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     outcome: Outcome,
     text: String,
     reasonOpt: Option[String],
-    runId: Option[String] = None
+    runId: Option[String] = None,
+    diagnostic: Option[String] = None,
+    deniedCount: Int = 0
   ): IO[Unit] =
     val identity = runId.fold(sessionId)(r => s"$sessionId#$r")
-    val event = terminalEvent(sessionId, spec.title, spec.executorId, outcome, text, reasonOpt, runId)
+    val event = terminalEvent(sessionId, spec.title, spec.executorId, outcome, text, reasonOpt, runId, diagnostic, deniedCount)
     enqueueResult(spec.parentSessionId, identity, event) *>
       spec.resources.agentRegistry.get.map(_.get(spec.parentSessionId)).flatMap {
         case Some(record) if nebflow.actor.ExternalAgentRecord.isMessagable(record.kind) =>
@@ -932,7 +1019,9 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     outcome: Outcome,
     text: String,
     reason: Option[String],
-    runId: Option[String]
+    runId: Option[String],
+    diagnostic: Option[String] = None,
+    deniedCount: Int = 0
   ): AgentCommand.ExternalEvent =
     val limit = 48000
     val body =
@@ -942,23 +1031,35 @@ You will be notified when it completes via a system message. Do NOT duplicate th
           s"\n[Truncated; full result remains in session $sessionId, execution ${runId.getOrElse("legacy")}.]"
     val eventType = outcome match
       case Outcome.Completed => "completed"
+      case Outcome.Partial(_) => "partial"
       case Outcome.Cancelled => "cancelled"
       case _ => "failed"
     val heading =
       if eventType == "completed" then "Execution finished; requirement completion is not inferred."
+      else if eventType == "partial" then
+        "Execution finished with denied actions; the delivered result follows; requirement completion is not inferred."
       else reason.getOrElse(eventType)
+    // 代提交标注（2026-12-20 作者裁定④）：外部执行器不做 git 收尾；根会话代提交时
+    // 报告里要写明提交者通道（谁、何时、哪个提交）。completed/partial 回执尾行固定
+    // 携带——failed/cancelled 不带（无交付可提交）。
+    val closureNote =
+      if eventType == "completed" || eventType == "partial" then
+        "\n[Git closure note] The external executor does not run git closure (commit/merge/push are denied at the executor boundary). If you commit on this delegate's behalf, state the submitting channel in your completion report: who committed, when, and which commit."
+      else ""
     AgentCommand.ExternalEvent(
       source = "delegate",
       eventType = eventType,
-      payload = s"$title: $heading\n$body\n[Result history: $sessionId]",
+      payload = s"$title: $heading\n$body$closureNote\n[Result history: $sessionId]",
       metadata = io.circe.JsonObject(
         "description" -> title.asJson,
         "agentName" -> executor.asJson,
         "taskId" -> sessionId.asJson,
         "completionGeneration" -> runId.asJson,
-        "failedSessionId" -> Option.when(eventType != "completed")(sessionId).asJson,
+        "failedSessionId" -> Option.when(eventType == "failed" || eventType == "cancelled")(sessionId).asJson,
         "retryable" -> false.asJson,
-        "reason" -> reason.asJson
+        "reason" -> reason.asJson,
+        "diagnostic" -> diagnostic.asJson,
+        "deniedCount" -> deniedCount.asJson
       ),
       correlationId = Some(sessionId)
     )
@@ -995,8 +1096,17 @@ You will be notified when it completes via a system message. Do NOT duplicate th
           val runId = task.runId.get
           val outcome = task.executionStatus match
             case Some("finished") => Outcome.Completed
+            case Some("partial") =>
+              Outcome.Partial(task.terminalReason.getOrElse("Delivered with denied actions"))
             case Some("cancelled") => Outcome.Cancelled
             case _ => Outcome.Failed(task.terminalReason.getOrElse("External execution failed"))
+          // 恢复路径的 deniedCount 从 diagnostic 备注还原（主路径写入的账面事实形态
+          // "Permission denied ×N (…)"；还原不出 = 0，diagnostic 本体照传不丢）。
+          val deniedCount =
+            """Permission denied ×(\d+)""".r
+              .findFirstMatchIn(task.diagnostic.getOrElse(""))
+              .map(_.group(1).toInt)
+              .getOrElse(0)
           (for
             text <- storedRunText(sessions, task.taskId, runId)
             _ <- retryWrite(
@@ -1010,7 +1120,9 @@ You will be notified when it completes via a system message. Do NOT duplicate th
                   outcome,
                   text,
                   task.terminalReason,
-                  Some(runId)
+                  Some(runId),
+                  diagnostic = task.diagnostic,
+                  deniedCount = deniedCount
                 )
               )
             )

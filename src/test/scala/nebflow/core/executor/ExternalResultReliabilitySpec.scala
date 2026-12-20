@@ -182,7 +182,7 @@ class ExternalResultReliabilitySpec extends CatsEffectSuite:
         f.freshTasks.loadTasks(f.parentId).map(_.find(_.taskId == run.id))
       )(
         _.exists(t =>
-          Set("finished", "failed", "cancelled").contains(t.executionStatus.getOrElse("")) &&
+          Set("finished", "partial", "failed", "cancelled").contains(t.executionStatus.getOrElse("")) &&
             t.notificationPending.contains(false)
         )
       ).map(_.get)

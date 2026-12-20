@@ -83,6 +83,30 @@ test('mediaApi: fetchMediaPage 归一化响应（剔 unavailable/缺 itemId，ha
   assert.equal(unknown.hasMore, null);
 });
 
+test('mediaApi: 列表行 path 腿收进 favPath（收藏真腿 2026-12-20），不占 item.path', async () => {
+  const page1 = await fetchMediaPage({
+    scope: 'bot', id: 's1',
+    fetchImpl: async () => ({
+      ok: true, status: 200,
+      json: async () => ({
+        items: [
+          // 本地确有文件：后端给 path（数据根相对）→ 适配层存 favPath，显示腿 src 不变
+          { itemId: 'has-path', media_kind: 'image', name: 'a.png', ts: 10, available: true, path: 'uploads/s1/a.png' },
+          // 无本地文件（archive/external 等）：后端不给字段 → favPath 空串（收藏置灰）
+          { itemId: 'no-path', media_kind: 'image', name: 'b.png', ts: 20, available: true },
+        ],
+        hasMore: false, status: 'ready',
+      }),
+    }),
+  });
+  assert.equal(page1.items.length, 2);
+  assert.equal(page1.items[0].favPath, 'uploads/s1/a.png');
+  assert.equal(page1.items[0].path, undefined, '显示腿不受本地路径影响（不切票据腿）');
+  assert.equal(page1.items[0].src, '/api/media/has-path');
+  assert.equal(page1.items[1].favPath, '');
+  assert.equal(page1.items[1].path, undefined);
+});
+
 test('mediaApi: fetchMediaPage 失败/malformed 抛错；空 scope 不请求', async () => {
   const empty = await fetchMediaPage({ scope: '', id: 's1', fetchImpl: () => { throw new Error('should not call'); } });
   assert.deepEqual(empty.items, []);

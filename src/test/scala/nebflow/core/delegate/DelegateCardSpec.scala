@@ -39,6 +39,43 @@ class DelegateCardSpec extends FunSuite:
     )
   }
 
+  // ── 状态三态批（2026-12-20 作者裁定①）：partial 是终态、不是 failed ─────────
+
+  test("task-row partial is its own terminal wire status (never failed, never completed)") {
+    val r = DelegateCard.readingOf(None, Some("partial"), liveRunning = false, None)
+    assertEquals(r.status, DelegateCard.Status.Partial)
+    assertEquals(r.source, DelegateCard.Source.TaskRow)
+    // 活体消失后 partial 行不降级为 interrupted（终态是既成事实）。
+    assertEquals(DelegateCard.readingOf(None, Some("partial"), liveRunning = true, None).status, DelegateCard.Status.Partial)
+  }
+
+  test("diagnosticNotesOf counts distinct diagnostic segments (badge『已完成（备注 N 条）』的 N)") {
+    def task(diagnostic: Option[String]): Option[nebflow.shared.SubAgentTask] = Some(
+      nebflow.shared.SubAgentTask(
+        taskId = "external-qoder-cn-n",
+        parentSessionId = "p",
+        agentName = "qoder-cn",
+        prompt = "brief",
+        description = "d",
+        status = "completed",
+        retryCount = 0,
+        spawnedAt = 0L,
+        completedAt = None,
+        lastError = None,
+        source = "delegate",
+        diagnostic = diagnostic
+      )
+    )
+    assertEquals(DelegateCard.diagnosticNotesOf(None), 0)
+    assertEquals(DelegateCard.diagnosticNotesOf(task(None)), 0)
+    assertEquals(DelegateCard.diagnosticNotesOf(task(Some(""))), 0)
+    assertEquals(DelegateCard.diagnosticNotesOf(task(Some("Frame parser failed"))), 1)
+    assertEquals(
+      DelegateCard.diagnosticNotesOf(task(Some("Frame parser failed; Permission denied ×7 (Bash)"))),
+      2
+    )
+  }
+
   // ── ② 活体在册 = 运行中的唯一真来源 ─────────────────────────────────
 
   test("live actor is the only source of 'running'") {

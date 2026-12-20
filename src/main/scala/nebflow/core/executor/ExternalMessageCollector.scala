@@ -25,6 +25,7 @@ final class ExternalMessageCollector(runId: String):
   private val committed = mutable.ListBuffer.empty[CollectedMessage]
   private val warnings = mutable.ListBuffer.empty[String]
   private val endings = mutable.ListBuffer.empty[Frame.ExecutionEnd]
+  private val denials = mutable.ListBuffer.empty[String]
   private val identified = mutable.Map.empty[String, Message]
   private val resultIds = mutable.Set.empty[String]
   private var nextAnonymous = 0L
@@ -40,6 +41,13 @@ final class ExternalMessageCollector(runId: String):
   def failed: Boolean = failureSeen
   def diagnostics: List[String] = warnings.toList
   def finalResults: List[Frame.ExecutionEnd] = endings.toList
+
+  /**
+   * Headless 权限拒绝面（免审批批 2026-12-20）：每次 denied 事件记其工具名
+   * （含重复 = 次数口径）。`deniedCount` > 0 且有交付 ⇒ settle 判「部分完成」。
+   */
+  def deniedCount: Int = denials.size
+  def deniedTools: List[String] = denials.toList
 
   private def warn(message: String): Unit =
     if !warnings.contains(message) then warnings += message
@@ -100,6 +108,10 @@ final class ExternalMessageCollector(runId: String):
       case Frame.Tool(_) =>
         closeStream()
         adjacent = None
+      case Frame.PermissionDenied(toolName) =>
+        // 拒绝不打断消息流（CLI 会继续跑免批任务）；只记账。不做 warn——
+        // 拒绝是账面事实（deniedCount），不是收集期异常。
+        denials += toolName
       case Frame.MessageComplete(messageId, blocks) =>
         closeStream()
         val message = newMessage(messageId, streamed = false)

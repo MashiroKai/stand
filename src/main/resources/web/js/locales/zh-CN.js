@@ -472,6 +472,9 @@ export default {
   'chat.delegateRefStatusInterrupted': '运行中断（本实例无活体）',
   'chat.delegateRefStatusRestarting': '重启中',
   'chat.delegateRefStatusCompleted': '已完成',
+  'chat.delegateRefStatusCompletedNotes': '已完成（备注 {n} 条）',
+  'chat.delegateRefStatusPartial': '部分完成',
+  'chat.delegateRefGitClosureNote': 'git 收尾：外部执行器不执行；如由派发会话代提交，完成报告注明提交者通道（谁 / 何时 / 哪个提交）',
   'chat.delegateRefStatusFailed': '失败',
   'chat.delegateRefStatusCancelled': '已取消',
   'chat.delegateRefStatusReadyMerge': '待合并',
@@ -522,6 +525,8 @@ export default {
   'messages.loading': '加载中…',
   // ⑩ 消息流状态行（消息区永不为空）：冷路径回包为空 ⇒ 空态（不是永远转圈）。
   'messages.noMessages': '暂无消息',
+  // 冷路径**取数失败** ⇒ 错误态（empty-state-must-not-lie 同族纪律：失败不许伪装成空态）。
+  'messages.flowLoadFailed': '消息加载失败，请重进会话重试',
   'messages.attachUnsupported': '好友窗暂无附件发送入口（附件可正常接收与下载）',
   // attachcl 批（2026-09-16）：**发送面**上传卡文案（与上面「接收面」的 attach* 文案
   // 同族但**不共用键**——接收态「上传中，暂不可下载」与本处「我方上传进度」是两件事）。
@@ -2277,6 +2282,14 @@ export default {
   'externalOutput.empty': '等待输出…',
   'externalOutput.unavailable': '输出不可用（无缓冲）',
   'externalOutput.lines': '{lines} 行',
+  'externalOutput.readableLines': '可读 {n} 行',
+  'externalOutput.eventLines': '事件 {n} 行',
+  'externalOutput.viewRaw': '查看原文',
+  'externalOutput.viewReadable': '返回摘要',
+  'externalOutput.kindDenied': '权限拒绝',
+  'externalOutput.kindTool': '工具',
+  'externalOutput.kindResult': '结果',
+  'externalOutput.kindNoise': '噪声',
   'bgws.aria': '会话在做什么',
   'bgws.lastAction': '最近动作',
   'bgws.activityAgo': '活动于 {dur} 前',
@@ -3109,6 +3122,9 @@ export default {
   'lightbox.originalProgress': '原图加载中 {pct}%',
   // 媒体查看器统一索引批（2026-12-18）：定位到消息（P6）+ 社交 around 窗口（P5）。
   'lightbox.locateMessage': '定位到消息',
+  'lightbox.more': '更多',
+  'lightbox.favUnavailable': '该媒体暂无本地文件，不能收藏',
+  'lightbox.quoteUnavailable': '该消息不在当前窗口，暂不能引用',
   'media.locateNotFound': '消息不在本地历史',
   'media.locateFailed': '未能在会话中定位该消息',
   'media.archiveBanner': '历史归档 · 只读片段 · 返回当前对话',

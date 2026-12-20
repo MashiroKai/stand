@@ -2,6 +2,7 @@ package nebflow.core.executor
 
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
+import io.circe.Encoder
 import nebflow.core.tools.BgTaskOutputBuffer
 
 import java.lang.Process
@@ -29,6 +30,22 @@ object ExternalOutputStore:
   /** 终态留存条数上限（同 BgTaskOutputStore.MaxRetained 口径）。 */
   val MaxRetained: Int = 20
 
+  /** 分类摘要（输出可读批 2026-12-20 作者裁定③；REST 响应 `summary` 载荷）。 */
+  final case class ExternalSummary(
+    assistant: Long,
+    tool: Long,
+    denied: Long,
+    result: Long,
+    other: Long
+  )
+  object ExternalSummary:
+    given Encoder[ExternalSummary] = Encoder.derived
+
+  /** 单个可读事件的 wire 形（`events` 数组元素；kind ∈ text|tool|denied|result|other|noise）。 */
+  final case class ExternalEventView(kind: String, label: String, detail: String)
+  object ExternalEventView:
+    given Encoder[ExternalEventView] = Encoder.derived
+
   /** 单任务输出的只读快照（REST 响应载荷；与 bg-tasks 输出面同构）。 */
   final case class ExternalOutput(
     taskId: String,
@@ -43,13 +60,22 @@ object ExternalOutputStore:
     exitCode: Option[Int],
     errorHint: Option[String],
     cliSessionId: Option[String],
-    mailboxDepth: Int
+    mailboxDepth: Int,
+    /** 可读行（助手文本/工具调用/权限拒绝/结果四类累计）。 */
+    readableLines: Long = 0L,
+    /** 事件行（协议 JSON 行累计）。 */
+    eventLines: Long = 0L,
+    /** 非 JSON 噪声行（不误分类，单独计数）。 */
+    noiseLines: Long = 0L,
+    summary: ExternalSummary = ExternalSummary(0, 0, 0, 0, 0),
+    /** 本切片的可读事件明细（有界，尾部优先；前端累积渲染）。 */
+    events: List[ExternalEventView] = Nil
   )
 
   private final case class Entry(
     buffer: BgTaskOutputBuffer,
     process: Option[Process],
-    status: String, // running | completed | failed | blocked | cancelled
+    status: String, // running | completed | partial | failed | blocked | cancelled
     startedAtMs: Long,
     finishedAtMs: Option[Long],
     exitCode: Option[Int],
@@ -57,7 +83,9 @@ object ExternalOutputStore:
     cliSessionId: Option[String],
     mailbox: Queue[String],
     seq: Long,
-    runId: Option[String] = None
+    runId: Option[String] = None,
+    /** 行级投影累计器（append 顺带累加；新 run 重置——readableLines 计数源）。 */
+    projection: ExternalOutputProjection.Accumulator = ExternalOutputProjection.Accumulator.empty
   )
 
   private val entries: Ref[IO, Map[String, Entry]] = Ref.unsafe(Map.empty)
@@ -99,6 +127,8 @@ object ExternalOutputStore:
             finishedAtMs = None,
             exitCode = None,
             errorHint = None,
+            // 新 run 新投影（readableLines 从零累计——上一轮计数不跨轮带入）。
+            projection = ExternalOutputProjection.Accumulator.empty,
             seq = 0L
           )
           (m + (id -> reset), true)
@@ -112,7 +142,11 @@ object ExternalOutputStore:
   def appendForRun(id: String, runId: String, line: String): IO[Unit] =
     entries.get.flatMap { current =>
       current.get(id) match
-        case Some(entry) if entry.runId.contains(runId) => IO(entry.buffer.append(line))
+        case Some(entry) if entry.runId.contains(runId) =>
+          IO {
+            entry.buffer.append(line)
+            entry.projection.count(line) // 投影累计（输出可读批 ③）——单行 O(1)
+          }
         case _ => IO.unit
     }
 
@@ -190,6 +224,8 @@ object ExternalOutputStore:
     entries.get.map { m =>
       m.get(id).map { e =>
         val snap = e.buffer.snapshot(offset)
+        val events = ExternalOutputProjection.eventsOf(snap.output.linesIterator.toList)
+        val acc = e.projection
         ExternalOutput(
           taskId = id,
           status = e.status,
@@ -203,7 +239,18 @@ object ExternalOutputStore:
           exitCode = e.exitCode,
           errorHint = e.errorHint,
           cliSessionId = e.cliSessionId,
-          mailboxDepth = e.mailbox.size
+          mailboxDepth = e.mailbox.size,
+          readableLines = acc.readable,
+          eventLines = acc.event,
+          noiseLines = acc.noise,
+          summary = ExternalSummary(
+            assistant = acc.assistant,
+            tool = acc.tool,
+            denied = acc.denied,
+            result = acc.result,
+            other = math.max(0L, acc.event - acc.assistant - acc.tool - acc.denied - acc.result - acc.noise)
+          ),
+          events = events.map(ev => ExternalEventView(kind = ev.kind.productPrefix, label = ev.label, detail = ev.detail))
         )
       }
     }

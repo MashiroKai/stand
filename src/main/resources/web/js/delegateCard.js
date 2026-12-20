@@ -120,6 +120,7 @@ const STATUS_LABELS = {
   interrupted: '已中断',
   blocked: '受阻',
   completed: '已完成',
+  partial: '部分完成',
   failed: '失败',
   cancelled: '已取消',
   'ready-to-merge': '待合并',
@@ -128,6 +129,7 @@ const STATUS_LABELS = {
 
 const TERMINAL_STATUSES = new Set([
   'completed',
+  'partial',
   'failed',
   'cancelled',
   'ready-to-merge',
@@ -331,6 +333,8 @@ function mapWireStatus(wire) {
       return 'waiting';
     case 'completed':
       return 'completed';
+    case 'partial':
+      return 'partial';
     case 'failed':
       return 'failed';
     case 'cancelled':

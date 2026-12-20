@@ -1103,6 +1103,12 @@ button.fm-req-decline:focus-visible {
   border-radius: var(--ds-radius-pill);
 }
 
+/* 冷路径取数失败的错误态（empty-state-must-not-lie 同族纪律：失败不许画成空态）。
+   只换前景色，警示但不惊扰；取色走既有 token，无新字面量。 */
+.fm-flow-status.error {
+  color: var(--color-danger, var(--color-text, #c0392b));
+}
+
 /* 好友消息正文保留换行语义（dropbox 面走纯文本渲染，不共享此条） */
 .fm-msg-bubble { white-space: pre-wrap; }
 

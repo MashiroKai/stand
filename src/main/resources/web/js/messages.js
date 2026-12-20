@@ -3226,6 +3226,7 @@ export async function openConversation(conversationId, rowEl) {
   // ⑨ 冷路径（无缓存）：直接按 keyset `before = MAX_SAFE_INTEGER` 取最新一页并由服务端返回真实 `hasMore`（不再按 `anchor - 200` 猜窗）。
   let msgs = [];
   let coldHasMore = null;
+  let coldFetchFailed = false;
   try {
     const res = await api.getMessages(conversationId, { before: Number.MAX_SAFE_INTEGER, limit: HISTORY_WINDOW });
     if (res && !Array.isArray(res) && Array.isArray(res.messages)) {
@@ -3234,12 +3235,20 @@ export async function openConversation(conversationId, rowEl) {
     } else if (Array.isArray(res)) {
       msgs = res;
     }
-  } catch { /* empty */ }
+  } catch (e) {
+    // 冷路径取数失败**不许静默伪装成空态**（empty-state-must-not-lie 同族纪律）：
+    // 留痕（与 syncConversation 的 fetch_failed 同字段口径）+ 错误态可见（下 renderFlowStatus）。
+    // 修前 `catch { /* empty */ }` ⇒ 接口失败/超时画成「暂无消息」——「刚发的消息被吞」观感
+    // 的真面候选形态（2026-12-20 报障）。
+    coldFetchFailed = true;
+    console.warn(`[fm] openConversation 冷路径取数失败（保留空窗，错误态可见）conversationId=${conversationId} `
+      + `messageId=<none> reason=fetch_failed err=${e && e.message}`);
+  }
   if (openConvId !== conversationId) return; // replaced meanwhile
   chatMsgs = filterClearedMessages(conversationId, msgs);
   oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
   hasMoreHistory = coldHasMore !== null ? coldHasMore : false;
-  renderMessages(chatMsgs);
+  renderMessages(chatMsgs, {}, coldFetchFailed && !chatMsgs.length);
   seedUnreadOnOpen(conv);          // unreadjump 批：开窗基线 → 未读游标（含跨会话跳转）
   void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
   markConvRead(conv);
@@ -4517,11 +4526,41 @@ function openFmMediaGallery(conv, anchorEl, fallbackItems, fallbackIndex, overri
       return revealMessageAround(mid);
     };
     if (typeof quoteHandler === 'function') opts.onQuote = quoteHandler;
+    // 台账 #5591：游标项（上滑加载的更早媒体）没有行级 onQuote —— 引用腿改为**按项
+    // 自己的消息**：不在窗口先 around 定位（revealMessageAround，本地整窗替换），行
+    // 到场后复用行级 __nfFmQuote 引用。修前组级闭包会引到「打开画廊时点的那一行」，
+    // 滑到别条消息的图上引用就张冠李戴。
+    opts.onQuoteMessage = (mid) => quoteMessageAround(mid);
     if (scope && convId) {
       opts.cursor = mc.createMediaCursor({ scope, id: convId, domItems: items, index });
     }
     return { opened: lb.openImageGallery(items, index, opts) };
   });
+}
+
+/**
+ * 引用一条「可能不在当前窗口」的消息（画廊游标项的引用腿，台账 #5591）：先
+ * around 定位（本地整窗替换、不触 #chat），行到场后复用行级 __nfFmQuote 引用
+ * **那一条**消息。已在窗口 = 直接引，零请求。
+ * @param {string|number} messageId
+ * @returns {Promise<boolean>} 是否完成引用装配
+ */
+export async function quoteMessageAround(messageId) {
+  const id = String(messageId == null ? '' : messageId);
+  if (!id || !modalEls) return false;
+  const conv = currentConv();
+  if (!conv) return false;
+  const findNode = () => modalEls.flow.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+  let node = findNode();
+  if (!node) {
+    const ok = await revealMessageAround(id);
+    if (!ok || !modalEls || currentConv() !== conv) return false;
+    node = findNode();
+  }
+  const wrap = node && typeof /** @type {any} */ (node).__nfFmQuote === 'function' ? node : null;
+  if (!wrap) { window.__showToast?.(t('media.locateNotFound'), 'info'); return false; }
+  /** @type {any} */ (wrap).__nfFmQuote(null);
+  return true;
 }
 
 /** 行定位 + 闪烁（好友/群聊窗 around 跳转与既有 revealMessage 共用一脚）。 */
@@ -6743,13 +6782,18 @@ function keyedDiff(flow, msgs, conv) {
  *  - `loading=false` ⇒ 回包为空 ⇒ 空态（不是「永远转圈」）。
  * 有缓存的会话首帧就是缓存消息本身 —— 状态行在 `renderMessages` 里被立即撤除。
  */
-function renderFlowStatus(hasMsgs, loading) {
+function renderFlowStatus(hasMsgs, loading, error = false) {
   if (!modalEls) return;
   const flow = modalEls.flow;
   flow.querySelector('.fm-flow-status')?.remove();
   if (hasMsgs) return;
   const row = el('div', 'fm-flow-status');
-  if (loading) {
+  if (error) {
+    // 冷路径取数失败 ⇒ **错误态**，不许伪装成「暂无消息」空态
+    // （empty-state-must-not-lie 同族纪律：失败画成空态 = 一天无人发现的事故形态）。
+    row.classList.add('error');
+    row.textContent = t('messages.flowLoadFailed');
+  } else if (loading) {
     row.classList.add('loading');
     row.setAttribute('aria-busy', 'true');
     row.textContent = t('messages.loading');
@@ -6765,14 +6809,15 @@ function showFlowLoading() {
   renderFlowStatus(false, true);
 }
 
-function renderMessages(msgs, { stickBottom = true } = {}) {
+function renderMessages(msgs, { stickBottom = true } = {}, flowError = false) {
   if (!modalEls) return;
   const conv = currentConv();
   if (!conv) return;
   const flow = modalEls.flow;
   const apply = () => {
     syncOlderHistoryStatus();
-    renderFlowStatus(msgs.length > 0, false); // 内容到位 ⇒ 撤加载态；确为空 ⇒ 换空态
+    // 内容到位 ⇒ 撤加载态；取数失败且确无内容 ⇒ 错误态；真为空 ⇒ 空态。
+    renderFlowStatus(msgs.length > 0, false, flowError && msgs.length === 0);
     keyedDiff(flow, msgs, conv);
     syncDayLines(flow); // 日期行上移批：diff 后统一收敛（位置 = 当天首条消息之前）
     // 附件上传卡（attachcl 批）：**好友窗 / 群窗 / 设备窗的唯一挂载点**（本函数服务三种

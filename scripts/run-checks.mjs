@@ -354,6 +354,11 @@ export const CHECKS = [
   // 全屏页两形态都跑（tests/media-backdrop-close.spec.mjs）。
   { name: 'media-backdrop-close', profiles: ['frontend'], timeoutMs: 240_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/media-backdrop-close.spec.mjs', '--workers=1'] },
+  // 收藏真腿接线（2026-12-20，合入列车 20261220a）：/api/media 列表行带 path ⇒
+  // 画廊该行收藏可点（身份=数据根相对 path）；无 path 行保持置灰 + 原因 title；
+  // 显示腿不变（大图字节仍走 /api/media/{itemId}）。
+  { name: 'media-fav-path-leg', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/media-fav-path-leg.spec.mjs'] },
   // 图像查看统一 + 双击放大/缩小手势批（2026-12-15）：桌面左键双击 2.5×/回位、
   // 触屏双击、单击/双指/拖动不误判、reduced-motion、以及全部图片入口打开同一个
   // 灯箱单例（连通 Ask 面板 stopPropagation 内的图片）。

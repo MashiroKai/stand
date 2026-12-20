@@ -1046,8 +1046,14 @@ export async function sendFriendMessage(friendUserId, body, attachments, clientM
   const scope = 'friend:' + friendUserId;
   const replayed = mockIdemReplay(scope, clientMsgId);
   if (replayed) return replayed; // 同键 ⇒ 回放原行，**不新增行**
+  // 🔴 id = **数值**（对齐真服务端契约 `MessageSummary.id: Long`，NeblinkModel.scala:1263）。
+  // 修前 mock 自造 `'m-' + seq` 字符串 id ⇒ 客户端 keyset 水位（`fmMessageCache.idOf` /
+  // `localStore` 同族只认数值）永远归零 ⇒ 「全新会话发送后重开」窗口被判无可信水位、
+  // 落冷路径又被 mock `before` 分支的数值比较丢弃 ⇒ **刚发的消息重开即消失**（mock 面
+  // 「进入会话被吞」的根因，2026-12-20 作者报障的复现面）。字符串 id 在 mock 里没有任何
+  // 消费方（全仓仅此三处构造点），数值化 = 与真面同形，零行为外溢。
   const msg = {
-    id: 'm-' + (++m._msgSeq), senderId: m.self.userId, kind: 'text', body, createdAt: new Date().toISOString(),
+    id: ++m._msgSeq, senderId: m.self.userId, kind: 'text', body, createdAt: new Date().toISOString(),
     ...(refId !== null ? { replyToMessageId: refId, replyToConversationId: conv.conversationId } : {}),
   };
   m.messages[conv.conversationId].push(msg);
@@ -1317,7 +1323,8 @@ export async function sendDeviceMessage(deviceId, body, clientMsgId) {
   const replayed = mockIdemReplay(scope, clientMsgId);
   if (replayed) return replayed; // 同键 ⇒ 回放原行（§8.6「201 either way」），不新增行
   const msg = {
-    id: 'm-' + (++m._msgSeq), senderId: 'me', kind: 'text', body,
+    // 🔴 数值 id（契约 `MessageSummary.id: Long` 同形；理由见 sendFriendMessage 内注释）。
+    id: ++m._msgSeq, senderId: 'me', kind: 'text', body,
     createdAt: new Date().toISOString(),
   };
   m.messages[convId].push(msg);
@@ -1767,7 +1774,9 @@ export async function sendGroupMessage(groupId, body, attachments, clientMsgId, 
       }
     }
   }
-  const msg = { id: 'm-' + (++m._msgSeq), senderId: m.self.userId, kind, body, createdAt: new Date().toISOString() };
+  // 🔴 id = **数值**（契约 `MessageSummary.id: Long` 同形；理由见 sendFriendMessage 内注释
+  // —— 修前字符串 id 使 mock 面 keyset 水位恒零，「发送后重开」被吞）。
+  const msg = { id: ++m._msgSeq, senderId: m.self.userId, kind, body, createdAt: new Date().toISOString() };
   if (kind === 'ask_answer') {
     try { msg._ask = JSON.parse(body); } catch { msg._ask = null; }
   } else if (kind === 'ask') {
