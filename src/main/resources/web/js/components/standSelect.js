@@ -216,6 +216,17 @@ export function createStandMenuRow(spec) {
 }
 
 /**
+ * @typedef {Object} StandSelectOption 菜单选项（`group` 非空 ⇒ 可走分级/分组呈现）
+ * @property {string} value
+ * @property {string} label
+ * @property {string} [desc]
+ * @property {string} [mark]
+ * @property {boolean} [disabled]
+ * @property {string} [group]
+ * @property {string} [icon]
+ */
+
+/**
  * 统一可复用选择器（支持单选 / 多选 / 分组 / 搜索 / 清空）。
  * @param {{
  *   multiple?: boolean,
@@ -230,11 +241,19 @@ export function createStandMenuRow(spec) {
  *   clearLabel?: string,
  *   ariaLabel?: string,
  *   className?: string,
- *   options?: Array<{value: string, label: string, desc?: string, mark?: string, icon?: string, disabled?: boolean, group?: string}>,
+ *   align?: 'left'|'right'|'center',
+ *   minMenuWidth?: number,
+ *   maxMenuWidth?: number,
+ *   searchThreshold?: number,
+ *   options?: Array<StandSelectOption>,
  *   value?: string | string[],
  *   disabled?: boolean,
- *   onChange?: (val: any, selected: any[]) => void,
+ *   onChange?: (val: any, selected: any) => void,
  * }} config
+ *   `prefix` = 触发器上值前的标签（渲染为「<prefix> ·」）；`cascaded` = 分组选项是否走
+ *   分级（级联）呈现（`false` ⇒ 平铺；缺省 = 分级）；`align`/`minMenuWidth`/`maxMenuWidth`/
+ *   `searchThreshold` = 浮层定位与搜索框显隐的调参面；`onChange` 第 2 实参在 `multiple`
+ *   时为选中项数组、单选时为选中项（或 `null`）。
  */
 export function createStandSelect(config = {}) {
   const multiple = !!config.multiple;
@@ -496,10 +515,10 @@ export function createStandSelect(config = {}) {
       return;
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
-    const opts = [...menuEl.querySelectorAll('.stand-select-item:not(:disabled)')];
+    const opts = /** @type {HTMLButtonElement[]} */ ([...menuEl.querySelectorAll('.stand-select-item:not(:disabled)')]);
     if (!opts.length) return;
     e.preventDefault();
-    const idx = opts.indexOf(document.activeElement);
+    const idx = opts.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
     let next = 0;
     if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = opts.length - 1;
@@ -595,9 +614,9 @@ export function createStandSelect(config = {}) {
     window.addEventListener('blur', onWinBlur);
     stopTracking = trackPopoverPosition(menuEl, trigger, placeOpts, close);
 
-    const initialFocus = menuEl.querySelector('.stand-select-search')
+    const initialFocus = /** @type {HTMLElement|null} */ (menuEl.querySelector('.stand-select-search')
       || menuEl.querySelector('.stand-select-item[aria-selected="true"]')
-      || menuEl.querySelector('.stand-select-item');
+      || menuEl.querySelector('.stand-select-item'));
     menuLayer = pushLayer(menuEl, {
       initial: initialFocus,
       contain: true,

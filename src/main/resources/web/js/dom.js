@@ -118,13 +118,16 @@ export function frag(...children) {
  * `<link>` 会被吸进 document.head（于是从子树消失），前导空白会被丢弃；加前缀后
  * 它们与 innerHTML（in-body 片段解析）落在同一位置，子树逐字节一致。
  *
- * @param {Element} node 目标节点（其全部子节点被替换）
+ * @param {Element | DocumentFragment} node 目标节点（其全部子节点被替换；`<template>`
+ *   写入必须指向 `.content` —— template 自身不挂子节点，`template.replaceChildren`
+ *   会把子树写进模板元素、`template.content.children` 仍为空）
  * @param {string|null|undefined} html
  */
 export function setHtmlTree(node, html) {
   const raw = html == null ? '' : String(html);
-  const tag = (node && node.tagName ? String(node.tagName).toLowerCase() : '');
-  const isSvg = !!(node && (node.namespaceURI === 'http://www.w3.org/2000/svg' || tag === 'svg'));
+  const el = /** @type {Element} */ (node);
+  const tag = (el && el.tagName ? String(el.tagName).toLowerCase() : '');
+  const isSvg = !!(el && (el.namespaceURI === 'http://www.w3.org/2000/svg' || tag === 'svg'));
   // 上下文敏感的包裹：table 族片段在 body 里会被解析器丢弃/重排；SVG 片段需在 svg
   // 外来内容上下文里建节点才进 SVG 命名空间。包裹后再取内层子节点，与对应元素的
   // `innerHTML` 解析上下文一致。

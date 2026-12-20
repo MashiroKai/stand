@@ -32,6 +32,8 @@ import { statusIcon, escapeHtml } from './utils.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层 /model 面板铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack } from './mobile/popSheet.js';
 import { createDepVisibility } from './depVisibility.js';
+import { createSegmentedRow, createSegmentedButton } from './sidebar/providerPanel.js';
+import { createToggle } from './toggle.js';
 import { rootNameParams } from './rootName.js';
 import { createStandSelect } from './components/standSelect.js';
 import { showConfirm, canShowConfirm, disarmConfirm } from './modal.js';
@@ -1823,7 +1825,7 @@ export function mountSafetyDefaultSection(container) {
     .then((data) => {
       if (disposed || !data || !data.defaultMode) return;
       state.defaultSafetyMode = data.defaultMode;
-      picker.setValue(data.defaultMode, { silent: true });
+      /** @type {any} */ (picker).setValue(data.defaultMode, { silent: true });
     })
     .catch(() => {});
 

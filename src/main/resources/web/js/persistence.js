@@ -841,6 +841,7 @@ export function restoreFromStorage(opts = {}) {
       if (m.text || isTurnTerminal || hasDuration) {
         // 行壳 / 气泡 = messageRow 单点（与 live 腿 chat.js appendAiText 成对迁入）。
         const rowMeta = messageRow({ variant: 'bot', side: 'ai', text: null, footer: null });
+        const row = rowMeta;
         // 零正文终轮行（footer-leak 批 2026-11-22）：无气泡、仅余徽章 ⇒ 整行收起
         // （display:none，DOM 保留：turnGroup 仍读 terminal/nfPhrase 判 done）。
         if (!m.text) rowMeta.classList.add('row-empty-final');
@@ -852,7 +853,6 @@ export function restoreFromStorage(opts = {}) {
           chat.appendChild(row);
           return;
         }
-        const row = rowMeta;
         if (m.text) {
           const bubble = bubbleOfRow(row);
           // retire-report-block PR B（design §5）：同步回放腿原文直通（无 report 面）。

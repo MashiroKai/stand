@@ -170,19 +170,19 @@ export async function viewXlsx(pane, ctx) {
 
     if (sheet.rows[selected.r] && sheet.rows[selected.r][selected.c] !== undefined) {
       cellRefEl.textContent = `${colLetters(selected.c)}${selected.r + 1}`;
-      formulaInput.value = String(sheet.rows[selected.r][selected.c] ?? '');
+      /** @type {HTMLInputElement} */ (formulaInput).value = String(sheet.rows[selected.r][selected.c] ?? '');
     } else {
       cellRefEl.textContent = 'A1';
-      formulaInput.value = '';
+      /** @type {HTMLInputElement} */ (formulaInput).value = '';
     }
 
     table.querySelectorAll('td[data-r]').forEach((td) => {
       td.addEventListener('click', () => {
-        selected = { r: Number(td.dataset.r), c: Number(td.dataset.c) };
+        selected = { r: Number(/** @type {HTMLElement} */ (td).dataset.r), c: Number(/** @type {HTMLElement} */ (td).dataset.c) };
         table.querySelectorAll('td.is-selected').forEach((el) => el.classList.remove('is-selected'));
         td.classList.add('is-selected');
         cellRefEl.textContent = `${colLetters(selected.c)}${selected.r + 1}`;
-        formulaInput.value = String(sheet.rows[selected.r]?.[selected.c] ?? '');
+        /** @type {HTMLInputElement} */ (formulaInput).value = String(sheet.rows[selected.r]?.[selected.c] ?? '');
       });
       if (canEdit) {
         td.addEventListener('dblclick', () => startInlineEdit(td));
@@ -243,14 +243,14 @@ export async function viewXlsx(pane, ctx) {
     formulaInput.addEventListener('change', () => {
       const { r, c } = selected;
       if (!sheets[activeSheet].rows[r]) return;
-      recordEdit(activeSheet, r, c, formulaInput.value);
+      recordEdit(activeSheet, r, c, /** @type {HTMLInputElement} */ (formulaInput).value);
       render();
     });
   }
 
   filterBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
-      filterMode = btn.dataset.excelFilter;
+      filterMode = /** @type {HTMLElement} */ (btn).dataset.excelFilter;
       filterBtns.forEach((b) => {
         const sel = b === btn;
         b.classList.toggle('is-selected', sel);

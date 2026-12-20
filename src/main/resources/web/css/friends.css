@@ -148,11 +148,8 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 .fm-result-card .fm-row-name,
 .fm-result-card .fm-row-sub {
   display: block;
-  white-space: nowrap;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   line-height: 1.4;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
 }
 
 .fm-row-badge {
@@ -1682,7 +1679,6 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] {
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal-frame {
   width: min(560px, 92vw);
   height: auto;
-  max-height: 88vh; overflow-y: auto;
 }
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal {
   width: 100%;
@@ -2007,9 +2003,8 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
   left: 0;
   top: 0;
   width: 28px;
-  height: 28px;
+  aspect-ratio: 1;
   border-radius: 50%;
-  overflow: hidden;
   background: var(--avatar-bg);
   display: inline-flex;
   align-items: center;
@@ -2140,7 +2135,7 @@ body.mobile-layer .fm-msg-check::after {
   left: 50%;
   top: 50%;
   width: 44px;
-  height: 44px;
+  aspect-ratio: 1;
   transform: translate(-50%, -50%);
   border-radius: 50%; overflow-y: auto;
 }
@@ -2645,7 +2640,8 @@ body.mobile-layer .fm-msg-check::after {
 .ui-panel.fm-pick-modal {
   width: 440px;
   max-width: 92vw;
-  max-height: 82vh; overflow-y: auto;
+  max-height: 82vh;
+  overflow-y: auto;
 }
 body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header {
   position: absolute;
@@ -2653,7 +2649,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header 
   left: 0;
   right: 0;
   z-index: 4;
-  height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  min-height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
   border-bottom: none;
   background: transparent;
@@ -2671,7 +2667,9 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header 
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: var(--fab-size, 40px);
+  /* 浮层不截断（铁律 9）：标题胶囊高度改为下限，长标题折行、胶囊随之增高，
+     不再「定高 + 省略号」（同 .bot-profile-modal 标题口径）。 */
+  min-height: var(--fab-size, 40px);
   max-width: calc(100% - 140px);
   padding: 0 var(--ds-space-5, 20px);
   border-radius: var(--ds-radius-pill);
@@ -2679,11 +2677,9 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header 
   font-weight: var(--ds-panel-title-fw, 600);
   line-height: 1;
   color: var(--color-frame-text-bright);
-  white-space: nowrap;
-  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: center;
   pointer-events: none;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
 }
 .fm-pick-back,
 .fm-pick-close {

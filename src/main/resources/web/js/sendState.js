@@ -100,7 +100,9 @@ const IN_FLIGHT = new Set([PHASE.QUEUED, PHASE.SENDING, PHASE.PROGRESS, PHASE.RE
  * 在飞（S1/S2/S3/S5）= `local-pending`，S6 落地 = `confirmed`。S4/S7/S8 是**终态**，
  * 其信号 = `fm-failed` 类（槽位形态），dataset 不再改写（禁出现第三值）。
  * @param {HTMLElement} node 气泡节点（`.fm-msg`）
- * @param {string} phase `PHASE.*`
+ * @param {string} deliveryState 呈现态（`PHASE.*` / `'delivered'` 终态）
+ * @param {string} text 读数文案
+ * @param {any} counts 计数载荷
  */
 function setDeliveryChip(node, deliveryState, text, counts) {
   if (!node || !node.querySelector) return null;
@@ -187,7 +189,7 @@ export function bindRetry(node, onRetry) {
  * `memberCount` 为分母）与同族 `已送达 {sent}/{memberCount}`（同一派生式
  * `deliveredCount(mid)` 的呈现）⇒ 两枚新键，见 §16 文案申报。
  * `counts` 缺席（设备面调用形态）/ 分母非正 ⇒ 恒走既有非计数形态（设备面**逐字不变**）。
- * @param {'sent'|'read'} st 回执态
+ * @param {'sent'|'read'|'delivered'} st 回执态
  * @param {{read?: number, delivered?: number, total?: number}} [counts]
  * @returns {string}
  */
@@ -207,7 +209,7 @@ function receiptText(st, counts) {
  * @param {'sent'|'read'|'delivered'|null} state 回执态（`null`/假值 ⇒ 落回 confirmed 的「已发送」或撤画）
  * @param {{read?: number, delivered?: number, total?: number}|null} [counts]
  *   群聊计数面（`total` = `memberCount`）；缺席 ⇒ 非计数形态（设备 / 直聊）
- * @returns {'delivered'|'sent'|null} 实际呈现态
+ * @returns {string|null} 实际呈现态
  */
 export function applyReceipt(node, state, counts) {
   if (!node || !node.querySelector) return null;

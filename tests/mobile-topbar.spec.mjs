@@ -213,13 +213,20 @@ test('T3 个人主页单页：子页与空动作整族退役，身份读数与�
   await expect(me.locator('.pd-device-row')).toHaveCount(0);
   await expect(me.locator('[data-device-signout]')).toHaveCount(0);
 
-  // ③ 只读身份读数（件四口径不变）：字段 = 账号服务真实读数；零可编辑控件、官网
+  // ③ 只读身份读数（件四口径不变）：字段 = 账号服务真实读数；零身份可编辑控件、官网
   //    编辑指引为纯文本。⚠️ profile-complete 批（2026-11-18）改了两处，判据同步更新：
   //    · 资料卡大头像 = **官网出口**（`<a target="_blank" rel="noopener noreferrer">`
   //      落 `https://mystand.space`）⇒ 本页恰有**一枚** `<a href>`，且就是它；
   //      「零外链」的旧判据变成「外链只有头像这一枚」。
   //    · GitHub 绑定不再写死「未知」，读夹具的 `githubLogin`。
-  await expect(me.locator('input, select, textarea, [contenteditable="true"], [role="switch"]')).toHaveCount(0);
+  //    ⚠️ 2026-12-12 判据重锚（bot-unify 相 2，e6ded8a3c 2026-12-07）：本页此后挂了
+  //      共享「个人资料与记忆」编辑器（`mountSharedPersonalMemory`），其源码编辑框是
+  //      一枚真实 `<textarea>` ⇒ 旧判据「整页零 input/select/textarea/switch」与产品
+  //      现状不符。身份读数面**仍**零可编辑控件，故判据收窄而不放宽：
+  //      input/select/switch/contenteditable 恒 0，`<textarea>` 恰 1 枚且在记忆编辑器内。
+  await expect(me.locator('input, select, [contenteditable="true"], [role="switch"]')).toHaveCount(0);
+  await expect(me.locator('textarea')).toHaveCount(1);
+  await expect(me.locator('.shared-personal-memory textarea')).toHaveCount(1);
   await expect(me.locator('a[href]')).toHaveCount(1);
   const avatar = me.locator('.mf-me-avatar-frame.huge');
   await expect(avatar).toHaveAttribute('href', 'https://mystand.space');

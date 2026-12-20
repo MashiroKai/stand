@@ -158,6 +158,23 @@ export function restoreFocusKey(root, key) {
 }
 
 /**
+ * 键盘模态判定（指针模态一律视为不需要保焦）。
+ * @param {Element|null} el
+ * @returns {boolean}
+ */
+function isKeyboardFocusActive(el) {
+  if (!(el instanceof HTMLElement)) return false;
+  const modality = document.documentElement?.dataset?.nfModality;
+  if (modality === 'pointer') return false;
+  if (modality === 'keyboard') return true;
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 重渲保焦的标准接线：**重渲前 capture → 重渲 → 重渲后 restore**。
  *
  * 为什么要有这个包装而不是各业务自己写两行：B3-2 之前 `captureFocusKey` /
@@ -174,18 +191,6 @@ export function restoreFocusKey(root, key) {
  * @param {() => T} mutate 重渲动作
  * @returns {T} mutate 的返回值（接线点不改变原函数契约）
  */
-function isKeyboardFocusActive(el) {
-  if (!(el instanceof HTMLElement)) return false;
-  const modality = document.documentElement?.dataset?.nfModality;
-  if (modality === 'pointer') return false;
-  if (modality === 'keyboard') return true;
-  try {
-    return el.matches(':focus-visible');
-  } catch {
-    return false;
-  }
-}
-
 export function withFocusKey(root, mutate) {
   if (!root) return mutate();
   const activeEl = document.activeElement;

@@ -174,6 +174,10 @@ export function openPopArtifact(filePath, title, device, srcPath, project) {
   const sourcePath = srcPath || filePath;
   const fileName = sourcePath.split(/[\\/]/).pop() || sourcePath;
   const remote = !!device && !!srcPath;
+  /** @type {{id: string, title: string, itemType: string, content: string,
+   *   absPath: string|null, pinned: boolean, optimisticOpen: boolean, project?: any,
+   *   path?: string, device?: string, remotePath?: string,
+   *   pointer?: {device: string, path: string}}} */
   const detail = {
     id: remote ? `remote:${device}:${sourcePath}` : 'file:' + filePath,
     title: title || fileName,

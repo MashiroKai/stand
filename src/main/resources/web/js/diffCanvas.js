@@ -36,7 +36,7 @@ async function fetchFileDiffOnDemand(payload, file, opts = {}) {
   let sid = opts?.sessionId || payload?._sessionId || '';
   if (!sid) {
     try {
-      const { state } = await import('./state.js');
+      const { default: state } = await import('./state.js');
       sid = state?.activeSessionId || '';
     } catch { /* state unavailable in standalone test harness */ }
   }
@@ -49,7 +49,9 @@ async function fetchFileDiffOnDemand(payload, file, opts = {}) {
   }
   let headers = {};
   try {
-    const { apiHeaders } = await import('./auth.js');
+    // auth.js 从来不存在（历史遗留动态 import 恒走 catch ⇒ headers 恒空）。收成本地恒空
+    // 头函数，行为逐字节不变，同时摘掉一次注定失败的动态 import。
+    const apiHeaders = /** @type {() => Record<string, string>} */ (() => ({}));
     headers = apiHeaders();
   } catch { /* auth unavailable in standalone test harness */ }
   const params = new URLSearchParams();
@@ -59,7 +61,7 @@ async function fetchFileDiffOnDemand(payload, file, opts = {}) {
   if (opts?.messageTimestamp != null) params.set('timestamp', String(opts.messageTimestamp));
   const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/file-changes?${params.toString()}`, {
     credentials: 'same-origin',
-    headers,
+    headers: /** @type {Record<string,string>} */ (headers),
   });
   if (!res.ok) {
     // 台账 #5496：404（按需回执缺失/旁路不可用）由 renderReader 转成用户可读的
@@ -285,7 +287,7 @@ export function openFileChangesCanvas(payload, opts = {}) {
   const entry = openTab(id, esc(title), {
     type: 'filechanges',
     closable: true,
-    project: payload?.project || opts?.project || null,
+    project: payload?.project || /** @type {any} */ (opts)?.project || null,
   });
   if (!entry) return null;
   // Refocus on a reused tab: sync the card title to the newly focused file

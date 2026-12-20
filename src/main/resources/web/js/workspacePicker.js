@@ -304,7 +304,7 @@ export function openPicker(opts = {}) {
       '<div class="wsp-title-slot"></div>' +
       // 设备选择行（picker-device-switch 批）：标题下、面包屑上。行类复用
       // projectPanel.css 全局 .dev-row/.dev-btn/.dev-menu 族（零新样式面，仅
-      // .wsp-dev-row 间距微调在 chat.css）。deviceSwitch=false 时整行不挂。
+      // .wsp-dev-row 间距微调在 chat.css）。deviceSwitch=false 时整行不挂。)
       (ctx.deviceSwitch
         ? '<div class="wsp-dev-row dev-row">' +
             '<button type="button" class="dev-btn wsp-dev-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="' + escapeHtml(t('workspacePicker.deviceSelectAria')) + '">' +

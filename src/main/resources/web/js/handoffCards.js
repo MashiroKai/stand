@@ -262,7 +262,7 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
       toggleEl.textContent = next ? '收起' : '展开';
     };
     card.addEventListener('click', (e) => {
-      if (e.target instanceof Element && e.target.closest('button, a, .msg-token-chip, .delegate-ref-chip')) {
+      if (e.target instanceof Element && /** @type {Element} */ (e.target).closest('button, a, .msg-token-chip, .delegate-ref-chip')) {
         return;
       }
       toggleExpand();
@@ -372,7 +372,7 @@ export function renderBotSelectionCard(container, payload, opts = {}) {
       go.textContent = '选择';
       item.append(info, go);
       item.addEventListener('click', async (e) => {
-        if (e.target instanceof Element && e.target.closest('.msg-token-chip, .delegate-ref-chip')) {
+        if (e.target instanceof Element && /** @type {Element} */ (e.target).closest('.msg-token-chip, .delegate-ref-chip')) {
           return;
         }
         if (card.dataset.submitting === '1' || card.dataset.consumed === '1' || item.disabled) {
@@ -383,7 +383,7 @@ export function renderBotSelectionCard(container, payload, opts = {}) {
         card.dataset.submitting = '1';
         card.classList.add('is-submitting');
         card.querySelectorAll('.nf-bs-item').forEach((btn) => {
-          btn.disabled = true;
+          /** @type {HTMLButtonElement} */ (btn).disabled = true;
           btn.setAttribute('aria-disabled', 'true');
         });
         item.classList.add('is-submitting');
@@ -407,7 +407,7 @@ export function renderBotSelectionCard(container, payload, opts = {}) {
 
         const sessionId =
           opts.sessionId ||
-          card.closest('[data-session-id]')?.dataset?.sessionId ||
+          /** @type {HTMLElement} */ (card.closest('[data-session-id]'))?.dataset?.sessionId ||
           state.activeSessionId ||
           '';
         if (!sessionId) {
@@ -675,7 +675,7 @@ export function renderIncomingHandoffMiniCard(container, parsed, opts = {}) {
   };
 
   card.addEventListener('click', (e) => {
-    if (e.target instanceof Element && e.target.closest('button, a, .msg-token-chip, .delegate-ref-chip')) {
+    if (e.target instanceof Element && /** @type {Element} */ (e.target).closest('button, a, .msg-token-chip, .delegate-ref-chip')) {
       return;
     }
     toggleExpand();

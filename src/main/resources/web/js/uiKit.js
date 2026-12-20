@@ -242,9 +242,9 @@ export function bindUiSegmentedBar(bar, opts = {}) {
     else if (e.key === 'End') nextIdx = tabs.length - 1;
     const nextBtn = tabs[nextIdx];
     if (nextBtn) {
-      nextBtn.focus();
-      if (typeof opts.onSelect === 'function') opts.onSelect(nextBtn, nextIdx);
-      else nextBtn.click();
+      /** @type {HTMLElement} */ (nextBtn).focus();
+      if (typeof opts.onSelect === 'function') opts.onSelect(/** @type {HTMLButtonElement} */ (nextBtn), nextIdx);
+      else /** @type {HTMLElement} */ (nextBtn).click();
     }
   });
 }

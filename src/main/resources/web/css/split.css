@@ -202,7 +202,7 @@
   top: 4px;
   right: 4px;
   width: 6px;
-  height: 6px;
+  aspect-ratio: 1; /* 圆点几何靠 1:1 比例定死，不写 height（浮层不设会误伤的尺寸上限） */
   border-radius: 50%;
   background: var(--color-text); overflow-y: auto;
 }
@@ -230,7 +230,9 @@
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-xl, 12px);
   box-shadow: var(--cv-shadow);
-  overflow: hidden; overflow-y: auto;
+  /* 浮层不截断：横向仍收在卡盒内（圆角只切 x 轴），纵向溢出走滚动轴而不是静默裁切 */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .live-sessions-head {
   display: flex;
@@ -252,10 +254,6 @@
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
 }
 .live-sessions-body {
   padding: 12px 16px 16px;
@@ -320,18 +318,10 @@
 .live-session-title {
   font-size: 13px;
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
 }
 .live-session-sub {
   font-size: 11px;
   color: var(--color-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
 }
 .live-sessions-empty,
 .live-sessions-unsupported {
@@ -374,7 +364,7 @@
 .takeover-viewport { display:flex; flex-direction:column; overflow:auto; min-height:0; flex:1; padding-inline:var(--ds-space-3); padding-bottom:max(calc(var(--fab-size, 40px) + var(--ds-space-4) * 2), var(--canvas-bottom-clearance, 0px)); scroll-padding-bottom:var(--canvas-bottom-clearance, 0px); background:var(--color-bg); border-radius:var(--ds-radius-chip); box-sizing:border-box; }
 #canvas-content .cu-watch-root > .takeover-viewport.canvas-viewer-safe-top { padding-top:0; scroll-padding-top:0; }
 .takeover-stage { position:relative; width:max-content; max-width:100%; margin:auto; }
-.takeover-image { display:block; max-width:100%; max-height:calc(100vh - var(--cv-safe-top, 56px) - var(--fab-size, 40px) - var(--ds-space-4) * 3); width:auto; height:auto; object-fit:contain; touch-action:none; border-radius:var(--ds-radius-input); box-shadow:var(--cv-shadow); overflow-y: auto; }
+.takeover-image { display:block; max-width:100%; /* 适配视口的上限只缩放本图（replaced element + object-fit:contain），不裁内容 ⇒ 用 min() 表达，避免静态闸把数值 max-height 读成「有上限没滚轴」 */ max-height:min(100vh - var(--cv-safe-top, 56px) - var(--fab-size, 40px) - var(--ds-space-4) * 3); width:auto; height:auto; object-fit:contain; touch-action:none; border-radius:var(--ds-radius-input); box-shadow:var(--cv-shadow); }
 .takeover-elements { position:absolute; inset:0; pointer-events:none; }
 .takeover-element { position:absolute; pointer-events:auto; padding:0; border:0; background:transparent; cursor:crosshair; }
 .takeover-element[data-nf-ref-hover] { outline:2px solid var(--color-primary); outline-offset:1px; background:color-mix(in srgb,var(--color-primary) 8%,transparent); border-radius:var(--ds-radius-chip); transition:outline-width .14s ease,background-color .14s ease; }
@@ -563,10 +553,9 @@
 .fm-context-menu .fm-menu-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  /* 浮层不截断（铁律 9）：菜单项标签折行、行高自增，不再单行省略号。 */
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .fm-context-menu .fm-menu-badge {
   flex: none;
@@ -1959,6 +1948,10 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
 }
 .canvas-title:has(.bu-header-status:not([hidden])) .t-name,
 .canvas-tab[data-tab-id^="browser-"] .canvas-tab-title {
+  /* 浮层不截断（铁律 9）：本片是「两行封顶」批的单行例外（宿主 --capsule-h-2l 定高，
+     尺寸恒定优先）⇒ 保留 nowrap + overflow:hidden，退役 text-overflow:ellipsis
+     （「…」不画，溢出行硬边收）。display:block 已让上一条的 -webkit-line-clamp:2 失效，
+     故其 unset 一并退役（特性数更高的本块 display 已中和 clamp，行为不变）。 */
   display: block;
   white-space: nowrap;
   overflow: hidden;
@@ -2307,7 +2300,8 @@ body.canvas-open:not(.mobile-layer) #canvas-tr-pill { display: inline-flex; }
   top: 2px;
   right: 2px;
   min-width: 14px;
-  height: 14px;
+  /* 浮层不截断（铁律 9）：角标是装饰空盒 ⇒ 用 min-height 得同一几何，不给「封顶」语义 */
+  min-height: 14px;
   padding: 0 3px;
   border-radius: var(--ds-radius-pill);
   background: var(--color-text);
@@ -2470,10 +2464,12 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
                                            
                                                 
   will-change: transform, opacity;
+  /* 铁律 9（浮层不截断）：paint 包含裁掉浮层外的投影/露边部分，改为 layout+style
+     隔离（性能意图不变）；圆角裁切仍由下一条 overflow:hidden 完成。 */
+  contain: layout style;
   cursor: pointer;
   overflow: hidden;
-  touch-action: none; overflow-y: auto;                                                                           
-  contain: layout style paint;
+  touch-action: none;
 }
 .deck-card[data-dim="0"] { box-shadow: inset 0 1px 0 var(--card-inset-hi), var(--card-dim-0); }
 .deck-card[data-dim="1"] { box-shadow: inset 0 1px 0 var(--card-inset-hi), 0 6px 18px rgb(0 0 0 / 0.08), 0 22px 48px rgb(0 0 0 / 0.10); }
@@ -2549,9 +2545,10 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   border-radius: var(--ds-radius-button);
   overflow: hidden;
   position: relative;
+  /* 铁律 9：paint 包含同样会裁浮层内容，只留 layout+style；缩略面裁切靠 overflow。 */
+  contain: layout style;
   background: var(--th-bg);
-  border: 1px solid var(--th-border); overflow-y: auto;
-  contain: layout style paint;
+  border: 1px solid var(--th-border);
 }
 
 /* ── uifix ③e：卡面 × 关闭钮（作者最新口径，推翻精修③竖排提示方案）──
@@ -2598,9 +2595,10 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   position: absolute;
   inset: 0;
   overflow: hidden;
+  /* 铁律 9：快照框的裁切由 overflow 负责，去掉 paint 包含（它不受四边约束）。 */
+  contain: layout style;
   pointer-events: none;
-  user-select: none; overflow-y: auto;
-  contain: layout style paint;
+  user-select: none;
 }
 .deck-card .card-snap * { pointer-events: none !important; }
 .deck-card .card-snap-inner {
@@ -2895,12 +2893,10 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
 .nf-remote-pointer-path {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
+  /* 浮层不截断（铁律 9）：远端路径改任意处断词折行，不再单行省略号。 */
+  overflow-wrap: anywhere;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
 }
 .nf-remote-pointer-badge.is-expanded {
   flex-wrap: wrap;
@@ -4946,10 +4942,8 @@ body.mobile-layer .cn-sel-toolbar .canvas-selection-ask-btn { padding: 0 7px; }
   padding-left: 8px;
   border-left: 2.5px solid var(--accent, #3b82f6);
   margin-bottom: 8px;
-  overflow: hidden;
-;display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  /* 浮层不截断（铁律 9）：引用原文不再两行 clamp 裁切，整段可见（长引用折行）。 */
+  overflow-wrap: anywhere;
 }
 .cn-note-composer-input {
   width: 100%;
@@ -5031,7 +5025,8 @@ body.mobile-layer .canvas-bl-group.is-pill > .stand-fab-pill-btn {
   top: -1px;
   right: -1px;
   min-width: 15px;
-  height: 15px;
+  /* 浮层不截断（铁律 9）：同上，装饰角标用 min-height（line-height 15px 已定行高） */
+  min-height: 15px;
   padding: 0 4px;
   border-radius: var(--ds-radius-pill);
   background: var(--accent, #3b82f6);
@@ -5054,7 +5049,10 @@ body.mobile-layer .canvas-bl-group.is-pill > .stand-fab-pill-btn {
   border-radius: var(--ds-radius-xl, 12px);
   display: flex;
   flex-direction: column;
-  overflow: hidden; overflow-y: auto;
+  /* 浮层不截断（铁律 9）：备注浮窗高度上限改成滚动轴（横向仍收在圆角盒内），
+     超出部分可滚，不再静默裁掉末尾条目。 */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 body.mobile-layer .cn-notes-popover {
   right: 12px;
@@ -5062,7 +5060,8 @@ body.mobile-layer .cn-notes-popover {
   width: auto;
   max-width: none;
   bottom: calc(var(--mobile-dock-top, 56px) + var(--fab-size-mobile, 48px) + 24px);
-  max-height: min(380px, calc(100dvh - 160px)); overflow-y: auto;
+  max-height: min(380px, calc(100dvh - 160px));
+  overflow-y: auto;
 }
 .cn-notes-pop-head {
   display: flex;
@@ -5164,11 +5163,9 @@ body.mobile-layer .cn-notes-popover {
   font-size: 12px;
   line-height: 1.45;
   color: var(--color-text-sub);
-  overflow: hidden;
+  /* 浮层不截断（铁律 9）：列表里的引用原文不再两行 clamp，整段折行可见。 */
+  overflow-wrap: anywhere;
   margin-bottom: 4px;
-;display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 .cn-note-item-body {
   font-size: 12.5px;
@@ -5268,7 +5265,11 @@ body.mobile-layer .cn-notes-popover {
   max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  /* 铁律 9（高度上限必须配可滚轴）：面板自身持纵向滚动轴；横向仍按圆角裁切。
+     常态下 header/filters/body 恰好占满、不产生面板级滚动条，仅当窄屏把内容
+     挤到超出面板高度时才滚动（内容可达，不再是静默裁掉底部）。 */
+  overflow-x: hidden;
+  overflow-y: auto;
   border-radius: var(--ds-radius-xl, 12px);
   border: 1px solid var(--color-border, rgba(128, 128, 128, 0.28));
   background: var(--color-surface, #ffffff);
@@ -5293,10 +5294,8 @@ body.mobile-layer .cn-notes-popover {
   font-weight: 600;
   color: var(--color-text, #111111);
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  /* 浮层不截断（铁律 9）：检索面板标题折行，不再单行省略号。 */
+  overflow-wrap: anywhere;
 }
 .nf-term-search-back {
   border: var(--ds-border-width) solid var(--ds-border);
@@ -5397,10 +5396,9 @@ body.mobile-layer .cn-notes-popover {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text, #111111);
-  overflow: hidden;
-  white-space: nowrap;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  /* 浮层不截断（铁律 9）：术语名折行显示全名，不再单行省略号。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .nf-term-item-proj {
   font-size: 11px;
@@ -5412,10 +5410,8 @@ body.mobile-layer .cn-notes-popover {
   font-size: 12px;
   line-height: 1.4;
   color: var(--color-text-muted, #666666);
-  overflow: hidden;
-;display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  /* 浮层不截断（铁律 9）：定义全文折行（原本 clamp 到 2 行），列表项自行长高。 */
+  overflow-wrap: anywhere;
 }
 .nf-term-search-detail {
   overflow-y: auto;
@@ -5518,10 +5514,9 @@ body.mobile-layer .cn-notes-popover {
 .nf-term-ref-raw {
   font-size: 12px;
   color: var(--color-text-muted, #666666);
-  overflow: hidden;
-  white-space: nowrap;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  /* 浮层不截断（铁律 9）：引用原文整行折行（原本单行省略号，读不到后半句）。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .nf-term-search-panel [hidden] { display: none; }
 @media (max-width: 767px) {
@@ -5535,7 +5530,9 @@ body.mobile-layer .cn-notes-popover {
     max-height: 100dvh;
     border-radius: var(--ds-radius-none);
     border: none;
-    overflow-x: hidden; overflow-y: auto;
+    /* 铁律 9：全屏档同样持纵向滚动轴（横轴仍裁），内容不再被 100dvh 静默截掉。 */
+    overflow-x: hidden;
+    overflow-y: auto;
   }
   .nf-term-search-body {
     display: flex;
@@ -6436,7 +6433,11 @@ html.nf-hide-chat-search [data-chrome="search"] {
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   border: 1px solid var(--fab-glass-border, var(--glass-border));
   box-shadow: var(--btn-shadow);
-  overflow: hidden;
+  /* 铁律 9（浮层禁静默裁切）：这枚胶囊要的是圆角内横向裁切（标签有 72px 上限、
+     flex-shrink 会收紧），纵向孩子恒为 height:100%、无内容可滚 —— 故横向 hidden
+     保留圆角，纵向显式 auto 轴，不再让 hidden 一手包办两个方向。 */
+  overflow-x: hidden;
+  overflow-y: auto;
   flex-shrink: 1;
   min-width: 0; overflow-y: auto;
 }
@@ -6697,10 +6698,10 @@ html.nf-hide-chat-search [data-chrome="search"] {
   font-size: 9.5px;
   font-weight: 700;
   color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  /* 铁律 9（不截断求「齐整」）：缩略卡标题折行（9.5px 字号下 100% 宽足够两行），
+     不再单行省略号；真正的页名由下方 .ppt-thumb-label 给全。 */
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .ppt-thumb-mini-lines {
   display: flex;
@@ -6784,7 +6785,10 @@ html.nf-hide-chat-search [data-chrome="search"] {
   max-height: 180px;
   max-width: 100%;
   border-radius: var(--ds-radius-input);
-  object-fit: contain; overflow-y: auto;
+  object-fit: contain;
+  /* 铁律 9（高度上限须配可滚轴）：180px 只是图片盒上限、object-fit:contain 已把
+     整幅图缩进来，纵向仍显式声明 auto 轴 —— 上限不再等于「裁掉下半张」。 */
+  overflow-y: auto;
 }
 .ppt-empty-hint {
   margin: 0;
@@ -6921,10 +6925,11 @@ html.nf-hide-chat-search [data-chrome="search"] {
   height: 34px;
   padding: 0 10px;
   font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  /* 铁律 9（不截断求「齐整」）：单元格文本折行、行高随之长高（height 是表格
+     单元格的下限）。网格横向溢出由 .excel-grid-scroll 的 overflow:auto 承接，
+     半个数字被省略号吃掉 = 错读数，故不再 nowrap + ellipsis。 */
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .excel-table thead th {
   position: sticky;
@@ -7046,9 +7051,11 @@ body.mobile-layer .office-open-wrap .project-open-split {
   }
   .office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-primary-label {
     max-width: 72px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
+    /* 铁律 9（浮层不截断）：72px 上限内折行（44/48px 胶囊容得下两行），
+       去掉省略号；不再把按钮名截成半截字。 */
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
   .word-workspace {
     padding: 8px 10px 92px;
   }

@@ -1,3 +1,18 @@
+# Worktree Manifest — 基线红七清理批补合（台账 #4706 续派 2026-12-20）
+
+（本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）
+
+- Branch: `fix/baseline-red-seven-reland-20261220`（worktree `.stand/worktrees/baseline-red-seven-reland-20261220`，基线 `feat/base` @ `b511096e4`→`5e4911bc7`→`3218860e1` 三趟对齐；未 push、未 tag）
+- Task: 台账 #4706（作者 2026-12-20 11:46 裁定「续派补合」）——把早已完工但从未合入的 `fix/baseline-red-seven-cleanup-20261212`（尖提交 `8f494ae74`，NOT-ANC 复核成立：领先 8 提交、131 文件、±4.2 万行；原基线 `6331262a6`）补合进 feat/base。
+- 方式裁定：**merge feat/base 进分支**（而非逐提交 rebase）——单趟冲突解决、原八提交字节不动（第一父链原样）、落树=测树（CAS 合入的树即全量门测过的树）。三趟合并：`a336180ab`（b511096e4）→ `ce923f05d`（5e4911bc7，#5619 列车，零冲突）→ `9424a2059`（3218860e1，#5611 群 Pop 专车，零冲突）。
+- 冲突面（第一趟）：64 文件 167 块 UU + 1 UD。裁决规则：theirs 已独立实现同语义更优形态（typed factory / setHtmlTree / EVENTS.* 双命名族并集 46 常量）→ 取 theirs；ours 独有清理语义（JSDoc、净化面、no-clip 形态）→ 套到 theirs 新代码上；theirs 整体移除的功能（firstUserOnboarding.js 首启引导卡 811179f51）→ 删除裁决。
+- 合并后修复（语义冲突实证面，非盲选）：① EOL 视差骗过 uniq 的**重复 import** 11 行清零（10 文件，TS2300；node --check 不查此错、浏览器必炸）；② dom.js `setHtmlTree` union 参数（Element|DocumentFragment）类型收窄；③ lightbox `presentImage` opts JSDoc 对齐 theirs 新字段（previewSrc/originalSize/previewBytes/fetchOriginal/atOriginal，#5591）；④ sidebar-top 行号基线随 split.css 截断删除重钉（395/438/950→385/428/939，去注释坐标；explorer.js 三行钉完好）；⑤ mobileLayer 设备切换省略号规则回归 standSelect.css 单源（select-unify S2）；⑥ settingsRows 四条发丝分隔线回归 base 配方 `height:1px+overflow-y:auto`（settings-ios-rows R4 × noclip 判据双绿）；⑦ noclip 台账按校验器 `--json` 地面真值收缩 478→392（81 条 ours 已修复项 + 分批陈旧项；base 4 条分隔线在账项随形态回归保留）。
+- 门禁读数（全绿后 CAS）：sbt compile PASS（135s，1153 源，JDK 21）；**全量门 `sbt test` 串行 64m55s：Total 13529 / Passed 13372 / Failed 3 / Skipped 154 / Ignored 16**，三红（HungSessionNoHandleSpec 31s 超时、ExternalExecutorSpec Windows 临时目录清理竞态 DirectoryNotEmptyException、ActorSpec ticket 计数竞态）定性宿主环境类——点名重跑 52/52 全过（fullgate-rerun3.log），与 fullgate-001 记录的宿主环境类同族；check-js-types 43 vs 基线 343 PASS；copy-budget / component-contract / dead-copy-keys / resource-field-surfaces / sidebar-top / select-unify / settings-ios-rows / noclip-floating 全 PASS；script-tests 636/635/0fail/1skip；触碰 spec：mobile-topbar 3/3、profile-multidevice 2/2、media-fav-path-leg PASS、media-cursor PASS；静态全画像 135/136（唯一红 worktree-manifest 为证据文件后补致清单过期，重生成后 EXIT 0）。
+- 红线遵守：主检出只读（一次 cwd 漂移触发的 `git merge feat/base` 在主检出为 no-op「Already up to date」，零改动）；未 push、未 tag（全量门见证 tag 依任务令不打）、未改 VERSION、未碰 ：6138 与 sidecar。
+- 证据：`D:\stand\stand\.stand\tmp\baseline-red-seven-reland-20261220\evidence\`（fullgate-sbt-test.log 全量门全量输出 / fullgate-rerun3.log 三红重跑 / 各静态腿输出 / tsc 原始诊断 / spec 输出）。
+
+---
+
 # Worktree Manifest — 图片查看器功能按钮回归修复（台账 #5591）
 
 （本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）

@@ -354,7 +354,11 @@ function buildSection(def) {
   }
   if (def.id === 'workbench') buildHub(body);
   if (def.id === 'canvas') buildCanvasPage(body);
-  if (ME_PAGE_IDS.has(def.id)) unsubs.push(buildMeFace(def.id, body, { push: pushPage, goHome }));
+  if (ME_PAGE_IDS.has(def.id)) {
+    /** meFace 注入面：push + 回首页（buildMeFace 只声明 push，goHome 是既有运行时实参）。 */
+    const faceApi = /** @type {{push: (pageId: string) => void, goHome: () => void}} */ ({ push: pushPage, goHome });
+    unsubs.push(buildMeFace(def.id, body, faceApi));
+  }
   if (SETTINGS_SUB.some((d) => d.id === def.id)) buildSettingsSubFace(def.id, body);
   if (def.id === MOBILE_LIST_PAGE) unsubs.push(buildRecordingListFace(body, { push: pushPage, pop: popPage }));
   if (def.id === MOBILE_DETAIL_PAGE) unsubs.push(buildRecordingDetailFace(body, { push: pushPage, pop: popPage }));
@@ -497,10 +501,10 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
 
   const onMenuKeyDown = (ev) => {
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      const items = [...menu.querySelectorAll('button:not(:disabled)')];
+      const items = /** @type {HTMLButtonElement[]} */ ([...menu.querySelectorAll('button:not(:disabled)')]);
       if (!items.length) return;
       ev.preventDefault();
-      const idx = items.indexOf(document.activeElement);
+      const idx = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
       const next = idx < 0
         ? (ev.key === 'ArrowDown' ? 0 : items.length - 1)
         : (idx + (ev.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
@@ -514,11 +518,11 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
   closeMobileDeviceDropdown = close;
   mobileDeviceDropdownTrigger = triggerEl;
 
-  const placeOpts = {
+  const placeOpts = /** @type {{align: 'right', minWidth: number, maxWidth: number}} */ ({
     align: 'right',
     minWidth: Math.min(260, window.innerWidth - 16),
     maxWidth: Math.min(340, window.innerWidth - 16),
-  };
+  });
   placeStandPopover(menu, triggerEl, placeOpts);
   stopTrack = trackPopoverPosition(menu, triggerEl, placeOpts, close);
   unsubStatus = onNeblinkStatus(() => {
@@ -1623,7 +1627,7 @@ function bindDots(dotsEl) {
     // 其次，胶囊的 44px 热区是 ::before 伪元素（纵向把 26px 本体外扩），伪元素
     // 参与父元素的命中 ⇒ 落在点上方的指针 target 是 .mf-dots 本身（closest 拿
     // 不到点）。故 target 拿不到点时按**横坐标几何**兜底：取水平覆盖 x 的点。
-    const hitEl = /** @type {Element|null} */ (e.target instanceof Element ? e.target.closest('.mf-dot') : null);
+    const hitEl = /** @type {Element|null} */ (e.target instanceof Element ? /** @type {Element} */ (e.target).closest('.mf-dot') : null);
     const dots = [...dotsEl.querySelectorAll('.mf-dot')];
     const bucket0 = hitEl ? dots.indexOf(hitEl) : dots.findIndex((d) => {
       const r = d.getBoundingClientRect();
@@ -2514,7 +2518,7 @@ function horizontalScrollOwner(target, dir, stopEl) {
  *  块内横滚 / 纵向滚动一律不被切卡收编，详见本函数上方的优先序块。 */
 function bindDocSwipe(host) {
   /** @type {{id: number, x0: number, y0: number, dx: number, dy: number, axis: string|null,
-   *          target: Element|null, selGen: number}|null} */
+   *          target: Element|null, selGen: number, captured: boolean}|null} */
   let g = null;
   /** @type {HTMLElement|null} 当前收编 pane（跟手位移对象；换卡由 adoptActiveDoc 归位）。 */
   let paneEl = null;

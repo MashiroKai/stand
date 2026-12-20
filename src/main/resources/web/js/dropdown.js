@@ -160,6 +160,7 @@ function openMenu(select, trigger) {
     }
   }
   document.body.appendChild(menuEl);
+  /** @type {{align: 'left'|'center'|'right', maxWidth: number}} */
   const placeOpts = { align: 'left', maxWidth: 360 };
   placeStandPopover(menuEl, trigger, placeOpts);
   trigger.setAttribute('aria-expanded', 'true');

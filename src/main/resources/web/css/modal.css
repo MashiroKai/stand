@@ -561,7 +561,7 @@ body:not(.mobile-layer) #settings-modal .settings-modal-header {
   left: 0;
   right: 0;
   z-index: 4;
-  height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  min-height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
   border-bottom: none;
   background: transparent;
@@ -820,7 +820,9 @@ body:not(.mobile-layer) #settings-modal #settings-content {
 .cal-pills { display: flex; gap: var(--ds-space-1h); }
 .cal-pill-listbox {
   max-height: 180px;
-  min-width: 88px; overflow-y: auto;
+  /* 浮层不截断（铁律 9）：高度上限必须配滚动轴（原状 = 上限 + 静默裁切）。 */
+  overflow-y: auto;
+  min-width: 88px;
 }
 .cal-weekdays {
   display: grid;
@@ -1216,11 +1218,9 @@ body.canvas-open .nebflow-toast-stack {
 
 .nebflow-toast-msg {
   min-width: 0;
+  /* 浮层不截断（铁律 9）：toast 正文不再两行 clamp + 裁切，长消息折行、气泡增高
+     （浮层整体随内容长，不把第 3 行起吞掉）。 */
   overflow-wrap: anywhere;
-  overflow: hidden;
-;display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 
 .nebflow-toast-count {

@@ -1,14 +1,8 @@
 /**
- * 剪贴板写入助手：
- *   1. 优先使用安全上下文的 `navigator.clipboard.writeText(text)`；
- *   2. 局域网 IP / http 非安全上下文导致 `navigator.clipboard` 缺失或抛错时，
- *      回退到隐藏 `<textarea>` + `document.execCommand('copy')`。
- *
- * 零外部依赖，可在浏览器与 Node 单测中直接导入复用。
- *
- * @param {string} text
- * @param {{ navigatorObj?: any, documentObj?: Document }} [env]
- * @returns {Promise<boolean>}
+ * 隐藏 `<textarea>` + `document.execCommand('copy')` 回退实现。
+ * @param {string} str
+ * @param {Document|null} doc
+ * @returns {boolean}
  */
 function execCommandCopy(str, doc) {
   if (!doc || typeof doc.createElement !== 'function' || typeof doc.execCommand !== 'function') {
@@ -71,6 +65,18 @@ function isLikelyIosSafari(nav) {
   return /iP(?:ad|hone|od)/.test(ua) || (/\bMacintosh\b/.test(ua) && typeof nav.maxTouchPoints === 'number' && nav.maxTouchPoints > 1);
 }
 
+/**
+ * 剪贴板写入助手：
+ *   1. 优先使用安全上下文的 `navigator.clipboard.writeText(text)`；
+ *   2. 局域网 IP / http 非安全上下文导致 `navigator.clipboard` 缺失或抛错时，
+ *      回退到隐藏 `<textarea>` + `document.execCommand('copy')`。
+ *
+ * 零外部依赖，可在浏览器与 Node 单测中直接导入复用。
+ *
+ * @param {string} text
+ * @param {{ navigatorObj?: any, documentObj?: Document }} [env]
+ * @returns {Promise<boolean>}
+ */
 export async function copyToClipboard(text, env = {}) {
   const str = String(text ?? '');
   const nav = env.navigatorObj !== undefined

@@ -38,6 +38,9 @@
   -webkit-backdrop-filter: none;
   display: flex;
   flex-direction: column;
+  /* 浮层不截断（铁律 9）：纵向走可滚轴；横向维持圆角硬裁（原 overflow:hidden 的 x 行为不变）。 */
+  overflow-x: hidden;
+  overflow-y: auto;
   box-sizing: border-box;
 }
 
@@ -106,8 +109,7 @@
   color: var(--color-text);
   white-space: nowrap;
   overflow: hidden;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .nf-fwd-header-spacer {
@@ -296,10 +298,7 @@
   font-size: var(--ds-fs-subtitle);
   font-weight: var(--ds-fw-btn);
   color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 /* ── 多消息载荷面（forward-generalize 批 1 · 作者 2026-12-12）─────────────── */
@@ -318,12 +317,9 @@
   font-size: var(--ds-fs-body);
   line-height: 1.45;
   color: var(--color-text-muted, var(--color-text-dim));
-  overflow: hidden;
+  overflow-y: auto;
   word-break: break-word;
-;display: -webkit-box;
   max-height: 88px;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
 }
 
 .nf-fwd-confirm-note {

@@ -26,7 +26,7 @@ import { ensureLocalConsole, isLocalConsole } from './localConsole.js';
 // (d) FLIP 进本批（唯一零跳变路径，辅助模块 = web/js/listFlip.js）。
 // (e) 两身份事件（不采单 projectsChanged：需前端拉全量分辨、语义不清）。
 //
-// 🔴 渲染出口硬约束（取证 §F-2）：旧出口是 `scroll.innerHTML = projects.map(...)`
+// 🔴 渲染出口硬约束（取证 §F-2）：旧出口是 `setHtmlTree(scroll, projects.map(...)`
 // **全量替换**——退场动画与全量替换互斥（重拉返回会把动画中的 DOM 直接换掉）。
 // 本批改为**名单差集 → 按名定点增删**：新增 = 只插该卡的节点（anchor.after / prepend），
 // 移除 = 退场动画结束后定点 el.remove()，刷新 = 只定点写该卡的摘要槽；
@@ -157,7 +157,7 @@ function closeProjectsCreateDialog(restoreFocus) {
 /** 挂载右下角「+」钮。幂等：已在场则不重建（`ensureScroll` 每次渲染/刷新都会
  *  被调用，重建会换节点、抢焦点）。
  *
- *  🔴 调用点必须落在 `ensureScroll` 内 `return scroll;` **之前**（见该处注释与
+ *  🔴 调用点必须落在 `ensureScroll` 内 `return scroll);` **之前**（见该处注释与
  *  §二 可达性硬约束：落在之后 = 静默死代码，零报警）。 */
 function attachProjectsCreateFab(pane) {
   if (!pane) return;
@@ -195,7 +195,7 @@ function openProjectsCreateDialog(trigger) {
         `<div class="wsp-title">${esc(t('project.createTitle'))}</div>` +
       '</div>' +
       `<label class="proj-create-label" for="${PROJECT_CREATE_DESC_ID}">${esc(t('project.createDescLabel'))}</label>` +
-      // 🔴 placeholder = C1 逐字（含作者 2026-09-20 08:04 令原句）
+      // 🔴 placeholder = C1 逐字（含作者 2026-09-20 08:04 令原句）)
       `<textarea id="${PROJECT_CREATE_DESC_ID}" class="modal-input proj-create-desc" rows="5"` +
         ` placeholder="${esc(t('project.createDescPlaceholder'))}"></textarea>` +
       '<div class="proj-create-meter">' +

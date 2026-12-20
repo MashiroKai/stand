@@ -129,6 +129,7 @@ export function avatarCellsSignature(list, total, label) {
  *     退避到期后 `buildAvatarLater` 会重新登记，自然重试。
  *
  * @param {{userId?: string, avatarUrl?: string, avatar?: string}|undefined|null} person
+ *   `avatar` 是若干上游（bot / friend 快照）里的别名槽位——解析与 `avatarUrl` 等价。
  * @returns {string} objectURL（本地层命中）或远端 URL；无头像 / 退避中 ⇒ `''`
  */
 export function avatarSrc(person) {

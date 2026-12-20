@@ -889,7 +889,9 @@
   width: 560px;
   max-width: calc(100vw - 48px);
   max-height: 85vh;
-  overflow: clip;
+  /* 浮层不截断（铁律 9）：上限配可滚轴；横向维持圆角硬裁（原 overflow:clip 的 x 行为不变）。 */
+  overflow-x: hidden;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -912,7 +914,9 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-head {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  /* 浮层不截断（铁律 9）：标题带的高度是**下限**不是上限（同 .bot-profile-modal 口径），
+     高倍字体/折行标题把带撑高即可继续读，不做高度上限 + 裁切。 */
+  min-height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
   margin: 0;
   border-bottom: none;
@@ -2760,9 +2764,9 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   color: rgb(var(--sapphire));
   background: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 10%, transparent);
   border-color: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 24%, transparent);
+  /* 浮层不截断（铁律 9）：类型胶囊宽上限仍在，文字改折行而不省略号截断。 */
   max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .plugins-type-pill.general {
   color: var(--color-frame-text-muted);

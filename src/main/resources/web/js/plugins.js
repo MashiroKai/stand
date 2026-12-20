@@ -398,7 +398,7 @@ function dispatchState(manifest, blocked) {
  *  插件注册表一个端点。）
  * （2026-11-01 源化批：+ 更新面 `/api/plugins/updates`——**用户驱动的单次拉取**，
  *  与注册表并行发起；更新面失败只降级「来源行不显示」，注册表主体照常渲染。）
- * @returns {Promise<{registry: object, updates: object, mountedProjects: string[]}>}
+ * @returns {Promise<{registry: object, updates?: object, mountedProjects: string[]}>}
  */
 async function loadPluginsCoreData() {
   const [registry, mountedProjects] = await Promise.all([
@@ -916,8 +916,8 @@ function applyPluginUpdates(content, updates) {
       boundUpdateButtons.add(upd);
       upd.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (upd.disabled) return;
-        upd.disabled = true;
+        if (/** @type {HTMLButtonElement} */ (upd).disabled) return;
+        /** @type {HTMLButtonElement} */ (upd).disabled = true;
         runPluginUpdate(upd.getAttribute('data-plugin-update') || '');
       });
     }
@@ -1551,7 +1551,7 @@ function renderInstalledFace(content, seq) {
     if (!content.isConnected || seq !== pluginsRenderSeq) return; // tab closed or superseded
     const nextSig = pluginsRenderSignature(registry, mountedProjects);
     const hasCards = !!content.querySelector('#plugins-section-plugins .plugins-card-list');
-    if (hasCards && content.dataset.pluginsRenderSig === nextSig) {
+    if (hasCards && /** @type {HTMLElement} */ (content).dataset.pluginsRenderSig === nextSig) {
       // 结构与项目名单未变：仅原地收敛卡片状态（零闪烁）
       applyRegistryStates(registry);
       return;
@@ -2331,7 +2331,7 @@ function bindCardEvents(card) {
       catch { return []; }
     };
     const isDirty = () => {
-      const a = selectedProjects().map(s => s.toLowerCase()).sort().join('\0');
+      const a = /** @type {string[]} */ (selectedProjects()).map(s => s.toLowerCase()).sort().join('\0');
       const b = savedProjects().map(s => String(s).toLowerCase()).sort().join('\0');
       return a !== b;
     };

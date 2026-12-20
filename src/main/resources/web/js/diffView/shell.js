@@ -247,7 +247,8 @@ function shellVisible(root) {
 /** Mount the engine-agnostic shell into the component root.
  *  @param {HTMLElement} root — `.nf-dv` component root
  *  @param {{ adapter: any, info: null | { file: string, counts: string, status: string, path: string },
- *            hasOwnTitle?: boolean, tt?: (zh: string, en: string) => string }} opts */
+ *            hasOwnTitle?: boolean, tt?: (zh: string, en: string) => string,
+ *            capsule?: any }} opts */
 export function mountShell(root, opts) {
   const adapter = opts.adapter;
   const tt = opts.tt || ((zh) => zh);
@@ -260,8 +261,9 @@ export function mountShell(root, opts) {
   //    内容之上、挂在 Canvas 顶部胶囊下方）在 css/diffView.css §外壳层块。
   //    导航 ‹ › 在胶囊内改小件（箭头文本钮），命中区用透明 padding 外扩补回
   //    ≥44px（CSS 侧）—— 26px 胶囊高装不下 44px 盒，触控档由外扩命中面兑现。
-  const capState = opts.capsule && opts.capsule.state === 'pending' ? 'pending' : 'nav';
-  const pendingText = capState === 'pending' ? String((opts.capsule && opts.capsule.pending) || '') : '';
+  const capOpts = /** @type {any} */ (opts);
+  const capState = capOpts.capsule && capOpts.capsule.state === 'pending' ? 'pending' : 'nav';
+  const pendingText = capState === 'pending' ? String((capOpts.capsule && capOpts.capsule.pending) || '') : '';
   const cap = buildDiffCapsule({
     state: capState,
     counts: info && info.counts ? info.counts : '',

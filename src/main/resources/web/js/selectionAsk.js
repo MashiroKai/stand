@@ -848,7 +848,7 @@ function directExplainSelection(snapshot, span) {
 //    现在后续提问正是这一批要的东西，见 openSelectionAsk 头注）。
 // 4. 解释输出词条化：选中的原文片段渲染为 canvas 词条样式（`a.nf-term`），点击 = 展开解释。
 let explainSeq = 0;
-/** @type {{requestId: string, row: {role: string, text: string, cls?: string, ts?: number, pending?: boolean}}|null} */
+/** @type {{requestId: string, row: {role: string, text: string, cls?: string, ts?: number, pending?: boolean}, anchor?: any}|null} */
 let explainPending = null;
 
 /** 本轮标记的芯片（关窗后芯片留在 DOM，本数组只服务「关窗时重建选区」一腿）。 */

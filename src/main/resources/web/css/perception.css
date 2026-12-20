@@ -263,9 +263,8 @@ html[data-theme="dark"] #perception-panel {
   font-size: var(--ds-fs-body);
   line-height: 1.5;
   color: var(--color-text-dim);
-  overflow: hidden;
   word-break: break-word;
-;display: -webkit-box;
+  display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }

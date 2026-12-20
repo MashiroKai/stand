@@ -132,6 +132,7 @@ const DRAG_SLOP = 8;
    openDiagramLightbox 两条既有面逐字不动（画廊态在单图面/图形面进入时清零）。 */
 /** @type {{kind: string, name?: string, src?: string, path?: string,
  *          resolver?: (p: string) => string, blob?: Blob}[]|null} 画廊组；null = 非画廊。 */
+/** @type {?Array<{kind: string, name?: string, src?: string, path?: string, resolver?: (p: string) => string, blob?: Blob, onQuote?: (text: string) => void, previewReady?: (el: Element) => void, previewSrc?: string, poster?: string}>} */
 let galItems = null;
 let galIndex = 0;
 /** 媒体统一索引批 P3（2026-12-18）：全历史游标（mediaCursor.createMediaCursor）。
@@ -1019,7 +1020,9 @@ export function openDiagramLightbox(svg) {
 /**
  * @param {string} src
  * @param {string} [alt]
- * @param {string} [path] proxied local path (derived from `src` when omitted)
+ * @param {string|{path?: string, onQuote?: (text: string) => void,
+ *   previewReady?: (el: Element) => void, previewSrc?: string,
+ *   poster?: string}} [pathOrOpts] proxied local path (derived from `src` when omitted) 或选项包
  */
 /* ── 「查看原图」与视频 meta（媒体压缩批 P1 · 设计稿 §2.6 / AC-3 / AC-4）────────
    · 按钮门槛（§3）：原件 ≥ 100 KiB **且** 原件 ≥ 显示图字节 × 1.5（小图/无原图场景
@@ -1298,6 +1301,7 @@ export function openLightbox(src, alt, pathOrOpts) {
  * 自愈腿逐字同源）：置 loading 态 → 本地路径走账本单点票据纪律 / pathless 直挂
  * src。画廊滑进来时浮层已 on，本函数只换内容不碰层栈。
  * @param {string} src @param {string} [alt] @param {string} [path]
+ * @param {{previewSrc?: string, originalSize?: number, previewBytes?: number, fetchOriginal?: (() => Promise<string>) | null, atOriginal?: boolean}} [opts]
  */
 function presentImage(src, alt, path, opts) {
   const o = opts || {};
@@ -2266,8 +2270,11 @@ function galSlide(dir) {
  * 手机图片腿——桌面不经此路，openLightbox/openDiagramLightbox 面逐字不变）。
  * 进场 = 平滑淡入淡出（既有 loaded 过渡；缩略图缩放起飞不做，申报制）。
  * @param {Array<{kind: string, name?: string, src?: string, path?: string,
- *          resolver?: (p: string) => string, blob?: Blob}>} items 图组（≥1）
+ *          resolver?: (p: string) => string, blob?: Blob,
+ *          onQuote?: (text: string) => void, previewReady?: (el: Element) => void,
+ *          previewSrc?: string, poster?: string}>} items 图组（≥1）
  * @param {number} [index] 起始张序号
+ * @param {any} [opts]
  * @returns {boolean} 是否真开（无可装载项 = false，调用方落直开兜底）
  */
 export function openImageGallery(items, index, opts) {

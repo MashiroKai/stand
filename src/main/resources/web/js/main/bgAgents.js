@@ -1188,7 +1188,7 @@ function bgDelegateGroups(entries, bucketSid) {
         startedAt: Number(r.createdAt) || 0,
         task: String(r.title || ''),
         delegateName: String(r.name || ''),
-        ...(r.chainLoss ? { chainLoss: r.chainLoss } : {}),
+        ...(/** @type {any} */ (r).chainLoss ? { chainLoss: /** @type {any} */ (r).chainLoss } : {}),
       },
       sid: d,
       row: r,
@@ -2330,7 +2330,7 @@ function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, age
   const watchTipKey = watchVisible
     ? (watch.takingOver ? 'subagents.watchTipTakingOver' : 'subagents.watchTip')
     : '';
-  const askHostBadge = (watchVisible && watch.pendingRequest)
+  const askHostBadge = (watchVisible && /** @type {any} */ (watch).pendingRequest)
     ? '<span class="bg-askhost-chip">' + escapeHtml(t('subagents.askHostSent')) + '</span>'
     : '';
   const watchBtn = watchVisible
@@ -3562,7 +3562,7 @@ function ensureBgListDelegation(listEl) {
       e.stopPropagation();
       const sid = wakeBtn.getAttribute('data-bg-wake');
       if (!sid) return;
-      wakeBtn.disabled = true;
+      /** @type {HTMLButtonElement} */ (wakeBtn).disabled = true;
       sendWs({ type: 'delegateWake', sessionId: sid });
       return;
     }
@@ -3573,7 +3573,7 @@ function ensureBgListDelegation(listEl) {
       e.stopPropagation();
       const taskId = restoreBtn.getAttribute('data-bg-restore');
       if (!taskId) return;
-      restoreBtn.disabled = true;
+      /** @type {HTMLButtonElement} */ (restoreBtn).disabled = true;
       restoreDelegate(taskId).then((r) => {
         if (r && r.state === 'ok') {
           bgRowHiddenForget(taskId);
@@ -3616,7 +3616,7 @@ function ensureBgListDelegation(listEl) {
     const wakeAllBtn = target.closest('[data-bg-wake-all]');
     if (wakeAllBtn && listEl.contains(wakeAllBtn)) {
       e.stopPropagation();
-      wakeAllBtn.disabled = true;
+      /** @type {HTMLButtonElement} */ (wakeAllBtn).disabled = true;
       sendWs({ type: 'delegateWakeAll' });
       return;
     }
@@ -4093,12 +4093,12 @@ export function renderBgAgentDropdown() {
   // across re-renders (no listener accumulation).
   listEl.onkeydown = (e) => {
     // Native controls handle their own keyboard activation; do not open the row instead.
-    if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea')) return;
-    const row = e.target && e.target.closest ? e.target.closest('.bg-task-row') : null;
+    if (e.target && e.target.closest && /** @type {Element} */ (e.target).closest('button, a, input, select, textarea')) return;
+    const row = e.target && e.target.closest ? /** @type {Element} */ (e.target).closest('.bg-task-row') : null;
     if (!row) return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      row.click();
+      /** @type {HTMLElement} */ (row).click();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const rows = [...listEl.querySelectorAll('.bg-task-row')];

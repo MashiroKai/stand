@@ -32,7 +32,13 @@ function compare(id) {
   if (base.approved !== true || !base.approvedBy || !base.approvedAt || !base.sourceCommit) throw new Error(`${id}: 批准字段无效`);
   mkdirSync(results, { recursive: true });
   const candidate = join(results, `${id}-actual.json`);
-  capture(id, candidate, results);
+  // 采集腿失败（元素不可见 / 夹具报错）记成面板级 FAIL，不打断整批 —— 否则第一个
+  // 出问题的面板会吞掉后面所有面板的读数，门禁只剩一条 stderr 堆栈可看。
+  try {
+    capture(id, candidate, results);
+  } catch (error) {
+    return { panel: id, status: 'FAIL', reason: `采集中断：${error.message.split('\n')[0]}` };
+  }
   const actual = JSON.parse(readFileSync(candidate, 'utf8'));
   const differences = [];
   for (const [theme, variant] of Object.entries(base.variants)) {
@@ -59,7 +65,11 @@ try {
     const records = (name === 'all' ? ids : [valid(name)]).map(compare);
     mkdirSync(results, { recursive: true });
     writeFileSync(join(results, 'compare.json'), JSON.stringify(records, null, 2) + '\n');
-    for (const row of records) console.log(`${row.status} ${row.panel}${row.reason ? `: ${row.reason}` : ''}`);
+    // 差异必须报数：只打 FAIL 而不给读数时，重批决策没有任何依据。
+    for (const row of records) {
+      const tail = row.reason ? `: ${row.reason}` : (row.differences?.length ? `: ${row.differences.length} 处差异（${row.differences.slice(0, 3).map(d => `${d.theme}/${d.element}/${d.property}`).join('，')}${row.differences.length > 3 ? '，…' : ''}）` : '');
+      console.log(`${row.status} ${row.panel}${tail}`);
+    }
     if (records.some(row => row.status === 'FAIL')) process.exitCode = 1;
   } else if (operation === 'batch') {
     mkdirSync(results, { recursive: true });

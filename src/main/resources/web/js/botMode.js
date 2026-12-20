@@ -852,8 +852,8 @@ function createBotPixelAvatarEditor(opts = {}) {
   pixelGridEl.addEventListener('pointermove', (e) => {
     if (!isDrawing) return;
     const hit = document.elementFromPoint(e.clientX, e.clientY);
-    const cell = hit && hit.closest ? hit.closest('.bot-pixel-cell') : null;
-    if (!cell || !pixelGridEl.contains(cell)) return;
+    const cell = hit instanceof Element ? hit.closest('.bot-pixel-cell') : null;
+    if (!(cell instanceof HTMLElement) || !pixelGridEl.contains(cell)) return;
     const key = `${cell.dataset.r},${cell.dataset.c}`;
     if (key === lastPaintedKey) return;
     lastPaintedKey = key;
@@ -1228,6 +1228,7 @@ function openBotFormModal(opts = {}) {
     },
   });
 
+  /** @type {HTMLElement} */
   let hostEl = backdrop;
   let modalFrameEl = null;
   let mobileSaveBtn = null;
@@ -2663,6 +2664,7 @@ export function openBotProfileModal(bot) {
       errEl.textContent = e?.message || '加载资料失败';
     });
 
+  /** @type {HTMLElement} */
   let hostEl = backdrop;
   /** @type {HTMLDivElement | null} */
   let modalFrameEl = null;
@@ -3189,11 +3191,11 @@ export function syncBotPillBadges(sid = state.activeSessionId) {
   // 状态集合，本批删除——它的 3s finishedAt 子句与面板行集不同判据）。
   const taskCount = countLiveBgTasks(sid);
   const count = countActiveBgAgentsForSession(sid) + taskCount;
-  document.querySelectorAll('.bot-topbar-pill [data-bot-action="bg-agents"] .bot-pill-badge').forEach((badge) => {
+  document.querySelectorAll('.bot-topbar-pill [data-bot-action="bg-agents"] .bot-pill-badge').forEach((/** @type {HTMLElement} */ badge) => {
     badge.textContent = count > 99 ? '99+' : String(count);
     badge.hidden = count <= 0;
   });
-  document.querySelectorAll('#temp-bg-tasks-btn .bot-pill-badge, #temp-mobile-topbar-pill [data-temp-action="bg-tasks"] .bot-pill-badge').forEach((badge) => {
+  document.querySelectorAll('#temp-bg-tasks-btn .bot-pill-badge, #temp-mobile-topbar-pill [data-temp-action="bg-tasks"] .bot-pill-badge').forEach((/** @type {HTMLElement} */ badge) => {
     badge.textContent = taskCount > 99 ? '99+' : String(taskCount);
     badge.hidden = taskCount <= 0;
   });

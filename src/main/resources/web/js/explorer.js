@@ -2966,7 +2966,7 @@ onMessage('fileOpError', (msg) => {
     // and fall back silently to the session's default root.
     let hadSavedOverride = false;
     try {
-      hadSavedOverride = !!localStorage.getItem(EXPLORER_ROOT_KEY);
+      hadSavedOverride = !!localStorage.getItem(explorerRootKey());
     } catch (_) {}
     if (hadSavedOverride && explorerRoot) {
       persistRoot(null, null);

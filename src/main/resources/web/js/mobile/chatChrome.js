@@ -1,4 +1,3 @@
-import { setHtmlTree } from '../dom.js';
 import { EVENTS } from '../events.js';
 // mobile/chatChrome.js — 聊天根顶缘悬浮双键 + 页标题入流（liquid-glass-v2 批
 // 2026-10-31，作者 08:43 裁定② + 09:03 拍板 v2 + 追加折射令；取代 dock 批的
@@ -46,6 +45,7 @@ import { EVENTS } from '../events.js';
 // navController paneAnchors：记录原 parent + next，teardown insertBefore 还原）。
 
 import { t } from '../i18n.js';
+import { setHtmlTree } from '../dom.js';
 import { createIconsIn } from '../utils.js';
 import { pushPage, popPage, touchLayer } from './navController.js';
 import { buildPanelBackButton } from './panelHeader.js';
@@ -309,7 +309,7 @@ export function activateChatChrome() {
     tempMobilePill.hidden = !isTemp;
     applyMobileLiveViewYield();
     const tempSearchBtn = tempMobilePill.querySelector('[data-temp-action="search"]');
-    if (tempSearchBtn) tempSearchBtn.hidden = !canUseChatSearch();
+    if (tempSearchBtn) /** @type {HTMLElement} */ (tempSearchBtn).hidden = !canUseChatSearch();
     searchBtn.hidden = (isBot || isTemp) ? true : !canUseChatSearch();
     // 合并面板单一化批（2026-12-12）：手机 pill 与桌面同一枚面板入口，徽章口径
     // 逐字同源（智能体活跃行 + 后台任务行；任务侧走 countLiveBgTasks 单点）——
@@ -329,12 +329,12 @@ export function activateChatChrome() {
         }
       }
       badge.textContent = count > 99 ? '99+' : String(count);
-      badge.hidden = count <= 0;
+      /** @type {HTMLElement} */ (badge).hidden = count <= 0;
     }
     const tempBadge = tempMobilePill.querySelector('[data-temp-action="bg-tasks"] .bot-pill-badge');
     if (tempBadge) {
       tempBadge.textContent = taskCount > 99 ? '99+' : String(taskCount);
-      tempBadge.hidden = taskCount <= 0;
+      /** @type {HTMLElement} */ (tempBadge).hidden = taskCount <= 0;
     }
   };
 

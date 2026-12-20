@@ -635,9 +635,10 @@ export async function cancelUpload(uploadId, convId) {
  * @param {object} conv 会话（好友 / 群；设备面不经本模块）
  * @param {FileList|File[]} fileList 本动作的件集
  * @param {string} text 本动作的正文（重试时必须**同一**正文：同键 ⇒ 服务端回放原行）
- * @param {{clientMsgId?: string, quiet?: boolean, onUploaded?: (attachmentId: string, file: File) => void}} [opts]
+ * @param {{clientMsgId?: string, quiet?: boolean, onUploaded?: (attachmentId: string, file: File) => void, concurrency?: number, replyToMessageId?: number}} [opts]
  *   仅重试面传 `clientMsgId`（同动作复用键）；`quiet` / `onUploaded` = imgmsg 批加性面
- *   （④ 无百分比呈现 / ① 上传回执回调）——缺席 ⇒ 逐字现状。
+ *   （④ 无百分比呈现 / ① 上传回执回调）——缺席 ⇒ 逐字现状。`concurrency` = 并发上传件数
+ *   上限（缺省 UPLOAD_CONCURRENCY）；`replyToMessageId` = 回帖锚（正整数时透传）。
  * @returns {Promise<{ok: boolean, reason?: string, ids?: string[], messageId?: string}>}
  */
 export async function sendFiles(conv, fileList, text, opts) {
@@ -664,6 +665,7 @@ export async function sendFiles(conv, fileList, text, opts) {
   const batch = files.map(file => beginItem(convId, nextUploadId(), file, action, quiet, UPLOAD_STATE.QUEUED));
   const idsByIndex = new Array(files.length);
   let nextIdx = 0;
+  /** @type {ReturnType<typeof beginItem>|null} */
   let firstFailure = null;
   const workerCount = Math.max(1, Math.min(files.length, Number(opts && opts.concurrency) || UPLOAD_CONCURRENCY));
   const runWorker = async () => {

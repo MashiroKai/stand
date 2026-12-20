@@ -501,7 +501,7 @@ onDeviceSwitch(() => {
  *   isInsideAskDock?: (target: EventTarget|null, includeFabs?: boolean) => boolean,
  *   hasVisibleAskFab?: () => boolean,
  *   measureAskPanelChromeHeight?: (panel: HTMLElement) => number,
- *   openAskWithSelection?: (...args: any[]) => any,
+ *   openAskWithSelection?: (selText?: string) => Promise<boolean>,
  *   getMobileDockRect?: () => DOMRect|null,
  *   focusMobileChatDock?: () => void,
  *   setMobileChromeTaskHidden?: (hidden: boolean) => void,
@@ -512,12 +512,12 @@ onDeviceSwitch(() => {
  *   getBotById?: (botId: string) => { id?: string, name?: string, sessionId?: string } | null,
  *   getBotBySessionId?: (sid: string, botId?: string) => any,
  *   getBotDisplayNameForSession?: (session: any) => string,
- *   getActiveSessionBotScope?: () => any,
+ *   getActiveSessionBotScope?: () => {isResidentBot: boolean, botId: string|null, projectIds: string[]|null},
  *   getCachedBots?: () => any[],
  *   ensureBotsLoaded?: () => any,
  *   syncUpdatedBotCache?: (bot: any) => any,
- *   renderBotAvatarNode?: (...args: any[]) => any,
- *   openBotProfileModal?: (...args: any[]) => any,
+ *   renderBotAvatarNode?: (botOrAvatar: any, size?: number) => HTMLElement | SVGSVGElement,
+ *   openBotProfileModal?: (bot: any) => void,
  * }}
  */
 export const uiBridge = {};

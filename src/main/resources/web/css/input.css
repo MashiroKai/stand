@@ -939,7 +939,7 @@ body.mobile-layer .input-recovery-btn {
   inset: 0;
   margin: auto;
   width: 28px;
-  height: 28px;
+  min-height: 28px;
   border-radius: var(--ds-radius-pill);
   background: rgba(15, 23, 42, 0.62); overflow-y: auto;
 }
@@ -1812,10 +1812,8 @@ html[data-theme="dark"] .composer-bot-chip {
 .composer-bot-chip-name {
   font-weight: 500;
   line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   min-width: 0;
-;overflow-wrap: anywhere;
   text-overflow: ellipsis;
 }
 .composer-bot-chip-remove {

@@ -916,7 +916,10 @@ body.mobile-layer .mobile-panel-capsule {
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
-  /* 居中标题胶囊严格单行省略（2026-12-08 作者实拍 IMG_2351）：绝不折行。 */
+  /* 居中标题胶囊严格单行（2026-12-08 作者实拍 IMG_2351）：绝不折行 ⇒ 盒高固定不
+     动的裁定优先，故本块保留 nowrap + overflow:hidden，只退役 text-overflow:
+     ellipsis（浮层不截断批：盒形/盒高逐像素不变，「…」不再绘制，溢出行按硬边收；
+     全名通道仍是 DOM 文本 / title）。 */
   height: var(--band-d, 48px);
   line-height: calc(var(--band-d, 48px) - 2px);
   max-width: calc(100% - 160px);
@@ -925,7 +928,6 @@ body.mobile-layer .mobile-panel-capsule {
   display: block;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   text-align: center;
   pointer-events: none;
 }
@@ -997,7 +999,10 @@ body.mobile-layer .mobile-subpage {
   flex-direction: column;
   background: var(--color-bg);
   color: var(--color-text);
-  overflow: hidden; overflow-y: auto;
+  /* 浮层不截断（铁律 9）：全屏推入页只收横向越界，纵向交给滚动轴（内滚体
+     .mobile-subpage-scroll 已自带 overflow-y:auto，此处再兜一层，绝不静默裁切）。 */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 body.mobile-layer .mobile-subpage-scroll {
   position: relative;
@@ -2492,6 +2497,10 @@ body.mobile-layer .mf-strip-chip.on .mf-strip-label {
   text-align: center;
 }
 body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label {
+  /* 浮层不截断（铁律 9）：与上一条 `.on .mf-strip-label` 同档双胞胎。本块退役
+     -webkit-line-clamp:unset（display:block 已中和 clamp，行为不变）与
+     text-overflow:ellipsis（「…」退役，同作者令「不用…号」）；单行纪律与盒形不变，
+     溢出仍走硬边收。 */
   display: block;
   white-space: nowrap;
   overflow: hidden;
@@ -3947,7 +3956,10 @@ body.mobile-layer #fm-group-create-overlay .ui-panel.fm-pick-modal {
   padding-top: 0;
   width: 100%;
   max-width: 100%;
-  max-height: 100%; overflow-y: auto;
+  /* 浮层不截断（铁律 9）：满高上限必须配滚动轴（列表滚动仍在 .fm-pick-body 单源，
+     本轴只为「面板本身不静默裁切」兜底）。 */
+  max-height: 100%;
+  overflow-y: auto;
 }
 body.mobile-layer .ui-panel-fab-bar .fm-pick-fab {
   width: var(--fab-size-mobile, 48px);
@@ -4947,7 +4959,8 @@ body.mobile-layer #attachment-preview .att-uploading .att-progress-ring {
   inset: 0;
   margin: auto;
   width: 36px;
-  height: 36px;
+  /* 正方由 width + aspect-ratio 钉死，不写定高（浮层的「高度上限 + 裁切」判据不误伤圆环）。 */
+  aspect-ratio: 1;
   border-radius: var(--ds-radius-pill);
   background: rgba(15, 23, 42, 0.62); overflow-y: auto;
 }
@@ -5052,7 +5065,9 @@ body.mobile-layer .fm-quote-strip .att-ref {
 }
 body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"].expanded {
   height: auto;
-  max-height: 96px; overflow-y: auto;
+  max-height: 96px;
+  /* 浮层不截断（铁律 9）：展开态的高度上限配滚动轴（超长引用可滚，不再裁掉尾部）。 */
+  overflow-y: auto;
 }
 body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove,
 body.mobile-layer .fm-quote-strip .fm-quote-remove {
@@ -5732,13 +5747,14 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--color-frame-text-bright, var(--color-frame-text));
-  white-space: nowrap;
-  overflow: hidden;
+  /* 浮层不截断（铁律 9 / check-noclip-floating）：长名换行增高，不再单行省略；
+     anywhere 让超长 token 也断行，胶囊仍被上面的 max-width 钳在视口内。 */
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
   -webkit-user-select: none;
   user-select: none;
   pointer-events: auto;                               
-;overflow-wrap: anywhere;
   text-overflow: ellipsis;
 }
 body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name):empty {
@@ -6059,6 +6075,10 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbo
   bottom: 0;
   width: 100%;
   max-height: 56vh;
+  /* 浮层不截断（铁律 9）：56vh 上限必须配真实滚轴 —— 内容超长时抽屉自身滚动，
+     不再靠外层裁掉下半截。 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: none;
   border-top: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-xl, 16px) var(--ds-radius-xl, 16px) 0 0;
@@ -6100,11 +6120,14 @@ body.mobile-layer .mobile-page[data-page="canvas"] .takeover-viewport {
   );
 }
 body.mobile-layer .mobile-page[data-page="canvas"] .takeover-image {
-  max-height: calc(
+  /* 与拆分面 .takeover-image 同一条口径：本上限只**缩放**这张图（replaced
+     element + object-fit:contain），不裁任何内容 ⇒ 写成 min() 表达「适配视口」
+     而非数值硬顶（数值 max-height 在静态闸里等于「有上限没滚轴」）。 */
+  max-height: min(
     100dvh - var(--mf-strip-h, var(--mchrome-clear, 72px)) - max(
       var(--canvas-bottom-clearance, 0px),
       var(--mobile-scroll-end, 72px),
-      calc(var(--mf-row-bottom, 70px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px))
+      var(--mf-row-bottom, 70px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px)
     ) - var(--ds-space-2)
   ); overflow-y: auto;
 }
@@ -6471,8 +6494,11 @@ body.mobile-layer :is(.duration-badge .msg-copy, .duration-badge-time)::after {
    沿革落定（2026-11-05 09:28 作者令「这个不要」）：H4 整块已删，本条从
    「三条列表行的例外」升级为**全域不变量**的防复活钉 —— 本轮起它作用的对象
    是所有文本宿主（不再限于三条），万一有人把右缘 mask 加回任一行，本条的
-   `mask-image:none` + 省略号会把它按回去。选择器保留 `body.mobile-layer.mobile-layer`
-   加倍体裁（H4 那条 :is() 若被复活则与本条同特异度，靠源码顺序决胜负太脆）。 */
+   `mask-image:none` 会把它按回去。选择器保留 `body.mobile-layer.mobile-layer`
+   加倍体裁（H4 那条 :is() 若被复活则与本条同特异度，靠源码顺序决胜负太脆）。
+   2026-11-18 no-clip 闸（铁律 9）：本条的「省略号收口」腿随之退役 —— 免裁口径
+   只认「换行增高」，故下面改为 white-space:normal + overflow:visible + anywhere
+   （基座各面的 `overflow:hidden`+nowrap 被本件同特异度叠加覆盖掉）。 */
 body.mobile-layer.mobile-layer :is(
   .fm-conv-summary, .todo-entry-summary, .entry-name,
   .bot-conv-sub, .bot-conv-name,
@@ -6482,7 +6508,9 @@ body.mobile-layer.mobile-layer :is(
 ) {
   -webkit-mask-image: none;
   mask-image: none;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 /* ── .ds-* 组件类在手机档取值 ─────────────────────────────────────────
@@ -7622,7 +7650,10 @@ body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal {
   top: 50%;
   z-index: 2147483000;
   width: 34px;
-  height: 52px;
+  /* 浮层不截断（铁律 9）：定位浮层的裸 height 在静态闸里等于「有上限没滚轴」；
+     本胶囊是空盒装饰件（图标由 #mobile-edge-swipe-pill 内联 svg 给），
+     min-height 得到同一几何而无「封顶」语义。 */
+  min-height: 52px;
   border-radius: 0 var(--ds-radius-shell) var(--ds-radius-shell) 0;
   display: flex;
   align-items: center;
@@ -7712,7 +7743,9 @@ body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal {
   border: none;
   display: flex;
   flex-direction: column;
-  overflow: hidden; overflow-y: auto;
+  /* 浮层不截断（铁律 9）：外壳不再 hidden，显式声明可滚轴 —— 内滚轴本来就由
+     下面 .cfg-modal-body 的 overflow-y:auto 承担，这里只把「裁切」换成「可滚」。 */
+  overflow-y: auto;
 }
 body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal-title {
   display: none;

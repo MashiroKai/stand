@@ -831,7 +831,7 @@ export function injectTermIntoGraphCache(termObj, projectName) {
   if (!termObj || !termObj.name || !wikiIndexCache || !wikiIndexCache.data) return false;
   const data = wikiIndexCache.data;
   if (!Array.isArray(data.nodes)) data.nodes = [];
-  const proj = projectName || termObj.project || '';
+  const proj = projectName || /** @type {any} */ (termObj).project || '';
   const rel = termObj.rel || 'GLOSSARY.md';
   let node = data.nodes.find((n) => n && n.rel === rel && (!proj || n.project === proj || (n.project && n.project.name === proj)));
   if (!node) {

@@ -174,8 +174,26 @@ import {
  * 拿这些类名当选择器即红（tests/** 除外：15 个既有 spec 直查它们是验收面，不是违规）。
  * @type {string[]}
  */
-export const INTERNAL_CLASSES = [
-  'ask-fab', 'ask-dock', 'ask-col', 'ask-colwrap', 'ask-input',
+/**
+ * 组件方法面：取 `scope` 内可见的问答浮钮。`.ask-fab` 是本组件私有类名，
+ * 宿主（如 viewers/officeShell.js 的问句浮钮避让）只调本方法，不直写选择器
+ * （component-contract R4）。
+ * @param {ParentNode} [scope]
+ * @returns {Element|null}
+ */
+export function visibleAskFabIn(scope) {
+  return (scope || document).querySelector('.ask-fab:not(.gate-off):not([hidden])');
+}
+
+/**
+ * 组件方法面：问答 / 记事本停靠区（`.ask-dock` / `.note-dock`）的选择器族。
+ * 宿主想判「这个节点在不在组件里」时拼进自己的 closest 选择器，不直写类名
+ * （component-contract R4）。
+ * @type {string}
+ */
+export const DOCK_SELECTOR = '.ask-dock, .note-dock';
+
+export const INTERNAL_CLASSES = [  'ask-fab', 'ask-dock', 'ask-col', 'ask-colwrap', 'ask-input',
   'ask-bub', 'ask-send', 'ask-stop', 'ask-sess-dot',
   // 状态可见性与失败上报批（2026-11-18）：状态行三段仍只在本模块内建/查
   //（唯一写点 = syncTurnStatus；`.ask-state-line` 是组件私有身份，不是通知族）。
@@ -230,7 +248,7 @@ const ICONS = {
     ]),
 };
 
-/** @type {Map<string, {sid: string, absPath?: string, device?: string, fileName: string, objectUrl?: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, recoveryUnknown?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {status: string, handoffId: string, taskTitle: string, taskDetail: string, contextRefs: Array<unknown>, candidates: Array<{id?: string, name?: string, intro?: string, sessionId?: string}>, botName: string, botSessionId: string, error: string}|null}>} */
+/** @type {Map<string, {sid: string, absPath?: string, device?: string, fileName: string, objectUrl?: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, recoveryUnknown?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, lastStatusPollAt?: number, turn?: object|null, handoff?: {status: string, handoffId: string, taskTitle: string, taskDetail: string, contextRefs: Array<unknown>, candidates: Array<{id?: string, name?: string, intro?: string, sessionId?: string}>, botName: string, botSessionId: string, error: string}|null}>} */
 const sessions = new Map(); // key: canonical local path or device+remote source path
 let el = null; // 组件内部节点引用 { fab, dock, col, colwrap, inputRow, resize, input, send, stop }（建一次，跨宿主迁移复用）
 let root = null; // 组件宿主元素 <nf-ask-dock>（迁移时搬它）
@@ -2249,7 +2267,7 @@ function armTurn(s, opts) {
  * 收：终态（机制在内核 dlg.settleTurn：busy 清 + 中断钮让位；幂等——重复终态帧/
  * 重复点击零副作用）。
  * @param {any} s
- * @param {{cancel?: boolean, timeout?: boolean, failure?: object|null}} [outcome]
+ * @param {{cancel?: boolean, timeout?: boolean, failure?: object|null, stickyTerminal?: boolean}} [outcome]
  */
 function settleTurn(s, outcome) {
   if (!s) return;

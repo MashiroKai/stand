@@ -247,7 +247,7 @@ export function filterForwardTargets(groups, query) {
 /**
  * Construct canonical `nfmsg://` locator for social source messages (friend/group/device).
  * @param {object} source
- * @returns {{ ok: boolean, value: object|null, error?: string }}
+ * @returns {{ ok: boolean, value?: object|null, error?: string }}
  */
 export function buildSourceLocator(source) {
   if (!source || typeof source !== 'object') {

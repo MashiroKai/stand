@@ -30,7 +30,9 @@ declare const katex: {
 /** lucide: static icon set; icons map kebab→[tag, attrs, children] tuples */
 declare const lucide: {
   icons: Record<string, [string, Record<string, any>, any[]]>;
-  createIcons(): void;
+  /** `opts.nodes` 限定扫描范围（memoryFace.js 只重绘自己刚插入的那一枚图标，
+   *  避免整页 createIcons 重扫）；缺席 = 全文档扫描（lucide 原行为）。 */
+  createIcons(opts?: { nodes?: Element[] }): void;
   createElement(icon: [string, Record<string, any>, any[]]): SVGElement;
 };
 
@@ -57,6 +59,8 @@ declare const hljs: {
 /** Global click handler for code-block copy buttons (inline onclick) */
 interface Window {
   copyCode(btn: HTMLElement): void;
+  /** 表格块复制入口（utils.js 同点装配：从 `.md-table-block` 取表并复制） */
+  copyTable(btn: HTMLElement): void;
 }
 
 /** 全局表格复制入口（表格复制批：utils.js 模块体末尾 `window.copyTable = function`
@@ -353,6 +357,32 @@ interface Window {
     };
     utils: {
       sheet_to_html(sheet: Record<string, any>, options?: { editable?: boolean }): string;
+      /** header:1 = 行数组模式（viewers/xlsx.js 取原始网格）；缺省 = 对象行模式。 */
+      sheet_to_json(sheet: Record<string, any>, options?: { header?: number | string[]; defval?: any }): any[];
     };
   };
+}
+
+/** lucide 也走 window 载体（mobile/*.js 用 `typeof window.lucide !== 'undefined'`
+ *  做在场闸后再调 createIcons；与上方 `declare const lucide` 同源）。 */
+interface Window {
+  lucide?: typeof lucide;
+}
+
+/** 小窗胶囊只读测试钩子（composerCapsules.js 装配：调用返回快照；`refresh`
+ *  是同一来源的重绘入口，消费点一律可选链调用，缺席即空操作）。 */
+interface Window {
+  __composerCapsules?: (() => Record<string, any>) & { refresh?: () => void };
+}
+
+/** 历史分页的测试覆盖旋钮（chat/historyPagination.js 以 Number() 读，
+ *  非正数/负数 = 回落到模块内默认值；生产路径不写这两个全局）。 */
+interface Window {
+  __NF_HISTORY_TIMEOUT_MS?: number;
+  __NF_HISTORY_RETRY_DELAY_MS?: number;
+}
+
+/** 前端报障环形缓冲的只读快照入口（frontendErrorReport.js 装配）。 */
+interface Window {
+  __nfJsErrors?: () => { reports: any[], reportCount: number, suppressedCount: number };
 }

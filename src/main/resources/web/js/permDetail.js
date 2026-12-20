@@ -411,7 +411,7 @@ export function renderPermDetail(host, detail, t, opts = {}) {
     pre.setAttribute('aria-label', t('perm.detail.command') + (detail.tool ? ' · ' + detail.tool : ''));
     frag.appendChild(pre);
     // 折叠/展开开关走单点（与真实 diff 正文同一实现）；读数按正文逻辑行。
-    mountCmdFold(frag, pre, bodyText.split('\n').length, t);
+    mountCmdFold(/** @type {HTMLElement} */ (/** @type {any} */ (frag)), pre, bodyText.split('\n').length, t);
   }
 
   // ①′ 写类门控行（cu-write-card 批 · 样张第二事实行；cu-align-1 2026-12-14 起仅

@@ -127,19 +127,19 @@ function ensureSheet() {
     + '</div>'
     + '</div>');
   el.addEventListener('click', e => {
-    if (e.target === el || e.target.closest('.live-sessions-close')) {
+    if (e.target === el || /** @type {Element} */ (e.target).closest('.live-sessions-close')) {
       closeLiveSessionsPanel();
       return;
     }
-    if (e.target.closest('[data-live-refresh]')) {
+    if (/** @type {Element} */ (e.target).closest('[data-live-refresh]')) {
       sendWs({ type: 'liveSessions' });
       return;
     }
-    if (e.target.closest('[data-cu-list-refresh]')) {
+    if (/** @type {Element} */ (e.target).closest('[data-cu-list-refresh]')) {
       sendWs({ type: 'cuListWindows', deviceId: 'local' });
       return;
     }
-    const obsBtn = e.target.closest('[data-live-observe-idx]');
+    const obsBtn = /** @type {Element} */ (e.target).closest('[data-live-observe-idx]');
     if (obsBtn) {
       const idx = Number(obsBtn.getAttribute('data-live-observe-idx'));
       const item = lastItems[idx];
@@ -183,7 +183,7 @@ function ensureSheet() {
       }
       return;
     }
-    const winBtn = e.target.closest('[data-cu-win-idx]');
+    const winBtn = /** @type {Element} */ (e.target).closest('[data-cu-win-idx]');
     if (winBtn) {
       const idx = Number(winBtn.getAttribute('data-cu-win-idx'));
       const w = lastWindows[idx];
@@ -306,7 +306,7 @@ export function initLiveSessions() {
   initialized = true;
 
   window.addEventListener('stand:open-live-sessions', ev => {
-    openLiveSessionsPanel(ev?.detail || {});
+    openLiveSessionsPanel(/** @type {CustomEvent} */ (ev)?.detail || {});
   });
 
   onMessage('liveSessionsResult', msg => {

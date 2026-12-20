@@ -784,8 +784,8 @@ function friendRow(f) {
   const open = () => openChatWithFriend(f);
   // ⑦ 行内编辑器在场时行激活让位：编辑器里的 click / Enter 会**冒泡**到本行，
   // 若不挡就会一边编辑一边开会话窗（Enter 提交后直接开窗）。既有同款先例 =
-  // sidebar.js 会话行 `e.target.closest('.session-name[contenteditable="true"]')` 让位。
-  const inInlineEditor = (e) => !!(e.target instanceof Element && e.target.closest('.fm-remark-edit'));
+  // sidebar.js 会话行 `/** @type {Element} */ (e.target).closest('.session-name[contenteditable="true"]')` 让位。
+  const inInlineEditor = (e) => !!(e.target instanceof Element && /** @type {Element} */ (e.target).closest('.fm-remark-edit'));
   row.addEventListener('click', (e) => { if (inInlineEditor(e)) return; open(); });
   row.addEventListener('keydown', (e) => {
     if (inInlineEditor(e)) return; // 编辑器的 Enter/Esc 自管，不触发行激活
@@ -1500,7 +1500,7 @@ export function initContacts() {
     invalidateSearchCard('fm-friends-changed');
     refresh();
   });
-  window.addEventListener(EVENTS.FM_REMARK_CHANGED, (e) => {
+  window.addEventListener(EVENTS.FM_REMARK_CHANGED, (/** @type {CustomEvent} */ e) => {
     const d = /** @type {CustomEvent<{userId?: string, remark?: string|null}>} */ (e).detail || {};
     if (!d.userId) return;
     const remark = d.remark || null;
@@ -1600,14 +1600,14 @@ export function initContacts() {
   });
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => { void refreshBots({ force: true }); render(); });
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => { botsCache = []; setCachedBots([]); render(); });
-  window.addEventListener(EVENTS.BOT_DELETED, (e) => {
+  window.addEventListener(EVENTS.BOT_DELETED, (/** @type {CustomEvent} */ e) => {
     const botId = e?.detail?.botId;
     if (!botId) return;
     botsCache = botsCache.filter((b) => b.id !== botId);
     setCachedBots(botsCache);
     render();
   });
-  window.addEventListener(EVENTS.FM_FRIEND_REMOVED, (e) => {
+  window.addEventListener(EVENTS.FM_FRIEND_REMOVED, (/** @type {CustomEvent} */ e) => {
     const uid = e?.detail?.userId;
     if (!uid) return;
     friends = friends.filter((x) => String(x.userId) !== String(uid));

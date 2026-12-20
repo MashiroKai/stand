@@ -132,7 +132,7 @@ function dropDb() {
   db = null;
   return new Promise((res) => {
     let req;
-    try { req = factory.deleteDatabase(DB_NAME); } catch { res(true); return; }
+    try { req = factory.deleteDatabase(dbName()); } catch { res(true); return; }
     req.onsuccess = () => res(true);
     req.onerror = () => res(true);
     req.onblocked = () => res(true);

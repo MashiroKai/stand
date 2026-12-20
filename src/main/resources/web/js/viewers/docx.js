@@ -264,7 +264,7 @@ export async function viewDocx(pane, ctx) {
     formatBar.querySelectorAll('[data-cmd]').forEach((btn) => {
       btn.addEventListener('mousedown', (e) => e.preventDefault());
       btn.addEventListener('click', () => {
-        const cmd = btn.dataset.cmd;
+        const cmd = /** @type {HTMLElement} */ (btn).dataset.cmd;
         if (cmd === 'h1' || cmd === 'h2' || cmd === 'p') {
           document.execCommand('formatBlock', false, cmd.toUpperCase());
         } else if (cmd === 'highlight') {

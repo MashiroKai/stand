@@ -2015,7 +2015,6 @@ export default {
   'settings.safetyDefaultInfoTitle': '默认权限模式说明',
   'settings.safetyDefaultInfoBody': '全局默认决定未单独配置 Bot/会话的初始权限：逐次确认（Write/Edit/Bash 每次调用都要审批）、自动编辑（写/改文件自动放行，Bash 仍需审批）、全部放行（全部自动允许）。Bot 默认与会话覆写优先于全局默认；Bot 派发的 Delegate 继承来源会话或 Bot 的生效级别。',
   'settings.safetyDefaultSaved': '默认权限模式已更新',
-
   'composer.think.level.minimal': '最小',
   'composer.think.level.low': '低',
   'composer.think.level.medium': '中',

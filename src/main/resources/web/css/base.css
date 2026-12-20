@@ -1155,8 +1155,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-weight: 700;
   vertical-align: -2px;
   margin-right: 5px;
-  overflow: hidden;
-  flex: none; overflow-y: auto;
+  flex: none;
 }
 .nf-link-chip .nf-link-chip-fav {
   vertical-align: 0;
@@ -1171,7 +1170,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   max-width: none;
   max-height: none;
   margin-top: 0;
-  border-radius: var(--ds-radius-none);
+  border-radius: inherit;
   object-fit: cover;
   display: block;
 }
@@ -1184,9 +1183,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   flex: 1 1 auto;
   min-width: 0;
   white-space: nowrap;
-  overflow: hidden;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .nf-internal-chip-text {
   display: inline-block;
@@ -1249,8 +1246,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   background: var(--surface);
   color: var(--text);
   text-decoration: none;
-  overflow: hidden;
-  transition: border-color 0.15s ease, background-color 0.15s ease; overflow-y: auto;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .nf-link-card:hover {
   border-color: var(--accent);
@@ -1263,8 +1259,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   align-self: center;
   border-radius: var(--ds-radius-input);
   flex: none;
-  overflow: hidden;
-  background: var(--box); overflow-y: auto;
+  background: var(--box);
 }
 .nf-link-card-thumb img,
 .bubble.ai .nf-link-card-thumb img,
@@ -1276,7 +1271,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   max-width: none;
   max-height: none;
   margin-top: 0;
-  border-radius: var(--ds-radius-none);
+  border-radius: inherit;
   object-fit: cover;
   display: block;
 }
@@ -1325,9 +1320,8 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text-sub);
-  overflow: hidden;
   overflow-wrap: anywhere;
-;display: -webkit-box;
+  display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
@@ -1421,19 +1415,13 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 11.5px;
   flex: 0 0 auto;
   max-width: 40%;
-  overflow: hidden;
-  white-space: nowrap;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .nf-source-title {
   color: var(--text);
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-;overflow-wrap: anywhere;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .nf-source-status {
   font-size: 10.5px;

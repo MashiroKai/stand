@@ -2757,7 +2757,7 @@ onMessage('historyPage', (msg, view) => {
       } else {
         const isTailPage = (msg.offset || 0) + msg.messages.length >= (msg.total || 0);
         if (isTailPage || !getCachedSessionHistory(sid)) {
-          setCachedSessionHistory(sid, msg);
+          setCachedSessionHistory(sid, /** @type {any} */ (msg));
         }
       }
     }
@@ -3269,7 +3269,7 @@ Object.values(chatViews).forEach(v => {
 // Close dropdown on outside click (guard against pointerdown starting inside the panel)
 let _bgPointerDownInside = false;
 document.addEventListener('pointerdown', (e) => {
-  _bgPointerDownInside = !!(e.target && e.target.closest && e.target.closest('#bg-dropdown, #bgagent-dropdown, #bgagent-indicator, #bot-topbar-pill, #temp-bg-tasks-btn'));
+  _bgPointerDownInside = !!(e.target && /** @type {Element} */ (e.target).closest && /** @type {Element} */ (e.target).closest('#bg-dropdown, #bgagent-dropdown, #bgagent-indicator, #bot-topbar-pill, #temp-bg-tasks-btn'));
 }, true);
 document.addEventListener('click', (e) => {
   if (_bgPointerDownInside) {
@@ -5105,7 +5105,7 @@ function renderBgDropdown() {
     const key = row.getAttribute('data-family-key');
     row.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (e.target.closest('.bg-task-cancel')) return;
+      if (/** @type {Element} */ (e.target).closest('.bg-task-cancel')) return;
       const fullKey = bucketSid + '\u0000' + key;
       if (bgFamilyExpanded.get(fullKey) === true) bgFamilyExpanded.delete(fullKey);
       else {
@@ -5140,7 +5140,7 @@ function renderBgDropdown() {
     // OR running row opens the card. Remote tasks degrade in the card itself.
     // 来源链批（2026-11-01 19:23）：桶键随行传入详情卡——卡面来源行走同一条链解析。
     row.addEventListener('click', (e) => {
-      if (e.target.closest('.bg-task-cancel')) return; // belt — cancel already stopsPropagation
+      if (/** @type {Element} */ (e.target).closest('.bg-task-cancel')) return; // belt — cancel already stopsPropagation
       openBgTaskOutput(task, bucketSid);
     });
     // Keyboard parity (APG listbox precedent): Enter/Space on a focused row
@@ -5159,7 +5159,7 @@ function renderBgDropdown() {
   // per-row above); Tab reaches the row's cancel button (running rows).
   // Property assignment — idempotent across re-renders.
   listEl.onkeydown = (e) => {
-    const row = e.target && e.target.closest ? e.target.closest('.bg-task-row') : null;
+    const row = e.target && e.target.closest ? /** @type {Element} */ (e.target).closest('.bg-task-row') : null;
     if (!row) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -5173,7 +5173,7 @@ function renderBgDropdown() {
       // 但本处统一 row.click() 对两类行都是同一语义 —— 任务行的 per-row keydown
       // 已 stopPropagation，不会双触发）。
       e.preventDefault();
-      row.click();
+      /** @type {HTMLElement} */ (row).click();
     }
   };
   return visible.length;
@@ -5319,7 +5319,7 @@ document.addEventListener('click', (e) => {
   Object.values(chatViews).forEach(v => {
     const dropdown = v.dom.bgDropdownEl;
     const indicator = v.dom.bgagentIndicatorEl;
-    if (dropdown && !dropdown.contains(e.target) && indicator && !indicator.contains(e.target) && (!tempBtn || !tempBtn.contains(e.target))) {
+    if (dropdown && !dropdown.contains(/** @type {Node} */ (e.target)) && indicator && !indicator.contains(/** @type {Node} */ (e.target)) && (!tempBtn || !tempBtn.contains(/** @type {Node} */ (e.target)))) {
       dropdown.classList.add('hidden');
       if (indicator) indicator.setAttribute('aria-expanded', 'false');
       if (tempBtn) tempBtn.setAttribute('aria-expanded', 'false');

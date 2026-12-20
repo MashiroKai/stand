@@ -260,7 +260,7 @@ export function mountCanvasBrowserStream(pane, opts = {}) {
     onReady: opts.onReady,
     onUrlChange: opts.onUrlChange,
     onFallback: opts.onFallback,
-    onNavReady: fn => { navFn = fn; },
+    onNavReady: /** @type {any} */ (fn) => { navFn = /** @type {any} */ (fn); },
   });
   return { dispose, nav: action => navFn(action) };
 }
