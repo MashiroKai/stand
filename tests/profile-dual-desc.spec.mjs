@@ -10,12 +10,14 @@
 //       **改 A 不影响 B**（互不覆盖）。
 //   D2  好友侧描述进检索（④-a）：把独特串写进好友 `bio` ⇒ 桌面联系人页搜索框输入该串
 //       ⇒ 好友行**仍命中**（且只命中应命中的那条）；输入无关串 ⇒ 该行被过滤掉。
-//   D3  群 Profile：改写「我的群备注」与「群介绍」→ 各自保存 → 回读一致；互不覆盖。
+//   D3  群资料（合并面板，群资料单面板批 2026-12-20）：改「我的群备注」与「群公告」
+//       → 各自保存 → 回读一致；互不覆盖（旧 pf 群面已退役为转发器）。
 //   D4  群侧描述进检索（④-b）：把独特串写进群 `description` 与群 `remark` ⇒ 手机消息页
 //       常驻搜索条输入该串 ⇒ 出现「资料命中」组且含该群行（`.mh-sr-row-desc`）。
-//   D5  三态同步徽标（profile-sync 徽标批 2026-11-06 作者令 3(a)）：bio / 群介绍
-//       两行挂 `data-pf-sync-badge` 徽标，真数据源 = GET /api/profile/sync-status
-//       三态（mock 无对端 ⇒ 诚实落「仅本地」）；我的备注行不挂徽标。
+//   D5  三态同步徽标（profile-sync 徽标批 2026-11-06 作者令 3(a)）：好友 bio 行挂
+//       `data-pf-sync-badge` 徽标，真数据源 = GET /api/profile/sync-status 三态
+//       （mock 无对端 ⇒ 诚实落「仅本地」）；我的备注行不挂徽标。（群介绍腿随 pf
+//       群面退役 —— 方案① 合并面板结构清单未含同步徽标，申报见批报告。）
 //   D6  i18n 对称：zh/en 的 `profile.*`（含 profile.sync.* 三态词汇）+
 //       `mhsearch.descHits` 键全部双语齐全。
 //
@@ -194,9 +196,11 @@ async function openFriendProfileViaMenu(page, rowName) {
   await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 5000 });
 }
 
-/** 打开群 Profile（= 群窗 → 群设置抽屉 → 「查看资料」）。
- *  幂等：群窗/抽屉已开着就直接往前走（重开 Profile 面的用例不必关窗再走一遍列表）。 */
-async function openGroupProfileViaDrawer(page) {
+/** 打开群资料面板（群资料单面板批 2026-12-20，方案①）：群窗 → 窗头 `.fm-gs-open`
+ *  图标钮 ⇒ 合并面板（friendGroups.openGroupSettings 接管 `group-profile` 登记位；
+ *  旧 pf 群面已退役为转发器，`.fm-gs-profile` 兼容行整行不存在）。
+ *  幂等：群窗/面板已开着就直接往前走（重开子页的用例不必关窗再走一遍列表）。 */
+async function openGroupPanel(page) {
   if ((await page.locator('#fm-chat-overlay').count()) === 0) {
     await page.locator('#fm-conversations .fm-conv-row[data-conversation-id="g-1"]').click();
     await page.waitForSelector('#header .fm-main-head', { timeout: 8000 });
@@ -205,8 +209,13 @@ async function openGroupProfileViaDrawer(page) {
     await page.locator('#header .fm-main-head .fm-gs-open').click();
     await page.waitForSelector('.fm-group-settings', { timeout: 5000 });
   }
-  await page.locator('.fm-group-settings .fm-gs-profile').click();
-  await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 5000 });
+}
+
+/** 打开合并面板的某个子页（群公告 / 我的群备注）。 */
+async function openGroupSub(page, navKey, subpageId) {
+  await openGroupPanel(page);
+  await page.locator(`.fm-group-settings [data-fm-gs-nav="${navKey}"]`).click();
+  await page.waitForSelector(`[data-profile-subpage="${subpageId}"]`, { timeout: 5000 });
 }
 
 /** 写某个字段并保存，等回读完成（toast / 输入框值回填）。 */
@@ -339,44 +348,50 @@ test.describe('好友/群 Profile 双描述 + 描述进检索', () => {
     expect(errors).toEqual([]);
   });
 
-  test('D3/D5 群 Profile：群介绍 + 我的群备注独立可编辑 + 群介绍带缓存标注', async ({ page }) => {
+  test('D3 群资料（合并面板）：群公告 + 我的群备注独立可编辑、互不覆盖', async ({ page }) => {
     const errors = watchErrors(page);
     await bootApp(page);
     await page.locator('#messages-btn').click();
     await page.waitForSelector('#fm-conversations .fm-conv-row[data-conversation-id="g-1"]', { timeout: 15000 });
 
-    await openGroupProfileViaDrawer(page);
+    await openGroupPanel(page);
     const shape = await page.evaluate(() => ({
-      kind: document.querySelector('#profile-face-overlay .pf-modal')?.dataset.pfKind,
-      fields: [...document.querySelectorAll('#profile-face-overlay [data-pf-field]')].map((e) => e.dataset.pfField),
-      labels: [...document.querySelectorAll('#profile-face-overlay .pf-label')].map((e) => e.textContent),
-      badges: [...document.querySelectorAll('#profile-face-overlay [data-pf-sync-badge]')].map((e) => e.dataset.pfSyncBadge),
+      panelCard: document.querySelector('.fm-group-settings[data-profile-card]')?.dataset.profileCard || null,
+      navs: [...document.querySelectorAll('.fm-group-settings [data-fm-gs-nav]')].map((e) => e.dataset.fmGsNav),
+      noPfEntry: !document.querySelector('.fm-group-settings .fm-gs-profile'),
     }));
-    expect(shape.kind, '同一面按主体分档（禁第二套 Profile 面）').toBe('group');
-    expect(shape.fields, '群 Profile = 两个描述字段（我的群备注 / 群介绍）').toEqual(['remark', 'description']);
-    expect(shape.labels).toEqual(['我的群备注', '群介绍']);
-    expect(shape.badges, '只有群介绍挂三态同步徽标（3(a)），我的群备注不挂')
-      .toEqual(['description']);
+    expect(shape.panelCard, '合并面板接管 group-profile 登记位（pf 群面退役）').toBe('group-profile');
+    expect(shape.navs, '信息卡两行独立在场：群公告 + 我的群备注（无 .fm-gs-profile 兼容行）')
+      .toEqual(expect.arrayContaining(['announcement', 'group-remark']));
+    expect(shape.noPfEntry, '旧 pf 群面入口行不存在（自指死链已删）').toBe(true);
 
-    const initial = await readFields(page);
-    expect(initial, '初始值 = 群行带下来的 description / remark（两键各读各的）')
-      .toEqual({ remark: GR0, description: GD0 });
+    // 我的群备注子页：改 → 保存 → 返回 ⇒ 导航行值回读
+    await openGroupSub(page, 'group-remark', 'group-remark');
+    const remarkInput = page.locator('[data-profile-subpage="group-remark"] [data-fm-gs-input="remark"]');
+    await expect(remarkInput).toHaveValue(GR0);
+    await remarkInput.fill(GR1);
+    await page.locator('[data-profile-subpage="group-remark"] #fm-gs-save-fab').click();
+    await expect(remarkInput).toHaveValue(GR1, { timeout: 5000 });
+    await page.locator('[data-profile-subpage="group-remark"] .profile-subpage-back-btn').click();
+    await expect(page.locator('[data-profile-subpage="group-remark"]')).toHaveCount(0);
+    const remarkNavVal = await page.locator('.fm-group-settings [data-fm-gs-nav="group-remark"] .set-nav-val').textContent();
+    expect((remarkNavVal || '').trim(), '改我的群备注：导航行值回读一致').toBe(GR1);
 
-    await setField(page, 'remark', GR1);
-    const afterRemark = await readFields(page);
-    expect(afterRemark.remark, '改我的群备注：回读一致').toBe(GR1);
-    expect(afterRemark.description, '改我的群备注不得覆盖群介绍').toBe(GD0);
+    // 群公告子页：改 → 保存 → 返回 ⇒ 不覆盖我的群备注
+    await openGroupSub(page, 'announcement', 'announcement');
+    const descInput = page.locator('[data-profile-subpage="announcement"] .fm-gs-desc-input');
+    await expect(descInput).toHaveValue(GD0);
+    await descInput.fill(GD1);
+    await page.locator('[data-profile-subpage="announcement"] #fm-gs-save-fab').click();
+    await expect(descInput).toHaveValue(GD1, { timeout: 5000 });
+    await page.locator('[data-profile-subpage="announcement"] .profile-subpage-back-btn').click();
+    await expect(page.locator('[data-profile-subpage="announcement"]')).toHaveCount(0);
+    const descNavVal = await page.locator('.fm-group-settings [data-fm-gs-nav="announcement"] .set-nav-val').textContent();
+    expect((descNavVal || '').trim(), '改群公告：导航行值回读一致').toBe(GD1);
 
-    await setField(page, 'description', GD1);
-    const afterDesc = await readFields(page);
-    expect(afterDesc.description, '改群介绍：回读一致').toBe(GD1);
-    expect(afterDesc.remark, '改群介绍不得覆盖我的群备注').toBe(GR1);
-
-    await closeProfile(page);
-    await page.waitForTimeout(400);
-    await openGroupProfileViaDrawer(page);
-    expect(await readFields(page), '重开后回读 = 落库值').toEqual({ remark: GR1, description: GD1 });
-    await closeProfile(page);
+    // 重开备注子页：值 = 落库值（不被群公告改写）
+    await openGroupSub(page, 'group-remark', 'group-remark');
+    await expect(page.locator('[data-profile-subpage="group-remark"] [data-fm-gs-input="remark"]')).toHaveValue(GR1);
     expect(errors).toEqual([]);
   });
 });
@@ -400,19 +415,40 @@ test.describe('手机层：群描述进检索（④-b）', () => {
     // 🔴 手机层：会话窗体被 navController **re-parent 进「会话」详情页**
     // （`.fm-modal` 已不在 `#fm-chat-overlay` 内）⇒ 窗体件一律按页面体定位。
     // 会话页头同构批（件二+件三，2026-11-02）：手机层会话页头 = 左返回 + 右三点 +
-    // 悬浮身份头；窗头行（含旧 `.fm-gs-open` 图标钮）在手机层整体退场 ⇒ 群设置
-    // 入口改走**右上三点菜单**（与窗头同名入口共用同一个 mountDrawer，禁第二套）。
+    // 悬浮身份头；窗头行（含 `.fm-gs-open` 图标钮）在手机层整体退场 ⇒ 群资料面板
+    // 入口走**右上三点菜单**（方案① 后 = 单项「群资料」，与窗头同名入口同一
+    // openSettingsPanel，禁第二套）。
     const convPage = '#mobile-pages .mobile-page[data-page="conversation"]';
     await page.waitForSelector(`${convPage} .fm-modal-header`, { timeout: 10000 });
     await page.locator(`${convPage} .mh-sess-more`).click();
-    await page.locator('.fm-context-menu button').filter({ hasText: '群设置' }).first().click();
-    // 新群设置面板是 body 级 mobile-subpage（不挂在会话页内）
+    await page.locator('.fm-context-menu button').filter({ hasText: '群资料' }).first().click();
+    // 合并面板是 body 级 mobile-subpage（不挂在会话页内）
     await page.waitForSelector('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings', { timeout: 5000 });
-    await page.locator('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings .fm-gs-profile').click();
-    await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 5000 });
-    await setField(page, 'description', GROUP_NEEDLE);
-    await setField(page, 'remark', '群备注-独特串');
-    await closeProfile(page);
+    // 我的群备注子页（手机层：子页 = body 级 `fm-gs-group-remark`，保存 = 右下 FAB，
+    // 返回 = 子页页头 .mobile-back-btn 唯一出口）
+    const gsRoot = '.mobile-subpage[data-subpage="group-settings"] .fm-group-settings';
+    await page.locator(`${gsRoot} [data-fm-gs-nav="group-remark"]`).click();
+    const remarkPage = '.mobile-subpage[data-subpage="fm-gs-group-remark"]';
+    await page.waitForSelector(`${remarkPage} [data-fm-gs-input="remark"]`, { timeout: 5000 });
+    const remarkInput = page.locator(`${remarkPage} [data-fm-gs-input="remark"]`);
+    await remarkInput.fill('群备注-独特串');
+    await page.locator('#fm-gs-remark-save').click();
+    await expect(remarkInput).toHaveValue('群备注-独特串', { timeout: 5000 });
+    await page.locator(`${remarkPage} .mobile-back-btn`).click();
+    await expect(page.locator(remarkPage)).toHaveCount(0);
+    // 群公告子页写独特串（同款：保存 = #fm-gs-desc-save，返回 = .mobile-back-btn）
+    await page.locator(`${gsRoot} [data-fm-gs-nav="announcement"]`).click();
+    const descPage = '.mobile-subpage[data-subpage="fm-gs-announcement"]';
+    await page.waitForSelector(`${descPage} .fm-gs-desc-input`, { timeout: 5000 });
+    const descInput = page.locator(`${descPage} .fm-gs-desc-input`);
+    await descInput.fill(GROUP_NEEDLE);
+    await page.locator('#fm-gs-desc-save').click();
+    await expect(descInput).toHaveValue(GROUP_NEEDLE, { timeout: 5000 });
+    await page.locator(`${descPage} .mobile-back-btn`).click();
+    await expect(page.locator(descPage)).toHaveCount(0);
+    // 关群资料面板（手机层 = 页头返回键唯一出口），再关群窗回消息页
+    await page.locator('.mobile-subpage[data-subpage="group-settings"] .mobile-back-btn').click();
+    await expect(page.locator('.mobile-subpage[data-subpage="group-settings"]')).toHaveCount(0);
     // 关群窗，回到消息页（常驻搜索条所在页）
     await page.locator(`${convPage} .fm-modal-close`).first().dispatchEvent('click');
     await expect(page.locator(`${convPage} .fm-modal`)).toHaveCount(0, { timeout: 8000 });
@@ -472,15 +508,21 @@ test.describe('i18n 对称（D6）', () => {
       'profile.open', 'profile.friendTitle', 'profile.groupTitle', 'profile.close',
       'profile.save', 'profile.saved', 'profile.friendRemarkLabel', 'profile.friendRemarkPlaceholder',
       'profile.friendBioLabel', 'profile.friendBioPlaceholder', 'profile.groupRemarkLabel',
-      'profile.groupRemarkPlaceholder', 'profile.groupDescriptionLabel',
-      'profile.groupDescriptionPlaceholder', 'profile.friendNote',
+      'profile.groupRemarkPlaceholder', 'profile.friendNote',
       'profile.groupNote', 'mhsearch.descHits',
+      // 群资料单面板批（2026-12-20）：pf 群面退役 ⇒ `profile.groupDescriptionLabel`
+      // /`Placeholder` 两键随面板删除（面板内介绍文案单源 `messages.groupAnnouncement`）；
+      // 断言翻转为「两语言都查无此键」（防死键复活）。
       // 三态同步徽标（3(a)）词汇：写死的 profile.localCacheHint 已退役。
       'profile.sync.synced', 'profile.sync.syncing', 'profile.sync.localOnly',
     ];
     for (const k of keys) {
       expect(zh, `zh 缺键 ${k}`).toContain(`'${k}':`);
       expect(en, `en 缺键 ${k}`).toContain(`'${k}':`);
+    }
+    for (const k of ['profile.groupDescriptionLabel', 'profile.groupDescriptionPlaceholder']) {
+      expect(zh.includes(`'${k}':`), `zh 死键应已删除 ${k}`).toBe(false);
+      expect(en.includes(`'${k}':`), `en 死键应已删除 ${k}`).toBe(false);
     }
     // 键在两侧都只出现一次（禁重复定义 ⇒ 后者静默覆盖前者）
     for (const k of keys) {

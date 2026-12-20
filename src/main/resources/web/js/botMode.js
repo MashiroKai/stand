@@ -36,6 +36,9 @@ import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
 import { syncSessionLiveWatch } from './main/sessionLiveWatch.js';
+// 方案 A（2026-12-20 追加范围 · GBP-REQ-006）：Bot 入群后原 1:1 会话只读跳转条
+// 的呈现单点（判据 = bot.group；本文件 syncMainSessionChrome 每拍交数据）。
+import { syncBotGroupReadonlyChrome } from './chat/botGroupReadonly.js';
 import { ensureVendorQr } from './vendorQr.js';
 // 作者令 2026-12-14 19:02「调整的时候也要问，是只是调整未来派发，还是全部一起换」：
 // 复用设置页模型面板的同一张确认卡（modal.js 的 showConfirm，词面 = model.switch*），
@@ -3300,6 +3303,10 @@ export function syncMainSessionChrome() {
 
   const isBotSession = isSpecial && kind === 'bot';
   const isTempSession = isSpecial && kind === 'temp';
+  // 方案 A（2026-12-20 追加范围 · GBP-REQ-006「原会话只读」）：Bot 在群里 active
+  // （bot.group 绑定在）⇒ 原会话输入族关闸 + 只读跳转条；非 Bot 会话 / 出群 ⇒ 卸载。
+  // 判据与呈现单点 = chat/botGroupReadonly.js（本拍只交数据，禁第二套 DOM 链）。
+  syncBotGroupReadonlyChrome(isBotSession ? botMatch : null);
   const headerEl = document.getElementById('header');
   if (headerEl) {
     headerEl.classList.toggle('bot-frameless-header', isSpecial);
@@ -3410,6 +3417,18 @@ export function syncMainSessionChrome() {
     window.dispatchEvent(new CustomEvent(EVENTS.NF_SESSION_SWITCHED, { detail: { sessionId: nextSid } }));
   }
 }
+
+// 方案 A（2026-12-20 追加范围）：群 Bot 名册变化（group_bot_changed 帧 →
+// FM_GROUPS_CHANGED 广播）⇒ Bot 档案里的群绑定（`bot.group`，只读跳转条的判据）
+// 需要重取 /api/bots 才能跟上。2s 节流防广播风暴；取数走既有单点 ensureBotsLoaded
+// （force 绕 60s TTL），成功后 setCachedBots → syncMainSessionChrome → 只读条重判。
+let groupBotResyncAt = 0;
+window.addEventListener(EVENTS.FM_GROUPS_CHANGED, () => {
+  const now = Date.now();
+  if (!botEnabled() || now - groupBotResyncAt < 2000) return;
+  groupBotResyncAt = now;
+  ensureBotsLoaded({ force: true }).catch(() => { /* 缓存保持旧值，下个节拍再试 */ });
+});
 
 uiBridge.getBotForSession = (sid) => {
   if (!sid) return null;

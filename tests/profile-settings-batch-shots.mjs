@@ -280,6 +280,12 @@ async function readFields(page) {
     .map((e) => ({ id: /** @type {HTMLInputElement} */ (e).dataset.pfInput, value: /** @type {HTMLInputElement} */ (e).value })));
 }
 
+/** 群资料单面板导航行读数（方案① 合并批：备注/介绍/群 Bot 行值都挂在 .set-nav-val）。 */
+async function readGroupPanelNavs(page) {
+  return page.evaluate(() => [...document.querySelectorAll('.mobile-subpage[data-subpage="group-settings"] [data-fm-gs-nav]')]
+    .map((e) => ({ nav: /** @type {HTMLElement} */ (e).dataset.fmGsNav, value: e.querySelector('.set-nav-val')?.textContent || '' })));
+}
+
 async function runMobile(browser, scheme) {
   const tag = scheme; // light | dark
   const ctx = await browser.newContext({
@@ -357,17 +363,16 @@ async function runMobile(browser, scheme) {
     await shot(page, 'heads-group', `m-${tag}-s3-heads-group.png`,
       { readings: await headReading(page, `${CONV} .fm-modal .mh-idhead`) },
       { x: 0, y: 0, width: 375, height: 140 });
-    // 群设置抽屉入口：手机层走右上三点菜单（窗头行在会话页内已收口 ⇒ `.fm-gs-open`
-    // 在手机层不可见；三点菜单 = 该面唯一入口，见 conversation-heads-unify.spec）。
+    // 群资料单面板入口（方案① 合并批 2026-12-20）：手机层走右上三点菜单，菜单项 =
+    // 「群资料」直开合并面板；旧「查看资料」.fm-gs-profile 中转腿随 pf 群面退役。
     await page.locator(`${CONV} .mh-sess-more`).click();
     await page.waitForSelector('.fm-context-menu', { timeout: 5000 });
-    await page.locator('.fm-context-menu button').filter({ hasText: '群设置' }).first().click();
+    await page.locator('.fm-context-menu button').filter({ hasText: '群资料' }).first().click();
     await page.waitForSelector('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings', { timeout: 6000 });
-    await page.locator('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings .fm-gs-profile').click();
-    await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 6000 });
     await page.waitForTimeout(400);
-    await shot(page, 'group-profile', `m-${tag}-s2-group-profile.png`, { readings: { fields: await readFields(page) } });
-    await closeProfile(page);
+    await shot(page, 'group-profile', `m-${tag}-s2-group-profile.png`, { readings: { navs: await readGroupPanelNavs(page) } });
+    await page.locator('.mobile-subpage[data-subpage="group-settings"] .mobile-back-btn').click();
+    await page.waitForTimeout(300);
     await page.locator(`${CONV} .mobile-back-btn`).click();
     await page.waitForTimeout(500);
   } catch (e) {

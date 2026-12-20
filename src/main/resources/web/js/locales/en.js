@@ -266,8 +266,8 @@ export default {
   'profile.friendBioPlaceholder': "The friend's self-introduction (empty clears)",
   'profile.groupRemarkLabel': 'My group remark',
   'profile.groupRemarkPlaceholder': 'Remark you gave this group (empty clears)',
-  'profile.groupDescriptionLabel': 'Group description',
-  'profile.groupDescriptionPlaceholder': 'Group description (empty clears)',
+  // Group description keys retired with the pf group panel (merge batch 2026-12-20):
+  // in-panel description wording is single-sourced from `messages.groupAnnouncement`.
   // Cross-device sync badge, tri-state (profile-sync badge batch 2026-11-06,
   // author order 3(a)): the old hardcoded 「本地缓存·未同步」 chip is replaced by
   // the REAL state from GET /api/profile/sync-status (ProfileSync.status),
@@ -552,7 +552,26 @@ export default {
   'messages.draftTag': '[Draft]',
   'messages.groupUntitled': 'Group chat',
   'messages.memberCount': '{n} members',
-  'messages.groupSettings': 'Group settings',
+  // Group panel merge (2026-12-20, plan ①): hero sub "N members · M bots" (M = active
+  // roster bots; roster unavailable ⇒ fall back to plain member count above).
+  'messages.memberCountWithBots': '{n} members · {m} bots',
+  // FIX-1 / S3 (group @ optimization 2026-12-20): panel hint, dropdown and miss card.
+  'messages.groupMentionHint': 'Type @ in the composer to mention a Bot',
+  'messages.groupMentionTitle': 'Bots you can @ in this group',
+  'messages.pendingServer': 'Awaiting server',
+  'messages.groupBotPendingCount': '{n} pending',
+  // S3 miss explanation card (right-aligned local card, appended after the send
+  // confirms; presentation-only, never persisted).
+  'messages.groupMentionMiss': 'No group Bot named "{name}"',
+  'messages.groupMentionMissNote': 'Message sent, but no Bot was triggered',
+  'messages.groupMentionMissPrefix': 'Bots you can @ here: ',
+  // Plan A (2026-12-20 added scope · GBP-REQ-006 "original chat read-only" rule):
+  // the read-only jump bar + flow system card for the bot's own 1:1 chat.
+  'messages.botGroupStandingBy': '{bot} stands by in "{group}"',
+  'messages.botGroupReadonlyHint': 'This chat is read-only · tap to go to the group and @ it',
+  'messages.botGroupReadonlyCard': '{bot} joined a group chat; this chat is now read-only',
+  // Merge batch 2026-12-20: dead key `messages.groupSettings` deleted — the group
+  // panel entry/heading wording is single-sourced from `profile.groupTitle`.
   'messages.groupTitleLabel': 'Group name',
   'messages.groupChatName': 'Group chat name',
   'messages.groupAnnouncement': 'Announcement',

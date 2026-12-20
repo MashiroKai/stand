@@ -186,9 +186,15 @@ function compactComposer(opts) {
   // 空条带 `:empty` 零占位（input.css 同块），故恒挂零几何成本。
   const attStrip = document.createElement('div');
   attStrip.className = 'fm-att-strip';
+  // 群 @ chips 宿主（群资料单面板批 2026-12-20，FIX-1）：结构对齐主会话
+  // `#input-wrap > #composer-bot-chips`（条带在上、chips 中、输入件在下）。
+  // fm 宿主只挂 class（`composer-bot-chips`，不挂 id —— id 全页唯一，主会话
+  // 的 #input-wrap 已占用；composerBotChips 按 class 查找）。
+  const chipsHost = document.createElement('div');
+  chipsHost.className = 'composer-bot-chips';
   const inputWrap = document.createElement('div');
   inputWrap.className = 'fm-input-wrap';
-  inputWrap.append(attStrip, input);
+  inputWrap.append(attStrip, chipsHost, input);
   let attachBtn = null;
   let attachInput = null;
   if (opts.canAttach) {
@@ -220,7 +226,7 @@ function compactComposer(opts) {
   bar.append(micWrap, inputWrap);
   if (attachBtn && attachInput) bar.append(attachBtn, attachInput);
   bar.append(sendBtn);
-  return { bar, input, attStrip, micBtn, micWrap, sendBtn, attachBtn, attachInput };
+  return { bar, input, attStrip, chipsHost, micBtn, micWrap, sendBtn, attachBtn, attachInput };
 }
 
 // lucide 字形节点：全站唯一字形源的装配形态（节点装配，不写裸 innerHTML —— 组件契约 R5）。

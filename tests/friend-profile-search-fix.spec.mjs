@@ -5,7 +5,7 @@
 //      - 好友对话右上角为搜索钮 `.mh-chrome-btn[data-chrome="search"]`（无 `.mh-sess-more`），
 //        点击可打开当前好友会话范围的聊天记录搜索。
 //      - 点击居中好友头像或名称胶囊直开好友资料页 `#profile-face-overlay`。
-//      - 好友资料页 & 群资料页顶部悬浮控件（`.mfs-back`、`.mobile-panel-capsule`）与
+//      - 好友资料页 & 群资料页顶部悬浮控件（返回键 `.mobile-back-btn`、`.mobile-panel-capsule`；`.mfs-back` 已随统一面板批退役）与
 //        `.pf-hero` / `.pf-fields` 的 boundingBox 零重叠（overlap === 0）。
 //   2. 桌面端（1440×900 × light/dark）：
 //      - 好友对话顶栏 `#search-btn` 可打开当前好友会话范围搜索；
@@ -193,7 +193,7 @@ for (const theme of ['light', 'dark']) {
     await page.waitForTimeout(350);
 
     // 4. 几何零重叠断言：悬浮返回圆钮 & 胶囊 vs .pf-hero & .pf-fields
-    const backBox = await page.locator('#profile-face-overlay .mfs-back').boundingBox();
+    const backBox = await page.locator('#profile-face-overlay .mobile-back-btn').boundingBox();
     const capsuleBox = await page.locator('#profile-face-overlay .mobile-panel-capsule').boundingBox();
     const heroBox = await page.locator('#profile-face-overlay .pf-hero').boundingBox();
     const fieldsBox = await page.locator('#profile-face-overlay .pf-fields').boundingBox();
@@ -210,22 +210,24 @@ for (const theme of ['light', 'dark']) {
 
     await page.screenshot({ path: join(EVIDENCE_DIR, `mobile-friend-profile-${theme}.png`) });
 
-    // 5. 关闭好友资料页，并验证群资料页同样零重叠
-    await page.locator('#profile-face-overlay .mfs-back').click();
+    // 5. 关闭好友资料页，并验证群资料页同样零重叠（方案① 合并面板批：群资料面
+    //    已迁 friendGroups.openGroupSettings，宿主 = body 级 .mobile-subpage
+    //    [data-subpage="group-settings"]，页头 = buildPanelPageHeader 胶囊）
+    await page.locator('#profile-face-overlay .mobile-back-btn').click();
     await page.waitForTimeout(300);
 
     await page.evaluate(async (g) => {
       const { openGroupProfile } = await import('/js/profileFace.js');
       await openGroupProfile(g);
     }, G_MAIN);
-    await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 8000 });
+    await page.waitForSelector('.mobile-subpage[data-subpage="group-settings"] .mobile-panel-capsule', { timeout: 8000 });
     await page.waitForTimeout(350);
 
-    const gBackBox = await page.locator('#profile-face-overlay .mfs-back').boundingBox();
-    const gCapsuleBox = await page.locator('#profile-face-overlay .mobile-panel-capsule').boundingBox();
-    const gHeroBox = await page.locator('#profile-face-overlay .pf-hero').boundingBox();
-    expect(boxOverlap(gBackBox, gHeroBox), '群资料页返回钮不得遮挡 .pf-hero').toBe(0);
-    expect(boxOverlap(gCapsuleBox, gHeroBox), '群资料页顶部胶囊不得遮挡 .pf-hero').toBe(0);
+    const gBackBox = await page.locator('.mobile-subpage[data-subpage="group-settings"] .mobile-back-btn').boundingBox();
+    const gCapsuleBox = await page.locator('.mobile-subpage[data-subpage="group-settings"] .mobile-panel-capsule').boundingBox();
+    const gHeroBox = await page.locator('.mobile-subpage[data-subpage="group-settings"] .profile-hero').boundingBox();
+    expect(boxOverlap(gBackBox, gHeroBox), '群资料页返回钮不得遮挡 hero').toBe(0);
+    expect(boxOverlap(gCapsuleBox, gHeroBox), '群资料页顶部胶囊不得遮挡 hero').toBe(0);
 
     if (theme === 'light') {
       await page.screenshot({ path: join(EVIDENCE_DIR, 'mobile-group-profile-light.png') });

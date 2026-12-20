@@ -446,21 +446,19 @@ test.describe('三种会话页头同构 + 悬浮身份头（375×812）', () => 
     // (b) 群
     await openGroup(page);
     heads.group = await headReadings(page);
-    // 群三点菜单：两个入口（查看资料 + 群设置）
+    // 群三点菜单：群资料单面板批（2026-12-20，方案①）后 = 单项「群资料」
+    // （原「查看资料」+「群设置」两项并成一项，同一 openSettingsPanel）。
     await page.locator(`${CONV_PAGE} .mh-sess-more`).click();
     await page.waitForSelector('.fm-context-menu', { timeout: 5000 });
     const groupMenu = await page.$$eval('.fm-context-menu button:not(.mfs-back)', (els) => els.map((e) => e.textContent.trim()));
-    expect(groupMenu, '群三点菜单 = 查看资料 + 群设置（禁第二套抽屉/Profile 实现）')
-      .toEqual(['查看资料', '群设置']);
-    await page.locator('.fm-context-menu button').filter({ hasText: '群设置' }).first().click();
-    // 群设置面板 = Bot 资料卡同壳的 body 级模态（手机层挂在 `.mobile-subpage` 下），
-    // 不再位于会话窗体 `${CONV_PAGE}` 内。
+    expect(groupMenu, '群三点菜单 = 单项「群资料」（方案① 入口并项；禁第二套抽屉/Profile 实现）')
+      .toEqual(['群资料']);
+    await page.locator('.fm-context-menu button').filter({ hasText: '群资料' }).first().click();
+    // 群资料面板 = Bot 资料卡同壳的 body 级模态（手机层挂在 `.mobile-subpage` 下），
+    // 不再位于会话窗体 `${CONV_PAGE}` 内；面板头文案 = 「群资料」。
     await page.waitForSelector('.fm-group-settings', { timeout: 5000 });
-    // 面板入口仍通到件一 Profile 面（同一函数）
-    await page.locator('.fm-group-settings .fm-gs-profile').click();
-    await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 5000 });
-    await page.locator('#profile-face-close').click();
-    await expect(page.locator('#profile-face-overlay')).toBeHidden();
+    const gsTitle = await page.locator('.fm-group-settings .mobile-panel-capsule').textContent().catch(() => '');
+    expect((gsTitle || '').trim(), '手机层面板头胶囊 = 「群资料」（一名一处，群名只住 Hero）').toBe('群资料');
     await closeConv(page);
 
     // (c) 设备

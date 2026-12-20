@@ -64,9 +64,24 @@ const groupMembersState = {
   ],
 };
 
+// 群 Bot 名册（方案① 合并面板：Hero 副题 / Bot 成员格 / 「群 Bot」行数据面）
+const groupBotsState = {
+  'group-1': {
+    bots: [
+      { ownerUserId: 'me', botId: 'bot-a', displayName: '群 Bot A', state: 'active', hostDeviceId: 'dev-1', hostDeviceOnline: true, createdAtMs: Date.now() },
+      { ownerUserId: 'me', botId: 'bot-b', displayName: '群 Bot B', state: 'active', hostDeviceId: 'dev-1', hostDeviceOnline: true, createdAtMs: Date.now() },
+    ],
+    pendingBots: [
+      { ownerUserId: 'friend-1', botId: 'bot-c', displayName: '待批 Bot', state: 'pending', hostDeviceId: 'dev-1', hostDeviceOnline: false, createdAtMs: Date.now() },
+    ],
+    selfUserId: 'me',
+  },
+};
+
 const botsState = [];
 const apiCalls = {
   remarkPuts: [],
+  groupRemarkPuts: [],
   createBotPosts: [],
 };
 
@@ -156,8 +171,16 @@ function installRoutes(page) {
     }),
     page.route('**/api/groups/*/remark', async (route) => {
       const body = route.request().postDataJSON();
+      apiCalls.groupRemarkPuts.push(body);
       groupsState[0].remark = body.remark ?? '';
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+    }),
+    page.route('**/api/groups/*/bots', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(groupBotsState['group-1']) });
+        return;
+      }
+      await route.continue();
     }),
     page.route((url) => url.pathname === '/api/bots', async (route) => {
       const req = route.request();
@@ -291,21 +314,31 @@ async function runDesktop(browser) {
   await settle(page, 350);
   ok('desktop-dark friend: remark saved via API', apiCalls.remarkPuts.some((p) => p.remark === 'Alice 新备注'));
 
-  // 2. Group Profile (Desktop Dark)
+  // 2. Group Profile (Desktop Dark) — 方案① 合并面板批（2026-12-20）：群资料面整体
+  //    迁 friendGroups.openGroupSettings（profileFace.openGroupProfile 仅存兼容转发），
+  //    宿主 .fm-gs-backdrop / .fm-gs-modal，成员不再有独立子页（成员网格在面板内）。
   await page.evaluate(async (g) => {
     const m = await import('/js/profileFace.js');
     await m.openGroupProfile(g);
   }, groupsState[0]);
   await settle(page, 400);
-  await assertProfileCardLayout(page, '#profile-face-overlay .pf-modal', 'desktop-dark group');
+  await assertProfileCardLayout(page, '.fm-gs-backdrop .fm-gs-modal', 'desktop-dark group');
+  ok('desktop-dark group: hero sub counts members+bots', (await page.locator('.fm-gs-backdrop .profile-hero-sub').textContent()) === '2 名成员 · 2 个 Bot');
+  ok('desktop-dark group: bot member cells badged', (await page.locator('.fm-gs-backdrop .fm-gs-mem[data-bot-id]').count()) === 2);
+  ok('desktop-dark group: bots nav shows active+pending', (await page.locator('.fm-gs-backdrop [data-fm-gs-nav="bots"] .set-nav-val').textContent()) === '2 · 待批准 1');
   await page.screenshot({ path: join(EVIDENCE_DIR, 'group-profile-desktop-dark.png') });
 
-  await page.locator('#profile-face-overlay [data-pf-nav="members"]').click();
+  // 我的群备注子页（并项腿：导航 data-fm-gs-nav="group-remark"，桌面保存 = 拐角 #fm-gs-save-fab）
+  await page.locator('.fm-gs-backdrop [data-fm-gs-nav="group-remark"]').click();
   await settle(page, 350);
-  ok('desktop-dark group: members subpage shows members', (await page.locator('#profile-face-overlay .pf-members-card .profile-member-name').count()) === 2);
-  await page.locator('#profile-face-overlay .profile-subpage-back-btn').click();
+  ok('desktop-dark group: remark subpage opened', (await page.locator('.fm-gs-backdrop [data-profile-subpage="group-remark"]').count()) === 1);
+  await page.locator('.fm-gs-backdrop [data-fm-gs-input="remark"]').fill('群备注新值');
+  await page.locator('.fm-gs-backdrop #fm-gs-save-fab').click();
+  await settle(page, 350);
+  ok('desktop-dark group: remark saved via API', apiCalls.groupRemarkPuts.some((p) => p.remark === '群备注新值'));
+  await page.locator('.fm-gs-backdrop .profile-subpage-back-btn').click();
   await settle(page, 200);
-  await page.locator('#profile-face-overlay #profile-face-close').click();
+  await page.locator('.fm-gs-backdrop .fm-gs-close').click();
   await settle(page, 200);
 
   // 3. Bot Create Card (Desktop Dark)
@@ -371,18 +404,19 @@ async function runMobile(browser, theme) {
   });
   await settle(page, 200);
 
-  // 2. Group Profile (Mobile 390px)
+  // 2. Group Profile (Mobile 390px) — 方案① 合并面板批：body 级 .mobile-subpage
+  //    （页头 = buildPanelPageHeader 胶囊「群资料」）；关闭走返回键（closeProfile
+  //    只管 #profile-face-overlay，不涉本面）。
   await page.evaluate(async (g) => {
     const m = await import('/js/profileFace.js');
     await m.openGroupProfile(g);
   }, groupsState[0]);
   await settle(page, 400);
-  await assertProfileCardLayout(page, '#profile-face-overlay .mobile-subpage-scroll', `mobile-${theme} group`);
+  await assertProfileCardLayout(page, '.mobile-subpage[data-subpage="group-settings"] .mobile-subpage-scroll', `mobile-${theme} group`);
+  ok(`mobile-${theme} group: capsule is 群资料`, (await page.locator('.mobile-subpage[data-subpage="group-settings"] .mobile-panel-capsule').textContent()) === '群资料');
+  ok(`mobile-${theme} group: add member + add bot fabs (owner)`, (await page.locator('.mobile-subpage[data-subpage="group-settings"] .fm-gs-add').count()) === 1 && (await page.locator('.mobile-subpage[data-subpage="group-settings"] .fm-gs-add-bot').count()) === 1);
   await page.screenshot({ path: join(EVIDENCE_DIR, `group-profile-mobile-${theme}.png`) });
-  await page.evaluate(async () => {
-    const m = await import('/js/profileFace.js');
-    m.closeProfile();
-  });
+  await page.locator('.mobile-subpage[data-subpage="group-settings"] .mobile-back-btn').click();
   await settle(page, 200);
 
   // 3. Bot Create Card (Mobile 390px)

@@ -421,45 +421,47 @@ test.describe('七条机械断言 · 手机腿（375×812）', () => {
     await bootApp(page);
     await openConv(page, 'group');
 
-    // 群三点菜单 → 群设置 → 查看资料（唯一入口，禁第二套）
+    // 群三点菜单 → 群资料单面板（方案① 合并批 2026-12-20：唯一入口，禁第二套；
+    // 旧「查看资料」.fm-gs-profile 中转腿随 pf 群面退役 —— 备注/介绍即本面板的
+    // 两张子页，同面板内编辑，不再跳 #profile-face-overlay）
     await page.locator(`${CONV} .mh-sess-more`).click();
     await page.waitForSelector('.fm-context-menu', { timeout: 5000 });
-    await page.locator('.fm-context-menu button').filter({ hasText: '群设置' }).first().click();
+    await page.locator('.fm-context-menu button').filter({ hasText: '群资料' }).first().click();
     await page.waitForSelector('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings', { timeout: 6000 });
-    await page.locator('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings .fm-gs-profile').click();
-    await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 6000 });
 
-    const read = () => page.evaluate(() => {
-      const out = {};
-      for (const el of document.querySelectorAll('#profile-face-overlay [data-pf-input]')) {
-        out[/** @type {HTMLElement} */ (el).dataset.pfInput] = /** @type {HTMLInputElement} */ (el).value;
-      }
-      return out;
-    });
-    const set = async (f, v) => {
-      const i = page.locator(`#profile-face-overlay [data-pf-input="${f}"]`);
-      await i.fill(v);
-      await page.locator(`#profile-face-overlay [data-pf-save="${f}"]`).click();
-      await expect(i).toHaveValue(v, { timeout: 5000 });
-    };
+    const PANEL = '.mobile-subpage[data-subpage="group-settings"]';
+    const navVal = (nav) => page.locator(`${PANEL} [data-fm-gs-nav="${nav}"] .set-nav-val`);
 
-    const initial = await read();
-    expect(initial, '③ 群 Profile 初值 = wire 两个描述').toEqual({ remark: GR0, description: GD0 });
+    // 初值 = wire 两个描述（导航行摘要回读；GR0/GD0 ≤24 字符不走省略号）
+    await expect(navVal('group-remark'), '③ 群资料初值 = wire 我的群备注').toHaveText(GR0, { timeout: 5000 });
+    await expect(navVal('announcement'), '③ 群资料初值 = wire 群介绍').toHaveText(GD0);
 
-    await set('remark', '群备注-独特串');
-    const afterR = await read();
-    expect(afterR.remark, '③ 改我的群备注 ⇒ 回读一致').toBe('群备注-独特串');
-    expect(afterR.description, '③ 改备注不覆盖群介绍（两字段独立）').toBe(GD0);
+    // 改我的群备注（子页：textarea[data-fm-gs-input="remark"]，手机保存 #fm-gs-remark-save）
+    await page.locator(`${PANEL} [data-fm-gs-nav="group-remark"]`).click();
+    await page.waitForSelector('.mobile-subpage[data-subpage="fm-gs-group-remark"] [data-fm-gs-input="remark"]', { timeout: 6000 });
+    const remarkInput = page.locator('.mobile-subpage[data-subpage="fm-gs-group-remark"] [data-fm-gs-input="remark"]');
+    await remarkInput.fill('群备注-独特串');
+    await page.locator('#fm-gs-remark-save').click();
+    await expect(remarkInput).toHaveValue('群备注-独特串', { timeout: 5000 });
+    await page.locator('.mobile-subpage[data-subpage="fm-gs-group-remark"] .mobile-back-btn').click();
+    await expect(navVal('group-remark'), '③ 改我的群备注 ⇒ 导航行回读一致').toHaveText('群备注-独特串', { timeout: 5000 });
+    await expect(navVal('announcement'), '③ 改备注不覆盖群介绍（两字段独立）').toHaveText(GD0);
 
-    await set('description', GROUP_NEEDLE);
-    const afterD = await read();
-    expect(afterD.description, '③ 改群介绍 ⇒ 回读一致').toBe(GROUP_NEEDLE);
-    expect(afterD.remark, '③ 改群介绍不覆盖我的群备注').toBe('群备注-独特串');
-    console.log('[③] 群 Profile 回读', JSON.stringify({ initial, afterR, afterD }));
+    // 改群介绍（子页：.fm-gs-desc-input，手机保存 #fm-gs-desc-save）
+    await page.locator(`${PANEL} [data-fm-gs-nav="announcement"]`).click();
+    await page.waitForSelector('.mobile-subpage[data-subpage="fm-gs-announcement"] .fm-gs-desc-input', { timeout: 6000 });
+    const descInput = page.locator('.mobile-subpage[data-subpage="fm-gs-announcement"] .fm-gs-desc-input');
+    await descInput.fill(GROUP_NEEDLE);
+    await page.locator('#fm-gs-desc-save').click();
+    await expect(descInput).toHaveValue(GROUP_NEEDLE, { timeout: 5000 });
+    await page.locator('.mobile-subpage[data-subpage="fm-gs-announcement"] .mobile-back-btn').click();
+    await expect(navVal('announcement'), '③ 改群介绍 ⇒ 导航行回读一致').toHaveText(GROUP_NEEDLE, { timeout: 5000 });
+    await expect(navVal('group-remark'), '③ 改群介绍不覆盖我的群备注').toHaveText('群备注-独特串');
+    console.log('[③] 群资料子页回读', JSON.stringify({ remark: '群备注-独特串', description: GROUP_NEEDLE }));
 
-    await page.locator('#profile-face-close').click();
-    await expect(page.locator('#profile-face-overlay')).toBeHidden();
-    // 关群窗回到消息页（常驻搜索条所在页）——与 profile-dual-desc D4 同一条出口。
+    // 关群资料面板 + 关群窗回到消息页（常驻搜索条所在页）——与 profile-dual-desc D4 同一条出口。
+    await page.locator(`${PANEL} .mobile-back-btn`).click();
+    await expect(page.locator(PANEL)).toHaveCount(0, { timeout: 5000 });
     await page.locator(`${CONV} .mobile-back-btn`).click();
     await expect(page.locator(`${CONV} .fm-modal`)).toHaveCount(0, { timeout: 8000 });
     await settlePage(page, 'messages');

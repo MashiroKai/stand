@@ -3440,3 +3440,40 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #searc
 @media (prefers-reduced-motion: reduce) {
   .console-switch-spinner, .fm-list-spinner { animation: none; }
 }
+
+/* ── 群 @ 未命中就地解释卡（群资料单面板批 2026-12-20 · FIX-1/S3）──────────────
+   消息照发后挂在流尾的右对齐本地呈现卡（不落持久层）：「没有叫「X」的群 Bot ·
+   消息已发送，但不会触发任何 Bot · 本群可 @：A、B」。参照样稿
+   at-mention-desktop-dark.png 的 S3 卡：浅面圆角卡 + amber 感叹图标 + 次级文字。 */
+.fm-mention-miss-card {
+  align-self: flex-end;
+  max-width: min(78%, 560px);
+  margin: 6px 12px 10px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: var(--ds-radius-card, 12px);
+  background: var(--color-surface, var(--ds-bg-elev, rgba(127, 127, 127, 0.08)));
+  border: 1px solid var(--color-border, rgba(127, 127, 127, 0.22));
+  font-size: var(--ds-fs-hint, 12px);
+  line-height: 1.5;
+  color: var(--color-text-muted, #8a8a8a);
+  word-break: break-word;
+}
+.fm-mention-miss-card .fm-mention-miss-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: rgb(var(--amber, 245 158 11));
+}
+.fm-mention-miss-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text, inherit);
+  font-weight: 500;
+}
+.fm-mention-miss-note,
+.fm-mention-miss-avail { display: block; }
+.fm-mention-miss-avail b { font-weight: 600; color: var(--color-text, inherit); }
