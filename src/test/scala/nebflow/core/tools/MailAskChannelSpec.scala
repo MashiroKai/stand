@@ -19,7 +19,7 @@ import scala.concurrent.duration.*
 
 /**
  * ask-mail 批（2026-11-16 · 作者令「canvas Ask 目前无双向通信通道；应给 ASK · INJECTED
- * 加上地址，使编排方（Spider）可通过 Mail 向该地址继续通信」）——ask 腿的机械钉。
+ * 加上地址，使编排方（主 Bot）可通过 Mail 向该地址继续通信」）——ask 腿的机械钉。
  *
  * 地址形态：`ask:<sessionId>`（= `ask:ask-<8hex>`，前缀 + sessionId 零变换，单源
  * `MailAddress.AskPrefix`）。本 spec 钉住腿的三态与授权面：

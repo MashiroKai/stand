@@ -12,7 +12,7 @@ final class LiveSessionRegistrySpec extends FunSuite:
       kind = LiveKind.Bu,
       deviceId = "local",
       targetKey = "b1:tab-1",
-      agentName = Some("Spider"),
+      agentName = Some("TestBot"),
       title = "Test Page A",
       redactedUrl = Some("http://127.0.0.1/test")
     )

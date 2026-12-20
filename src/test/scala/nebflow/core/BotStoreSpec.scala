@@ -198,7 +198,7 @@ class BotStoreSpec extends FunSuite:
     val dir = os.temp.dir()
     try
       val store = new BotStore(dir / "bots" / "bots.json")
-      val defaultBot = store.create(name = "Spider", isDefault = true).unsafeRunSync().toOption.get
+      val defaultBot = store.create(name = "TestBot", isDefault = true).unsafeRunSync().toOption.get
       val customBot = store.create(name = "Helper").unsafeRunSync().toOption.get
       store.writeBotAvatar(customBot.id, Array[Byte](1, 2, 3)).unsafeRunSync()
       assert(os.exists(store.botDir(customBot.id)))

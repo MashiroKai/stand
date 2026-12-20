@@ -274,7 +274,7 @@ case class AgentRecord(
   lastLoopFp: String = "",
   /**
    * 归属 Bot ID（如 `bot-default` / `bot-xxxxxxxx`）：创建子代理/Delegate/Flow 节点时
-   * 显式继承自父级或根会话，避免子级误回退为默认主控 Bot（Spider）。
+   * 显式继承自父级或根会话，避免子级误回退为默认主控 Bot。
    */
   ownerBotId: Option[String] = None,
   /**

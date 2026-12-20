@@ -37,6 +37,7 @@ import { BOT_AVATAR_COLORS, BOT_AVATAR_PRESETS, renderBotAvatarSvg } from './bot
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
+import { rootGenericName } from './rootName.js';
 import { syncSessionLiveWatch } from './main/sessionLiveWatch.js';
 // 方案 A（2026-12-20 追加范围 · GBP-REQ-006）：Bot 入群后原 1:1 会话只读跳转条
 // 的呈现单点（判据 = bot.group；本文件 syncMainSessionChrome 每拍交数据）。
@@ -3239,7 +3240,7 @@ export function returnToMainSession() {
       if (!botSession) {
         botSession = {
           id: sid,
-          name: defaultBot.name || 'Spider',
+          name: defaultBot.name || rootGenericName(),
           sessionKind: 'bot',
           botId: defaultBot.id,
           createdAt: defaultBot.createdAt || Date.now(),

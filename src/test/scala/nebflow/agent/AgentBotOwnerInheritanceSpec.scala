@@ -98,7 +98,7 @@ class AgentBotOwnerInheritanceSpec extends CatsEffectSuite:
       )
       val spiderBot = BotRecord(
         id = "bot-default",
-        name = "Spider",
+        name = "TestBot",
         avatar = BotAvatar(color = "#3b82f6"),
         sessionId = "bot-sess-bot-default",
         createdAt = 1000L,
@@ -198,7 +198,7 @@ class AgentBotOwnerInheritanceSpec extends CatsEffectSuite:
       val bots = List(
         BotRecord(
           id = "bot-default",
-          name = "Spider",
+          name = "TestBot",
           avatar = BotAvatar(),
           sessionId = "bot-sess-bot-default",
           createdAt = 1000L,
@@ -263,7 +263,7 @@ class AgentBotOwnerInheritanceSpec extends CatsEffectSuite:
         )
         _ = assertEquals(resolved, Some("bot-pscube"))
 
-        // Cycle protection: terminates cleanly with None instead of infinite loop or Spider fallback
+        // Cycle protection: terminates cleanly with None instead of infinite loop or wrong fallback
         cyclicResolved <- BotIdentityResolver.resolveBotIdForHierarchy(
           sessionId = "cyc-a",
           parentSessionId = "cyc-b",
@@ -278,13 +278,13 @@ class AgentBotOwnerInheritanceSpec extends CatsEffectSuite:
     }
   }
 
-  test("Spider (default bot) chain resolves to bot-default / Spider") {
+  test("default bot chain resolves to bot-default / TestBot") {
     withTempStores { (sessionStore, botStore) =>
       val spiderSession = "bot-sess-bot-default"
       val bots = List(
         BotRecord(
           id = "bot-default",
-          name = "Spider",
+          name = "TestBot",
           avatar = BotAvatar(),
           sessionId = spiderSession,
           createdAt = 1000L,
@@ -344,10 +344,10 @@ class AgentBotOwnerInheritanceSpec extends CatsEffectSuite:
           snap("subagent-spider-2"),
           None,
           ownerBotId = snap("subagent-spider-2").ownerBotId,
-          ownerBotName = Some("Spider")
+          ownerBotName = Some("TestBot")
         )
         _ = assertEquals(json.hcursor.downField("ownerBotId").as[String].toOption, Some("bot-default"))
-        _ = assertEquals(json.hcursor.downField("ownerBotName").as[String].toOption, Some("Spider"))
+        _ = assertEquals(json.hcursor.downField("ownerBotName").as[String].toOption, Some("TestBot"))
       yield ()
     }
   }

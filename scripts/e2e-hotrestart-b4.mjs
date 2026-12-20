@@ -419,7 +419,7 @@ function defaultBotSessionId() {
   try {
     const idx = JSON.parse(readFileSync(join(HOME, 'sessions', '_index.json'), 'utf8'));
     const list = Array.isArray(idx.sessions) ? idx.sessions : [];
-    const bot = list.find((s) => s && (s.botId === 'bot-default' || (s.sessionKind === 'bot' && s.name === 'Spider')))
+    const bot = list.find((s) => s && s.botId === 'bot-default')
       || list.find((s) => s && s.sessionKind === 'bot');
     return (bot && bot.id) || idx.activeId || null;
   } catch { return null; }

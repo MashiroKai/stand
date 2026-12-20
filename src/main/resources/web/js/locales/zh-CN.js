@@ -2515,7 +2515,7 @@ export default {
   'forwardPicker.sentFailed': '转发失败：{error}',
   'forwardPicker.jumpToTarget': '前往查看',
   'forwardPicker.kindBot': 'Bot',
-  'forwardPicker.kindSpider': 'Spider',
+  'forwardPicker.kindMainBot': '主 Bot',
   'forwardPicker.kindTemp': '临时对话',
   'forwardPicker.kindFriend': '好友',
   'forwardPicker.kindGroup': '群聊',

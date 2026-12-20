@@ -314,7 +314,7 @@ class MailToolRootSenderSpec extends FunSuite:
         )
         .unsafeRunSync()
 
-      // 1. Spider (Bot with Root agentDef) replies to sourceSessionId (replyTo)
+      // 1. Main bot (Bot with Root agentDef) replies to sourceSessionId (replyTo)
       val spiderRootCtx = ToolContext(
         projectRoot = tempRoot.toString,
         sessionId = Some(botSid),

@@ -6127,7 +6127,7 @@ object WebSocketRoutes:
       }.asJson,
       // BU 按需围观入口批 · 支1：围观钮三态块随行出帧（引擎单点投影，前端零推导）。
       "browserWatch" -> browserWatch.json,
-      // 归属 Bot 标识与名称：沿父链追溯至根归属 Bot，空串 = 未归属（前端不得盲目回退 Spider）。
+      // 归属 Bot 标识与名称：沿父链追溯至根归属 Bot，空串 = 未归属（前端不得盲目回退写死的显示名）。
       "ownerBotId" -> ownerBotId.orElse(rec.ownerBotId).getOrElse("").asJson,
       "ownerBotName" -> ownerBotName.getOrElse("").asJson
     )

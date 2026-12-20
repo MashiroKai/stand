@@ -3935,7 +3935,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     recordShadowOutcome("timeout") *> auditTimeout *> logToolStructured(call, toolCtx, r).as(r)
                   case AgentCore.PermissionWaitOutcome.Answered(approved) =>
                     if approved then
-                      recordShadowOutcome("approved") *> grantMerge *> executeTool(call, toolCtx)
+                      // 审批放行的 Bash 写仍走权威文件守卫（M1b AGENTS.md 长度闸：
+                      withAuthoritativeFallbackGuard(call, toolCtx, resources, state, state.sessionId)(
+                        recordShadowOutcome("approved") *> grantMerge *> executeTool(call, toolCtx)
+                      )
                     else
                       // cu-align-1：写类用户拒绝 → 落审计行（拒绝不再计连败——熔断退役）。
                       val writeAudit: IO[Unit] =

@@ -1100,52 +1100,71 @@ private[gateway] object ProjectsRoutes:
             case Some(pd) =>
               req.as[Json].flatMap { body =>
                 val content = body.hcursor.downField("content").as[String].getOrElse("")
-                val p = os.Path(ProjectStore.brainWorkspace(pd), PathUtil.dataRoot) / "AGENTS.md"
-                // 设备项目：best-effort 推回设备真实路径（设备通道 Write 覆盖写）；
-                // 本机项目 = 无设备腿（IO.unit，现状逐字节）。
-                val pushToDevice: IO[Unit] =
-                  ProjectStore.deviceOrigin(pd) match
-                    case None => IO.unit
-                    case Some(o) =>
-                      nebflow.core.tools.RemoteExecutor.current.fold(IO.unit)(exec =>
-                        exec.peerById(o.device).flatMap {
-                          case None =>
-                            IO(
-                              nebflow.shared.NebflowLogger
-                                .forName("stand.projects.routes")
-                                .warnSync(s"[device] agent.md push skipped: device '${o.device}' not online")
-                            )
-                          case Some(peer) =>
-                            exec
-                              .writeRemoteFileForScaffold(
-                                peer,
-                                s"${ProjectCreateService.stripTrailingSlashes(o.path)}/AGENTS.md",
-                                content
-                              )
-                              .handleErrorWith(e => IO.pure(Left(s"push failed: ${e.getMessage}")))
-                              .flatMap {
-                                case Right(_) => IO.unit
-                                case Left(err) =>
-                                  IO(
-                                    nebflow.shared.NebflowLogger
-                                      .forName("stand.projects.routes")
-                                      .warnSync(
-                                        s"[device] agent.md push to '${o.device}' failed: $err (local mirror is authoritative until next mount)"
-                                      )
-                                  )
-                              }
-                        }
+                // AGENTS.md 长度闸（M1b）：人类在「点击查看/编辑」里保存超硬顶
+                // （4KB / 40 行）拒绝并提示拆分到文档；超软线放行 + WARN 日志。
+                nebflow.shared.MemoryBudget.agentsDocContentVerdict(content) match
+                  case nebflow.shared.MemoryBudget.Exceeded(_, _) =>
+                    BadRequest(
+                      Json.obj(
+                        "error" -> nebflow.shared.MemoryBudget.agentsDocExceededMessage(content).asJson,
+                        "code" -> "AGENTS_DOC_BUDGET".asJson
                       )
-                IO.blocking {
-                  os.makeDir.all(p / os.up)
-                  AtomicJson.writeSync(p, content)
-                } *> pushToDevice.handleErrorWith(_ => IO.unit) *> Ok(Json.obj("saved" -> true.asJson))
+                    )
+                  case verdict =>
+                    if verdict != nebflow.shared.MemoryBudget.Within then
+                      nebflow.shared.NebflowLogger
+                        .forName("stand.projects.routes")
+                        .warnSync(
+                          s"[agents-doc-cap-warn] PUT agent.md project=$name size=${nebflow.shared.MemoryBudget.agentsDocSizeLine(content)} — cleanup due"
+                        )
+                    saveAgentMd(pd, content)
               }
           }
         }
 
     }
   end routes
+
+  private def saveAgentMd(pd: ProjectDef, content: String): IO[org.http4s.Response[IO]] =
+    val p = os.Path(ProjectStore.brainWorkspace(pd), PathUtil.dataRoot) / "AGENTS.md"
+    val pushToDevice: IO[Unit] =
+      ProjectStore.deviceOrigin(pd) match
+        case None => IO.unit
+        case Some(o) =>
+          nebflow.core.tools.RemoteExecutor.current.fold(IO.unit)(exec =>
+            exec.peerById(o.device).flatMap {
+              case None =>
+                IO(
+                  nebflow.shared.NebflowLogger
+                    .forName("stand.projects.routes")
+                    .warnSync(s"[device] agent.md push skipped: device '${o.device}' not online")
+                )
+              case Some(peer) =>
+                exec
+                  .writeRemoteFileForScaffold(
+                    peer,
+                    s"${ProjectCreateService.stripTrailingSlashes(o.path)}/AGENTS.md",
+                    content
+                  )
+                  .handleErrorWith(e => IO.pure(Left(s"push failed: ${e.getMessage}")))
+                  .flatMap {
+                    case Right(_) => IO.unit
+                    case Left(err) =>
+                      IO(
+                        nebflow.shared.NebflowLogger
+                          .forName("stand.projects.routes")
+                          .warnSync(
+                            s"[device] agent.md push to '${o.device}' failed: $err (local mirror is authoritative until next mount)"
+                          )
+                      )
+                  }
+            }
+          )
+    IO.blocking {
+      os.makeDir.all(p / os.up)
+      AtomicJson.writeSync(p, content)
+    } *> pushToDevice.handleErrorWith(_ => IO.unit) *> Ok(Json.obj("saved" -> true.asJson))
+  end saveAgentMd
 
   private[gateway] def classifyRemoteGitGraphError(targetDevice: String, err: String): (Status, String, String) =
     val m = Option(err).getOrElse("")

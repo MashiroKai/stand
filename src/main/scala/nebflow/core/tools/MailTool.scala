@@ -962,7 +962,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
       )
     else if address.startsWith(AskPrefix) then
       // ── ask leg: the canvas file-QA continuation address（ask-mail 批 2026-11-16）──
-      // `ask:<会话id>` = root-only 续聊腿（与 delegate 续聊同授权面）：编排方（Spider）
+      // `ask:<会话id>` = root-only 续聊腿（与 delegate 续聊同授权面）：编排方（主 Bot）
       // 经 handoff 回执拿到地址后，可继续向该 ask 会话投递问题/补充。会话身份归 ask
       // 绑定表（AskSessionRegistry，经 AskGatewayServices 服务定位——gateway 装配、
       // core 消费）；绑定缺席/文件失联 = 显式拒绝（零静默投递、零隐式排队）。

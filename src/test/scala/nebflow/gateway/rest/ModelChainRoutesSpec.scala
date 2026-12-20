@@ -41,7 +41,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       os.makeDir.all(tmp / "agents" / "Nebula")
       os.write(
         tmp / "agents" / "Nebula" / "agent.json",
-        """{"name":"Nebula","description":"fixture root identity","displayName":"Spider"}"""
+        """{"name":"Nebula","description":"fixture root identity","displayName":"TestBot"}"""
       )
       os.write(tmp / "agents" / "Nebula" / "system.md", "n")
       // Bot 默认模型槽（模型类与根 agent 身份解耦后，模型链只住这里）

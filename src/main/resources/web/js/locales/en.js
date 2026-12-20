@@ -2583,7 +2583,7 @@ export default {
   'forwardPicker.sentFailed': 'Forward failed: {error}',
   'forwardPicker.jumpToTarget': 'Open Chat',
   'forwardPicker.kindBot': 'Bot',
-  'forwardPicker.kindSpider': 'Spider',
+  'forwardPicker.kindMainBot': 'Main bot',
   'forwardPicker.kindTemp': 'Temp Chat',
   'forwardPicker.kindFriend': 'Friend',
   'forwardPicker.kindGroup': 'Group',
