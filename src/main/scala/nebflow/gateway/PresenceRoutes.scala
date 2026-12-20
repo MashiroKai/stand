@@ -860,7 +860,14 @@ private[gateway] object PresenceRoutes:
         "exitCode" -> o.exitCode.asJson,
         "errorHint" -> o.errorHint.asJson,
         "cliSessionId" -> o.cliSessionId.asJson,
-        "mailboxDepth" -> o.mailboxDepth.asJson
+        "mailboxDepth" -> o.mailboxDepth.asJson,
+        // 输出可读批（2026-12-20 作者裁定③）：投影计数与分类摘要——raw 原文
+        // 照旧（前端折叠「查看原文」），可读事件列表供摘要渲染。
+        "readableLines" -> o.readableLines.asJson,
+        "eventLines" -> o.eventLines.asJson,
+        "noiseLines" -> o.noiseLines.asJson,
+        "summary" -> o.summary.asJson,
+        "events" -> o.events.asJson
       )
 
     // per-device 单会话顶替注册表（2026-10-28）：只服务下方 /neblink/presence

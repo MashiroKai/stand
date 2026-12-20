@@ -33,6 +33,56 @@ object ExternalSpawnConfig:
   private val logger = NebflowLogger.forName("stand.executor.external.spawn-config")
   private val Section = "externalExecutors"
   private val ProxyEnvKey = "proxyEnv"
+  private val PermissionModeKey = "permissionMode"
+
+  // ── 无人值守权限档（不拒绝批，2026-12-20 作者裁定②）────────────────────
+  //
+  // 裁定原文（2026-12-20 10:19）：「外部执行器没人值守时，需要审批的命令怎么办？
+  // → 不拒绝」。含义：外部执行器是替作者干活的，没人值守时不能因为等不到审批就
+  // 把命令拒掉、更不能一拒之后整段会话全拒；需要审批的命令直接放行；只有硬性
+  // 禁令（现有 `git push` 禁令）照旧；放行了什么要看得见（deniedCount 面除外，
+  // bypass 下硬禁命中仍产生 permission_denied 事件）。
+  //
+  // 证据链（2026-12-20 本机实测 probe + 官方文档 docs.qoder.cn/cli/permissions）：
+  //   - `--permission-mode bypass_permissions`：跳过批准提示（官方文档；危险 rm
+  //     形态仍有路径形状保护——额外一层，非本批放开对象）。
+  //   - 实测（qoder-probe 一次性任务）：bypass 下白名单外复合命令
+  //     `cd <tmp> && echo COMPOUND-OK-42` 放行执行成功；同一会话 `git push` 仍被
+  //     `--disallowed-tools` 硬禁——`system/permission_denied` 事件 +
+  //     "Command denied by cliArg rule: git push"。硬禁在免审批下生效有实测证据。
+  //   - `ask` 档 = 旧口径（accept_edits：编辑自动接受、白名单外询问，headless 下
+  //     询问即自动拒）——保留将来改回「询问」的余地。
+
+  /** 无人值守权限档。 */
+  sealed trait UnattendedPermission extends Product with Serializable
+  object UnattendedPermission:
+    /** 免审批（默认；作者 2026-12-20 10:19 裁定「不拒绝」）。 */
+    case object Bypass extends UnattendedPermission
+    /** 询问（旧口径：accept_edits ＋ 白名单；headless 下未命中即自动拒绝）。 */
+    case object Ask extends UnattendedPermission
+
+  /** 热读无人值守权限档（生产入口：config 路径取当前 dataRoot）。 */
+  def unattendedPermission: UnattendedPermission =
+    unattendedPermissionFrom(PathUtil.configJsonReadPath(PathUtil.dataRoot))
+
+  /**
+   * 纯核（spec 可驱动）。缺省 / 文件缺失 / JSON 坏形 / 值未知 ⇒ **Bypass**（作者
+   * 裁定默认；配置坏不楔死派发，与 proxyEnv 同款宽容纪律）。显式回落旧口径的
+   * 写法 = `"permissionMode": "ask"`。
+   */
+  private[executor] def unattendedPermissionFrom(configPath: os.Path): UnattendedPermission =
+    try
+      if !os.exists(configPath) then UnattendedPermission.Bypass
+      else
+        val requested = io.circe.parser
+          .parse(os.read(configPath))
+          .toOption
+          .flatMap(_.hcursor.downField(Section).downField(PermissionModeKey).as[String].toOption)
+          .map(_.trim.toLowerCase)
+        requested match
+          case Some("ask") | Some("accept_edits") | Some("acceptedits") => UnattendedPermission.Ask
+          case _ => UnattendedPermission.Bypass
+    catch case _: Throwable => UnattendedPermission.Bypass
 
   /** 热读 proxyEnv 键值（生产入口：config 路径取当前 dataRoot）。 */
   def proxyEnv: Map[String, String] =

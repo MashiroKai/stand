@@ -171,4 +171,31 @@ class ExternalMessageCollectorSpec extends FunSuite:
     collector.accept(finalFrame)
     assert(collector.hasTerminal)
   }
+
+  // ── 不拒绝批（2026-12-20 作者裁定②）：拒绝记账面 ─────────────────────────
+
+  test("permission_denied events count with tool names and never break the message stream") {
+    val denied =
+      """{"type":"system","tool_name":"Bash","tool_use_id":"tu-1","message":"Tool use was denied.","decision_reason":"Tool use was denied.","subtype":"permission_denied","uuid":"u1","session_id":"s1"}"""
+    val result =
+      """{"type":"result","subtype":"success","is_error":false,"result":"Report body.","session_id":"s1"}"""
+    val collector = new ExternalMessageCollector("run-denied")
+    List(denied, denied, denied, result).flatMap(ExternalExecutor.QoderCn.parseLine).foreach(collector.accept)
+    collector.flush()
+    assertEquals(collector.deniedCount, 3)
+    assertEquals(collector.deniedTools, List("Bash", "Bash", "Bash"))
+    // 拒绝不是协议失败也不是收集期诊断——部分完成的判定面只看 deniedCount。
+    assert(collector.hasTerminal)
+    assert(!collector.failed)
+    assertEquals(collector.diagnostics, Nil)
+    assertEquals(collector.allTexts, List("Report body."))
+  }
+
+  test("noise lines never produce denials; distinct tool names come from the wire") {
+    val collector = new ExternalMessageCollector("run-noise")
+    List("plain noise", "{broken", "   ").flatMap(ExternalExecutor.QoderCn.parseLine).foreach(collector.accept)
+    assertEquals(collector.deniedCount, 0)
+    assertEquals(collector.deniedTools, Nil)
+    assertEquals(collector.messages, Nil)
+  }
 end ExternalMessageCollectorSpec

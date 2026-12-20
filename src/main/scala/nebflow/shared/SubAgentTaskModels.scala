@@ -59,7 +59,7 @@ case class SubAgentTask(
   agentName: String,
   prompt: String,
   description: String,
-  status: String, // "running" | "completed" | "failed" | "restarting" | "ready-to-merge" | "cancelled"
+  status: String, // "running" | "completed" | "partial" | "failed" | "restarting" | "ready-to-merge" | "cancelled"
   retryCount: Int, // how many times restarted by supervisor
   spawnedAt: Long, // epoch millis
   completedAt: Option[Long], // epoch millis
