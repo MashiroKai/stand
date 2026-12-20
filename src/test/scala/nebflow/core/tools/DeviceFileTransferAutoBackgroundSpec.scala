@@ -104,7 +104,8 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       wholeSha256: String,
       transferId: String,
       onConflict: String,
-      directOnly: Boolean
+      directOnly: Boolean,
+      rateBytesPerSec: Long
     ): IO[Either[String, RemoteExecutor.XferDispatch]] =
       IO(putCount.incrementAndGet()) *> IO.sleep(chunkDelay) *> {
         if failAfterChunkIndex.exists(chunkIndex >= _) then IO.pure(Left("p2p: simulated connection drop (timed out)"))
@@ -132,7 +133,8 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       chunkIndex: Int,
       chunkSize: Int,
       wantWholeSha256: Boolean,
-      directOnly: Boolean
+      directOnly: Boolean,
+      rateBytesPerSec: Long
     ): IO[Either[String, RemoteExecutor.XferDispatch]] =
       IO(getCount.incrementAndGet()) *> IO.sleep(chunkDelay) *> {
         if failAfterChunkIndex.exists(chunkIndex >= _) then IO.pure(Left("p2p: simulated connection drop (timed out)"))
@@ -426,7 +428,9 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       sj = parse(statusOut).getOrElse(fail("invalid status json"))
       _ = assertEquals(sj.hcursor.downField("transferId").as[String].toOption, Some(tid))
       _ = assertEquals(sj.hcursor.downField("state").as[String].toOption, Some("failed"))
-      _ = assert(sj.hcursor.downField("bytesVerified").as[Long].getOrElse(0L) >= AttachContract.ChunkSize.toLong)
+      // 速度/死线批 2026-12-20：缺省块长自适应后首件块 512 KiB（改前 4 MiB）——断言
+      // 收窄为「失败时已确认字节如实 > 0」（本测试意图 = 部分字节诚实上报，不钉块长）。
+      _ = assert(sj.hcursor.downField("bytesVerified").as[Long].getOrElse(0L) > 0L)
       resumeRes <- DeviceFileTransferTool
         .callWith(
           JsonObject(
@@ -601,7 +605,9 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
         jobId = hc.downField("jobId").as[String].getOrElse(fail(s"missing jobId: $out"))
         receiptText = hc.downField("receipt").as[String].getOrElse("")
         _ = assert(receiptText.contains("exceeds the foreground wait budget"), s"receipt=$receiptText")
-        ev <- pollEvent(events, jobId)
+        // 速度/死线批 2026-12-20：缺省块长自适应后首件 512 KiB（20 MiB = 40 块 × 400ms ≈ 16s），
+        // 完成通知晚于旧 4 MiB 定块形态——通知等待死线放宽到 45s（早转后台判定断言不变）。
+        ev <- pollEvent(events, jobId, deadline = 45.seconds)
         _ = assertEquals(ev.eventType, "completed")
         _ = assertEquals(shaOfFile(dst), shaOf(data))
       yield ()
@@ -722,7 +728,9 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
               val waited = hc.downField("waitedMs").as[Long].getOrElse(-1L)
               assert(waited < 1200L, s"expected decision at the 400ms window, waitedMs=$waited")
               val jobId = hc.downField("jobId").as[String].getOrElse(fail(s"missing jobId: $out"))
-              pollEvent(events, jobId).map { ev =>
+              // 速度/死线批 2026-12-20：8 MiB 自适应后 = 16 块 × 1500ms ≈ 24s——完成通知等待
+              // 死线放宽到 45s（窗口判定 waitedMs<1200 的断言只取决于首块未确认，不受影响）。
+              pollEvent(events, jobId, deadline = 45.seconds).map { ev =>
                 assertEquals(ev.eventType, "completed")
                 assertEquals(shaOfFile(dstSlow), shaOf(slowChunk))
               }
