@@ -1,6 +1,6 @@
 # L1 引导读数注入 — 交付说明（应用登录逻辑批，台账 #5616）
 
-分支：`feat/app-login-l1-20261220`（自 `feat/base` @ `b511096e4` 切出；本批不合入，停在待合入，等 merge/train 列车）
+分支：`feat/app-login-l1-20261220`（自 `feat/base` @ `b511096e4` 切出；提交：`71c97400d` 注入 + `2c9f03415` portal 空值兜底 follow-up + `87415be4e` 本说明；本批不合入，停在待合入，等 merge/train 列车）
 作者裁定：2026-12-20 11:47「四项全按推荐 + 派 L1 先行」；设计口径：`应用登录逻辑全流程方案__20261220_113058.md` §2/§4。
 
 ## 改动清单
@@ -32,12 +32,11 @@
 ## 测试读数（2026-12-20 实测，日志存 evidence/）
 
 - **sbt 定向测试**（`sbt-targeted-suites.log`）：10 套件 85 用例，Passed 85 / Failed 0 —— `LoginHintInjectSpec` + `ClientVersionInjectSpec` + `IndexConditionalServeSpec` + `IndexWithBrandServeSpec` + `StaticRoutesHomeScriptSpec` + `JsStaticRoutesSpec` + `StaticRoutesFingerprintSpec` + `AssetsRoutesSpec` + `AssetVersioningSpec` + `ConsoleTicketRoutesSpec`(13)。`LoginHintInjectSpec` 单跑（`l1-loginhint-spec.log`）：Total 10, Failed 0, Errors 0。sbt 主编译 + Test 编译均绿（`sbt-compile.log`）。
-- **`npm run check:static`**：首跑 131/136（`static-first-run.log`），5 个失败逐项定性为环境/并成因并整改复跑：
-  - `js-types`：worktree 全新缺 node_modules（pinned TS 缺失）→ `npm ci` 后复跑 `checkJs PASS: no new errors above baseline`；
-  - `tooling-lint`：同因 MODULE_NOT_FOUND → `npm ci` 后复跑 exit 0（零违规）；
-  - `script-tests`：首跑 3 个子用例 `spawnSync ETIMEDOUT`（与 sbt 定向测试并跑的机器争用）→ 空闲串行复跑 636/636 全绿 exit 0（`script-tests-rerun.log`）；
-  - `selection-ask-multi-live`（自带 sbt assembly 腿）：与另一 sbt 进程撞 target → 空闲复跑 `VERDICT=PASS` exit 0；
-  - `worktree-manifest`：MANIFEST 未生成（交付尾步）→ audit 后绿（见交付清单校验）。
-- **前端 web/ 树零改动**（`git diff feat/base --stat` 仅 2 个 Scala 文件 + 1 个新 spec）；`check:static` 其余 131 项首跑即绿，证明零前端回归。
+- **`npm run check:static`**（全量闸三次读数，日志存 evidence/）：
+  - 首跑 131/136（`static-first-run.log`）：`js-types`/`tooling-lint`（worktree 全新缺 node_modules）+ `script-tests` 3 子用例 `spawnSync ETIMEDOUT`（与 sbt 并跑的机器争用）+ `selection-ask-multi-live`（自带 sbt assembly 腿撞另一 sbt 进程）+ `worktree-manifest`（MANIFEST 未生成）。
+  - 整改：`npm ci` 后 js-types/tooling-lint 复跑绿；空闲串行复跑 script-tests **636/636 全绿 exit 0**（`script-tests-rerun.log`）、selection-ask `VERDICT=PASS`（`static-rerun-selection.log`）。
+  - 末跑（全量闸空闲复跑，`static-final-run.log`）：**134/136**。残余 2 个均为环境项，与本批 diff 无关（本批零 web/、零 scripts/ 改动）：①`script-tests` 的 stale-guards 3 子用例在全量闸上下文里再次 `spawnSync ETIMEDOUT`（同一子用例单跑 3/3 绿 exit 0——计时敏感型 flake）；②`worktree-manifest`（全量闸内的 selection-ask 在 audit 之后改写了 evidence 文件 mtime ⇒ 清单失配；audit 重跑后 `npm run check:wt` 绿，见下）。
+- **交付清单校验**：`python3 scripts/stand-wt.py audit app-login-l1-20261220` 生成 MANIFEST（17 文件，delivery/changes.md 入库绑定 `87415be4e`）；`npm run check:wt` ⇒ `Temporary delivery and manifest checked`（绿）。
+- **前端 web/ 树零改动**（`git diff feat/base --stat` 仅 2 个 Scala 文件 + 1 个新 spec + 1 个交付说明）；`check:static` 其余 134 项绿，证明零前端回归。
 
 
