@@ -12,6 +12,7 @@ const REGISTERED_CARDS = [
   'bot-create',
   'friend-profile',
   'group-profile',
+  'device-profile',
   'group-create',
   'user-profile',
   'project-create',

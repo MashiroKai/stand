@@ -135,7 +135,7 @@ final class SocialReadToolSpec extends munit.FunSuite:
 
   private def mkDropboxService(histories: Map[String, List[DropboxMessage]]): DropboxServicePort[Unit] =
     new DropboxServicePort[Unit]:
-      override def sendText(deviceId: String, text: String, origin: String): IO[Boolean] = IO.pure(true)
+      override def sendText(deviceId: String, text: String, origin: String, senderBot: Option[nebflow.neblink.core.SenderBotIdentity]): IO[Boolean] = IO.pure(true)
       override def sendLocalFiles(
         deviceId: String,
         files: List[os.Path],
@@ -143,7 +143,8 @@ final class SocialReadToolSpec extends munit.FunSuite:
         transportOverride: Option[Unit],
         acceptWait: scala.concurrent.duration.FiniteDuration,
         uploadWait: scala.concurrent.duration.FiniteDuration,
-        origin: String
+        origin: String,
+        senderBot: Option[nebflow.neblink.core.SenderBotIdentity]
       ): IO[Either[AttachContract.AttachError, List[LocalFileOutcome]]] = IO.pure(Right(Nil))
       override def getHistory(deviceId: String): IO[List[DropboxMessage]] =
         IO.pure(histories.getOrElse(deviceId, Nil))

@@ -253,6 +253,12 @@ export default {
   'profile.accountLabel': 'Account',
   'profile.friendBadge': 'Friend',
   'profile.groupBadge': 'Group',
+  'profile.deviceBadge': 'Device',
+  'profile.deviceTitle': 'Device profile',
+  'profile.deviceNameLabel': 'Device name',
+  'profile.devicePlatformLabel': 'Platform',
+  'profile.deviceDescLabel': 'Device description',
+  'profile.deviceDescPlaceholder': 'Describe this device (empty clears)',
   'profile.online': 'Online',
   'profile.offline': 'Offline',
   // Three-dot entry batch (2026-11-05): the three new rows.

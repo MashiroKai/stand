@@ -327,7 +327,12 @@ final class DropboxService private (
    * false = 两腿皆未送达（消息已按既有语义标 failed）。前端 WS 调用点丢弃返回值，
    * 行为零变更；工具腿需要投递真值才能给出诚实的工具结果（禁静默成功）。
    */
-  def sendText(deviceId: String, text: String, origin: String = DropboxMessage.OriginUser): IO[Boolean] =
+  def sendText(
+    deviceId: String,
+    text: String,
+    origin: String = DropboxMessage.OriginUser,
+    senderBot: Option[nebflow.neblink.core.SenderBotIdentity] = None
+  ): IO[Boolean] =
     neblinkService.identity.flatMap { id =>
       val msg = DropboxMessage(
         msgId = DropboxModels.newId,
@@ -335,7 +340,9 @@ final class DropboxService private (
         kind = "text",
         ts = DropboxModels.now,
         text = text,
-        origin = origin
+        origin = origin,
+        senderBotId = senderBot.map(_.id).getOrElse(""),
+        senderBotName = senderBot.flatMap(_.name).getOrElse("")
       )
       val payload = Json.obj(
         "kind" -> "text".asJson,
@@ -346,7 +353,7 @@ final class DropboxService private (
         "ts" -> msg.ts.asJson,
         // 设备会话统一批 MVP-1：来源标记上 wire（收端只作提示级渲染，见 DropboxMessage.origin）。
         "origin" -> origin.asJson
-      )
+      ).deepMerge(senderBotJson(msg))
       for
         _ <- addMessage(deviceId, msg)
         delivered <- sendDataOrRelay(deviceId, "dropbox", payload)
@@ -361,6 +368,25 @@ final class DropboxService private (
             yield ()
       yield delivered
     }
+
+  /** 代发 Bot 身份的 wire 片段（`{id, name?}`，与好友/群 `senderBot` 同形）；
+   *  无记录 ⇒ 空对象（不落键 —— additive 纪律，旧对端忽略未知键）。 */
+  private def senderBotJson(msg: DropboxMessage): Json =
+    if msg.senderBotId.isEmpty then Json.obj()
+    else
+      val fields: List[(String, Json)] =
+        ("id" -> msg.senderBotId.asJson) ::
+          (if msg.senderBotName.nonEmpty then List("name" -> msg.senderBotName.asJson) else Nil)
+      Json.obj("senderBot" -> Json.obj(fields*))
+
+  /** 帧内 `senderBot` 解码（缺席 / 非对象 / 空 id ⇒ ("","")；name 空串 ⇒ ""）。 */
+  private def decodeSenderBotFrom(hc: io.circe.HCursor): (String, String) =
+    hc.downField("senderBot").focus.flatMap(_.asObject) match
+      case None => ("", "")
+      case Some(o) =>
+        val id = o("id").flatMap(_.asString).map(_.trim).getOrElse("")
+        val name = o("name").flatMap(_.asString).map(_.trim).getOrElse("")
+        if id.isEmpty then ("", "") else (id, name)
 
   /**
    * Send a data-channel message via P2P WS; fall back to relay Notify when no
@@ -558,7 +584,8 @@ final class DropboxService private (
     transportOverride: Option[ChunkTransport] = None,
     acceptWait: FiniteDuration = 20.seconds,
     uploadWait: FiniteDuration = 15.minutes,
-    origin: String = DropboxMessage.OriginUser
+    origin: String = DropboxMessage.OriginUser,
+    senderBot: Option[nebflow.neblink.core.SenderBotIdentity] = None
   ): IO[Either[AttachContract.AttachError, List[LocalFileOutcome]]] =
     val validated: Either[AttachContract.AttachError, List[(os.Path, Long)]] =
       files.foldLeft[Either[AttachContract.AttachError, List[(os.Path, Long)]]](Right(Nil)) { (acc, p) =>
@@ -621,7 +648,7 @@ final class DropboxService private (
               val specs = sized.map { case (p, size) =>
                 DropboxService.FileSpec(p.last, size, guessMime(p.last), Some(p.toString))
               }
-              offerFiles(deviceId, specs, wireTargetDir, origin).flatMap {
+              offerFiles(deviceId, specs, wireTargetDir, origin, senderBot).flatMap {
                 case Left(err) => IO.pure(Left(err))
                 case Right(transferIds) =>
                   sized
@@ -778,7 +805,8 @@ final class DropboxService private (
     deviceId: String,
     files: List[FileSpec],
     targetDir: Option[String] = None,
-    origin: String = DropboxMessage.OriginUser
+    origin: String = DropboxMessage.OriginUser,
+    senderBot: Option[nebflow.neblink.core.SenderBotIdentity] = None
   ): IO[Either[AttachContract.AttachError, List[String]]] =
     AttachContract.checkMessage(files.map(_.fileSize)) match
       case Left(err) =>
@@ -814,10 +842,11 @@ final class DropboxService private (
               case Some(peer) =>
                 val batchId = DropboxModels.newId
                 val total = files.size
+                // 代发 Bot 身份随 offer 链下传（offerOne 写台账 + 本机前端帧 + 对端 wire）。
                 files.zipWithIndex
                   .foldLeftM[IO, List[String]](Nil) { case (acc, (spec, idx)) =>
                     // 串行 offer（并行度建议值 N = 1；见设计件 §9 P-6）。
-                    offerOne(id, peer, deviceId, spec, batchId, idx, total, targetDir, origin).map(acc :+ _)
+                    offerOne(id, peer, deviceId, spec, batchId, idx, total, targetDir, origin, senderBot).map(acc :+ _)
                   }
                   .map(ids => Right(ids))
           }
@@ -850,7 +879,8 @@ final class DropboxService private (
     index: Int,
     count: Int,
     targetDir: Option[String],
-    origin: String = DropboxMessage.OriginUser
+    origin: String = DropboxMessage.OriginUser,
+    senderBot: Option[nebflow.neblink.core.SenderBotIdentity] = None
   ): IO[String] =
     val transferId = DropboxModels.newId
     val msgId = DropboxModels.newId
@@ -869,7 +899,9 @@ final class DropboxService private (
       batchId = batchId,
       attachmentIndex = index,
       attachmentCount = count,
-      origin = origin
+      origin = origin,
+      senderBotId = senderBot.map(_.id).getOrElse(""),
+      senderBotName = senderBot.flatMap(_.name).getOrElse("")
     )
     val payloadBase = Json.obj(
       "kind" -> "file-offer".asJson,
@@ -888,7 +920,7 @@ final class DropboxService private (
       "attachmentCount" -> count.asJson,
       // 设备会话统一批 MVP-1：来源标记上 wire（与 sendText 同轴；收端只作提示级渲染）。
       "origin" -> origin.asJson
-    )
+    ).deepMerge(senderBotJson(msg))
     // targetDir 只在**对端等级已确认（proto >= 2）**时才上 wire（spec §4.2 候选 1）；
     // 缺省 = 现状（键不出现 ⇒ 旧接收端天然忽略）。
     val payload = targetDir match
@@ -1491,7 +1523,9 @@ final class DropboxService private (
       text = hc.downField("text").as[String].getOrElse(""),
       // 设备会话统一批 MVP-1：收端读 wire `origin`（未知/缺席 ⇒ user）。**只落库 + 交客户端
       // 作提示级渲染**，收端不据它下任何结论（设计卡 §9 P3）。
-      origin = DropboxMessage.normalizeOrigin(hc.downField("origin").as[String].getOrElse(DropboxMessage.OriginUser))
+      origin = DropboxMessage.normalizeOrigin(hc.downField("origin").as[String].getOrElse(DropboxMessage.OriginUser)),
+      senderBotId = decodeSenderBotFrom(hc)._1,
+      senderBotName = decodeSenderBotFrom(hc)._2
     )
     for
       _ <- addMessage(senderId, msg)
@@ -1543,7 +1577,9 @@ final class DropboxService private (
       // 设备会话统一批 MVP-1：文件消息同轴带来源标记（同 handleIncomingText 的收端纪律）。
       origin = DropboxMessage.normalizeOrigin(
         hc.downField("origin").as[String].getOrElse(DropboxMessage.OriginUser)
-      )
+      ),
+      senderBotId = decodeSenderBotFrom(hc)._1,
+      senderBotName = decodeSenderBotFrom(hc)._2
     )
     val transfer = FileTransfer(
       transferId = transferId,

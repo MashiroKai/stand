@@ -3,8 +3,8 @@ import { setHtmlTree } from './dom.js';
 import { appendTextWithRefs } from './utils.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
-import { createBotIdentityPill, resolveBotDisplayName } from './components/botIdentityPill.js';
-import { createAvatarElement } from './avatarRender.js';
+import { resolveBotDisplayName } from './components/botIdentityPill.js';
+import { renderEntityAvatar, hydrateEntityAvatar, renderBotEntityPill } from './components/entityAvatar.js';
 
 function notifyToast(message, type = 'error') {
   void import('./modal.js').then(({ showToast }) => notifyToast(message, type)).catch(() => {});
@@ -40,32 +40,53 @@ export function parseBotSelectionPayload(raw) {
   }
 }
 
-function renderTargetInitialAvatar(label, kind, size = 36) {
-  const span = document.createElement('span');
-  span.className = `nf-hr-avatar-fallback kind-${kind}`;
-  span.style.width = `${size}px`;
-  span.style.height = `${size}px`;
-  span.style.fontSize = `${Math.max(12, Math.round(size * 0.44))}px`;
-  const ch = String(label || kind || 'T').trim().charAt(0).toUpperCase() || 'T';
-  span.textContent = ch;
-  span.setAttribute('aria-hidden', 'true');
-  return span;
-}
+/** 回执卡目标头像的统一槽位（四类目标同尺寸同圆角 = 36px，走 components/entityAvatar.js
+ *  的**同一套取头像与回落路径**）：
+ *   · bot    → Bot 实时头像（未设头像回落 Bot 身份标识像素头像，不回落首字母）
+ *   · friend → 好友档案头像（无头像回落首字母）
+ *   · group  → 成员九宫格（无成员名册回落群名首字母）
+ *   · device → 自定义头像优先，否则设备平台图标（不回落首字母）
+ *  回执缺头像字段（历史卡）时按 targetId 现查补显（hydrateEntityAvatar，不阻塞首帧）。 */
+const RECEIPT_AVATAR_SIZE = 36;
 
-function renderUnifiedTargetAvatar(receipt, kind, displayName, size = 36) {
+function receiptAvatarEntity(receipt, kind, displayName) {
   if (kind === 'friend') {
-    const av = createAvatarElement({
-      userId: receipt.targetId || '',
+    return { userId: receipt.targetId || '', avatarUrl: receipt.avatarUrl || '', name: displayName };
+  }
+  if (kind === 'group') {
+    return {
+      title: displayName,
+      memberAvatars: receipt.memberAvatars || receipt.avatarCells || null,
+      memberCount: Number(receipt.memberCount) || 0,
+    };
+  }
+  if (kind === 'device') {
+    return {
+      deviceId: receipt.targetId || '',
+      deviceName: displayName,
+      platform: receipt.platform || receipt.targetSubtitle || '',
       avatarUrl: receipt.avatarUrl || '',
       name: displayName,
-    }, size);
-    av.classList.add('nf-hr-friend-avatar');
-    av.style.width = `${size}px`;
-    av.style.height = `${size}px`;
-    av.style.fontSize = `${Math.max(12, Math.round(size * 0.44))}px`;
-    return av;
+    };
   }
-  return renderTargetInitialAvatar(displayName, kind, size);
+  return { botId: receipt.targetId || receipt.botId || '', name: displayName, avatarUrl: receipt.avatarUrl || '' };
+}
+
+function renderUnifiedTargetAvatar(receipt, kind, displayName, size = RECEIPT_AVATAR_SIZE) {
+  const entity = receiptAvatarEntity(receipt, kind, displayName);
+  const slot = document.createElement('span');
+  slot.className = `nf-hr-avatar-slot kind-${kind}`;
+  slot.style.width = `${size}px`;
+  slot.style.height = `${size}px`;
+  slot.appendChild(renderEntityAvatar(kind, entity, size));
+  // 历史回执卡（落盘无头像字段）：按 targetId 现查补显；已有完整数据的类不走网络。
+  const needsLookup = kind === 'group'
+    ? !(Array.isArray(entity.memberAvatars) && entity.memberAvatars.length)
+    : (kind === 'device' ? !entity.avatarUrl : (kind === 'friend' ? !receipt.avatarUrl : false));
+  if (needsLookup && receipt.targetId) {
+    void hydrateEntityAvatar(slot, kind, String(receipt.targetId), entity, size).catch(() => {});
+  }
+  return slot;
 }
 
 export function renderHandoffReceiptCard(container, receipt, opts = {}) {
@@ -140,18 +161,20 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
   botSubEl.className = 'nf-hr-bot-sub';
   botSubEl.textContent = subLabels[kind] || subLabels.bot;
   if (kind === 'bot') {
-    const botPill = createBotIdentityPill({
+    const botPill = renderBotEntityPill({
       botId: targetId || receipt.botId || '',
-      fallbackName: targetName,
-      fallbackAvatar: receipt.avatar || null,
-      fallbackAvatarUrl: receipt.avatarUrl || '',
-      size: 28,
+      name: targetName,
+      avatar: receipt.avatar || null,
+      avatarUrl: receipt.avatarUrl || '',
+    }, {
+      // 与 friend/group/device 三类目标头像同尺寸（36px，同圆角）——四类一致。
+      size: RECEIPT_AVATAR_SIZE,
       className: 'nf-hr-bot-pill',
     });
     botMeta.append(botPill, botSubEl);
     botRow.append(botMeta);
   } else {
-    const avatarNode = renderUnifiedTargetAvatar(receipt, kind, targetName, 36);
+    const avatarNode = renderUnifiedTargetAvatar(receipt, kind, targetName, RECEIPT_AVATAR_SIZE);
     const botNameEl = document.createElement('div');
     botNameEl.className = 'nf-hr-bot-name';
     botNameEl.textContent = targetName;
@@ -159,11 +182,11 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
     botRow.append(avatarNode, botMeta);
   }
 
-  if (kind === 'bot' || kind === 'friend' || kind === 'group') {
+  if (kind === 'bot' || kind === 'friend' || kind === 'group' || kind === 'device') {
     const jumpBtn = document.createElement('button');
     jumpBtn.type = 'button';
     jumpBtn.className = 'nf-hr-jump-btn';
-    jumpBtn.textContent = kind === 'bot' ? '前往会话 →' : kind === 'group' ? '打开群聊 →' : '打开对话 →';
+    jumpBtn.textContent = kind === 'bot' ? '前往会话 →' : kind === 'group' ? '打开群聊 →' : kind === 'device' ? '打开设备 →' : '打开对话 →';
     jumpBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (kind === 'bot' && targetSessionId) {
@@ -187,6 +210,19 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
       } else if (kind === 'group' && targetId) {
         void import('./messages.js').then(({ openConversation }) => {
           openConversation?.(targetId, null);
+        }).catch(() => {});
+      } else if (kind === 'device' && targetId) {
+        // 设备卡跳转键：与好友/群跳转同款（打开设备会话/设备面板）；设备实体按 id 现查，
+        // 查不到时用回执里的最小字段构造（openDeviceChat 只需 deviceId/deviceName）。
+        void import('./components/entityAvatar.js').then(async ({ lookupEntity }) => {
+          const live = await lookupEntity('device', targetId).catch(() => null);
+          const device = live || {
+            deviceId: targetId,
+            deviceName: targetName,
+            platform: receipt.targetSubtitle || '',
+          };
+          const mod = await import('./messages.js');
+          mod.openDeviceChat?.(device);
         }).catch(() => {});
       }
       opts.onJump?.(receipt);

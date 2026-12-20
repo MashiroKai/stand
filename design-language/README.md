@@ -30,6 +30,7 @@ design-language/
     profile-card-standard.md    实体资料卡/创建卡统一设计标准（.set-card / .set-row / .set-nav / 子内页 / 危险操作卡）
     bound-temp-session-spec.md  绑定临时会话标准（入口不自建问答界面；会话元数据绑定对象 + 命名/会话头/历史/上下文/生命周期/手机；设计期标准，专门机检闸待补）
     capture-transport-spec.md   采集传输主控规范（录音 toggle 主钮三态 + 停止/取消层级 + 胶囊槽引用）
+    session-window-parity-spec.md 会话窗统一标准（非 Bot 会话窗 = Bot 会话窗组件 + 实体参数；四类实体头像/回执卡/footer 代发身份）
     dynamic-avatar-spec.md      Bot 头像 = 动态头像（必须带静态形象）标准：唯一解析器 + 12 展示面动态/静态清单
     markdown-render-spec.md     Markdown 渲染规范（用户侧/模型侧同一元素族；表格横滚可读/代码块不裁切/列表引用同尺）
   assets/design-system/
