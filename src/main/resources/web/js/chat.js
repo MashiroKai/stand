@@ -24,7 +24,7 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, markdownRenderEnvKey, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, markdownRenderEnvKey, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, renderUserTextNode, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
 import { splitStreamBlocks, STREAM_TAIL_BLOCKS } from './chat/streamBlocks.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
@@ -643,14 +643,15 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
   // 「引用块 ≤ 100% 行宽」与气泡 80% 帽的错位。仅引用无气泡（纯引用帧被
   // isRefOnlyFrame 闸拦截；此处防御性兜底）不包裹，保持整行形态零回归。
   // 多块同盒：复合盒是 flex column（chat.css），N 块按顺序纵向叠放，宽度同一支尺。
-  // 文本节点（数据）：Plain-text face with mention spans (mention-render batch)：
-  // identical single-text-node output when nothing matches — user text never enters
-  // markdown. rich-render 批（2026-11-05）：唯一放行的结构是**已闭合的图围栏**。
+  // 文本节点（数据）：#5505 补批（作者 2026-12-19 16:10「用户侧发的 Markdown 显示
+  // 不清楚，尤其是表格」）：有 markdown 语法的用户正文走共享管线并挂 .md-body；
+  // 无语法纯文本仍走旧面（提及/引用牌 + 图围栏），形态逐字不变。单点 =
+  // utils.renderUserTextNode（live 腿与两条历史恢复腿同源）。
   // 引用块摆放（复合盒）与气泡装配 = messageRow 单点（批3 2026-12-12）。
   let textNode = null;
   if (text) {
     textNode = document.createElement('div');
-    appendUserTextWithFences(textNode, text);
+    renderUserTextNode(textNode, text);
   }
 
   // Attachment faces. #491 主题三 (author 2026-10-05 12:14, 【已裁决】#1):
@@ -2521,8 +2522,9 @@ function fillOptionText(host, label, desc, wrapInSpan) {
   appendTextWithRefs(target, label);
   if (desc) {
     const d = document.createElement('div');
-    d.className = 'option-desc';
-    appendTextWithRefs(d, desc);
+    d.className = 'option-desc md-body';
+    // 选项说明 = 模型生成 markdown ⇒ 共享渲染腿（含净化 / 引用牌），与提问正文同源。
+    setHtmlTree(d, renderMarkdownWithMath(desc, true));
     target.appendChild(d);
   }
   if (wrapInSpan) host.appendChild(target);
@@ -2773,8 +2775,9 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
     visibility.register(wrapper);
 
     const q = document.createElement('div');
-    q.className = 'option-q';
-    setHtmlTree(q, item.question);
+    q.className = 'option-q md-body';
+    // 提问正文 = 模型生成（可能含 markdown）⇒ 走共享渲染腿，不再把原文当 HTML 裸塞。
+    setHtmlTree(q, renderMarkdownWithMath(item.question || '', true));
     hydrateRefsInElement(q);
     wrapper.appendChild(q);
 

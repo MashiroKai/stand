@@ -1,4 +1,4 @@
-import { setHtmlTree } from './dom.js';
+import { setHtmlTree, refreshHScroll } from './dom.js';
 import { resolveBotAvatar } from './botAvatar.js';
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import { renderUiCard } from './uicard.js';
@@ -2031,19 +2031,39 @@ export function appendTextWithMentions(parent, text) {
   if (rest) appendTextWithRefs(parent, rest);
 }
 
-// === User-message face with diagram fences (rich-render 批, 2026-11-05) ===
+// === User-message face (rich-render 批 2026-11-05 → #5505 补批 2026-12-19) ===
 //
-// 作者令 2026-11-05 08:51 第 1 条要求「至少覆盖 agent 回复与用户消息两种气泡
-// 面」。用户气泡**整体不走 markdown**（既有裁定：用户输入不得被解释成 markdown，
-// 见 appendTextWithMentions 头注），本批不推翻它——只放行**已闭合的图围栏**：
-//   · ```mermaid / ```svg 围栏 → 与共享管线同形的占位 div（同一批
-//     mermaidRenderer/svgFence 水合，不另起一套渲染）；
-//   · 围栏外的一切仍是纯文本（+ @提及 span），零 markdown 解释；
-//   · 未闭合围栏（流式中途/手误）整段按纯文本落地——内容零丢失，也不产图。
-// 落 DOM 全走 createElement/setAttribute/textContent：无 HTML 串、无注入面。
+// 用户侧气泡渲染单点。历史：2026-11-05 旧令只放行已闭合 mermaid/svg 围栏、
+// 其余逐字纯文本（「用户输入不得被解释成 markdown」）；2026-12-19 16:10 作者
+// #5505 补充令改为「用户侧发的 Markdown 必须清楚可读（尤其表格）」，审计范围
+// 覆盖 Bot / 好友 / 群聊三类会话的用户气泡 ⇒ 有 markdown 语法的用户正文走
+// 共享 `renderMarkdownWithMath`（与 agent 气泡同一套 marked+hljs+表格/代码/
+// 列表/引用/任务列表元素族；落 .md-body 由 setHtmlTree 写入），无语法纯文本
+// 继续走 `appendUserTextWithFences`（提及/引用牌 + 图围栏，形态逐字不变）。
+// 渲染器单点仍是 utils.js，不新建第二套。
 
 /**
- * 用户气泡富文本：已闭合的 mermaid/svg 围栏 → 图占位；其余逐字纯文本。
+ * 用户气泡正文（唯一入口）：有 markdown 语法 → 共享 Markdown 管线（挂 .md-body）；
+ * 否则 → 纯文本 + @提及/引用牌 + 已闭合 mermaid/svg 图围栏。
+ * @param {HTMLElement} parent
+ * @param {string} text
+ * @returns {boolean} true = 走了 markdown 渲染
+ */
+export function renderUserTextNode(parent, text) {
+  const src = String(text || '');
+  if (!src) return false;
+  if (looksLikeMarkdown(src)) {
+    parent.classList.add('md-body');
+    setHtmlTree(parent, renderMarkdownWithMath(src, false));
+    return true;
+  }
+  appendUserTextWithFences(parent, src);
+  return false;
+}
+
+/**
+ * 纯文本用户正文：已闭合的 mermaid/svg 围栏 → 图占位；其余逐字纯文本（+提及/引用牌）。
+ * 仅由 `renderUserTextNode` 在无 markdown 语法时调用（保留旧函数名以零回归）。
  * @param {HTMLElement} parent
  * @param {string} text
  */
@@ -3963,6 +3983,8 @@ document.addEventListener('click', (event) => {
     if (!cls) return;
     const on = wrap.classList.toggle(cls);
     tool.setAttribute('aria-pressed', on ? 'true' : 'false');
+    // 换行/行号切换会改变代码块溢出量：重测 ↔ 横滚徽标（#5505 补批）。
+    refreshHScroll(wrap);
     return;
   }
   const button = target && target.closest('.code-copy-btn');

@@ -16,7 +16,7 @@ import { sendWs, onMessage, onReconnect, setBgAgentStepInterceptor } from './ws.
 import { listScopedTasks, onDurableTasksChanged, refreshScopedTasks } from './delegateChainProvider.js';
 import { taskExecutionPresentation, TERMINAL_STATUSES, failureReasonOf, isRestorableRow } from './subagentRevision.js';
 import { restoreFromBackendHistory } from './persistence.js';
-import { isBgAgentId, truncateMiddle, shouldFollowBottom, initScrollFollow, statusIcon } from './utils.js';
+import { isBgAgentId, truncateMiddle, shouldFollowBottom, initScrollFollow, statusIcon, renderMarkdownWithMath } from './utils.js';
 import { nfIconHtml } from './iconButtons.js';
 import state from './state.js';
 import { key } from './branding.js';
@@ -191,6 +191,12 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   white-space: pre-wrap; word-break: break-word;
   max-height: 132px; overflow-y: auto;
 }
+/* md-render-surfaces 批（2026-12-19）：brief / 报告 / 判词理由挂 .md-body 后由共享
+   markdown 元素族承担块级排版——关掉纯文本 pre-wrap；判词理由保持单行省略（行内
+   markdown 仍渲染加粗/行内代码），不撑高摘要条。 */
+.bgagent-strip-tasktext.md-body,
+.bgagent-strip-report.md-body { white-space: normal; }
+.bgagent-strip-verdict-reason.md-body > * { display: inline; margin: 0; }
 /* 显示集中优化批（作者令 2026-12-14 23:00）：.bgagent-history-bar / .bgagent-load-more-btn
    / .bgagent-history-end / .bgagent-vspacer-* / .bgagent-md-expand-btn 五块随
    「虚拟列表 + 正文截断」整件退役——「加载更早消息」改为复用主会话那一枚
@@ -685,7 +691,8 @@ function mountDelegateStrip(nodeSessionId, modal, chatContainer, opts) {
     if (!hideTask && cleanLedgerTitle && strip.dataset.briefSource !== 'history') {
       briefLine.textContent = cleanLedgerTitle;
       briefLine.title = cleanLedgerTitle;
-      taskText.textContent = ledgerTitle;
+      taskText.classList.add('md-body');
+      setHtmlTree(taskText, renderMarkdownWithMath(ledgerTitle, true));
       taskText.title = ledgerTitle;
       taskText.hidden = false;
     }
@@ -697,10 +704,14 @@ function mountDelegateStrip(nodeSessionId, modal, chatContainer, opts) {
       const wordKey = STRIP_VERDICT_KEY[st] || '';
       const word = wordKey ? t(wordKey) : String((verdict && verdict.verdict) || '');
       verdictWord.textContent = word;
-      verdictReason.textContent = String((verdict && verdict.reason) || '');
-      verdictReason.title = String((verdict && verdict.reason) || '');
+      const reasonText = String((verdict && verdict.reason) || '');
+      // 判词理由 / 报告正文 = 判定模型与执行模型的 markdown 输出 ⇒ 共享渲染腿。
+      verdictReason.classList.add('md-body');
+      setHtmlTree(verdictReason, renderMarkdownWithMath(reasonText, true));
+      verdictReason.title = reasonText;
       verdictRow.hidden = !verdict;
-      reportText.textContent = reportDetail;
+      reportText.classList.add('md-body');
+      setHtmlTree(reportText, renderMarkdownWithMath(reportDetail, true));
       reportText.hidden = !reportDetail;
       resultSec.hidden = !verdict && !reportDetail;
       if (word) {
@@ -740,7 +751,8 @@ function fillStripTaskBody(nodeSessionId, messages) {
   // 历史正文 = 唯一权威（覆盖台账标题占位——首刷回执与 G4 单查并行，到序不定）。
   const el = strip.querySelector('.bgagent-strip-tasktext');
   if (el) {
-    el.textContent = text;
+    el.classList.add('md-body');
+    setHtmlTree(el, renderMarkdownWithMath(text, true));
     el.title = text;
     el.hidden = false;
   }

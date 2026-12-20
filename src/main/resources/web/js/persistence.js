@@ -24,7 +24,7 @@ import { sendWs } from './ws.js';
 import { midOfCarrier } from './messageIdentity.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, escapeHtml, reportFaceText, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, isNearBottom, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, reportFaceText, appendTextWithMentions, renderUserTextNode, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, isNearBottom, deviceTagHtml } from './utils.js';
 import { setHtmlTree } from './dom.js';
 import { enhanceChatMarkdownImages } from './chatMdImages.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
@@ -774,10 +774,9 @@ export function restoreFromStorage(opts = {}) {
           userTextNode.appendChild(label);
           userTextNode.appendChild(content);
         } else {
-          // Plain-text face with mention spans (mention-render batch):
-          // identical output when nothing matches; user text never enters
-          // markdown on a restore path either.
-          appendUserTextWithFences(userTextNode, userUnified.text || '');
+          // #5505 补批：用户侧 markdown 与 live 腿同源（renderUserTextNode）；
+          // 无语法纯文本仍是旧面（提及/引用牌 + 图围栏）。
+          renderUserTextNode(userTextNode, userUnified.text || '');
         }
       }
       // 行装配 = messageRow（与 live 腿同一份实现）：Ask ANSWER marker / 回合内插话标
@@ -1132,7 +1131,8 @@ export function restoreFromStorage(opts = {}) {
       qLabel.className = 'ask-label';
       qLabel.textContent = t('chat.askLabel');
       const qText = document.createElement('div');
-      qText.textContent = m.question || '';
+      qText.className = 'md-body';
+      setHtmlTree(qText, renderMarkdownWithMath(m.question || '', true));
       qBubble.appendChild(qLabel);
       qBubble.appendChild(qText);
       qRow.appendChild(qBubble);
@@ -1399,10 +1399,9 @@ function buildHistoryRowInner(m, i, ctx) {
           markSkip(); // skip the system message on next iteration
         } else {
           const t = document.createElement('div');
-          // Plain-text face with mention spans (mention-render batch):
-          // identical output when nothing matches; user text never enters
-          // markdown on a restore path either.
-          appendUserTextWithFences(t, userUnified.text || '');
+          // #5505 补批：用户侧 markdown 与 live 腿同源（renderUserTextNode）；
+          // 无语法纯文本仍是旧面（提及/引用牌 + 图围栏）。
+          renderUserTextNode(t, userUnified.text || '');
           bubble.appendChild(t);
         }
         (composite || row).appendChild(bubble);
@@ -1775,7 +1774,8 @@ function buildHistoryRowInner(m, i, ctx) {
       qLabel.className = 'ask-label';
       qLabel.textContent = t('chat.askLabel');
       const qText = document.createElement('div');
-      qText.textContent = m.question || '';
+      qText.className = 'md-body';
+      setHtmlTree(qText, renderMarkdownWithMath(m.question || '', true));
       qBubble.appendChild(qLabel);
       qBubble.appendChild(qText);
       qRow.appendChild(qBubble);

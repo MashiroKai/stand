@@ -23,6 +23,8 @@
 import { t } from '../i18n.js';
 import { authHeaders } from '../flowHelpers.js';
 import { formatFooterTime } from '../timeFormat.js';
+import { renderMarkdownWithMath } from '../utils.js';
+import { setHtmlTree } from '../dom.js';
 
 // ── 语法面 ──────────────────────────────────────────────────────────────────
 
@@ -278,7 +280,9 @@ function renderBody(data, name) {
       briefBody.textContent = '';
     } else {
       briefBody.hidden = false;
-      briefBody.textContent = clampedText;
+      // 任务书 = 模型/委托派发的 markdown 源文本 ⇒ 共享 markdown 渲染腿（含净化）。
+      briefBody.classList.add('md-body');
+      setHtmlTree(briefBody, renderMarkdownWithMath(clampedText, true));
       briefBody.classList.toggle('clamped', long);
     }
   }
@@ -297,8 +301,8 @@ function renderBody(data, name) {
       label.className = 'delegate-ref-result-label';
       label.textContent = t('chat.delegateRefLastResult');
       const val = document.createElement('div');
-      val.className = 'delegate-ref-result-text';
-      val.textContent = summary;
+      val.className = 'delegate-ref-result-text md-body';
+      setHtmlTree(val, renderMarkdownWithMath(summary, true));
       resultEl.textContent = '';
       resultEl.append(label, val);
     }
@@ -355,7 +359,11 @@ export function renderDigest(digest) {
     return;
   }
   if (title) title.textContent = String((digest && digest.title) || '');
-  if (summary) summary.textContent = String((digest && digest.summary) || '');
+  if (summary) {
+    // 小模型生成的委托摘要 = model markdown ⇒ 共享 markdown 渲染腿。
+    summary.classList.add('md-body');
+    setHtmlTree(summary, renderMarkdownWithMath(String((digest && digest.summary) || ''), true));
+  }
   if (note) {
     const msg = state === 'failed'
       ? t('chat.delegateRefDigestFailed')
@@ -486,7 +494,8 @@ export function openDelegateRefCard(chip, rawToken) {
     const b = popEl && popEl.querySelector('.delegate-ref-pop-brief');
     if (!b) return;
     const expand = b.classList.contains('clamped');
-    b.textContent = expand ? popFullBrief : clampBriefText(popFullBrief);
+    b.classList.add('md-body');
+    setHtmlTree(b, renderMarkdownWithMath(expand ? popFullBrief : clampBriefText(popFullBrief), true));
     b.classList.toggle('clamped', !expand);
     toggle.textContent = expand ? t('chat.delegateRefCollapse') : t('chat.delegateRefExpand');
     toggle.setAttribute('aria-expanded', expand ? 'true' : 'false');

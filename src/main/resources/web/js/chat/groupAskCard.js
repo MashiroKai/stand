@@ -24,6 +24,8 @@
 
 import { t } from '../i18n.js';
 import { createAvatarElement } from '../avatarRender.js';
+import { renderMarkdownWithMath } from '../utils.js';
+import { setHtmlTree } from '../dom.js';
 
 /** kind='ask' 行 body 解析（唯一入口）。畸形 / 缺 requestId / 无有效题 ⇒ null
  *  （调用方退回普通文本行 —— 降级不丢行）。 */
@@ -195,8 +197,9 @@ function buildGroupAskQuestion(q, answered, identityOf, onAnswer, opts = {}) {
   wrap.className = 'fm-group-ask-q';
   wrap.dataset.questionId = q.id;
   const head = document.createElement('div');
-  head.className = 'option-q';
-  head.textContent = q.question;
+  head.className = 'option-q md-body';
+  // 问题正文 = 模型/发送方 markdown 源 ⇒ 共享渲染腿（与主会话提问卡同源）。
+  setHtmlTree(head, renderMarkdownWithMath(q.question || '', true));
   wrap.appendChild(head);
 
   if (answered) {

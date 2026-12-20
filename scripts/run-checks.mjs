@@ -84,6 +84,20 @@ export const CHECKS = [
     argv: [process.execPath, 'tests/appearance-baseline/panel.mjs', 'compare', 'all'] },
   { name: 'ask-option-highlight', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/ask-option-highlight.spec.mjs'] },
+  // md-render-surfaces 批（作者令 2026-12-19 14:36「用户可见范围内的文字都应该渲染md，
+  // 我看现在解释弹窗还是原md」）：解释弹窗（主会话选区解释 / Canvas 划词解释共用
+  // documentTermCard）标题/列表/表格/代码块/行内代码/粗体 DOM 断言 + 本批改到的每个
+  // 模型/markdown 源面各一条断言（词条卡 / 词条详情 / 委托卡 / 消息引用牌 / 提问卡 /
+  // 群提问卡 / 后台摘要条 / legacy ask 历史行）。真实前端模块 + 真 marked 管线。
+  { name: 'md-render-surfaces', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/md-render-surfaces.spec.mjs'] },
+  // #5505 补批（作者 2026-12-19 16:10「用户侧发的 Markdown 显示不清楚，特别是表格」）：
+  // 用户侧气泡（Bot 会话 / 好友 / 群聊 × 本人 / 对方 / 群成员 / 引用块）× 390/1440 ×
+  // 亮/暗的 Markdown 渲染断言：表格容器横向滚动 + ↔ 可滚提示 + 单元格 min-width/nowrap
+  // + 表头/边框/斑马纹层级、代码块 pre 横滚不裁切 + 工具条不被挤出、列表/任务列表/引用/
+  // 行内代码间距与 AI 气泡一致、用户实时发送走同一 md 管线。真实前端模块 + 真 marked。
+  { name: 'md-user-markdown', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/md-user-markdown.spec.mjs'] },
   // Ask 会话横轴锁定（作者令 2026-12-12「我们的 ask 会话也要做这种横向滚动的限制…
   // 要完全锁定横向滚动」）：与主会话 main-chat-overflow-matrix 同族判据的 Ask 面腿。
   // 需真 Chromium（触屏横拖/滚轮横滑 + 真实布局读数）⇒ frontend 闸，不随 static 跑。

@@ -1417,32 +1417,20 @@ button.fm-req-decline:focus-visible {
   pointer-events: none;
 }
 
-/* 统一批 2026-12-14：h1-h3 / blockquote / hr / 行内 code / pre / code-block-wrap /
-   table 族收敛进 chat.css `.fm-msg-bubble` 变体（与 bot 气泡同一份规则），此处零副本；
-   保留的覆写只有适配层语义：正文字阶下限（Apple HIG 13px 档，bot 面是 hint 档）、
-   右缘模糊淡出、代码复制钮热区、KaTeX/mermaid 超宽横滚。 */
-.fm-msg-md code { font-size: var(--ds-fs-body); word-break: break-all; }
-.fm-msg-md pre {
-  font-size: var(--ds-fs-body);
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
-}
-.fm-msg-md pre code { font-size: var(--ds-fs-body); }
+/* 统一批 2026-12-14 + #5505 补批 2026-12-19：h1-h3 / blockquote / hr / 行内 code /
+   pre / code-block-wrap / table 族全部收敛进 chat.css `.fm-msg-bubble` 变体（与 bot
+   气泡同一份规则），此处零副本。#5505 补批删除了三处与 bot 面漂移的覆盖：
+   · 行内 code / pre / 表格的独立字阶（表格改为与正文同字号同行高；code 与 bot 同档）；
+   · pre 与 `.md-table-wrap` 的右缘 mask（18px 模糊淡出会被读成「内容被裁切」——
+     改为容器内横滚 + dom.js `nf-has-xscroll` 触发的 ↔ 徽标提示）；
+   · code 的 `word-break: break-all`（横滚容器内长行按原样滚动，不强制断词）。
+   保留的覆写只有适配层语义：代码复制钮热区、KaTeX/mermaid 超宽横滚。 */
 /* 复制按钮热区 ≥44×44（Apple HIG）：本体保持既有小钮视觉，::before 外扩命中盒。
    （hover:none 常显档 = chat.css `.code-copy-btn` 全局既有规则，此处不再复写。） */
 .fm-msg-md .code-copy-btn::before {
   content: '';
   position: absolute;
   inset: -12px -6px;
-}
-
-/* 表格：小屏横向滚动（作者令「不许挤成一团」）+ 右缘模糊淡出由 chat.css 既有
-   `.md-table-wrap` 几何承担（th/td 圆角/描边/换行档 = `.fm-msg-bubble th/td` 单点）；
-   本处只留字阶下限与淡出覆写。 */
-.fm-msg-md table { font-size: var(--ds-fs-body); }
-.fm-msg-md .md-table-wrap {
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
 }
 
 /* mermaid 占位：超宽同样横向滚动而不是撑破气泡。数学（KaTeX）块与 Canvas /
