@@ -456,6 +456,10 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
           columnNames("roster_group_bots").contains("state"),
           "roster_group_bots table must exist with state column"
         )
+        assert(
+          columnNames("bot_group_context_cursor").contains("last_message_id"),
+          "bot_group_context_cursor table must exist with cursor column (schema 5 additive)"
+        )
         val rs = st.executeQuery("SELECT conversation_id, message_id, body FROM messages ORDER BY message_id")
         try
           assert(rs.next())
@@ -467,12 +471,13 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
         val ver = st.executeQuery("SELECT value FROM meta WHERE key='schema_version'")
         try
           assert(ver.next())
-          assertEquals(ver.getString(1), "4")
+          // 当前版本钉 = SocialHistoryStore.SchemaVersion（群 Bot 上下文游标批升 5）
+          assertEquals(ver.getString(1), "5")
         finally ver.close()
         st.close()
       finally check.close()
 
-      // 第二次打开（幂等）：无报错、行数不变、版本仍 4
+      // 第二次打开（幂等）：无报错、行数不变、版本仍 5
       assert(store.markGlobalHarvestDone().unsafeRunSync().isRight)
       val check2 = DriverManager.getConnection("jdbc:sqlite:" + db.toString)
       try
@@ -481,7 +486,7 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
         try assertEquals(cnt.getLong(1), 1L)
         finally cnt.close()
         val ver = st.executeQuery("SELECT value FROM meta WHERE key='schema_version'")
-        try assertEquals(ver.getString(1), "4")
+        try assertEquals(ver.getString(1), "5")
         finally ver.close()
         st.close()
       finally check2.close()

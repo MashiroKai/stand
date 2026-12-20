@@ -2613,7 +2613,21 @@ object GatewayMain extends IOApp:
                                                         // 非法/越界回落 10 —— 配置解析全在 GroupBotConfig）。
                                                         contextN = nebflow.shared.GroupBotConfig
                                                           .load(config.groupBot)
-                                                          .contextN
+                                                          .contextN,
+                                                        // 群成员名册缝（群 Bot 会话缺陷修复批 2026-12-20）：
+                                                        // 上下文人名 fetch-on-miss 的取数腿。与 friendService
+                                                        // 同一 live 客户端读（`tsDiscovery.currentClient`，
+                                                        // 登出/重连一拍内生效）；失败/未登录 ⇒ 空名册，
+                                                        // 触发路径就地回退本地缓存 → senderId。
+                                                        memberNames = convId =>
+                                                          tsDiscovery.currentClient.flatMap {
+                                                            case None => IO.pure(Nil)
+                                                            case Some(client) =>
+                                                              client.listGroupMembers(convId).map {
+                                                                case Right(page) => page.members
+                                                                case Left(_) => Nil
+                                                              }
+                                                          }
                                                       )
                                                     // 群聊 Bot 批4 项5（入群链路收口，GBP-SCN-031）：本地激活状态
                                                     // 持久化（<dataRoot>/group-bot-activate.json，读失败折空 + WARN，

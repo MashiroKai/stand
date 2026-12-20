@@ -565,6 +565,26 @@ function markSessionUnread(sessionId) {
   window.dispatchEvent(new CustomEvent(EVENTS.SESSION_UNREAD, { detail: { sessionId } }));
 }
 
+// ── 群 Bot 未读去重（作者令 2026-12-20 项1）────────────────────────────────
+// 群桥注入（`bridgeUser` 帧 `origin === 'neblink-group'`，WebSocketRoutes 加性键）
+// 触发的 turn：其未读只落在群会话（群会话 unreadCount + 群里可见），原 Bot 会话
+// **不再**置未读/挂 Bot 角标（img IMG_2760/2761 验收「原会话不多出计数」）。痕迹 =
+// per-session 置位集，`bridgeUser` 到达时置位、四个 turn 终态（done/error/timeout/
+// maxTokens）各取用一次（take = get-and-delete，防跨 turn 残留误抑）。
+function markGroupBridgeTurn(sessionId) {
+  if (!sessionId) return;
+  if (!state.groupBridgeTurnSids) state.groupBridgeTurnSids = new Set();
+  state.groupBridgeTurnSids.add(sessionId);
+}
+
+/** 取用并清除该会话的群桥 turn 标记（真值 = 本 turn 由群桥注入触发）。 */
+function takeGroupBridgeTurn(sessionId) {
+  if (!sessionId || !state.groupBridgeTurnSids) return false;
+  const had = state.groupBridgeTurnSids.has(sessionId);
+  state.groupBridgeTurnSids.delete(sessionId);
+  return had;
+}
+
 // ── 「未读 = 只计真消息」判据（2026-09-16 msunread 批）──────────────────────
 // 口径（作者 2026-09-12「未读 / 新消息计数口径」，出处
 // `~/.nebflow/docs/Nebflow/20260912_204831_unread-count-spec.md` §4 行 10）：
@@ -1816,9 +1836,13 @@ onMessage('done', (msg, view) => {
     // 未读门（2026-09-16 msunread）：**只计真消息** ⇒ 纯工具 turn（thinking +
     // 工具、没有正文，也不含真实用户消息，本 turn 不产出任何被 countsAsRealMessage
     // 接受的行）不置未读。r2：加性并入「真人消息腿」（见 takeRealUserTurn / input.js）。
-    markSessionUnread(msg.sessionId);
-    if (isBotOrTempSessionId(msg.sessionId) && !isBotSessionFocused(msg.sessionId)) {
-      incrementBotUnread(msg.sessionId, { count: Math.max(1, turnRows), preview: nonViewPreview });
+    // 群 Bot 未读去重（2026-12-20）：群桥注入触发的 turn 不置会话未读/不挂 Bot 角标
+    // —— 未读只落在群会话（群消息本身已按普通群消息计数）。
+    if (!takeGroupBridgeTurn(msg.sessionId)) {
+      markSessionUnread(msg.sessionId);
+      if (isBotOrTempSessionId(msg.sessionId) && !isBotSessionFocused(msg.sessionId)) {
+        incrementBotUnread(msg.sessionId, { count: Math.max(1, turnRows), preview: nonViewPreview });
+      }
     }
   }
   // Queue drainage handled by clearBusyFor above — no duplicate call here.
@@ -1922,8 +1946,9 @@ onMessage('error', (msg, view) => {
     saveMsg({type: 'error', text: msg.message}, msg.sessionId);
     // 未读门（2026-09-16 msunread）在本支**不适用**：失败终态行 = `.row.error`
     // （chat.js:1407），countsAsRealMessage 计入 ⇒ 本 turn 有真消息。
+    // 群 Bot 未读去重（2026-12-20）：群桥注入触发的 turn 同样不置未读（终态四腿同律）。
     takeRealUserTurn(msg.sessionId); // 真人消息腿终态清理（取用即清；返回值不参与判定）
-    markSessionUnread(msg.sessionId);
+    if (!takeGroupBridgeTurn(msg.sessionId)) markSessionUnread(msg.sessionId);
   }
 });
 
@@ -2063,8 +2088,9 @@ onMessage('timeout', (msg, view) => {
   } else {
     // 未读门（2026-09-16 msunread）不适用：超时终态行 = `.row.error`
     // （renderTimeoutNotice，chat.js:1421）⇒ 被 countsAsRealMessage 计入。
+    // 群 Bot 未读去重（2026-12-20）：群桥注入触发的 turn 同样不置未读（终态四腿同律）。
     takeRealUserTurn(msg.sessionId); // 真人消息腿终态清理（取用即清；返回值不参与判定）
-    markSessionUnread(msg.sessionId);
+    if (!takeGroupBridgeTurn(msg.sessionId)) markSessionUnread(msg.sessionId);
   }
 });
 
@@ -2101,8 +2127,9 @@ onMessage('maxTokens', (msg, view) => {
   } else {
     // 未读门（2026-09-16 msunread）不适用：截断终态行 = `.row.error`
     // （renderError，chat.js:1407）⇒ 被 countsAsRealMessage 计入。
+    // 群 Bot 未读去重（2026-12-20）：群桥注入触发的 turn 同样不置未读（终态四腿同律）。
     takeRealUserTurn(msg.sessionId); // 真人消息腿终态清理（取用即清；返回值不参与判定）
-    markSessionUnread(msg.sessionId);
+    if (!takeGroupBridgeTurn(msg.sessionId)) markSessionUnread(msg.sessionId);
   }
 });
 
@@ -4460,6 +4487,10 @@ onMessage('bridgeUser', (msg, view) => {
   const sid = msg.sessionId;
   if (!sid) return;
   state.turnExpecting[sid] = true;
+  // 群 Bot 未读去重（2026-12-20）：群桥注入（引擎在 bridgeUser 帧加性携带
+  // `origin: "neblink-group"`，旧后端缺键 ⇒ 键缺席）触发的 turn 不置原会话未读
+  // —— 未读只落在群会话。置位后由四个 turn 终态取用（takeGroupBridgeTurn）。
+  if (msg.origin === 'neblink-group') markGroupBridgeTurn(sid);
   saveMsg({type: 'user', text: msg.text, attachments: Array.isArray(msg.attachments) ? msg.attachments : []}, sid);
   if (sid === state.activeSessionId) {
     renderUserBubble(msg.text, Array.isArray(msg.attachments) ? msg.attachments : []);

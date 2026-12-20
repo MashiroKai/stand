@@ -964,6 +964,24 @@ class NeblinkClient(
     withSessionJson[MyGroupBotsPage]("GET", "/api/my-group-bots", "", allowSelfHeal = false)
 
   /**
+   * 群成员名册（群 Bot 上下文人名缓存批，2026-12-20）：`GET /api/groups/{gid}/members`
+   * 的客户端读取面 —— 群 Bot 上下文块的**显示名真源**（网关同路由代理已存在
+   * `SocialRoutes.scala:1425`；本方法给**引擎侧**消费）。旧服务端无该路由 /
+   * 非成员 403 ⇒ `Left`，调用方静默降级（上下文人名回退本地缓存 → senderId）。
+   *
+   * 🔴 `allowSelfHeal = false`（与 [[myGroupBots]] 同律）：调用方 = 注入触发路径，
+   * 鉴权类失败必须就地降级，禁在触发路径里静默重登（同设备一活会话策略下会
+   * kick 旧会话并拆 relay 隧道）。
+   */
+  def listGroupMembers(groupId: String): IO[Either[String, GroupMembersPage]] =
+    withSessionJson[GroupMembersPage](
+      "GET",
+      s"/api/groups/$groupId/members",
+      "",
+      allowSelfHeal = false
+    )
+
+  /**
    * 群聊 Bot 批4 项5（入群链路收口，GBP-SCN-031）：`POST /api/groups/{gid}/bots/{owner}/{botId}/activate`
    * —— 创建者本人在本机完成本地绑定后的激活调用（服务端仅在 `approved` 时成功并翻转
    * `active`、写 `bot_activated` 事件，此后才对群成员可见）。
