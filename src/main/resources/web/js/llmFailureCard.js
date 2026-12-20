@@ -58,7 +58,8 @@ export function llmFailureKey(layer, modelRef, decisionLeg) {
 
 /**
  * 纯视图模型：把 llmFailure 组快照帧映射为卡片展示字段（无 DOM）。
- * @param {{layer?: string, modelRef?: string, noAttempt?: boolean, agents?: string[], summary?: string, rawError?: string, error?: string, detail?: string, failureClass?: string, windowDesc?: string, httpStatus?: number|string, statusCode?: number|string, status?: number|string, sessionId?: string, runId?: string, timestamp?: number|string, time?: number|string, ts?: number|string, createdAt?: number|string}} msg
+ * @param {{layer?: string, modelRef?: string, noAttempt?: boolean, agents?: string[], summary?: string, rawError?: string, error?: string, detail?: string, failureClass?: string, windowDesc?: string, httpStatus?: number|string, statusCode?: number|string, status?: number|string, sessionId?: string, runId?: string, timestamp?: number|string, time?: number|string, ts?: number|string, createdAt?: number|string,
+ *   decisionLeg?: string, decisionLegLabel?: string, reasonKind?: string, reasonLabel?: string, elapsedMs?: number|string, occurrences?: number|string, roundKey?: string, contextKey?: string}} msg
  */
 export function buildLlmFailureModel(msg) {
   const decisionLeg = String((msg && msg.decisionLeg) || '');
@@ -287,7 +288,8 @@ function iconEl(name, cls) {
  *   copyText?: (text: string) => Promise<boolean | void> | boolean | void,
  *   showToast?: (message: string, type?: string) => void,
  *   getWindows?: (provider: string) => Array<{from:string, to:string, days?:number[]}>,
- *   saveWindows?: (provider: string, windows: Array<{from:string, to:string, days?:number[]}>) => Promise<boolean>}} deps
+ *   saveWindows?: (provider: string, windows: Array<{from:string, to:string, days?:number[]}>) => Promise<boolean>,
+ *   retryLeg?: (msg: object) => void, ackLeg?: (msg: object) => void}} deps
  * @returns {HTMLElement}
  */
 export function renderLlmFailureCard(msg, deps) {

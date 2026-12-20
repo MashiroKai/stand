@@ -3,7 +3,7 @@ import { setHtmlTree } from './dom.js';
 import { appendTextWithRefs } from './utils.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
-import { resolveBotDisplayName } from './components/botIdentityPill.js';
+import { createBotIdentityPill, resolveBotDisplayName } from './components/botIdentityPill.js';
 import { renderEntityAvatar, hydrateEntityAvatar, renderBotEntityPill } from './components/entityAvatar.js';
 
 function notifyToast(message, type = 'error') {
