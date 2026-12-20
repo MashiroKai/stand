@@ -1,3 +1,31 @@
+# Worktree Manifest — 合入列车 20261220c：十支成员批量并入 feat/base（#4706 续派）
+
+（本节为本批记录；下节起为更早批次记录。）
+
+- Branch: `merge/train-20261220-c`（worktree `.stand/worktrees/merge-train-20261220c`，起点 `feat/base` @ `284fa74a6`；CAS 合入 `feat/base`，未 push、未 tag、未改 VERSION、未碰 :6138 与 sidecar）
+- Task: 台账 #4706 续派——上一趟列车（CAS 验收 `284fa74a6`）之后调度方令「接着编下一趟（20261220c）」，10 支 waiting-merge 成员（落后基线 195–197 提交）按序并入。
+- 成员与结论（10/10 合入、0 剔除，列车提交序）：
+  1. #5511 `4ca694c50`（42 文件）合入 `4d1ad2249` + 适配 `5b2d39579`：调度令前提「#5502 entityAvatar.js 已入 base」不成立（d1dcd02ad 属未排队的 #4762），按实况适配 #5512 柔影分档；botAvatar.js 移植 petShadowTier()+三件套 buildPetEl；shouldAnimate auto≥24 走三件套；资料卡环 mode:'static'+keepImgFallback；botMode.js 并集；petAvatar.js 删除；state.js 删 renderBotAvatarNode 桥。验证：check-bot-avatar-source 0 违规、bot-avatar-resolve 34/34、pet-avatar-h1-shadow 269/269；pet-avatar-cache.spec 被 #5511 有意删除（缓存语义由 resolve spec B1 覆盖）。
+  2. #4716 `928ae4af4` 零冲突；search-query-unified-b2 exit0 + chat-search-unified-b2 全过。
+  3. #5491 `413788675` 合入 `8b8735ea9`：GatewayMain 177 行 boot 序列冲突=取 base 重构序 + theirs 真实增量 7 行（RemoteBotDeliver.initialize 插回 identity-sync 缝前）；RemoteBotDeliverSpec 21/21。
+  4. #5531 `7f9eb10e0` 零冲突；UsageMeteringCompletenessSpec 等 27 过 1 skip + usage-metering-completeness.spec ALL PASS。
+  5. #5533 `91f2f182d` 合入 `7eedd7ee6`：ExternalOutputStore.scala 并集（theirs tracker 字段 + base status 词表含 partial）；WikiGraphPerfBudgetSpec 2/2 + check-perf-redlines GREEN。
+  6. #5454 `1bbf45d55` 合入 `cd7efe769`：noclip ledger 整文件冲突=取 ours(395) + 按其对自身 fork 真实增量只加 2 条（theirs 陈旧 bulk 收缩项不卷回，首次误并 130 条已回滚重做）；forwardPicker EVENTS import 取 ours；冒出 2 条成员批省略号 → 台账 P3 记 owner。验证：forward-mode-rework 74/74、forward-picker 82/82、forward-picker.test exit0。
+  7. #5505 `f186e1eef` 合入 `f3a399d69`：chat.css 整文件冲突=规则级三方并集（union-chatcss.py：ours 1085 规则 + theirs 44 个 base 缺席选择器按文件序追加 + 6 处同选择器分歧全取 ours）；README 索引并集；utils.js import 并集。验证：md-user-markdown exit0、md-render-surface-agent-prompt PASS（顺手修其 win32 路径 bug：web+'/'→web+sep，该 spec 在 Windows 恒 404 从未通过）；md-render-surface-ask/report 本机不可跑（capture.mjs 硬编码作者 mac 路径，样本工件在仓库外）→ 作者裁定项。
+  8. #5524 `d21d28ca0` 零冲突；temp-draft-list-state.spec 45/45。
+  9. #5556 `5ddc36f46` 合入 `92bb0c647`：sessionHistoryCache=theirs 账户感知架构 + base pickHistoryMeta 移植；main.js 落账派发=theirs classifyHistoryFrameForCache（base 全部守卫的超集）。两次抓漏：main.js:2796 残留 >>>>>>> 标记（已删+全树扫）；perf spec fixture 补 requestId 回显（base #4962 追踪协议要求，their 宽 matcher 未暴露）。验证：session-open-instant.test exit0 + perf-uncached-session-open-speed 4/4（cold 449ms / prefetch 89ms / IDB 76ms / 零泄漏）。
+  10. #5484 `cc939e99b`（57 文件）合入 `11e8c0bb0`：convSwipeActions.css modify/delete=取删（令牌化重构为 swipeActions.css，index.html 已切）+ base no-clip reland 修正移植进 swipeActions.css:91-96；recordingMobile.js 两 hunk 取 ours（作者 2026-12-19 10:48 裁定②统一转发按钮 g2-fab/ui-fab-primary + forwardIcon 单源）；mobile-chrome-spec.md 49/51 行取 ours、50 行取 theirs（改版 B 批，stand-fab--bc 居中主钮+行左滑三钮+长按原位菜单经代码核真）。验证：recording-panel-ui 84 PASS、recording-panel-core 13/13、mobile-conv-row-tap-vs-swipe 4/4、secrets-banner 12/12。
+- 静态门修（f3874083c，全部门复扫 14/14 GREEN）：
+  - design-tokens 六红裁决：friends.css ds-dead-var×2（base 583687ec9 未定义令牌名）换活令牌 --ds-radius-xl（12px 同值零渲染变化）+ 死内链简化；--update-baseline 三项上调（botMode fsSmall 8→9=#5454 委办用量副行 10px；chat.css color 303→326=#5505 md 渲染面规则并集；usage.css color 15→16=#5531 sapphire alpha 变体）+ botAvatarMark.js 新面调色板 {color:35} 入册（botPixelAvatar.js color:22 同判例）；其余全为收紧。
+  - component-contract：swipeActions.js 2 处 R5 裸 innerHTML 改走 setHtmlTree；messageSelect.js R3 事件字面量经 events.js BOTTOM_FLOAT_CHANGED 单源化（#5454 遗留）。
+  - js-types：botAvatar.js buildIdentityMarkEl 补 alt 签名（适配期手误）；botIdentityPill.js opts 类型注解；delegateCard.js typedef 补 usageTracker/lastRoundUsage（#5531 批）；42 errors（基线 343，改善 301）。
+  - noclip-floating：+8 P3（#5484 手势批）-1 stale（mobileLayer.css nf-anchor-menu 已消失）；395+2+8-1=406。
+  - sidebar-top：.explorer-header .dev-chip 行号重钉 939→951（#5454/#5505 改 split.css 位移，gap:3px 逐字未动）。
+- 已知先在红（非本趟引入，作者裁定项）：fwdguard-refonly-gate.spec 4 败（经 bisect 在 base 284fa74a6 同红）；tests/composer-radius-concentric.spec.mjs 带历史合并入库的冲突标记死文件；md-render-surface-ask/report 依赖作者机工件。
+- evidence: `.stand/tmp/merge-train-20261220c/evidence/`（union-chatcss.py、fullgate-sbt-test.log 等）。
+
+---
+
 # Worktree Manifest — 合入列车 20261220b：十二支成员批量并入 feat/base（#4706 续派）
 
 （本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）
