@@ -1,3 +1,16 @@
+# Worktree Manifest — 合入列车 20261220d：两支传输/附件成员并入 feat/base（#4706 续派）
+
+- Branch: `merge/train-20261220-d`（worktree `.stand/worktrees/merge-train-20261220d`，起点 `feat/base` @ `3c3ad4e36`；CAS 合入 `feat/base`，未 push、未 tag、未改 VERSION、未碰 :6138 与 sidecar）
+- 成员与结论（2/2 合入、0 剔除）：
+  1. #5663 `b8e28ffc7` 零冲突合入 `18d7aa6f1`：DeviceXferService 实测速率自适应分块 + xferDispatch 双腿速率死线（P2P=`p2pDeadline(chunk,rate)`、relay=`relayDeadline(chunk,rate)`，修 relay 10s 硬默认对 4MiB 块确定性超时）；RemoteExecutor 联络面无交叠。定向验证：DeviceXferRateSpec（新 310 行）/DeviceXferServiceSpec/DeviceFileTransferToolSpec/DeviceFileTransferAutoBackgroundSpec **50/50 绿**。
+  2. #5667 `94a102a26`+`391567ddd` 零冲突合入 `69835487b`：PointerPickup 落盘点回填 pointer 注记（字节 TTL 清扫后按桶问回 (device,path) 重取，best-effort WARN）+ NfFilePolicy pickup-expired 如实语义 + 缺失副本从设备重取；RemoteExecutor 与 #5663 分处不同区域 git 自动并集（transferGetScopedChunked `.map`→`.flatMap`+`PointerPickup.note`）。定向验证：PointerPickupSpec+NfFilePickupRefetchSpec **15/15**、NfFileRoutesSpec+NfFileLegacyRootSpec+NfObjRoutesSpec **46/46**、node --test nf-pickup-expired-reason+md-image-candidates **双 PASS**。
+- 全量门：sbt test 串行 59m15s——**Total 13702 / Failed 0 / Passed 13548 / Skipped 154 / Ignored 16，全绿**（log: evidence/fullgate-sbt-test.log）。
+- 静态门 14/14 GREEN（npm ci 后 js-types 41 errors，基线 343，改善 302）。
+- 前端腿（#5667 触碰面 mdImagePass/popArtifacts/locales）：nf-pickup-expired-reason + md-image-candidates PASS；pop-artifacts.spec 三败（P2c/U4/U6）经同口径 bisect **基线 3c3ad4e36 同红 = 先在既有红非本趟引入**（U6 同口径 A/B Received 均 3；U4 Infinity 两侧同；P2c 环境抖动）——该 spec 其余 16+ 用例全绿（evidence/popart-adjudication.md）。
+- evidence: `.stand/tmp/merge-train-20261220d/evidence/`。
+
+---
+
 # Worktree Manifest — nf-ticket pickup 重取批：缺失副本从设备重取 + pickup-expired 如实语义（#5667）
 
 （本节为本批记录；下节起为更早批次记录。）
