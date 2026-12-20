@@ -177,19 +177,30 @@ export async function fetchRemotePointerBlob(device, path, signal) {
   return { blob, url: URL.createObjectURL(blob), etag: response.headers.get('ETag') || '' };
 }
 
+/** 服务端 reason → 状态码（失败占位据此说人话）。
+ *  `pickup-expired`（nf-ticket refetch 批 2026-12-20，台账 #5667）= 引擎侧文件的
+ *  本地 pickup 副本被 7 天 TTL 清扫且设备重取未成功——归 404 族（资源当前不可读），
+ *  但文案单列（见 [[mdImageFailReason]]），不说成「文件不存在」。 */
 export function reasonStatus(reason) {
   const r = String(reason || '');
-  if (r === 'not-found' || r === 'missing') return 404;
+  if (r === 'not-found' || r === 'missing' || r === 'pickup-expired') return 404;
   if (r.startsWith('credential') || r === 'denied') return 403;
   if (r === 'extension-not-allowed') return 415;
   return 0;
 }
 
 /** 失败占位的**原因文案**：HTTP 状态码 → 作者能据以行动的一句话。
+ *  `detail` = 服务端判决 reason 原文（铸票面当场判决 / onerror 探针回填都有）：
+ *  `pickup-expired`（nf-ticket refetch 批 2026-12-20，台账 #5667）单列如实文案——
+ *  「本地副本已过期清理、设备重取未成功 + 可行动的下一步」，不落 404 的
+ *  「文件不存在」档（指针还在设备上，只是本地副本被 TTL 清扫了）。
  *  @param {number} status @param {string} [detail] */
 export function mdImageFailReason(status, detail) {
   const s = Number(status) || 0;
-  if (s === 404 || s === 410) return t('canvas.imgFailMissing', { status: String(s) });
+  if (s === 404 || s === 410) {
+    if (String(detail || '').trim() === 'pickup-expired') return t('canvas.imgFailPickupExpired');
+    return t('canvas.imgFailMissing', { status: String(s) });
+  }
   // 401 / 403 **分叉**（作者裁 2026-11-19「区分」）：401 = 请求根本没带票（真因 =
   // 没有凭据：铸票面没给票 / 退避窗内无票 / URL 形状问题），403 = 带了票但票被判据
   // 拒绝（`X-Nf-Reason`：invalid-ticket / expired / path-mismatch / credential-*）。

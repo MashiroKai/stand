@@ -2636,6 +2636,13 @@ export default {
   // document context (selection Ask has no asked file) — explicit placeholder
   // instead of a guaranteed-404 page-relative request.
   'canvas.imgFailNoDoc': 'This answer has no document context; relative-path images cannot be resolved',
+  // nf-ticket refetch batch (2026-12-20, ledger #5667): an engine-side file's
+  // local pickup copy was TTL-swept and the device re-fetch did not succeed —
+  // truthful semantics ("expired, needs re-fetch"), not "file missing" / upload
+  // failure; retrying once the device is back online re-fetches via the pointer
+  // note (endpoint refetch leg).
+  'canvas.imgFailPickupExpired': 'Local copy expired and was swept; re-fetch from the source device did not succeed — retry once the device is online, or re-pick the file in the file browser',
+  'chat.popMediaPickupExpired': 'Local copy expired and was swept; device re-fetch did not succeed — retry once the device is online, or re-pick the file in the file browser',
   'canvas.closeTab': 'Close tab',
   'chat.popFav.add': 'Favorite',
   'chat.popFav.remove': 'Unfavorite',

@@ -62,6 +62,34 @@ class DeviceXferService(
   private val ledger = new DeviceXferService.XferLedger(ledgerPath)
   private[tools] val flights = new DeviceXferService.FlightRegistry
 
+  // 每对端实测速率记忆（bytes/sec；EWMA；实例态——spec 各建实例即天然隔离）。
+  private val peerRates = new java.util.concurrent.ConcurrentHashMap[String, java.util.concurrent.atomic.AtomicLong]
+
+  /** 该对端的当前实测速率（无读数 = [[DeviceXferService.XferRate.InitialRateBytesPerSec]]）。 */
+  private[tools] def peerRate(deviceId: String): Long =
+    Option(peerRates.get(deviceId)).map(_.get()).getOrElse(DeviceXferService.XferRate.InitialRateBytesPerSec)
+
+  /** 一块成功回执后的速率采样入账（纯 IO——失败块不采样，见调用点）。 */
+  private def noteRate(deviceId: String, sampleBytes: Long, elapsedMs: Long): Unit =
+    DeviceXferService.XferRate.sampleRate(DeviceXferService.XferRate.Sample(sampleBytes, elapsedMs)).foreach { s =>
+      val key = Option(peerRates.get(deviceId)).getOrElse {
+        val fresh = new java.util.concurrent.atomic.AtomicLong(DeviceXferService.XferRate.InitialRateBytesPerSec)
+        Option(peerRates.putIfAbsent(deviceId, fresh)).getOrElse(fresh)
+      }
+      key.set(DeviceXferService.XferRate.nextRate(key.get(), s))
+    }
+
+  /**
+   * 本批传输的生效块长（速度/死线批 2026-12-20）：调用方显式给值（>0）照旧夹取；
+   * **缺省（0 = 自动）按对端实测速率反解**（`AttachContract.adaptiveChunkSize`）——
+   * 慢链路块变小 ⇒ 单块数据时间落进死线窗口 ⇒ 不再撞 60s/45s 单块死线（修「传输
+   * 通道被打死」的发送侧根因）；快链路仍收敛到 4 MiB 上限（快链路行为与今天一致）。
+   * 块长在**整件传输内恒定**（接收端 offset=index×chunkSize 的对齐前提）。
+   */
+  private def effectiveChunkFor(peer: PeerInfo, requested: Int): Int =
+    if requested <= 0 then AttachContract.adaptiveChunkSize(peerRate(peer.deviceId))
+    else DeviceXferService.clampChunk(requested)
+
   // ============================================================
   // push（源 = 本端已授权根内的文件；目标 = 对端显式授权根内）
   // ============================================================
@@ -79,13 +107,13 @@ class DeviceXferService(
     policy: FileTransferAction.XferConflictPolicy,
     directOnly: Boolean,
     transferId: Option[String],
-    chunkSize: Int = AttachContract.ChunkSize,
+    chunkSize: Int = DeviceXferService.AutoChunkSize,
     tracker: Option[DeviceXferService.BatchTracker] = None
   ): IO[Either[String, Json]] =
     DeviceXferService.checkBatch(localFiles.size, "push: paths").flatMap {
       case Left(err) => IO.pure(Left(err))
       case Right(_) =>
-        val effectiveChunk = DeviceXferService.clampChunk(chunkSize)
+        val effectiveChunk = effectiveChunkFor(peer, chunkSize)
         // 本端读闸（判据先行：白名单外的源路径零 stat、零字节读取）。
         localFiles.traverse(p => DeviceXferService.gateLocal(p)).map(_.sequence).flatMap {
           case Left(err) => IO.pure(Left(err))
@@ -471,6 +499,11 @@ class DeviceXferService(
         case Right((payload, chunkSha)) =>
           val b64 = Base64.getEncoder.encodeToString(payload)
           val isLast = chunk.index == isLastIndex
+          // 实测速率面（速度/死线批 2026-12-20）：单块死线按**当前实测速率**派生
+          // （改前恒传 0 = 假设 24 KiB/s ⇒ 4 MiB 恒得 60s 上限死线——慢链路必撞）；
+          // 成功回执后把本块的真实字节/耗时采进对端速率记忆（下一块死线与下批块长
+          // 随之收敛）。失败不采样（超时/断连不是速率读数）。
+          val chunkStartedAtMs = System.currentTimeMillis()
           transport
             .putChunk(
               peer,
@@ -483,7 +516,8 @@ class DeviceXferService(
               wholeSha,
               entry.tid,
               onConflict,
-              directOnly
+              directOnly,
+              peerRate(peer.deviceId)
             )
             .flatMap {
               case Left(err) =>
@@ -598,6 +632,7 @@ class DeviceXferService(
                       )
                     else
                       if isLast then landedRef.set(Some((landed.get, renamed)))
+                      noteRate(peer.deviceId, payload.length.toLong, System.currentTimeMillis() - chunkStartedAtMs)
                       Right(bytesReceived)
                   IO.pure(result)
             }
@@ -621,13 +656,13 @@ class DeviceXferService(
     policy: FileTransferAction.XferConflictPolicy,
     directOnly: Boolean,
     transferId: Option[String],
-    chunkSize: Int = AttachContract.ChunkSize,
+    chunkSize: Int = DeviceXferService.AutoChunkSize,
     tracker: Option[DeviceXferService.BatchTracker] = None
   ): IO[Either[String, Json]] =
     DeviceXferService.checkBatch(remoteSources.size, "pull: remotePaths").flatMap {
       case Left(err) => IO.pure(Left(err))
       case Right(_) =>
-        val effectiveChunk = DeviceXferService.clampChunk(chunkSize)
+        val effectiveChunk = effectiveChunkFor(peer, chunkSize)
         val sources = remoteSources.map(_.trim).filter(_.nonEmpty)
         if sources.size != remoteSources.size then IO.pure(Left("pull: remotePaths contains an empty entry"))
         else
@@ -757,6 +792,7 @@ class DeviceXferService(
           .append(row("running", 0L, existingBytes, "", "", None))
           .flatMap { _ =>
             // 首块（wantWholeSha256 付清整件元数据与对端整件摘要——browse 取件腿同键同语义）。
+            // 死线按当前实测速率派生（与 push 腿同判；改前恒 0 = 24 KiB/s 假设）。
             transport
               .getChunk(
                 peer,
@@ -764,7 +800,8 @@ class DeviceXferService(
                 AttachContract.indexForOffset(existingBytes, chunkSize),
                 chunkSize,
                 wantWholeSha256 = true,
-                directOnly
+                directOnly,
+                peerRate(peer.deviceId)
               )
               .flatMap {
                 case Left(err) =>
@@ -983,8 +1020,18 @@ class DeviceXferService(
           )
           .as(Left(rec))
       else
+        // 实测速率面（与 push 腿同判）：死线按当前速率派生；成功块采进速率记忆。
+        val chunkStartedAtMs = System.currentTimeMillis()
         transport
-          .getChunk(peer, entry.remote, cursor.expectedIndex, chunkSize, wantWholeSha256 = false, flight.directOnly)
+          .getChunk(
+            peer,
+            entry.remote,
+            cursor.expectedIndex,
+            chunkSize,
+            wantWholeSha256 = false,
+            flight.directOnly,
+            peerRate(peer.deviceId)
+          )
           .flatMap {
             case Left(err) =>
               val (code, msg) = DeviceXferService.classifyRoute(err)
@@ -1002,7 +1049,8 @@ class DeviceXferService(
                     else
                       IO.blocking {
                         val payload = Base64.getDecoder.decode(reply.contentB64)
-                        cursor.applyChunk(reply.chunkIndex, payload, reply.chunkSha256)
+                        // payload 只在 decode 作用域内：把字节数随 Right 带出来供 noteRate。
+                        cursor.applyChunk(reply.chunkIndex, payload, reply.chunkSha256).map(_ => payload.length.toLong)
                       }.flatMap {
                         case Left(err) =>
                           // 块摘要不符 = 零写盘（applyChunk 先校验后落盘）；码从消息头解析。
@@ -1010,7 +1058,12 @@ class DeviceXferService(
                             if err.startsWith("CHUNK_DIGEST_MISMATCH") then AttachContract.Codes.ChunkDigestMismatch
                             else AttachContract.Codes.OffsetOutOfRange
                           failNow(code, err)
-                        case Right(_) =>
+                        case Right(bytesLen) =>
+                          noteRate(
+                            peer.deviceId,
+                            bytesLen,
+                            System.currentTimeMillis() - chunkStartedAtMs
+                          )
                           flight.bytesVerified.set(cursor.bytesReceived)
                           step()
                       }
@@ -1106,6 +1159,45 @@ object DeviceXferService:
   /** 批量上限（作者给定数：单次 ≤9 件；SendMessage/附件腿同源）。 */
   val MaxBatch: Int = 9
 
+  /**
+   * `chunkSize` 参数的「自动」哨兵值（速度/死线批 2026-12-20）：0（或任何 ≤0）=
+   * 按对端实测速率记忆反解块长（`AttachContract.adaptiveChunkSize`）；显式正值照旧
+   * 夹取生效（spec / 特殊链路手动钉块长的口子，行为逐字不变）。
+   */
+  val AutoChunkSize: Int = 0
+
+  /**
+   * xfer 腿实测速率的纯判据面（spec 直测）：采样读数解析 + 保守 EWMA 混合。
+   * 方向 = **保守**（记忆偏慢 ⇒ 块偏小、死线偏宽 ⇒ 首传不会因「记忆过快」撞死线）；
+   * 与 DropboxService.peerRateRef 的收敛先例同族，落点在本服务（xfer 腿自有记忆，
+   * 不与附件腿共享状态——两腿链路不同，读数不可互借）。
+   */
+  object XferRate:
+
+    /** 无任何实测读数时的起点 = 契约的保守假设速率（24 KiB/s，取方案卡底座下沿）。 */
+    val InitialRateBytesPerSec: Long = AttachContract.AssumedMinRateBytesPerSec
+
+    /** 一次成功块的采样（实际搬运字节数 + 本端观测耗时）。 */
+    final case class Sample(bytes: Long, elapsedMs: Long)
+
+    /**
+     * 采样 → 速率（bytes/sec）。`bytes ≤ 0` 或 `elapsedMs ≤ 0` = 无效读数（`None`，
+     * 不入账——零字节块与时钟毛刺不得把记忆拖向无穷）。
+     */
+    def sampleRate(s: Sample): Option[Long] =
+      if s.bytes <= 0L || s.elapsedMs <= 0L then None
+      else Some(math.max(1L, s.bytes * 1000L / s.elapsedMs))
+
+    /**
+     * 保守 EWMA：`next = max(MinRate, (prev + sample) / 2)`。单次快采样只把记忆抬半
+     * 程（连续快读数才收敛上去），单次慢采样立刻把死线放宽——两个方向都安全。
+     */
+    def nextRate(prev: Long, sampleBytesPerSec: Long): Long =
+      val p = math.max(1L, prev)
+      val s = math.max(1L, sampleBytesPerSec)
+      math.max(AttachContract.MinRateBytesPerSec, (p + s) / 2L)
+  end XferRate
+
   /** 服务级错误码（不进 AttachContract.Codes 的：服务编排面自有语义）。 */
   val CodePeerTooOld: String = AttachContract.Codes.PeerTooOld
   val CodeCancelled: String = "TRANSFER_CANCELLED"
@@ -1130,6 +1222,7 @@ object DeviceXferService:
   trait XferTransport:
     def probe(peer: PeerInfo, path: String, directOnly: Boolean): IO[Either[String, RemoteExecutor.XferDispatch]]
 
+    /** `rateBytesPerSec` = 发送端当前对端实测速率（≤0 = 无读数）——单块死线由它派生。 */
     def putChunk(
       peer: PeerInfo,
       path: String,
@@ -1141,7 +1234,8 @@ object DeviceXferService:
       wholeSha256: String,
       transferId: String,
       onConflict: String,
-      directOnly: Boolean
+      directOnly: Boolean,
+      rateBytesPerSec: Long
     ): IO[Either[String, RemoteExecutor.XferDispatch]]
 
     def getChunk(
@@ -1150,7 +1244,8 @@ object DeviceXferService:
       chunkIndex: Int,
       chunkSize: Int,
       wantWholeSha256: Boolean,
-      directOnly: Boolean
+      directOnly: Boolean,
+      rateBytesPerSec: Long
     ): IO[Either[String, RemoteExecutor.XferDispatch]]
 
   object Transport:
@@ -1181,7 +1276,8 @@ object DeviceXferService:
         wholeSha256: String,
         transferId: String,
         onConflict: String,
-        directOnly: Boolean
+        directOnly: Boolean,
+        rateBytesPerSec: Long
       ): IO[Either[String, RemoteExecutor.XferDispatch]] =
         withExecutor(
           _.xferPutChunk(
@@ -1195,7 +1291,8 @@ object DeviceXferService:
             wholeSha256,
             transferId,
             onConflict,
-            directOnly
+            directOnly,
+            rateBytesPerSec
           )
         )
 
@@ -1205,9 +1302,10 @@ object DeviceXferService:
         chunkIndex: Int,
         chunkSize: Int,
         wantWholeSha256: Boolean,
-        directOnly: Boolean
+        directOnly: Boolean,
+        rateBytesPerSec: Long
       ): IO[Either[String, RemoteExecutor.XferDispatch]] =
-        withExecutor(_.xferGetChunk(peer, path, chunkIndex, chunkSize, wantWholeSha256, directOnly))
+        withExecutor(_.xferGetChunk(peer, path, chunkIndex, chunkSize, wantWholeSha256, directOnly, rateBytesPerSec))
 
     end viaRemoteExecutor
   end Transport
