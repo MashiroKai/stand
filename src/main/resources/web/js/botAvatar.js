@@ -273,8 +273,8 @@ function buildUploadedAvatarEl(bot, size, alt, onFallback) {
   return img;
 }
 
-/** 最终回落：Bot 身份标识像素 SVG。 @param {any} bot @param {number} size @returns {HTMLElement} */
-function buildIdentityMarkEl(bot, size) {
+/** 最终回落：Bot 身份标识像素 SVG（装饰性 aria-hidden；alt 语义挂包裹面）。 @param {any} bot @param {number} size @param {string} [_alt] 调用面传入的可读文本，仅用于未来包裹层挂载，SVG 本体保持 aria-hidden @returns {HTMLElement} */
+function buildIdentityMarkEl(bot, size, _alt) {
   const avatarObj = bot && bot.avatar ? bot.avatar : (bot && (bot.pattern || bot.palette) ? bot : null);
   return /** @type {any} */ (renderBotAvatarSvg(avatarObj, size));
 }
@@ -286,7 +286,6 @@ function buildFallbackEl(bot, size, alt, onFallback) {
   return buildIdentityMarkEl(bot, size, alt);
 }
 
-/**
 /**
  * 尺寸分档判定（#5512，作者 2026-12-20 11:12 裁定；唯一档位边界落点；随动态头像统一
  * 从 petAvatar.js 移入本文件，语义逐字不变）。

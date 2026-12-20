@@ -7,6 +7,7 @@
 // keeping `enhanceConvRowSwipe` and all `.conv-swipe-*` DOM classes unchanged).
 
 import { showPopupMenu } from '../contextMenu.js';
+import { setHtmlTree } from '../dom.js';
 import {
   resolveHorizontalPriorityAxis,
   SWIPE_ROW_EDGE_IGNORE_PX,
@@ -368,7 +369,7 @@ export function enhanceSwipeRow(row, opts = {}) {
       const iconEl = document.createElement('span');
       iconEl.className = 'swipe-btn-icon';
       // Caller-provided trusted markup (same convention as setHtmlTree callers).
-      iconEl.innerHTML = String(icon);
+      setHtmlTree(iconEl, icon);
       btn.appendChild(iconEl);
     }
     btn.appendChild(labelEl);
@@ -410,7 +411,7 @@ export function enhanceSwipeRow(row, opts = {}) {
       iconEl = document.createElement('span');
       iconEl.className = 'swipe-btn-icon';
       // Caller-provided trusted markup (same convention as setHtmlTree callers).
-      iconEl.innerHTML = String(action.icon);
+      setHtmlTree(iconEl, action.icon);
       btn.insertBefore(iconEl, labelEl);
     }
     entries.push({

@@ -126,6 +126,10 @@ export const EVENTS = Object.freeze({
   MD_RENDERED: 'nf-md-rendered',
   PDF_TEXTLAYER_RENDERED: 'nf-pdf-textlayer-rendered',
   NF_LIVE_VIEW_STATE: 'nf:live-view-state',
+  // 悬浮层几何变更（#5454 多选悬浮钮族与「回到底部」胶囊共用底部悬浮层算式：
+  // 多选态钮组出现/退出时让胶囊让位；20261220c 列车 R3 单源化——原字面量在
+  // messageSelect.js 派发端，main.js:5917 / scrollPill.js:281 监听端）
+  BOTTOM_FLOAT_CHANGED: 'nf:bottom-float-changed',
 });
 
 /** 常量名 → 事件名的查表别名（供 emit 解析；类型收窄到可索引形态）。 */

@@ -129,6 +129,7 @@ export function resolveBotDisplayName(botId, fallbackName = '') {
  */
 export function renderBotAvatar(botIdOrObj, size = 36, fallback = {}) {
   // 胶囊/行内身份面 = 静态场景（动态头像取静态形象；无形象走上传图 → 身份标识）。
+  /** @type {import('../botAvatar.js').BotAvatarOptions} */
   const opts = { mode: 'static', size, surface: 'bot-identity-pill' };
   if (typeof botIdOrObj === 'string') {
     const resolved = resolveBotIdentity(botIdOrObj, fallback);

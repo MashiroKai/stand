@@ -1,4 +1,5 @@
 import { setHtmlTree } from './dom.js';
+import { EVENTS } from './events.js';
 /**
  * messageSelect.js — 消息多选骨架（勾选圆 / 计数 / 底部动作条）的**共享单一实现**。
  *
@@ -286,7 +287,7 @@ export function createMessageSelect(cfg) {
   };
 
   const dispatchFloatChanged = () => {
-    try { document.dispatchEvent(new CustomEvent('nf:bottom-float-changed')); } catch { /* noop */ }
+    try { document.dispatchEvent(new CustomEvent(EVENTS.BOTTOM_FLOAT_CHANGED)); } catch { /* noop */ }
   };
 
   const bindParking = () => {

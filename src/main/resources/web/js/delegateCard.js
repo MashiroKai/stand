@@ -37,9 +37,11 @@ export { formatCompactTokens, normalizeTokenUsage };
  * @property {string} model
  * @property {{ additions: number, deletions: number, files?: number } | null} diffStats
  * @property {{ inputTokens: number, outputTokens: number, cacheReadTokens?: number, cacheWriteTokens?: number, totalTokens: number, rounds?: number } | null} tokenUsage
+ * @property {ReturnType<typeof createUsageTracker>} usageTracker 用量累计器（#5531 会话累计卡批：applyServerUsage/trackerUsage 单源）
  * @property {{ inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, rounds: number } | null} liveUsage
  * @property {{ additions: number, deletions: number, paths: Set<string> } | null} localDiff
  * @property {{ additions: number, deletions: number, files: number } | null} serverDiffStats
+ * @property {{ inputTokens: number, outputTokens: number, cacheReadTokens?: number, cacheWriteTokens?: number, rounds?: number } | null} lastRoundUsage 上一轮用量快照（#5531 会话累计卡批：末轮读数展示）
  * @property {number} startedAt
  * @property {number} completedAt
  * @property {number} lastWsEventAt

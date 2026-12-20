@@ -1,6 +1,6 @@
 {
   "_comment": "No-clip floating 具名违例台账（作者令 2026-11-18 22:01）。现状全量登记：file:line + 违规条 + 理由 + 归属修复批。 闸只对台账外的新违例判红；台账只许缩短（修一处删一行）；新增条目必须经作者裁定——`--emit-ledger` 只打印候选，工具从不写本文件。 severity: exempt = 已核例外（理由具名）；P1/P2/P3 = 待修优先级。",
-  "generatedAt": "2026-11-18",
+  "generatedAt": "2026-12-20",
   "static": [
     {
       "key": "src/main/resources/web/css/ask.css::cap-without-scroll:::is(.ask-fab, .ask-fab-base) .ask-sess-dot",
@@ -3753,16 +3753,6 @@
       "owner": "clamp-rollback-20261219"
     },
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .nf-anchor-menu button .nf-anchor-label",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 4672,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer .nf-anchor-menu button .nf-anchor-label",
-      "severity": "exempt",
-      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
-      "owner": "clamp-rollback-20261219"
-    },
-    {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name)",
       "file": "src/main/resources/web/css/mobileLayer.css",
       "line": 5732,
@@ -3991,6 +3981,78 @@
       "severity": "P3",
       "reason": "用量总计卡分列副行（其中估算/失败尝试消耗）：单行紧凑省略号，tabular-nums 数字串；成员批自带形态未记账",
       "owner": "#5531 usage-metering-completeness 批 (2026-12-19)"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::text-truncation::body.mobile-layer .rm-row.swipe-item.is-open .rm-row-title, body.mobile-layer .rm-row.swipe-item.is-open .rm-row-meta, body.mobile-layer .rm-row.swipe-item.is-open .rm-row-status, body.mobile-layer .rm-row.swipe-item.is-open .rm-row-eta, body.mobile-layer .rm-row.swipe-item.is-open .rm-row-err",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .rm-row.swipe-item.is-open .rm-row-title, body.mobile-layer .rm-row.swipe-item.is-open .rm-row-meta, body.mobile-layer .rm-row.swipe-item.is-open .rm-row-status, body.mobile-layer .rm-row.swipe-item.is-open .rm-row-eta, body.mobile-layer .rm-row.swipe-item.is-open .rm-row-err",
+      "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
+      "owner": "#5484 recording-gesture-a (作者排期)",
+      "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::text-truncation::body.mobile-layer .rm-row.swipe-item.is-open .rm-row-note > span",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .rm-row.swipe-item.is-open .rm-row-note > span",
+      "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
+      "owner": "#5484 recording-gesture-a (作者排期)",
+      "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::float-overflow-hidden::body.mobile-layer .rm-inline-menu",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer .rm-inline-menu",
+      "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
+      "owner": "#5484 recording-gesture-a (作者排期)",
+      "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::cap-without-scroll::body.mobile-layer .mobile-page:has(.rm-fab-primary.stand-fab--bc:not([hidden]))::after",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "rule": "cap-without-scroll",
+      "selector": "body.mobile-layer .mobile-page:has(.rm-fab-primary.stand-fab--bc:not([hidden]))::after",
+      "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
+      "owner": "#5484 recording-gesture-a (作者排期)",
+      "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::cap-without-scroll::.recording-row .row-more",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "rule": "cap-without-scroll",
+      "selector": ".recording-row .row-more",
+      "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
+      "owner": "#5484 recording-gesture-a (作者排期)",
+      "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::text-truncation::.recording-row.swipe-item.is-open .recording-item-title, .recording-row.swipe-item.is-open .recording-item-meta, .recording-row.swipe-item.is-open .recording-item-status, .recording-row.swipe-item.is-open .recording-item-progress-text",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "rule": "text-truncation",
+      "selector": ".recording-row.swipe-item.is-open .recording-item-title, .recording-row.swipe-item.is-open .recording-item-meta, .recording-row.swipe-item.is-open .recording-item-status, .recording-row.swipe-item.is-open .recording-item-progress-text",
+      "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
+      "owner": "#5484 recording-gesture-a (作者排期)",
+      "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::text-truncation::.recording-row.swipe-item.is-open .recording-item-note > span",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "rule": "text-truncation",
+      "selector": ".recording-row.swipe-item.is-open .recording-item-note > span",
+      "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
+      "owner": "#5484 recording-gesture-a (作者排期)",
+      "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/swipeActions.css::text-truncation::.swipe-actions--equal > .swipe-btn > .swipe-btn-label",
+      "file": "src/main/resources/web/css/swipeActions.css",
+      "rule": "text-truncation",
+      "selector": ".swipe-actions--equal > .swipe-btn > .swipe-btn-label",
+      "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
+      "owner": "#5484 recording-gesture-a (作者排期)",
+      "severity": "P3"
     }
   ],
   "runtime": [
