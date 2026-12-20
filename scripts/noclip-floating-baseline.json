@@ -3971,6 +3971,26 @@
       "severity": "exempt",
       "reason": "作者令 2026-12-19 17:10「电脑端弹层空白区域怎么这么大」：桌面右键/上下文弹层宽度随内容自适应（共享面板族 max-content + min 140/max 280），面板封顶 280px 后超长动作标签按令「省略号 + title」单行收口，此处为该项要求的菜单动作项省略号声明；手机锚定浮层形态不变",
       "owner": "menu-width-adapt-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-usage-sub",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2180,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-usage-sub",
+      "severity": "P3",
+      "reason": "委办回执卡用量副行（作者裁定 A，2026-12-19）：单行紧凑省略号；数据源为统计窗口数字串，换行会破卡片行高；全量数字在 hover/详情面可见",
+      "owner": "delegate 链用量副行批 (2026-12-19 作者裁定 A)"
+    },
+    {
+      "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-card-extra",
+      "file": "src/main/resources/web/css/usage.css",
+      "line": 116,
+      "rule": "text-truncation",
+      "selector": ".ud-card-extra",
+      "severity": "P3",
+      "reason": "用量总计卡分列副行（其中估算/失败尝试消耗）：单行紧凑省略号，tabular-nums 数字串；成员批自带形态未记账",
+      "owner": "#5531 usage-metering-completeness 批 (2026-12-19)"
     }
   ],
   "runtime": [
