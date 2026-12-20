@@ -1,3 +1,18 @@
+# Worktree Manifest — 时间感知方案 A：每请求临时时钟（2026-12-20）
+
+- Branch: `feat/time-sense-request-clock-20261220`（worktree `.stand/worktrees/time-sense-request-clock`，基线 `feat/base` @ `5e4911bc7`；**未合入、未 push、未跑全量门**——合入由下一趟列车统一跑全量门）
+- Task: 作者 2026-12-20 13:31 裁定「只做方案 A」（不做方案 C 压缩补锚、不做时区统一、不做 UI 跨午夜）；设计件 `D:\stand-data\projects\stand\.stand\docs\Stand时间感知_只读取证与方案_20261220.md` §0/§6/§7.2。
+- 改动（提交 `dc13ee60d`，10 文件 +240/−64）：
+  1. `TimeAnchor.requestLine()` 新增（请求尾锚格式单源：`<system-reminder>[request clock] Now: … | epoch_ms …</system-reminder>`，现取永不缓存）；
+  2. `AgentSessionExecution.pipeLlmCallDirect` 主构造点：`requestClock = Option.unless(isCompactTurn)(TimeAnchor.requestLine())` → `LlmRequest.systemDynamic`（全仓唯一生产写入点）——主 Bot / Temp / Canvas Ask / delegate / subagent / system-event 轮 / 工具往返轮 / 冻结唤醒全部经 `pipeLlmCall` 单漏斗覆盖；pingpong 影子摘要、标题生成、search 探针、mail 评审、OpenAI 兼容 shim 为排除面不动；
+  3. `PromptCatalog.TimeDisciplineRule` 改写：请求尾锚优先于历史最新锚；尾锚只是信息——不是新任务、不回复、不续跑、不追问；
+  4. 硬边界：不写 `state.messages` / SessionStore / `systemStable`；无新增 actor message / wakeup / pingpong / idle 轮 / scheduler；服务器时区语义不变。
+- 测试（定向 sbt，7 套件 46/46 绿）：`ReminderWiringSpec` 3（含 system-event 轮持久面零时钟 + 每请求恰一尾锚 + 第三轮后 2s 宽限窗零续轮）、`RequestContextAssemblySpec` 1（C-CHAIN-3 改判 + SessionStore 落盘零尾锚）、`RequestContextCacheSpec` 6（新增 2：双适配器 requestOnlyContext→尾锚次序 / 前缀逐字节不变 / messages 不被改写 / 空串不产生空尾消息）、`CachePrefixAssemblySpec` 9、`CacheBreakpointSpec` 10、`LlmKernelContractSpec` 15、`DeviceInfoCacheIsolationSpec` 2。
+- 红线遵守：主检出只读；未 merge、未 push、未 tag、未改 VERSION、未重启生产实例；交付/证据在 `.stand/tmp/time-sense-request-clock/{delivery,evidence}/`。
+- 证据：`evidence/test-final.log`（7 套件 46/46）、`evidence/test-rerun-full.log`（首轮 4 败中 2 败为并发负载下 waitUntil 抖动、复跑即绿；另 2 败为本批测试自身夹具错、已修）。
+
+---
+
 # Worktree Manifest — 基线红七清理批补合（台账 #4706 续派 2026-12-20）
 
 （本节为本批记录；下节起为更早批次记录——5429 先例：逐任务流程文档并存，未经改写。）
