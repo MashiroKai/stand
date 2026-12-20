@@ -1,3 +1,20 @@
+# Worktree Manifest — 合入列车 20261220f：两支修复成员并入 feat/base（#4706 续派）
+
+（本节为本批记录；下节起为更早批次记录。）
+
+- Branch: `merge/train-20261220-f`（worktree `.stand/worktrees/merge-train-20261220f`，起点 `feat/base` @ `bb0fa0ae9`；CAS 合入 `feat/base`，未 push、未 tag、未改 VERSION、未碰 :6138 与 sidecar）
+- Task: 台账 #4706 续派——20261220e 验收后作者令再编最后一趟（2 支），之后作者构建新包换本机 :6138。
+- 成员与结论（2/2 合入、0 剔除；两支基点均为 e0d9e05c=20261220e 前基线，落后一整趟，实际合并零冲突）：
+  1. #5670 `30be7011a`（fix/favorites-doc-open-20261221）合入 `9cb2027c6`：收藏失效判定再认**铸票端点自己的 `not-found` 判决**——nf-ticket 对不存在路径回 rejected not-found 且不出票，无票 Range 探针必吃 401（missing ticket，生产 :6138 实录），旧判据把 401 读成「不确定」⇒ 被 TTL 清扫/已删除的文档在收藏里永远看着「活着」；现在如实置灰（404/410/not-found 判决族，403/500 等不确定态仍不置灰）。2 文件 +59/−10。定向验证：canvas-favorites-render.spec **49 checks 绿**、canvas-favorites-core.test **15/15**、check-api-routes GREEN、check-canvas-families PASS。
+  2. #5672 `c8bc4d567`（fix/uicard-render-fallback-20261221）合入 `c9fa671c3`：uicard 降级阶梯——超限/空占位负载降级为可读列表/表格并给明确注脚，围栏噪声打捞；文本渠道同语义（UiCardFallback.scala 重构 +648/−157 含）+ PromptSections `uiCardSelectionSection` 提示词护栏（降级预算入档：超限但形合法 → 降级可读列表/表格而非整块弃渲染）+ base.css + uicard-degrade/uicard-chart 两静态钉。7 文件。定向验证：UiCardFallbackSpec **14/14**、uicard-degrade+chart 钉 **20/20**、相邻 PromptSections 4 suite（EventTaskGuide/EnvInjection/RoleIsolation/MemoryRecallSection）**23/23**、check-prompt-single-source PASS（#5482/#5527 提示词面与 #5672 护栏段并集无逐字副本）。
+- 冲突裁决要点：两支均零冲突——接触面核对（20261220e 触及 PromptSections/canvas 面的成员）与 #5672 的 uiCardSelectionSection、#5670 的 canvasFavorites 分处不同区域，git 自动并集；无手工裁决。
+- 静态门 14/14：13 闸直扫 GREEN（check-js-types/copy-budget/component-contract/dead-copy-keys/resource-field-surfaces/sidebar-top/select-unify/settings-ios-rows/noclip-floating/bot-avatar-source/profile-card-standard/bot-identity-pill = PASS；check-design-spec-sync 唯一漂移 `--ds-bubble-pad` 为 20261220e 已归证的**先在既有漂移**）+ script-tests **682 过 / 7 红**——7 红与 20261220e 归证的先在红集合完全一致（button-row×2 / stale-guards 16→17 / floating-discovery allowlist / G6 CSS / sidebar-top-negative / dupe-fetch reMint），本趟零新增（evidence/static-gates.log）。
+- 适配提交 `71c311cbf`（test-only）：#5672 改写 uicard 限额段但未同步 PromptSectionsSpec——旧句「chart >8 labels / >3 series」断言失效（全量门首轮唯一红，Total 13792 / Failed 1）。断言拆为「chart 9–20 labels / 4–6 series」（降级档）+「>20 labels / >6 series」（硬上限）两句，限额入档契约不变。PromptSectionsSpec 76/76 绿。
+- 全量门（两轮）：首轮（`c9fa671c3`）Total 13792 / Failed 1 = PromptSectionsSpec uicard 限额断言（#5672 真红）→ 适配提交 `71c311cbf` 修复；终轮（`71c311cbf`）sbt test 串行 59m32s——**Total 13792 / Failed 1 / Errors 0 / Passed 13637 / Skipped 154 / Ignored 16**，唯一红 ShellOutputSpillSpec 定性宿主环境类——点名单独重跑 **5/5 全绿**（evidence/shellspill-rerun.log；首轮 PromptSectionsSpec 同轮已绿；与 20261220c 记录的 HungSession/ExternalExecutor/ActorSpec 宿主类同族），其余 13637 全绿（log: evidence/fullgate-sbt-test.log）。
+- evidence: `.stand/tmp/merge-train-20261220f/evidence/`。
+
+---
+
 # Worktree Manifest — 合入列车 20261220e：waiting-merge 收尾批并入 feat/base（#4706 续派）
 
 （本节为本批记录；下节起为更早批次记录。）

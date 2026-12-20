@@ -284,8 +284,9 @@ export function resetFavoriteStatusCache() {
 }
 
 /**
- * 文档存在性判定（渲染时检查）。只有明确的「不存在」（404/410）判 missing；网络/鉴权
- * 等不确定情况判 unknown —— 不把暂时不可达误标成「已失效」。
+ * 文档存在性判定（渲染时检查）。明确的「不存在」判 missing：① HTTP 404/410；
+ * ② 铸票端点自己的 `not-found` 判决（#5670 批）。网络/鉴权等不确定情况判
+ * unknown —— 不把暂时不可达误标成「已失效」。
  * 走既有 nfTicket 票据通道，Range 0-0 只拉 1 字节，不下载整文件。
  * @param {string} path @param {{ fresh?: boolean }} [opts] fresh=true 绕过结果缓存（点击打开用）
  * @returns {Promise<'ok'|'missing'|'unknown'>}
@@ -301,12 +302,24 @@ export async function checkFavoriteStatus(path, opts = {}) {
     /** @type {'ok'|'missing'|'unknown'} */
     let status = 'unknown';
     try {
-      const { ticketUrl } = await import('./nfTicket.js');
+      const { ticketUrl, ticketRejects } = await import('./nfTicket.js');
       const url = await ticketUrl(path);
-      const res = await fetch(url, { headers: { Range: 'bytes=0-0' }, credentials: 'same-origin' });
-      try { await res.body?.cancel(); } catch (_) { /* 丢弃 1 字节响应体 */ }
-      if (res.status === 404 || res.status === 410) status = 'missing';
-      else if (res.ok || res.status === 206 || res.status === 416) status = 'ok';
+      // ② 铸票判决直达（2026-12-21 收藏打不开批 #5670）：铸票端点对不存在的路径
+      // 回 `not-found` 判决且**不出票**（NfFilePolicy.scala nfFileVerdict：404
+      // not-found）。此时无票 URL 的 Range 探针必吃 401（missing ticket）——
+      // 401 ∉ {404,410}，旧判据把这一确定读数误判成「不确定」⇒ 被 TTL 清扫 /
+      // 已删除的文档在收藏里永远看着「活着」，点开才在 canvas 里吃不可读骨架
+      // （作者报障「收藏里有些文档打不开」的真实形态）。端点判决是确定性读数：
+      // not-found ⇒ missing（跳过注定 401 的探针）；其余拒绝（credential-* /
+      // extension-*）与网络失败仍走探针腿判 unknown，不误杀。
+      if (!/[?&]ticket=/.test(url) && ticketRejects().get(path) === 'not-found') {
+        status = 'missing';
+      } else {
+        const res = await fetch(url, { headers: { Range: 'bytes=0-0' }, credentials: 'same-origin' });
+        try { await res.body?.cancel(); } catch (_) { /* 丢弃 1 字节响应体 */ }
+        if (res.status === 404 || res.status === 410) status = 'missing';
+        else if (res.ok || res.status === 206 || res.status === 416) status = 'ok';
+      }
     } catch (_) {
       status = 'unknown';
     }

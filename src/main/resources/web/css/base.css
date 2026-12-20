@@ -958,6 +958,45 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   margin-top: 2px;
 }
 
+/* Degrade ladder (#5672): over-cap payload → readable list/table inside the
+   same card chrome, with an explicit degrade note line. */
+.nf-uicard-degraded .nf-uicard-degraded-list {
+  margin: 0;
+  padding-left: 20px;
+}
+.nf-uicard-degraded .nf-uicard-degraded-list li {
+  margin: var(--s2) 0;
+  padding-left: 2px;
+}
+.nf-uicard-degraded .nf-uicard-degraded-list ul {
+  margin: var(--s1) 0 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+.nf-uicard-degraded .nf-uicard-degraded-list .nf-uicard-s {
+  display: block;
+}
+.nf-uicard-degraded .nf-uicard-degraded-table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: var(--s2) 0;
+  font-size: 12.5px;
+}
+.nf-uicard-degraded .nf-uicard-degraded-table th,
+.nf-uicard-degraded .nf-uicard-degraded-table td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.nf-uicard-degraded .nf-uicard-degraded-table th {
+  background: var(--box);
+  font-weight: 600;
+}
+.nf-uicard-degraded .nf-uicard-degraded-note {
+  color: var(--status-warn-icon, #b45309);
+}
+
 /* chart (P1-B #5180): pure SVG shapes + HTML text overlay, theme tokens only */
 .nf-chart {
   --nf-chart-1: var(--accent, #2563eb);

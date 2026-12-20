@@ -12,7 +12,19 @@ import io.circe.{Json, JsonObject, parser}
  *   - `compare` (<= 4 points/col)       -> two-column table
  *   - `kv`                              -> two-column table
  *   - `chart` (bar/line, <=8 labels, <=3 series) -> category x series table
- *   - Unknown type / over-limit / parse failure -> original fenced code block preserved verbatim.
+ *   - Unknown type / parse failure -> original fenced code block preserved verbatim.
+ *
+ * Degrade ladder (#5672, 2026-12-21; mirrors web/js/uicard.js and
+ * PromptSections.uiCardSelectionSection):
+ *   - Entry-level noise is tolerated instead of failing the whole card: scalar
+ *     entries coerce to the title, untitled entries promote their body to the
+ *     title, fully-empty placeholder entries (e.g. `{"t":"","s":"","icon":""}`)
+ *     are dropped. chart stays strict (labels/values are position-aligned).
+ *   - A shape-valid payload slightly over a display cap downgrades to the same
+ *     readable Markdown with an explicit degrade-note blockquote instead of
+ *     staying a raw code block: flow 7–15 steps, compare 5–12 points/col,
+ *     chart 9–20 labels / 4–6 series. Beyond those bounds (or values length
+ *     mismatch) the original fenced code block is preserved verbatim.
  */
 object UiCardFallback:
 
@@ -20,6 +32,10 @@ object UiCardFallback:
   private val MaxComparePoints = 4
   private val MaxChartPoints = 8
   private val MaxChartSeries = 3
+  private val DegradeMaxFlowSteps = 15
+  private val DegradeMaxComparePoints = 12
+  private val DegradeMaxChartPoints = 20
+  private val DegradeMaxChartSeries = 6
 
   def downgrade(text: String): String =
     if text == null then text
@@ -50,9 +66,11 @@ object UiCardFallback:
             j += 1
         if closed then
           val rawJson = bodyLines.mkString("\n")
-          val replacement = toFallbackMarkdown(rawJson).getOrElse {
-            lines.slice(i, j + 1).mkString("\n")
-          }
+          val replacement = toFallbackMarkdown(rawJson)
+            .orElse(toFallbackMarkdownLenient(rawJson))
+            .getOrElse {
+              lines.slice(i, j + 1).mkString("\n")
+            }
           if out.nonEmpty then out.append('\n')
           out.append(replacement)
           i = j + 1
@@ -68,7 +86,12 @@ object UiCardFallback:
     out.toString
 
   def toFallbackMarkdown(rawJson: String): Option[String] =
-    parser.parse(rawJson).toOption.flatMap(_.asObject).flatMap(renderObject)
+    parser.parse(rawJson).toOption.flatMap(_.asObject).flatMap(renderObject(_))
+
+  // Degrade ladder (#5672): shape-valid but over a display cap → same readable
+  // Markdown + explicit degrade-note blockquote, instead of the raw code block.
+  def toFallbackMarkdownLenient(rawJson: String): Option[String] =
+    parser.parse(rawJson).toOption.flatMap(_.asObject).flatMap(renderObject(_, lenient = true))
 
   private def leadingBackticks(s: String): Int =
     var n = 0
@@ -86,89 +109,110 @@ object UiCardFallback:
   private def escapeCell(s: String): String =
     s.replace("|", "\\|").replace("\r", "").replace("\n", " ")
 
-  private def renderObject(obj: JsonObject): Option[String] =
+  // Entry-level tolerance (#5672; mirrors web/js/uicard.js _entryTexts):
+  //   - scalar entry (string/number/boolean) → coerced to the title;
+  //   - entry with no title and no body (empty placeholder / null / array) → dropped;
+  //   - entry with a body but no title → body promoted to the title.
+  private def entryParts(json: Json): Option[(String, Option[String], Option[String])] =
+    json.asObject
+      .flatMap { o =>
+        val t = nonEmptyStr(o, "t")
+        val s = nonEmptyStr(o, "s")
+        if t.isEmpty && s.isEmpty then None
+        else Some((t.getOrElse(s.get), if t.isDefined then s else None, nonEmptyStr(o, "icon")))
+      }
+      .orElse(scalarStr(json).map(t => (t, None, None)))
+
+  private def renderObject(obj: JsonObject, lenient: Boolean = false): Option[String] =
     val cardType = nonEmptyStr(obj, "type")
     val title = nonEmptyStr(obj, "title")
     val cap = nonEmptyStr(obj, "cap")
-    val bodyOpt: Option[String] = cardType.flatMap {
-      case "flow-h" | "flow-v" => renderFlow(obj)
-      case "tree" => renderTree(obj)
-      case "compare" => renderCompare(obj)
-      case "kv" => renderKv(obj)
-      case "chart" => renderChart(obj)
+    val bodyOpt: Option[(String, Option[String])] = cardType.flatMap {
+      case "flow-h" | "flow-v" => renderFlow(obj, lenient)
+      case "tree" => renderTree(obj).map(b => (b, None))
+      case "compare" => renderCompare(obj, lenient)
+      case "kv" => renderKv(obj).map(b => (b, None))
+      case "chart" => renderChart(obj, lenient)
       case _ => None
     }
-    bodyOpt.map { body =>
+    bodyOpt.map { (body, degradeNote) =>
       val sb = new StringBuilder
       title.foreach(t => sb.append("**").append(t).append("**\n\n"))
       sb.append(body)
+      degradeNote.foreach(n => sb.append("\n\n> ").append(n))
       cap.foreach(c => sb.append("\n\n> ").append(c))
       sb.toString
     }
 
-  private def renderFlow(obj: JsonObject): Option[String] =
-    for
-      steps <- obj("steps").flatMap(_.asArray)
-      if steps.nonEmpty && steps.size <= MaxFlowSteps
-      parsed <- traverseOpt(steps.toList) { stepJson =>
-        for
-          sObj <- stepJson.asObject
-          t <- nonEmptyStr(sObj, "t")
-          s = nonEmptyStr(sObj, "s")
-        yield (t, s)
-      }
-    yield parsed.zipWithIndex
-      .map { case ((t, sOpt), idx) =>
-        sOpt match
-          case Some(s) => s"${idx + 1}. **$t** — $s"
-          case None => s"${idx + 1}. **$t**"
-      }
-      .mkString("\n")
+  private def renderFlow(obj: JsonObject, lenient: Boolean): Option[(String, Option[String])] =
+    obj("steps").flatMap(_.asArray).flatMap { steps =>
+      val cleaned = steps.toList.flatMap(entryParts(_).toList)
+      val cap = if lenient then DegradeMaxFlowSteps else MaxFlowSteps
+      if cleaned.isEmpty || cleaned.size > cap then None
+      else
+        val body = cleaned.zipWithIndex
+          .map { case ((t, sOpt, _), idx) =>
+            sOpt match
+              case Some(s) => s"${idx + 1}. **$t** — $s"
+              case None => s"${idx + 1}. **$t**"
+          }
+          .mkString("\n")
+        val note =
+          if lenient && cleaned.size > MaxFlowSteps then
+            Some(s"卡片降级显示：流程 ${cleaned.size} 步 > $MaxFlowSteps 步上限，已改为列表")
+          else None
+        Some((body, note))
+    }
 
   private def renderTree(obj: JsonObject): Option[String] =
-    for
-      rootObj <- obj("root").flatMap(_.asObject)
-      rootT <- nonEmptyStr(rootObj, "t")
-      children <- obj("children").flatMap(_.asArray)
-      parsedChildren <- traverseOpt(children.toList) { childJson =>
-        for
-          cObj <- childJson.asObject
-          if cObj("children").isEmpty // v0: strictly 2 levels
-          t <- nonEmptyStr(cObj, "t")
-          s = nonEmptyStr(cObj, "s")
-        yield (t, s)
+    obj("root").flatMap(_.asObject).flatMap { rootObj =>
+      nonEmptyStr(rootObj, "t").flatMap { rootT =>
+        obj("children").flatMap(_.asArray).flatMap { children =>
+          // v0: strictly 2 levels — a nested `children` key is a structure
+          // violation (hard fail), unlike entry-level noise which is dropped.
+          if children.exists(c => c.asObject.exists(_.contains("children"))) then None
+          else
+            val parsedChildren = children.toList.flatMap(entryParts(_).toList)
+            val header = s"- **$rootT**"
+            val rows = parsedChildren.map { (t, sOpt, _) =>
+              sOpt match
+                case Some(s) => s"  - $t — $s"
+                case None => s"  - $t"
+            }
+            Some((header :: rows).mkString("\n"))
+        }
       }
-    yield
-      val header = s"- **$rootT**"
-      val rows = parsedChildren.map {
-        case (t, Some(s)) => s"  - $t — $s"
-        case (t, None) => s"  - $t"
-      }
-      (header :: rows).mkString("\n")
+    }
 
-  private def parseColumn(colJson: Json): Option[(String, List[String])] =
+  private def pointText(p: Json): Option[String] =
+    scalarStr(p).orElse {
+      p.asObject.flatMap { po =>
+        val t = nonEmptyStr(po, "t")
+        val s = nonEmptyStr(po, "s")
+        if t.isEmpty && s.isEmpty then None
+        else
+          Some {
+            val base = t.getOrElse(s.get)
+            if t.isDefined && s.isDefined then s"$base (${s.get})" else base
+          }
+      }
+    }
+
+  private def parseColumn(colJson: Json, lenient: Boolean): Option[(String, List[String])] =
     for
       cObj <- colJson.asObject
       t <- nonEmptyStr(cObj, "t")
       pts <- cObj("points").flatMap(_.asArray)
-      if pts.size <= MaxComparePoints
-      parsedPts <- traverseOpt(pts.toList) { p =>
-        scalarStr(p).orElse {
-          p.asObject.flatMap { po =>
-            nonEmptyStr(po, "t").map { pt =>
-              nonEmptyStr(po, "s").fold(pt)(ps => s"$pt ($ps)")
-            }
-          }
-        }
-      }
-    yield (t, parsedPts)
+      cap = if lenient then DegradeMaxComparePoints else MaxComparePoints
+      if pts.size <= cap
+    yield (t, pts.toList.flatMap(pointText(_).toList))
 
-  private def renderCompare(obj: JsonObject): Option[String] =
+  private def renderCompare(obj: JsonObject, lenient: Boolean): Option[(String, Option[String])] =
     for
       leftJson <- obj("left")
       rightJson <- obj("right")
-      (lt, lPts) <- parseColumn(leftJson)
-      (rt, rPts) <- parseColumn(rightJson)
+      (lt, lPts) <- parseColumn(leftJson, lenient)
+      (rt, rPts) <- parseColumn(rightJson, lenient)
     yield
       val rows = lPts.size.max(rPts.size)
       val header = s"| ${escapeCell(lt)} | ${escapeCell(rt)} |"
@@ -178,34 +222,38 @@ object UiCardFallback:
         val r = if i < rPts.size then escapeCell(rPts(i)) else ""
         s"| $l | $r |"
       }
-      (header :: sep :: body.toList).mkString("\n")
+      val note =
+        if lenient && lPts.size.max(rPts.size) > MaxComparePoints then
+          Some(s"卡片降级显示：对比每列 ${lPts.size.max(rPts.size)} 点 > $MaxComparePoints 点上限，已改为表格")
+        else None
+      ((header :: sep :: body.toList).mkString("\n"), note)
 
   private def renderKv(obj: JsonObject): Option[String] =
-    for
-      items <- obj("items").flatMap(_.asArray)
-      if items.nonEmpty
-      parsed <- traverseOpt(items.toList) { itemJson =>
-        for
-          iObj <- itemJson.asObject
-          k <- nonEmptyStr(iObj, "k")
-          v <- iObj("v").flatMap(scalarStr)
-          s = nonEmptyStr(iObj, "s")
-        yield (k, v, s)
+    obj("items").flatMap(_.asArray).flatMap { items =>
+      val parsed = items.toList.flatMap { itemJson =>
+        itemJson.asObject.flatMap { iObj =>
+          for
+            k <- nonEmptyStr(iObj, "k")
+            v <- iObj("v").flatMap(scalarStr)
+          yield (k, v, nonEmptyStr(iObj, "s"))
+        }
       }
-    yield
-      val header = "| Key | Value |"
-      val sep = "|---|---|"
-      val rows = parsed.map { case (k, v, sOpt) =>
-        val valCell = sOpt.fold(v)(s => s"$v ($s)")
-        s"| ${escapeCell(k)} | ${escapeCell(valCell)} |"
-      }
-      (header :: sep :: rows).mkString("\n")
+      if parsed.isEmpty then None
+      else
+        val header = "| Key | Value |"
+        val sep = "|---|---|"
+        val rows = parsed.map { (k, v, sOpt) =>
+          val valCell = sOpt.fold(v)(s => s"$v ($s)")
+          s"| ${escapeCell(k)} | ${escapeCell(valCell)} |"
+        }
+        Some((header :: sep :: rows).mkString("\n"))
+    }
 
   private final case class ChartSeries(label: Option[String], values: List[Double])
 
-  private def chartLabels(obj: JsonObject): Option[List[String]] =
+  private def chartLabels(obj: JsonObject, cap: Int): Option[List[String]] =
     obj("labels").flatMap(_.asArray).flatMap { arr =>
-      if arr.isEmpty || arr.size > MaxChartPoints then None
+      if arr.isEmpty || arr.size > cap then None
       else traverseOpt(arr.toList)(scalarStr)
     }
 
@@ -232,7 +280,9 @@ object UiCardFallback:
         if stripped.compareTo(java.math.BigDecimal.ZERO) == 0 then "0" else stripped.toPlainString
     if unit.nonEmpty then num + unit else num
 
-  private def renderChart(obj: JsonObject): Option[String] =
+  private def renderChart(obj: JsonObject, lenient: Boolean): Option[(String, Option[String])] =
+    val labelCap = if lenient then DegradeMaxChartPoints else MaxChartPoints
+    val seriesCap = if lenient then DegradeMaxChartSeries else MaxChartSeries
     val kindOpt = nonEmptyStr(obj, "kind").filter(k => k == "bar" || k == "line")
     val hasSeries = obj("series").isDefined
     val hasValues = obj("values").isDefined
@@ -240,14 +290,14 @@ object UiCardFallback:
       if hasSeries == hasValues then None
       else if hasValues then
         for
-          labels <- chartLabels(obj)
+          labels <- chartLabels(obj, labelCap)
           values <- obj("values").flatMap(parseNumberArray(_, labels.size))
         yield List(ChartSeries(None, values))
       else
         for
-          labels <- chartLabels(obj)
+          labels <- chartLabels(obj, labelCap)
           arr <- obj("series").flatMap(_.asArray)
-          if arr.nonEmpty && arr.size <= MaxChartSeries
+          if arr.nonEmpty && arr.size <= seriesCap
           series <- traverseOpt(arr.toList) { sr =>
             for
               sObj <- sr.asObject
@@ -257,9 +307,9 @@ object UiCardFallback:
         yield series
     for
       _ <- kindOpt
-      labels <- chartLabels(obj)
+      labels <- chartLabels(obj, labelCap)
       series <- seriesOpt
-      if series.nonEmpty && series.size <= MaxChartSeries
+      if series.nonEmpty && series.size <= seriesCap
     yield
       val unit = nonEmptyStr(obj, "unit").getOrElse("")
       val single = series.size == 1
@@ -271,7 +321,14 @@ object UiCardFallback:
         val cells = lab :: series.map(sr => formatChartValue(sr.values(i), unit))
         "| " + cells.map(escapeCell).mkString(" | ") + " |"
       }
-      (("| " + head.map(escapeCell).mkString(" | ") + " |") :: sep :: rows).mkString("\n")
+      val notes =
+        (if labels.size > MaxChartPoints then Some(s"类目 ${labels.size} 个 > $MaxChartPoints 个上限") else None) ::
+          (if series.size > MaxChartSeries then Some(s"系列 ${series.size} 个 > $MaxChartSeries 个上限") else None) :: Nil
+      val note =
+        if lenient && notes.exists(_.isDefined) then
+          Some(s"卡片降级显示：${notes.flatten.mkString("，")}，已改为表格")
+        else None
+      ((("| " + head.map(escapeCell).mkString(" | ") + " |") :: sep :: rows).mkString("\n"), note)
 
   private def traverseOpt[A, B](xs: List[A])(f: A => Option[B]): Option[List[B]] =
     val buf = scala.collection.mutable.ListBuffer.empty[B]
