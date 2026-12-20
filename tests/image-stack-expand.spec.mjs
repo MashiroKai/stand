@@ -193,6 +193,16 @@ async function clickPill(page) {
   await pill.click();
 }
 
+/** 聊天列内容宽（#chat 内容盒 = clientWidth − 左右 padding）——两端叠卡宽度判据同源。 */
+function chatContentWidth(page) {
+  return page.evaluate(() => {
+    const chat = document.querySelector('#chat');
+    if (!chat) return 0;
+    const cs = getComputedStyle(chat);
+    return chat.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  });
+}
+
 /* ── C1 桌面亮档：展开 / 收起 / 再展开 ──────────────────────────────────── */
 
 test.describe('C1 桌面亮档 · 三图叠卡展开后图片必须可见（报障主腿）', () => {
@@ -217,6 +227,8 @@ test.describe('C1 桌面亮档 · 三图叠卡展开后图片必须可见（报�
     const expanded = await probeStack(page);
     record('c1-expanded', expanded);
     expectExpandedVisible(expanded, '首次展开');
+    const c1ContentW = await chatContentWidth(page);
+    expect(expanded.area.w, `桌面展开态叠卡容器宽 ${expanded.area.w} 必须小于聊天列内容宽 ${c1ContentW}（不铺满，2026-12-19 作者改裁）`).toBeLessThan(c1ContentW - 1);
     expect(expanded.pill).toContain('收起');
     await shot(page, 'c1-2-expanded');
 
@@ -275,6 +287,7 @@ test.describe('C3 手机层 375×812 · 同一条展开链', () => {
     const page = await ctx.newPage();
     await bootChat(page, { history: historyWithPop(threeImages()) });
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
+    await page.evaluate(() => import('/js/state.js').then((m) => m.uiBridge.focusMobileChatDock?.()));
     await page.waitForSelector('#chat .pop-stack-area .pill', { timeout: 20000 });
     await page.waitForTimeout(600);
 
@@ -285,6 +298,9 @@ test.describe('C3 手机层 375×812 · 同一条展开链', () => {
     record('c3-mobile-expanded', st);
     await shot(page, 'c3-1-mobile-expanded');
     expectExpandedVisible(st, '手机层展开');
+    const c3ContentW = await chatContentWidth(page);
+    expect(st.area.w, `手机层展开态叠卡容器宽 ${st.area.w} 必须等于聊天列内容宽 ${c3ContentW}（整宽保持，2026-12-19 作者改裁）`).toBeGreaterThanOrEqual(c3ContentW - 1);
+    expect(st.area.w).toBeLessThanOrEqual(c3ContentW + 1);
     const vw = page.viewportSize().width;
     for (const [i, r] of st.rows.entries()) {
       expect(r.box.left, `手机层·行${i}: 左缘不越界`).toBeGreaterThanOrEqual(0);
