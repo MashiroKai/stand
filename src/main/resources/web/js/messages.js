@@ -4517,11 +4517,41 @@ function openFmMediaGallery(conv, anchorEl, fallbackItems, fallbackIndex, overri
       return revealMessageAround(mid);
     };
     if (typeof quoteHandler === 'function') opts.onQuote = quoteHandler;
+    // 台账 #5591：游标项（上滑加载的更早媒体）没有行级 onQuote —— 引用腿改为**按项
+    // 自己的消息**：不在窗口先 around 定位（revealMessageAround，本地整窗替换），行
+    // 到场后复用行级 __nfFmQuote 引用。修前组级闭包会引到「打开画廊时点的那一行」，
+    // 滑到别条消息的图上引用就张冠李戴。
+    opts.onQuoteMessage = (mid) => quoteMessageAround(mid);
     if (scope && convId) {
       opts.cursor = mc.createMediaCursor({ scope, id: convId, domItems: items, index });
     }
     return { opened: lb.openImageGallery(items, index, opts) };
   });
+}
+
+/**
+ * 引用一条「可能不在当前窗口」的消息（画廊游标项的引用腿，台账 #5591）：先
+ * around 定位（本地整窗替换、不触 #chat），行到场后复用行级 __nfFmQuote 引用
+ * **那一条**消息。已在窗口 = 直接引，零请求。
+ * @param {string|number} messageId
+ * @returns {Promise<boolean>} 是否完成引用装配
+ */
+export async function quoteMessageAround(messageId) {
+  const id = String(messageId == null ? '' : messageId);
+  if (!id || !modalEls) return false;
+  const conv = currentConv();
+  if (!conv) return false;
+  const findNode = () => modalEls.flow.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+  let node = findNode();
+  if (!node) {
+    const ok = await revealMessageAround(id);
+    if (!ok || !modalEls || currentConv() !== conv) return false;
+    node = findNode();
+  }
+  const wrap = node && typeof /** @type {any} */ (node).__nfFmQuote === 'function' ? node : null;
+  if (!wrap) { window.__showToast?.(t('media.locateNotFound'), 'info'); return false; }
+  /** @type {any} */ (wrap).__nfFmQuote(null);
+  return true;
 }
 
 /** 行定位 + 闪烁（好友/群聊窗 around 跳转与既有 revealMessage 共用一脚）。 */

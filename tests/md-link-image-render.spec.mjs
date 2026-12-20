@@ -379,7 +379,7 @@ try {
       imgs: [...document.querySelectorAll('.nf-lightbox img')].map((i) => String(i.currentSrc || i.src || '').slice(0, 120)),
     }));
     ok(st2.lb && st2.imgs.length >= 1, 'D1c 点本地链接图 → 统一灯箱画廊（与既有图片交互一致）', JSON.stringify(st2));
-    await page.locator('.nf-lightbox > .nf-lightbox-close').click();
+    await page.locator('.nf-lightbox .nf-lightbox-close').click();
     await page.waitForFunction(() => !document.querySelector('.nf-lightbox.on'), null, { timeout: 5000 });
   } else ok(false, 'D1c 点本地链接图 → 统一灯箱画廊（图不在）');
   writeFileSync(join(SHOTS_DIR, 'readings.json'), JSON.stringify({ U, D, proxyReqs, nfReqs }, null, 2));
@@ -427,7 +427,7 @@ try {
       imgs: [...document.querySelectorAll('.nf-lightbox img')].map((i) => String(i.currentSrc || i.src || '').slice(0, 140)),
     }));
     ok(mlb.on, 'M2 手机端点链接图开大图（既有 lightbox 画廊）', JSON.stringify(mlb));
-    await mp.locator('.nf-lightbox > .nf-lightbox-close').click();
+    await mp.locator('.nf-lightbox .nf-lightbox-close').click();
     await mp.waitForFunction(() => !document.querySelector('.nf-lightbox.on'), null, { timeout: 5000 });
   } else ok(false, 'M2 手机端点链接图开大图（图不在）');
 

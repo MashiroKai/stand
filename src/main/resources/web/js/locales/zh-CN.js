@@ -3110,6 +3110,9 @@ export default {
   'lightbox.originalProgress': '原图加载中 {pct}%',
   // 媒体查看器统一索引批（2026-12-18）：定位到消息（P6）+ 社交 around 窗口（P5）。
   'lightbox.locateMessage': '定位到消息',
+  'lightbox.more': '更多',
+  'lightbox.favUnavailable': '该媒体暂无本地文件，不能收藏',
+  'lightbox.quoteUnavailable': '该消息不在当前窗口，暂不能引用',
   'media.locateNotFound': '消息不在本地历史',
   'media.locateFailed': '未能在会话中定位该消息',
   'media.archiveBanner': '历史归档 · 只读片段 · 返回当前对话',

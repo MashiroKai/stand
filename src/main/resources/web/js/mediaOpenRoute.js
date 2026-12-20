@@ -336,6 +336,7 @@ export function routeMediaClick(item, openCanvas, fallback, group, index, anchor
         : null);
     /** @type {any} */ const o = {};
     if (opts && typeof opts.onQuote === 'function') o.onQuote = opts.onQuote;
+    if (opts && typeof opts.onQuoteMessage === 'function') o.onQuoteMessage = opts.onQuoteMessage;
     if (onLocate) o.onLocate = onLocate;
     if (fromSessionDom && ctx && ctx.scope && ctx.id) {
       o.cursor = mc.createMediaCursor({ scope: ctx.scope, id: ctx.id, domItems: list, index: i });

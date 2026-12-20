@@ -102,8 +102,10 @@ function added(current, old) {
 // 禁通配、禁关闸；新定位面仍须先人工评审再登记，未登记 = 红）。
 // 登记写法沿用 scripts/check-floating-clearance.mjs 的 FIXED_HOST_ALLOW 具名放行先例。
 export const REVIEWED_ADDITIONS = new Map([
-  ['src/main/resources/web/css/lightbox.css|.nf-lightbox-locate :: absolute',
-    '归属：lightbox.js 媒体查看器顶部「定位到消息」同款图标圆钮（查看器 chrome，挂在 .nf-lightbox 全屏浮层内，不占文档流/滚动内容）。理由：2026-12-18 任务 #5264 前端批 P6（当晚 16:28 退回后改为同款按钮）；桌面与手机层都需固定在查看器顶部左起第二枚（避开返回/关闭钮），不随内容滚动。'],
+  ['src/main/resources/web/css/lightbox.css|.nf-lightbox-topbar :: absolute',
+    '归属：lightbox.js 查看器顶部动作条容器（台账 #5591，2026-12-20）——close/locate（左组）与 quote/fav/opentab/更多（右组）收进左右两组 flex，替代修前逐钮 absolute + right:16/54/92/128 手工档位（统一索引批加「定位到消息」后该体系到顶，作者报障按钮被挤掉）。挂在 .nf-lightbox 全屏浮层内、不随内容滚动；组间空档 pointer-events:none 让位遮罩点按关闭。'],
+  ['src/main/resources/web/css/lightbox.css|.nf-lightbox-menu :: absolute',
+    '归属：lightbox.js「更多」溢出菜单弹层（台账 #5591，2026-12-20）——宽度不足时收次级动作（下载），锚在 ⋯ 钮下右对齐；js 定位、ESC/外点收合，主动作永不入菜单。挂 .nf-lightbox 浮层内，不占文档流。'],
   ['src/main/resources/web/css/lightbox.css|.nf-archive-overlay :: fixed',
     '归属：chatArchiveWindow.js 只读归档窗口叠层（#nf-archive-overlay，挂 document.body 的独立模态面，不嵌 #chat）。理由：2026-12-18 任务 #5264 前端批 P6；覆盖视口并隔离原视图（#chat DOM/分页/滚动状态零触碰），关闭即卸载，内层消息列表自滚、不占页面滚动域。'],
 ]);
