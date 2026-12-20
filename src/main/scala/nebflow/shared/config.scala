@@ -952,6 +952,29 @@ object Config:
     catch case _: Exception => None
 
   /**
+   * 配置文件显式 `host` 键（多租户阶段 1 B7 批，2026-12-20；计划 §二 B7 / 冲突 2b）：
+   * 读 `<dataRoot>/<configFileName>`（dual-read 惯例经 `Config.DefaultConfigPath`）
+   * 顶层的**JSON 字符串** `host`（如 `"127.0.0.1"`）。与 [[configFilePort]] 同一
+   * 容忍纪律：文件缺失 / 空 / `{}` / 非法 JSON / 非字符串（数字、布尔等）—— 一律
+   * `None` 回落下一链腿，**绝不抛错**。取值合法性（ip4s `Host.fromString`）由
+   * gateway 侧解析链判 —— shared 不引 ip4s（层级红线）。
+   *
+   * 暴露面收敛口径（计划 B7 第 3 点）：全局缺省仍是 `0.0.0.0`（`DefaultHost` 不改，
+   * 存量根无 `host` 键 ⇒ 行为逐字不变）；多实例同机的暴露面收敛靠「新租户登记时
+   * 显式写 `host: 127.0.0.1` + 隧道/门户转发」——写键归 B2 的 `stand tenant add`
+   * （本批只落读侧与解析链，不写任何租户的键）。
+   */
+  def configFileHost(): Option[String] =
+    try
+      val path = DefaultConfigPath
+      if !os.exists(path) then None
+      else
+        val raw = os.read(path).trim
+        if raw.isEmpty || raw == "{}" then None
+        else parse(raw).toOption.flatMap(_.hcursor.downField("host").focus.flatMap(_.asString))
+    catch case _: Exception => None
+
+  /**
    * 配置文件整读（`<dataRoot>/<brand>.json`；缺失/空/`{}`/非法 ⇒ None，各键独立回落，
    * 与 [[configFilePort]] 同纪律）。static-layers-fix 批（2026-12-02）自 cli.JvmHeapPlan
    * 下沉：core/AutoStartService（guard.enabled 读面）与 cli/JvmArgsCommand、DaemonSpawn
