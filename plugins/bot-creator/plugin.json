@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "bot-creator",
   "version": "1.0.0",
-  "description": "建 Bot 的引导技能包（Bot 宠物形象系统 B5 批 2026-12-15）——会话加载本包即获得一整套引导流程：问用户想要什么样的 Bot、按回答写一版 soul 草稿给他看、压成一句话介绍、拾头像、从已安装的 bot 型插件与已挂载项目里挑绑定，然后用引擎正式的 REST 写接口把 Bot 建出来（POST /api/bots、PUT /api/bots/:id/soul、PUT /api/bots/:id/avatar、PUT /api/bots/:id）并回读复述给用户。只走正式通道：决不直写 bots.json / Soul.md（引擎有 mtime 缓存与稀疏键纪律，直写会与缓存漂移）。不适用于给已有 Bot 配宠物形象（那是 pet-creator）、也不适用于 Bot 的模型/安全档配置（走设置页）。内含 skill：bot-creator（六步引导、逐条用户面文案、错误面处置、bot_api.py 用法速查）。组件面：skills/bot-creator/SKILL.md + scripts/bot_api.py（纯 stdlib，复用本机环回的端口与 auth.json 鉴权口径，零旁路）。",
+  "description": "建 Bot 的引导技能包（Bot 动态头像系统 B5 批 2026-12-15）——会话加载本包即获得一整套引导流程：问用户想要什么样的 Bot、按回答写一版 soul 草稿给他看、压成一句话介绍、拾头像、从已安装的 bot 型插件与已挂载项目里挑绑定，然后用引擎正式的 REST 写接口把 Bot 建出来（POST /api/bots、PUT /api/bots/:id/soul、PUT /api/bots/:id/avatar、PUT /api/bots/:id）并回读复述给用户。只走正式通道：决不直写 bots.json / Soul.md（引擎有 mtime 缓存与稀疏键纪律，直写会与缓存漂移）。不适用于给已有 Bot 配动态头像（那是 pet-creator）、也不适用于 Bot 的模型/安全档配置（走设置页）。内含 skill：bot-creator（六步引导、逐条用户面文案、错误面处置、bot_api.py 用法速查）。组件面：skills/bot-creator/SKILL.md + scripts/bot_api.py（纯 stdlib，复用本机环回的端口与 auth.json 鉴权口径，零旁路）。",
   "author": {
     "name": "Stand"
   }

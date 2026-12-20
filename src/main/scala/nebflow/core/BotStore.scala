@@ -81,7 +81,7 @@ object BotGroupInfo:
 end BotGroupInfo
 
 /**
- * 宠物形象系统 B1（契约批，设计见提供方报告 §B6）：精灵表里的**单个动作**声明。
+ * 动态头像系统 B1（契约批，设计见提供方报告 §B6）：精灵表里的**单个动作**声明。
  *
  * `row` = 精灵表行号（0 基）；`count` = 该行**有效帧数**（锯齿表尾空，帧数只能靠
  * 声明，不能由表宽推出）；`frameMs` = 每帧时长（毫秒）；`once` = 只播一遍（否则循环）。
@@ -123,7 +123,7 @@ object BotPetAction:
 end BotPetAction
 
 /**
- * 宠物形象系统 B1（契约批，报告 §B6 建议形状）：Bot 的**形象声明**。
+ * 动态头像系统 B1（契约批，报告 §B6 建议形状）：Bot 的**形象声明**。
  *
  * 纪律：**只存声明，不存磁盘路径**。精灵表字节落 `<dataRoot>/bots/<botId>/pet/`
  * （与 `avatar` 同父目录），URL 由 `botId` 派生 ⇒ `sheet` 字段不落盘、出参恒为
@@ -187,8 +187,11 @@ object BotPetConfig:
   val DefaultBaseline = 112
 
   /** `GET /api/bots/<id>/pet/<file>` 的**唯一**白名单（路由与存储共用一份）。 */
-  val ServedFiles: List[String] = List("sheet.png", "frames.json", "actions.json")
+  val ServedFiles: List[String] = List("sheet.png", "static.png", "frames.json", "actions.json")
   val SheetFile = "sheet.png"
+  /** 静态形象（2026-12-19 动态头像统一）：转发 / footer / 通知 / 导出等静态场景用，
+   *  与 `sheet.png` 同一份 `updatedAt` 版本键（`?v=<updatedAt>`）。 */
+  val StaticFile = "static.png"
 
   /** 九态键（逐字，顺序即渲染批的默认优先级）。 */
   val StateKeys: List[String] =
@@ -269,7 +272,7 @@ case class BotRecord(
   mainThinking: Option[ThinkingConfig] = None,
   subagentThinking: Option[ThinkingConfig] = None,
   /**
-   * 宠物形象系统 B1：Bot 的形象声明（加性可选 —— 缺席 = 没有形象 ⇒ 既有
+   * 动态头像系统 B1：Bot 的形象声明（加性可选 —— 缺席 = 没有形象 ⇒ 既有
    * `bots.json` 读入写出逐字节等价，与 `group` / `mainThinking` 同一条稀疏键纪律）。
    */
   pet: Option[BotPetConfig] = None,
@@ -306,7 +309,7 @@ object BotRecord:
       .deepMerge(b.group.fold(Json.obj())(g => Json.obj("group" -> g.asJson)))
       .deepMerge(b.mainThinking.map(t => Json.obj("mainThinking" -> t.asJson)).getOrElse(Json.obj()))
       .deepMerge(b.subagentThinking.map(t => Json.obj("subagentThinking" -> t.asJson)).getOrElse(Json.obj()))
-      // 宠物形象 B1：`pet` 为 Some ⇒ 加性出键；None ⇒ **省键**（老 bots.json 字节等价）。
+      // 动态头像 B1：`pet` 为 Some ⇒ 加性出键；None ⇒ **省键**（老 bots.json 字节等价）。
       .deepMerge(b.pet.map(p => Json.obj("pet" -> p.asJson)).getOrElse(Json.obj()))
       // #5146：Bot 默认执行器 None = 跟随全局默认 ⇒ **省键**（与 pet/group 同纪律）。
       .deepMerge(b.defaultExecutor.map(v => Json.obj("defaultExecutor" -> v.asJson)).getOrElse(Json.obj()))
@@ -346,7 +349,7 @@ object BotRecord:
         .map(_.filter(_.conversationId.trim.nonEmpty))
       mainThinking <- c.downField("mainThinking").as[Option[ThinkingConfig]]
       subagentThinking <- c.downField("subagentThinking").as[Option[ThinkingConfig]]
-      // 宠物形象 B1：加性可选（缺键/null ⇒ None）；形状坏掉也只丢 `pet`，不丢整条 Bot
+      // 动态头像 B1：加性可选（缺键/null ⇒ None）；形状坏掉也只丢 `pet`，不丢整条 Bot
       // （与 `group` 同一宽容纪律）。
       pet = c.downField("pet").as[Option[BotPetConfig]].toOption.flatten
       // #5146：加性可选（缺键/null ⇒ None，跟随全局默认）。
@@ -384,7 +387,7 @@ final class BotStore(storeFile: => os.Path):
 
   def botAvatarFile(botId: String): os.Path = botDir(botId) / "avatar"
 
-  /** 宠物形象系统 B1：精灵表目录 `<dataRoot>/bots/<botId>/pet/`（与 `avatar` 同父目录）。 */
+  /** 动态头像系统 B1：精灵表目录 `<dataRoot>/bots/<botId>/pet/`（与 `avatar` 同父目录）。 */
   def botPetDir(botId: String): os.Path = botDir(botId) / "pet"
 
   /** 白名单内为真；`BotPetConfig.ServedFiles` 是路由与存储共用的唯一一份。 */
@@ -397,19 +400,30 @@ final class BotStore(storeFile: => os.Path):
       }
 
   /**
-   * 宠物形象系统 B1：写回精灵表 PNG（`PUT /api/bots/:id/pet/sheet.png` 的存储腿）。
+   * 动态头像系统 B1/动态头像统一：写回形象资源 PNG（`sheet.png` / `static.png`）。
    * 只写字节 + bump `updatedAt`（前端 `?v=<updatedAt>` 破缓存靠它，同头像）。
    */
+  def writeBotPetFile(botId: String, fileName: String, bytes: Array[Byte]): IO[Either[String, BotRecord]] =
+    if !BotPetConfig.ServedFiles.contains(fileName) || !fileName.endsWith(".png") then
+      IO.pure(Left(s"Unsupported pet file: $fileName"))
+    else
+      get(botId).flatMap {
+        case None => IO.pure(Left(s"Bot not found: $botId"))
+        case Some(_) =>
+          IO.blocking {
+            val f = botPetDir(botId) / fileName
+            os.makeDir.all(f / os.up)
+            os.write.over(f, bytes, createFolders = true)
+          } *> update(botId)
+      }
+
+  /** 写回动态精灵表（`PUT /api/bots/:id/pet/sheet.png` 的存储腿）。 */
   def writeBotPetSheet(botId: String, bytes: Array[Byte]): IO[Either[String, BotRecord]] =
-    get(botId).flatMap {
-      case None => IO.pure(Left(s"Bot not found: $botId"))
-      case Some(_) =>
-        IO.blocking {
-          val f = botPetDir(botId) / BotPetConfig.SheetFile
-          os.makeDir.all(f / os.up)
-          os.write.over(f, bytes, createFolders = true)
-        } *> update(botId)
-    }
+    writeBotPetFile(botId, BotPetConfig.SheetFile, bytes)
+
+  /** 写回静态形象（`PUT /api/bots/:id/pet/static.png`，与精灵表同版本 bump）。 */
+  def writeBotPetStatic(botId: String, bytes: Array[Byte]): IO[Either[String, BotRecord]] =
+    writeBotPetFile(botId, BotPetConfig.StaticFile, bytes)
 
   private def readAllSync(): List[BotRecord] =
     ioLock.lock()

@@ -25,10 +25,10 @@ import { dispatchUserMessageFrames } from './input.js';
 import {
   getCachedBots,
   ensureBotsLoaded,
-  renderBotAvatarNode,
   openSessionInMainWindow,
   getBotBySessionId,
 } from './botMode.js';
+import { resolveBotAvatar } from './botAvatar.js';
 import { avatarEl, deviceAvatarEl } from './messages/elements.js';
 import { buildFieldShell } from './searchFieldShell.js';
 import { fmtTime } from './messages/timeFmt.js';
@@ -127,7 +127,7 @@ function kindBadgeFor(item) {
 function renderTargetAvatar(item, size = 40) {
   if (item.targetKind === 'bot') {
     if (item.bot) {
-      return renderBotAvatarNode(item.bot, size);
+      return resolveBotAvatar(item.bot, { mode: 'static', size, surface: 'forward-card' });
     }
     const wrap = el('div', 'nf-fwd-avatar-fallback');
     wrap.style.width = `${size}px`;
@@ -717,7 +717,7 @@ export async function openForwardPicker(input) {
     const col = el('div', 'fm-conv-avatar-col');
     if (item.targetKind === 'bot') {
       const wrap = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
-      if (item.bot) wrap.appendChild(renderBotAvatarNode(item.bot, 40));
+      if (item.bot) wrap.appendChild(resolveBotAvatar(item.bot, { mode: 'static', size: 40, surface: 'forward-target-row' }));
       else setHtmlTree(wrap, item.botSubKind === 'temp' ? '<i data-lucide="message-square"></i>' : '<i data-lucide="bot"></i>');
       col.appendChild(wrap);
       return col;

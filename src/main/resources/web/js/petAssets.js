@@ -1,14 +1,16 @@
-// petAssets.js — Bot 宠物形象的**只读资产层**（宠物形象系统 B3/B2，#4868）。
+// petAssets.js — Bot 动态头像（pet 形象）的**只读资产层**（#4868；2026-12-19 改名「动态头像」）。
 //
-// 职责只有四件（渲染面 = 头像面 js/petAvatar.js，复用本文件）：
+// 职责只有五件（渲染面 = 唯一解析器 js/botAvatar.js，复用本文件）：
 //   1. `fetchBotPet(botId)`  按 botId 取 `bot.pet` 并缓存（同一次刷屏不重复打 HTTP；
 //                            `GET /api/bots/:id` 是契约面，**不读** botMode 的 bots 快照
 //                            —— 快照是 compact 投影，形象字段不进快照）；
-//   2. `petSheetUrl(...)`    拼精灵表地址（`/api/bots/<id>/pet/sheet.png?v=<updatedAt>`，
-//                            `?v=` 取 Bot 的 `updatedAt` —— PUT 表会 bump 它）；
-//   3. `probePetSheet(url)`  判表取不取得到（200 / 404），精灵表按需预取；
-//   4. `resolvePetAction(...)` 九态键 → 动作（stateMap 缺该态或映射到不存在的动作 ⇒
-//                            回落 idle；连 idle 都没有 ⇒ null = 不显示宠物）。
+//   2. `petSheetUrl(...)`    拼动态精灵表地址（`/api/bots/<id>/pet/sheet.png?v=<updatedAt>`）；
+//   3. `petStaticUrl(...)`   拼静态形象地址（`/api/bots/<id>/pet/static.png?v=<updatedAt>`，
+//                            与精灵表同版本；转发卡 / footer / 通知 / 导出 / 渠道腿等
+//                            静态场景使用）；
+//   4. `probePetSheet(url)` / `probePetStatic(url)` 判资源取不取得到（200 / 404），按 URL 共享；
+//   5. `resolvePetAction(...)` 九态键 → 动作（stateMap 缺该态或映射到不存在的动作 ⇒
+//                            回落 idle；连 idle 都没有 ⇒ null = 不显示动态头像）。
 //
 // 纪律：本文件**只管数据与 URL**，不碰 DOM、不建节点、不认识 micOrb。pet 声明里的
 // 一切数值都当不可信输入（插件写回、手改 bots.json）—— `normalizePet()` 是唯一闸口，
@@ -182,6 +184,21 @@ export function petSheetUrl(botId, updatedAt = 0) {
 }
 
 /**
+ * 静态形象地址（与动态精灵表同版本，同一份 `updatedAt` 版本键）。
+ * 插件 `pet_apply.py` 与动态精灵表一起写回 `static.png`；Bot 更新 ⇒ `updatedAt`
+ * 变 ⇒ URL 变 ⇒ 浏览器缓存自然失效（同 sheet 的 `?v=` 语义）。
+ * @param {string} botId
+ * @param {number} [updatedAt]
+ * @returns {string}
+ */
+export function petStaticUrl(botId, updatedAt = 0) {
+  const id = String(botId || '');
+  if (!id) return '';
+  const v = Number(updatedAt) > 0 ? Math.floor(Number(updatedAt)) : 0;
+  return `${API_BASE}/${encodeURIComponent(id)}/pet/static.png?v=${v}`;
+}
+
+/**
  * 判表是否存在（200 才算有）。顺带把图载进缓存 —— 随后设成 CSS 背景是命中。
  * 用 `Image` 而不是 `HEAD`：路由是 GET-only 的字节腿，且渲染面本来就要这份字节。
  * @param {string} url
@@ -224,6 +241,16 @@ export function probePetSheetShared(url) {
 }
 
 /**
+ * 静态形象的共享探测（与精灵表同一张 URL 键的缓存表：URL 带 `?v=`，版本变 ⇒
+ * 新键 ⇒ 自动重新探测；旧版本的 true/false 不会污染新版本）。
+ * @param {string} url
+ * @returns {Promise<boolean>}
+ */
+export function probePetStaticShared(url) {
+  return probePetSheetShared(url);
+}
+
+/**
  * 九态键 → 要播的动作。两层语义（动作名 = 画什么；stateMap = 何时播）在这里合流：
  *   该态有映射且动作存在 ⇒ 它；否则 ⇒ idle 动作；连 idle 都没有 ⇒ null（不显示宠物）。
  * 返回的是**副本**，渲染面可以放心持有/改索引，动不到 pet 声明。
@@ -246,7 +273,7 @@ export function clearPetCache(botId) {
     const id = String(botId);
     petCache.delete(id);
     inflight.delete(id);
-    const prefix = `${API_BASE}/${encodeURIComponent(id)}/pet/sheet.png`;
+    const prefix = `${API_BASE}/${encodeURIComponent(id)}/pet/`;
     for (const k of [...sheetProbes.keys()]) {
       if (k.startsWith(prefix)) sheetProbes.delete(k);
     }

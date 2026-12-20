@@ -1,23 +1,30 @@
 #!/usr/bin/env node
-// pet-avatar-cache.spec.mjs — 宠物形象头像缓存自愈闸（#5424）。
+// bot-avatar-resolve.spec.mjs — 动态头像解析器闸（#5424 缓存自愈 + 2026-12-19 动态头像统一）。
 //
-// 作者报障现场：给 Bot「Auto（bot-6b03c5c0）」写回宠物形象 + sheet.png 后，不刷新
-// 控制台页面头像不变。根因两处：
+// 作者报障现场（#5424）：给 Bot「Auto（bot-6b03c5c0）」写回动态头像（原称宠物形象）+ sheet.png 后，
+// 不刷新控制台页面头像不变。根因两处：
 //   1. petAssets.js 的 petCache 把「这个 Bot 没有形象」的 null 也缓存下来，却不带
 //      取用时 Bot 的 updatedAt —— 版本变了仍命中旧 null，永远不重取；
-//   2. petAvatar.js 用模块级 lastVersion 判断 force，但首次挂载时没有旧值 ⇒
+//   2. 旧 petAvatar.js 用模块级 lastVersion 判断 force，首次挂载时没有旧值 ⇒
 //      force=false ⇒ 命中上一轮缓存的 null，头像不换成宠物。
+//
+// 2026-12-19 统一批：唯一入口改为 `botAvatar.js` 的 `resolveBotAvatar(bot, { mode, size })`；
+// 静态场景（mode:'static'）取 `static.png?v=<updatedAt>`，旧 Bot 回落精灵表 idle 首帧。
 //
 // 判据（真 Chromium + 真实 ES 模块，/api/bots 打桩；零端口、零生产数据）：
 //   A1 无形象缓存（null, v=1000）后 Bot 写回形象（v=2000），首次挂载头像节点必须
-//      强制重取 GET 并换成宠物（`?v=2000` 精灵表）；
-//   A2 列表先渲染（null 由挂载路径写入）→ 写回形象 → 列表重渲染：新头像自动换成宠物；
-//   B1 版本未变命中缓存：同一版本第二次挂载不重复 GET，头像仍换成宠物；
-//   C1 404 不落缓存：失败后同版本重试仍会重新 GET 并换成宠物，原节点不动；
+//      强制重取 GET 并换成动态头像（`?v=2000` 精灵表）；
+//   A2 列表先渲染（null 由挂载路径写入）→ 写回形象 → 列表重渲染：新头像自动换成动态头像；
+//   B1 版本未变命中缓存：同一版本第二次挂载不重复 GET，头像仍换成动态头像；
+//   C1 404 不落缓存：失败后同版本重试仍会重新 GET 并换成动态头像，原节点不动；
 //   C2 网络失败不落缓存且不破图：原头像节点保持连接，零未捕获异常；恢复后能取到；
+//   D1 静态场景（mode:'static'）：static.png 200 ⇒ `<img src=/api/bots/:id/pet/static.png?v=版本>`；
+//   D2 旧 Bot 无 static.png（404）而 sheet 200 ⇒ 静态回落精灵表 idle 首帧；
+//   D3 版本变了：静态形象地址里的 ?v= 跟着换（缓存按版本失效），静态探测重新发起；
+//   E1 优先级：动态头像（pet）> 上传头像 avatarUrl > Bot 身份标识像素 SVG（不回落首字母）；
 //   N1 负控（改坏必红）：把缓存层版本比对还原成「命中即用」后，A1/A2 必须翻红。
 //
-// Run: node tests/pet-avatar-cache.spec.mjs
+// Run: node tests/bot-avatar-resolve.spec.mjs
 // 退出码：0 = 绿；1 = 红；2 = 环境 SKIP（无 playwright / 无浏览器）。
 import { join, dirname } from 'node:path';
 import { readFile } from 'node:fs/promises';
@@ -29,8 +36,8 @@ const WEB = process.env.PET_WEB_ROOT || join(ROOT, 'src', 'main', 'resources', '
 
 const isCI = () => Boolean(process.env.CI || process.env.GITLAB_CI || process.env.GITHUB_ACTIONS);
 const skip = (msg) => {
-  if (isCI()) { console.error(`pet-avatar-cache: FAIL (CI): ${msg}`); process.exit(1); }
-  console.error(`pet-avatar-cache: SKIP: ${msg} (exit 2 = environment, not red)`);
+  if (isCI()) { console.error(`bot-avatar-resolve: FAIL (CI): ${msg}`); process.exit(1); }
+  console.error(`bot-avatar-resolve: SKIP: ${msg} (exit 2 = environment, not red)`);
   process.exit(2);
 };
 
@@ -71,28 +78,39 @@ const HARNESS_HTML = `<!doctype html>
     window.__nodes[key] = el;
     return true;
   };
-  window.__mount = (key, bot) => {
-    window.__petAvatar.attachPetAvatar(window.__nodes[key], bot, { size: 36 });
+  window.__mount = (key, bot, opts) => {
+    const slot = document.querySelector('[data-slot="' + key + '"]');
+    const node = window.__botAvatar.resolveBotAvatar(bot, Object.assign(
+      { mode: 'animated', size: 36, surface: 'spec' }, opts || {}));
+    slot.replaceChildren(node);
+    window.__nodes[key] = node;
+    return true;
   };
   window.__state = (key) => {
-    const el = window.__nodes[key];
     const slot = document.querySelector('[data-slot="' + key + '"]');
-    const pets = slot ? [...slot.querySelectorAll('.bot-avatar-pet')] : [];
+    if (!slot) return { missing: true };
+    const pets = [...slot.querySelectorAll('.bot-avatar-pet')];
+    const imgs = [...slot.querySelectorAll('img')];
+    const svgs = [...slot.querySelectorAll('svg.bot-avatar-svg')];
+    const fallback = [...slot.querySelectorAll('.fallback-avatar')];
     return {
-      fallbackConnected: !!(el && el.isConnected),
+      fallbackConnected: fallback.length > 0,
       petCount: pets.length,
       ownPet: pets.length,
-      // #5512 三件套后版本化精灵表 URL 在剪影层/帧层的 inline style 上——容器与子层联合读取。
-      bg: pets.map((e) => [e.getAttribute('style') || ''].concat([...e.children].map((c) => c.getAttribute('style') || '')).join(' ∥ ')).join('|'),
+      petStatic: pets.filter((e) => e.classList.contains('bot-avatar-pet-static')).length,
+      staticTitle: imgs.map((i) => i.getAttribute('src') || '').filter((s) => /\\/pet\\/static\\.png/.test(s)),
+      uploadedImg: imgs.map((i) => i.getAttribute('src') || '').filter((s) => !/\\/pet\\//.test(s)),
+      identityMark: svgs.length,
+      bg: pets.map((e) => e.getAttribute('style') || '').join('|'),
       hostHtml: document.getElementById('host').innerHTML,
     };
   };
 </script>
 <script type="module">
   import * as petAssets from '/js/petAssets.js';
-  import * as petAvatar from '/js/petAvatar.js';
+  import * as botAvatar from '/js/botAvatar.js';
   window.__petAssets = petAssets;
-  window.__petAvatar = petAvatar;
+  window.__botAvatar = botAvatar;
   window.__ready = true;
 </script>
 </body></html>`;
@@ -100,7 +118,7 @@ const HARNESS_HTML = `<!doctype html>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 打开一个独立页面（独立模块实例 = 空缓存），带 /api/bots 可编排桩。 */
-async function openHarness(browser, { breakCacheVersionCheck = false } = {}) {
+async function openHarness(browser, { breakCacheVersionCheck = false, staticStatus = 200 } = {}) {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 }, reducedMotion: 'reduce' });
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e && e.message ? e.message : e)));
@@ -108,7 +126,10 @@ async function openHarness(browser, { breakCacheVersionCheck = false } = {}) {
   /** @type {Map<string, {status?: number, abort?: boolean, bot?: any}>} */
   const bots = new Map();
   const hits = [];
+  const sheetHits = [];
+  const staticHits = [];
   let negSource = null;
+  let staticMode = staticStatus;
   if (breakCacheVersionCheck) {
     const src = await readFile(join(WEB, 'js', 'petAssets.js'), 'utf8');
     // 负控：把「版本不一致 ⇒ stale」还原成旧行为（永远命中缓存）
@@ -145,6 +166,20 @@ async function openHarness(browser, { breakCacheVersionCheck = false } = {}) {
     if (p.startsWith('/api/bots/')) {
       const rest = p.slice('/api/bots/'.length);
       if (rest.endsWith('/pet/sheet.png')) {
+        sheetHits.push(url.pathname + url.search);
+        await route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+        return;
+      }
+      if (rest.endsWith('/pet/static.png')) {
+        staticHits.push(url.pathname + url.search);
+        if (staticMode === 200) {
+          await route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+        } else {
+          await route.fulfill({ status: staticMode, body: 'not found' });
+        }
+        return;
+      }
+      if (rest.endsWith('/avatar')) {
         await route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
         return;
       }
@@ -175,8 +210,11 @@ async function openHarness(browser, { breakCacheVersionCheck = false } = {}) {
   return {
     page,
     hits,
+    sheetHits,
+    staticHits,
     pageErrors,
     setBot: (id, spec) => bots.set(id, spec),
+    setStaticStatus: (st) => { staticMode = st; },
     close: () => page.close(),
   };
 }
@@ -212,7 +250,7 @@ async function scenarioA1(browser, opts = {}) {
       const entry = await window.__petAssets.fetchBotPet('b1', { version: 1000 });
       return entry;
     });
-    // Bot 写回宠物形象（updatedAt bump 到 2000）
+    // Bot 写回动态头像（updatedAt bump 到 2000）
     h.setBot('b1', { bot: { id: 'b1', updatedAt: 2000, pet: PET } });
     await h.page.evaluate(() => window.__mk('a1'));
     await h.page.evaluate(() => window.__mount('a1', { id: 'b1', updatedAt: 2000 }));
@@ -257,7 +295,7 @@ async function scenarioA2(browser, opts = {}) {
   }
 }
 
-/** 场景 B1：版本未变 ⇒ 命中缓存不重取；头像仍换成宠物。 */
+/** 场景 B1：版本未变 ⇒ 命中缓存不重取；头像仍换成动态头像。 */
 async function scenarioB1(browser) {
   const h = await openHarness(browser);
   try {
@@ -337,6 +375,82 @@ async function scenarioC(browser) {
   }
 }
 
+/** 场景 D：静态场景（mode:'static'）—— static.png 可取 / 旧 Bot 回落 idle 首帧 / 版本变失效。 */
+async function scenarioD(browser) {
+  const h = await openHarness(browser);
+  try {
+    h.setBot('b9', { bot: { id: 'b9', updatedAt: 9000, pet: PET } });
+    await h.page.evaluate(() => window.__mk('d1'));
+    await h.page.evaluate(() => window.__mount('d1', { id: 'b9', updatedAt: 9000 }, { mode: 'static' }));
+    await until(h.page, () => window.__state('d1').staticTitle.length >= 1);
+    const d1 = await h.page.evaluate(() => window.__state('d1'));
+
+    // 旧 Bot：没有 static.png（404），只有 sheet.png ⇒ 静态回落 idle 首帧
+    h.setStaticStatus(404);
+    h.setBot('b10', { bot: { id: 'b10', updatedAt: 9100, pet: PET } });
+    await h.page.evaluate(() => window.__mk('d2'));
+    await h.page.evaluate(() => window.__mount('d2', { id: 'b10', updatedAt: 9100 }, { mode: 'static' }));
+    await until(h.page, () => window.__state('d2').petCount >= 1);
+    await sleep(120);
+    const d2 = await h.page.evaluate(() => window.__state('d2'));
+    const staticHitsBeforeBump = h.staticHits.filter((x) => x.includes('/bots/b10/')).length;
+
+    // 版本 bump：同一 Bot 的新版本（v=9200）→ 必须重新 GET + 新 ?v= 静态地址；旧探测不复用
+    h.setStaticStatus(200);
+    h.setBot('b10', { bot: { id: 'b10', updatedAt: 9200, pet: PET } });
+    await h.page.evaluate(() => window.__mk('d3'));
+    await h.page.evaluate(() => window.__mount('d3', { id: 'b10', updatedAt: 9200 }, { mode: 'static' }));
+    await until(h.page, () => window.__state('d3').staticTitle.length >= 1);
+    await sleep(120);
+    const d3 = await h.page.evaluate(() => window.__state('d3'));
+    const staticHitsAfterBump = h.staticHits.filter((x) => x.includes('/bots/b10/'));
+    return {
+      d1, d2, d3,
+      hitsB10: h.hits.filter((x) => x === 'b10').length,
+      staticHitsBeforeBump,
+      staticHitsAfterBump,
+      errors: h.pageErrors,
+    };
+  } finally {
+    await h.close();
+  }
+}
+
+/** 场景 E：优先级（动态头像 > 上传图 > 身份标识，不回落首字母）。 */
+async function scenarioE(browser) {
+  const h = await openHarness(browser);
+  try {
+    // E1 有 pet + 有上传图：动态/静态场景都优先动态头像
+    h.setBot('bp', { bot: { id: 'bp', updatedAt: 7000, pet: PET, avatarUrl: '/api/bots/bp/avatar' } });
+    await h.page.evaluate(() => window.__mk('e1a'));
+    await h.page.evaluate(() => window.__mount('e1a', { id: 'bp', updatedAt: 7000, avatarUrl: '/api/bots/bp/avatar' }));
+    await until(h.page, () => window.__state('e1a').petCount >= 1);
+    await h.page.evaluate(() => window.__mk('e1b'));
+    await h.page.evaluate(() => window.__mount('e1b', { id: 'bp', updatedAt: 7000, avatarUrl: '/api/bots/bp/avatar' }, { mode: 'static' }));
+    await until(h.page, () => window.__state('e1b').staticTitle.length >= 1);
+    const e1a = await h.page.evaluate(() => window.__state('e1a'));
+    const e1b = await h.page.evaluate(() => window.__state('e1b'));
+
+    // E2 无 pet + 有上传图：走上传图（带 ?v= 版本）
+    h.setBot('bu', { bot: { id: 'bu', updatedAt: 7100, avatarUrl: '/api/bots/bu/avatar' } });
+    await h.page.evaluate(() => window.__mk('e2'));
+    await h.page.evaluate(() => window.__mount('e2', { id: 'bu', updatedAt: 7100, avatarUrl: '/api/bots/bu/avatar' }, { mode: 'static' }));
+    await sleep(200);
+    const e2 = await h.page.evaluate(() => window.__state('e2'));
+
+    // E3 无 pet + 无上传图：Bot 身份标识像素 SVG（不回落首字母）
+    h.setBot('bn', { bot: { id: 'bn', updatedAt: 7200 } });
+    await h.page.evaluate(() => window.__mk('e3'));
+    await h.page.evaluate(() => window.__mount('e3', { id: 'bn', updatedAt: 7200, name: '小助手' }, { mode: 'static' }));
+    await sleep(200);
+    const e3 = await h.page.evaluate(() => window.__state('e3'));
+
+    return { e1a, e1b, e2, e3, errors: h.pageErrors };
+  } finally {
+    await h.close();
+  }
+}
+
 let mod;
 try { ({ mod } = loadPlaywright()); } catch (e) { skip(String(e.message).split('\n')[0]); }
 let browser;
@@ -348,57 +462,85 @@ try {
     const r = await scenarioA1(browser);
     ok('A1 无形象答案确实被缓存（首次 fetch 返回 null）', r.firstNull);
     ok('A1 版本变化强制重取 GET（hits=2）', r.hits === 2, `hits=${r.hits}`);
-    ok('A1 原头像节点被宠物节点替换', !r.st.fallbackConnected && r.st.petCount === 1, JSON.stringify(r.st));
-    ok('A1 宠物精灵表带新版本 ?v=2000', /sheet\.png\?v=2000/.test(r.st.bg), r.st.bg);
+    ok('A1 原头像节点被动态头像节点替换', !r.st.fallbackConnected && r.st.petCount === 1, JSON.stringify(r.st));
+    ok('A1 动态精灵表带新版本 ?v=2000', /sheet\.png\?v=2000/.test(r.st.bg), r.st.bg);
     ok('A1 零页面异常', r.errors.length === 0, JSON.stringify(r.errors));
   }
 
-  // ── A2：列表先渲染（null）→ 写回形象 → 重渲染新头像自动换宠物 ────────────
+  // ── A2：列表先渲染（null）→ 写回形象 → 重渲染新头像自动换动态头像 ────────
   {
     const r = await scenarioA2(browser);
-    ok('A2 改前：初始无形象保持原头像', r.before.fallbackConnected && r.before.petCount === 0, JSON.stringify(r.before));
+    ok('A2 改前：初始无形象保持原头像', r.before.petCount === 0 && r.before.identityMark === 1, JSON.stringify(r.before));
     ok('A2 版本变化强制重取 GET（hits=2）', r.hits === 2, `hits=${r.hits}`);
-    ok('A2 重渲染后的新头像换成宠物', !r.after.fallbackConnected && r.after.petCount === 1, JSON.stringify(r.after));
-    ok('A2 宠物精灵表带新版本 ?v=2000', /sheet\.png\?v=2000/.test(r.after.bg), r.after.bg);
+    ok('A2 重渲染后的新头像换成动态头像', !r.after.fallbackConnected && r.after.petCount === 1, JSON.stringify(r.after));
+    ok('A2 动态精灵表带新版本 ?v=2000', /sheet\.png\?v=2000/.test(r.after.bg), r.after.bg);
     ok('A2 零页面异常', r.errors.length === 0, JSON.stringify(r.errors));
   }
 
   // ── B1：版本未变命中缓存不重取 ────────────────────────────────────────────
   {
     const r = await scenarioB1(browser);
-    ok('B1 首次挂载取到宠物（1 次 GET）', r.hitsAfterFirst === 1 && r.st1.ownPet === 1, JSON.stringify({ hits: r.hitsAfterFirst, st1: r.st1 }));
+    ok('B1 首次挂载取到动态头像（1 次 GET）', r.hitsAfterFirst === 1 && r.st1.ownPet === 1, JSON.stringify({ hits: r.hitsAfterFirst, st1: r.st1 }));
     ok('B1 同版本第二次挂载不重复 GET（仍 1 次）', r.hitsAfterSecond === 1, `hits=${r.hitsAfterSecond}`);
     ok('B1 同版本直接 fetchBotPet 也命中缓存不重取', r.hitsAfterDirect === 1 && r.entryHasPet, `hits=${r.hitsAfterDirect} entryHasPet=${r.entryHasPet}`);
-    ok('B1 两枚头像都换成宠物', r.st1.ownPet === 1 && r.st2.ownPet === 1, JSON.stringify({ st1: r.st1, st2: r.st2 }));
+    ok('B1 两枚头像都换成动态头像', r.st1.ownPet === 1 && r.st2.ownPet === 1, JSON.stringify({ st1: r.st1, st2: r.st2 }));
   }
 
   // ── C1/C2：404 与网络失败不落缓存、原头像不破 ─────────────────────────────
   {
     const r = await scenarioC(browser);
-    ok('C1 404 保持原头像不动', r.after404.fallbackConnected && r.after404.petCount === 0, JSON.stringify(r.after404));
-    ok('C1 404 不落缓存：恢复后同版本重试会重新 GET 并换宠物', r.hitsAfter404Recover === 2 && !r.after404Recover.fallbackConnected && r.after404Recover.ownPet === 1,
+    ok('C1 404 保持原头像不动', r.after404.petCount === 0 && r.after404.identityMark === 1, JSON.stringify(r.after404));
+    ok('C1 404 不落缓存：恢复后同版本重试会重新 GET 并换动态头像', r.hitsAfter404Recover === 2 && !r.after404Recover.fallbackConnected && r.after404Recover.ownPet === 1,
       JSON.stringify({ hits: r.hitsAfter404Recover, st: r.after404Recover }));
-    ok('C2 网络失败保持原头像不动', r.afterNet.fallbackConnected && r.afterNet.petCount === 0, JSON.stringify(r.afterNet));
-    ok('C2 网络失败不落缓存：恢复后重新 GET 并换宠物', r.hitsAfterNetRecover === 2 && !r.afterNetRecover.fallbackConnected && r.afterNetRecover.ownPet === 1,
+    ok('C2 网络失败保持原头像不动', r.afterNet.petCount === 0 && r.afterNet.identityMark === 1, JSON.stringify(r.afterNet));
+    ok('C2 网络失败不落缓存：恢复后重新 GET 并换动态头像', r.hitsAfterNetRecover === 2 && !r.afterNetRecover.fallbackConnected && r.afterNetRecover.ownPet === 1,
       JSON.stringify({ hits: r.hitsAfterNetRecover, st: r.afterNetRecover }));
     ok('C2 零未捕获异常', r.errors.length === 0, JSON.stringify(r.errors));
+  }
+
+  // ── D：静态形象（static.png 可取 / 旧 Bot 回落 idle 首帧 / 版本变缓存失效）──
+  {
+    const r = await scenarioD(browser);
+    ok('D1 静态场景用 static.png?v=9000', r.d1.staticTitle.some((s) => /\/bots\/b9\/pet\/static\.png\?v=9000$/.test(s)), JSON.stringify(r.d1.staticTitle));
+    ok('D2 静态形象 404 回落精灵表 idle 首帧（静态、不播）',
+      r.d2.petStatic === 1 && /sheet\.png\?v=9100/.test(r.d2.bg),
+      JSON.stringify(r.d2));
+    ok('D3 版本变了静态形象地址换新 ?v=9200',
+      r.d3.staticTitle.some((s) => /\/bots\/b10\/pet\/static\.png\?v=9200$/.test(s)), JSON.stringify(r.d3.staticTitle));
+    ok('D3 版本变了重新 GET Bot 声明（b10 hits=2）', r.hitsB10 === 2, `hits=${r.hitsB10}`);
+    ok('D3 静态探测按新 ?v= 重新发起（旧版本探测不复用）',
+      r.staticHitsAfterBump.some((s) => /\?v=9200$/.test(s)) && r.staticHitsAfterBump.length > r.staticHitsBeforeBump,
+      JSON.stringify(r.staticHitsAfterBump));
+    ok('D 零页面异常', r.errors.length === 0, JSON.stringify(r.errors));
+  }
+
+  // ── E：优先级 ─────────────────────────────────────────────────────────────
+  {
+    const r = await scenarioE(browser);
+    ok('E1 有动态头像时优先动态头像（动画面）', r.e1a.petCount === 1 && r.e1a.uploadedImg.length === 0, JSON.stringify(r.e1a));
+    ok('E1 有动态头像时静态场景优先静态形象', r.e1b.staticTitle.length === 1 && r.e1b.uploadedImg.length === 0, JSON.stringify(r.e1b));
+    ok('E2 无动态头像 → 上传头像（带 ?v=7100）', r.e2.uploadedImg.some((s) => /\/api\/bots\/bu\/avatar\?v=7100/.test(s)), JSON.stringify(r.e2));
+    ok('E3 两者都无 → Bot 身份标识像素 SVG（不回落首字母）',
+      r.e3.identityMark === 1 && !/bot-mention-avatar-fallback/.test(r.e3.hostHtml) && !/>\s*小/.test(r.e3.hostHtml),
+      JSON.stringify({ identityMark: r.e3.identityMark, html: r.e3.hostHtml.slice(0, 400) }));
+    ok('E 零页面异常', r.errors.length === 0, JSON.stringify(r.errors));
   }
 
   // ── N1：负控（改坏必红）—— 还原缓存层版本比对后 A1/A2 必须翻红 ─────────────
   {
     const negA1 = await scenarioA1(browser, { breakCacheVersionCheck: true });
     ok('N1 负控 A1 版本变化不再重取（hits=1）', negA1.hits === 1, `hits=${negA1.hits}`);
-    ok('N1 负控 A1 原头像未被替换（保持 fallback）', negA1.st.fallbackConnected && negA1.st.petCount === 0, JSON.stringify(negA1.st));
+    ok('N1 负控 A1 原头像未被替换（保持 fallback）', negA1.st.petCount === 0 && negA1.st.identityMark === 1, JSON.stringify(negA1.st));
     const negA2 = await scenarioA2(browser, { breakCacheVersionCheck: true });
     ok('N1 负控 A2 版本变化不再重取（hits=1）', negA2.hits === 1, `hits=${negA2.hits}`);
-    ok('N1 负控 A2 重渲染新头像仍是 fallback（未换宠物）', negA2.after.fallbackConnected && negA2.after.petCount === 0, JSON.stringify(negA2.after));
+    ok('N1 负控 A2 重渲染新头像仍是 fallback（未换动态头像）', negA2.after.petCount === 0 && negA2.after.identityMark === 1, JSON.stringify(negA2.after));
   }
 } finally {
   await browser.close();
 }
 
 if (failures.length) {
-  console.error(`\npet-avatar-cache: ${failures.length} FAIL / ${checks - failures.length} PASS`);
+  console.error(`\nbot-avatar-resolve: ${failures.length} FAIL / ${checks - failures.length} PASS`);
   process.exit(1);
 }
-console.log(`\npet-avatar-cache: ${checks} PASS`);
+console.log(`\nbot-avatar-resolve: ${checks} PASS`);

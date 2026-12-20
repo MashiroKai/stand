@@ -481,7 +481,7 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
       const t1 = await s.page.evaluate(async (th) => {
         const cs = getComputedStyle(document.documentElement);
         const token = (n) => cs.getPropertyValue(n).trim();
-        const m = await import('/js/petAvatar.js');
+        const m = await import('/js/botAvatar.js');
         const tiers = {};
         for (const px of [12, 16, 20, 23, 24, 27, 28, 32, 36, 38, 39, 40, 44, 48, 64, 72]) tiers[px] = m.petShadowTier(px);
         // 合成 DOM（真实 CSS 命中）：气泡旁宿主 28/single + 联系人行宿主 36/single

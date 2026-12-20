@@ -124,7 +124,7 @@ def t1_good(work):
     rc, out, err, outdir = run(work, "good", good_spec())
     print("  %s" % (out.strip().replace("\n", "\n  ") or err.strip()))
     check("退出 0", rc == 0, err[:300])
-    for f in ("sheet.png", "pet.json", "manifest.json", "preview.html"):
+    for f in ("sheet.png", "static.png", "pet.json", "manifest.json", "preview.html"):
         check("产物 %s" % f, os.path.isfile(os.path.join(outdir, f)))
     pet = json.load(open(os.path.join(outdir, "pet.json"), encoding="utf-8"))
     man = json.load(open(os.path.join(outdir, "manifest.json"), encoding="utf-8"))
@@ -140,6 +140,13 @@ def t1_good(work):
     sheet_bytes = os.path.getsize(os.path.join(outdir, "sheet.png"))
     check("sheet ≤ 4MB", sheet_bytes <= 4 * 1024 * 1024, "%d" % sheet_bytes)
     print("    sheet.png %d 字节 %s" % (sheet_bytes, man["output"]["sheetSize"]))
+    static_bytes = os.path.getsize(os.path.join(outdir, "static.png"))
+    check("static.png ≤ 4MB 且为单帧", static_bytes > 0 and static_bytes <= 4 * 1024 * 1024, "%d" % static_bytes)
+    check("static.png 是正方形（单帧边长 = frameSize）",
+          man["output"].get("staticSize") == [pet["frameSize"], pet["frameSize"]],
+          str(man["output"].get("staticSize")))
+    check("static.png 取 idle 首帧", man["output"].get("staticAction") == "idle",
+          str(man["output"].get("staticAction")))
     for a in man["actions"]:
         g = a["gates"]
         ok_ink = all(0.02 <= v <= 0.85 for v in g["inkRatios"])

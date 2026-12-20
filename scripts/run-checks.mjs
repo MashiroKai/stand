@@ -580,6 +580,10 @@ export const CHECKS = [
   nodeCheck('copy-budget', 'check-copy-budget', ['static', 'frontend']),
   nodeCheck('button-source', 'check-button-source', ['static', 'frontend']),
   nodeCheck('bot-identity-pill', 'check-bot-identity-pill', ['static', 'frontend']),
+  // 动态头像统一批（2026-12-19 作者令「宠物头像改名动态头像，所有展示面统一」）：
+  // Bot 头像只能经唯一解析器 resolveBotAvatar（js/botAvatar.js）取；静态形象 static.png 契约。
+  // 规范正文 = design-language/references/frontend/dynamic-avatar-spec.md。
+  nodeCheck('bot-avatar-source', 'check-bot-avatar-source', ['static', 'frontend']),
   // 陈旧面板行批（2026-11-18）：后台智能体面板「活跃行 ⊆ 引擎活跃快照」不变量——
   // durable store 的重启打断行（pending-recovery）曾被折成「进行中」+ 690h 时钟。
   nodeCheck('bg-panel-active-liveness', 'check-bg-panel-active-liveness'),
@@ -640,6 +644,11 @@ export const CHECKS = [
   // 审批卡三要素前端闸；负控验证断言有效。
   { name: 'perm-card-detail', profiles: ['frontend'], timeoutMs: 180_000,
     argv: [process.execPath, 'tests/perm-card-detail.spec.mjs'] },
+  // 动态头像解析器闸（2026-12-19）：真 Chromium + 桩验证唯一解析器 resolveBotAvatar ——
+  // 静态形象地址可取（static.png?v=）、旧 Bot 回落 idle 首帧、版本变缓存失效（声明重取 +
+  // 新 ?v= 探针不复用）、优先级（动态 > 上传图 > 身份标识）。取代旧 pet-avatar-cache.spec.mjs。
+  { name: 'bot-avatar-resolve', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/bot-avatar-resolve.spec.mjs'] },
   { name: 'tooling-lint', profiles: ['static'], timeoutMs: 120_000,
     argv: [process.execPath, 'node_modules/eslint/bin/eslint.js', 'eslint.config.mjs',
       'scripts/check-js-types.mjs', 'scripts/run-checks.mjs', 'scripts/check-sdd.mjs', 'scripts/check-openspec.mjs', 'scripts/check-message-item-unify.mjs',

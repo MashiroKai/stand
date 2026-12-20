@@ -16,10 +16,10 @@ import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongP
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
-import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
+import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
+import { resolveBotAvatar } from './botAvatar.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
-// 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（Bot 会话行头像）。
-import { attachPetAvatar } from './petAvatar.js';
+// 动态头像（作者 2026-12-16 / 2026-12-19 改名统一）：头像面之一 =「消息列表头像」（Bot 会话行头像），经 resolveBotAvatar。
 // 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
 // 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
 import { extractBotMentions } from './composerBotChips.js';
@@ -1798,14 +1798,14 @@ function sessionRow(s, opts = {}) {
   const avatarCol = el('div', 'fm-conv-avatar-col bot-conv-avatar-col');
   const av = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
-    const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
-    av.appendChild(fallbackAvatar);
+    // 动态头像（作者 2026-12-19）：本行 Bot 头像走唯一解析器 `resolveBotAvatar`。
+    av.appendChild(resolveBotAvatar(botMatch, {
+      mode: 'auto',
+      size: 40,
+      surface: 'session-list-row',
+      getStateKey: () => petStateKeyForSession(s.id),
+    }));
     if (botMatch && !isDeleted) {
-      // 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（本行 Bot 头像）。
-      attachPetAvatar(fallbackAvatar, botMatch, {
-        size: 40,
-        getStateKey: () => petStateKeyForSession(s.id),
-      });
       av.classList.add('bot-avatar-clickable');
       av.title = '查看 / 编辑 Bot 资料与 Soul';
       av.addEventListener('click', (e) => {
@@ -6108,7 +6108,7 @@ function buildInboundMessageAvatar(m, conv) {
   const bots = getCachedBots();
   const bot = bots.find((b) => b && (String(b.id) === sid || `bot:${b.id}` === sid));
   if (bot) {
-    avWrap.appendChild(renderBotAvatarNode(bot, 28));
+    avWrap.appendChild(resolveBotAvatar(bot, { mode: 'auto', size: 28, surface: 'group-message-row' }));
     bindClickableAvatar(avWrap, `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`, () => openBotProfileModal(bot));
     return avWrap;
   }
@@ -6180,7 +6180,7 @@ function fmAuthorSpec(m, conv, out) {
 function groupBotAuthorSpec(m, conv, bot) {
   const resolved = resolveBotIdentity(bot.id, { name: bot.name || 'Bot' });
   const avWrap = el('span', 'fm-msg-avatar');
-  avWrap.appendChild(renderBotAvatarNode(resolved, 28));
+  avWrap.appendChild(resolveBotAvatar(resolved, { mode: 'auto', size: 28, surface: 'group-sender-row' }));
   const line = el('div', 'fm-msg-sender fm-msg-sender-bot');
   line.appendChild(el('span', 'fm-msg-bot-name', resolved.displayName));
   line.appendChild(el('span', 'fm-msg-bot-tag', t('messages.groupBotBadge')));

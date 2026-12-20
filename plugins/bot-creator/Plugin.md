@@ -4,7 +4,7 @@
 
 ## 速览
 
-bot-creator 是**建 Bot** 的技能包（Bot 宠物形象系统 B5 批，2026-12-15）：任何会话（尤其是用户随手开的
+bot-creator 是**建 Bot** 的技能包（Bot 动态头像系统 B5 批，2026-12-15）：任何会话（尤其是用户随手开的
 temp 会话）加载本包后，读 `skills/bot-creator/SKILL.md` 就能自己把「问用户 → 写 soul → 介绍 → 头像 →
 绑插件/项目 → 建 → 回读 → 指路」走完，**不需要任何专门的会话提示词**。
 
@@ -33,7 +33,7 @@ mtime 缓存与稀疏键纪律（`BotStore` 的 Encoder 只写 `Some` 字段）�
 
 ## 边界
 
-- 给已有 Bot 配宠物形象 → `pet-creator`（本包只在 SKILL 末尾指路，不碰 `pet` 字段）。
+- 给已有 Bot 配动态头像 → `pet-creator`（本包只在 SKILL 末尾指路，不碰 `pet` 字段）。
 - Bot 的模型 / 安全档 / 社交渠道 → 设置页与资料卡，本包不做。
 - 插件名与项目名**只能来自脚本列出的清单**：引擎只接受 `type: bot` 且未封禁的插件
   （`BotRoutes.validateBotPlugins`），手输名字只会换来 `Unknown or invalid bot plugin`。

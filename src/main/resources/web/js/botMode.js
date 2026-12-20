@@ -8,7 +8,7 @@ import { EVENTS, emit } from './events.js';
 import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
 import { key } from './branding.js';
-import { appendDeviceRouteQuery, deviceScopedKey } from './deviceScope.js';
+import { deviceScopedKey } from './deviceScope.js';
 import { getCacheAccount } from './fmMessageCache.js';
 import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
 // 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
@@ -31,8 +31,9 @@ import { createUiButton, createUiCloseButton, createUiPillGroup, createUiSegment
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
-import { attachPetAvatar, syncPetAvatars } from './petAvatar.js';
+import { resolveBotAvatar, syncPetAvatars } from './botAvatar.js';
 import { fetchBotPet, resolvePetAction } from './petAssets.js';
+import { BOT_AVATAR_COLORS, BOT_AVATAR_PRESETS, renderBotAvatarSvg } from './botAvatarMark.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
@@ -61,258 +62,6 @@ import {
 
 let botReturnBound = false;
 let botFabConfigBound = false;
-
-export const BOT_AVATAR_COLORS = [
-  'var(--bot-palette-0)',
-  'var(--bot-palette-1)',
-  'var(--bot-palette-2)',
-  'var(--bot-palette-3)',
-  'var(--bot-palette-4)',
-  'var(--bot-palette-5)',
-];
-
-// 2026-12-07 设计批 v2：预设 4 案（单色描边）→ 12 案（多色像素生灵，对齐用户预设画风）。
-// 数据：pattern 每字符为调色板索引（'0'=透明，'1'=墨色五官，'2'+=体色/点缀），
-// palette[0] 恒为墨色；旧单色 Bot（'0'/'1' + color、无 palette）由渲染器回退兼容。
-// 设计说明与预览：vault docs/20261207_bot-avatar-set/（分支 design/bot-avatar-set-20261207）。
-export const BOT_AVATAR_PRESETS = [
-  // B01 小鸡（新建 Bot 默认案）
-  {
-    palette: ['#111827', '#FACC15', '#F97316'],
-    pattern: [
-      '0002000',
-      '0022200',
-      '0222220',
-      '2212122',
-      '2223222',
-      '0222220',
-      '0300030',
-    ],
-  },
-  // B02 小猪
-  {
-    palette: ['#111827', '#F9A8D4', '#EC4899'],
-    pattern: [
-      '2000002',
-      '2222222',
-      '2212122',
-      '2222222',
-      '2233322',
-      '0222220',
-      '0022200',
-    ],
-  },
-  // B03 小熊
-  {
-    palette: ['#111827', '#92603A', '#E8C9A0'],
-    pattern: [
-      '2000002',
-      '2222222',
-      '2212122',
-      '2233322',
-      '2231322',
-      '0222220',
-      '0022200',
-    ],
-  },
-  // B04 猫头鹰
-  {
-    palette: ['#111827', '#8B5E3C', '#FCEBCF', '#F97316'],
-    pattern: [
-      '2000002',
-      '2222222',
-      '2333332',
-      '2313132',
-      '2333332',
-      '2224222',
-      '0222220',
-    ],
-  },
-  // B05 绵羊
-  {
-    palette: ['#111827', '#E5E7EB', '#D9B382'],
-    pattern: [
-      '0222220',
-      '2222222',
-      '2333332',
-      '2313132',
-      '2333332',
-      '0222220',
-      '0100010',
-    ],
-  },
-  // B06 蝴蝶
-  {
-    palette: ['#111827', '#EC4899', '#F9A8D4'],
-    pattern: [
-      '0100010',
-      '0011100',
-      '3334333',
-      '3334333',
-      '0331330',
-      '0031300',
-      '0000000',
-    ],
-  },
-  // B07 小鼠
-  {
-    palette: ['#111827', '#9CA3AF', '#F9A8D4'],
-    pattern: [
-      '0300030',
-      '0222220',
-      '2212122',
-      '2222222',
-      '0223220',
-      '0022203',
-      '0000000',
-    ],
-  },
-  // B08 外星人
-  {
-    palette: ['#111827', '#4ADE80'],
-    pattern: [
-      '0200020',
-      '0022200',
-      '0222220',
-      '2112112',
-      '2222222',
-      '0222220',
-      '0022200',
-    ],
-  },
-  // B09 宇航员
-  {
-    palette: ['#111827', '#E5E7EB', '#38BDF8'],
-    pattern: [
-      '0222220',
-      '2222222',
-      '2233322',
-      '2233322',
-      '2222222',
-      '0222220',
-      '0022200',
-    ],
-  },
-  // B10 史莱姆
-  {
-    palette: ['#111827', '#60A5FA', '#93C5FD'],
-    pattern: [
-      '0022200',
-      '0232220',
-      '2222222',
-      '2112122',
-      '2211122',
-      '2222222',
-      '2222222',
-    ],
-  },
-  // B11 云朵
-  {
-    palette: ['#111827', '#BFDBFE'],
-    pattern: [
-      '0220220',
-      '2222222',
-      '2222222',
-      '2212122',
-      '2221222',
-      '0222220',
-      '0000000',
-    ],
-  },
-  // B12 南瓜
-  {
-    palette: ['#111827', '#F97316', '#16A34A'],
-    pattern: [
-      '0003000',
-      '0222220',
-      '2222222',
-      '2212122',
-      '2222222',
-      '2211122',
-      '0222220',
-    ],
-  },
-];
-
-function normalizePattern(pattern) {
-  if (Array.isArray(pattern) && pattern.length >= 1 && pattern.length <= 16) return pattern;
-  return BOT_AVATAR_PRESETS[0].pattern;
-}
-
-/** palette 白名单清洗：非空字符串、截断 9 色（与后端 Decoder 同规）。 */
-function normalizePalette(palette) {
-  return Array.isArray(palette)
-    ? palette.filter((c) => typeof c === 'string' && c.trim()).slice(0, 9)
-    : [];
-}
-
-export function renderBotAvatarSvg(avatar, size = 36) {
-  const color = (avatar && avatar.color) || BOT_AVATAR_COLORS[0];
-  const pattern = normalizePattern(avatar && avatar.pattern);
-  const gridSize = pattern.length;
-  const viewBoxSize = gridSize + 4;
-  // 多色：digit '1'..'9' → palette[N-1]；旧单色（无 palette）→ color（'1'）。
-  const pal = normalizePalette(avatar && avatar.palette);
-  const fillOf = (ch) => (pal.length ? pal[Number(ch) - 1] || color : color);
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${viewBoxSize} ${viewBoxSize}`);
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('aria-hidden', 'true');
-  svg.classList.add('bot-avatar-svg');
-
-  for (let r = 0; r < gridSize; r++) {
-    const row = String(pattern[r] || '');
-    for (let c = 0; c < gridSize; c++) {
-      const ch = row[c];
-      if (ch >= '1' && ch <= '9') {
-        const px = document.createElementNS(svgNS, 'rect');
-        px.setAttribute('x', String(c + 2));
-        px.setAttribute('y', String(r + 2));
-        px.setAttribute('width', '1');
-        px.setAttribute('height', '1');
-        px.setAttribute('rx', '0.18');
-        px.setAttribute('fill', fillOf(ch));
-        svg.appendChild(px);
-      }
-    }
-  }
-  return svg;
-}
-
-export function renderBotAvatarNode(botOrAvatar, size = 36) {
-  const rawUrl = botOrAvatar && typeof botOrAvatar.avatarUrl === 'string' ? botOrAvatar.avatarUrl.trim() : '';
-  const avatarObj = botOrAvatar && botOrAvatar.avatar ? botOrAvatar.avatar : botOrAvatar;
-  if (rawUrl) {
-    const ver = botOrAvatar && botOrAvatar.updatedAt ? String(botOrAvatar.updatedAt) : '';
-    let src = rawUrl;
-    if (ver && src.startsWith('/api/bots/') && !src.includes('v=')) {
-      src += (src.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(ver);
-    }
-    if (src.startsWith('/api/')) src = appendDeviceRouteQuery(src);
-    const img = document.createElement('img');
-    img.className = 'bot-avatar-img';
-    img.src = src;
-    img.alt = (botOrAvatar && botOrAvatar.name) ? String(botOrAvatar.name) : 'Bot';
-    img.width = size;
-    img.height = size;
-    img.style.width = `${size}px`;
-    img.style.height = `${size}px`;
-    img.style.borderRadius = '50%';
-    img.style.objectFit = 'cover';
-    img.style.aspectRatio = '1 / 1';
-    img.style.display = 'block';
-    img.style.flexShrink = '0';
-    img.draggable = false;
-    img.addEventListener('error', () => {
-      const fallback = renderBotAvatarSvg(avatarObj, size);
-      img.replaceWith(fallback);
-    }, { once: true });
-    return img;
-  }
-  return renderBotAvatarSvg(avatarObj, size);
-}
 
 function apiHeaders(json = false) {
   const h = { ...authHeaders() };
@@ -817,7 +566,7 @@ function createBotPixelAvatarEditor(opts = {}) {
     const previewData = (base && typeof base.avatarUrl === 'string' && base.avatarUrl.trim())
       ? { name: base.name || 'Bot', avatarUrl: base.avatarUrl, avatar: getAvatar() }
       : getAvatar();
-    avatarPreviewEl.replaceChildren(renderBotAvatarNode(previewData, 48));
+    avatarPreviewEl.replaceChildren(resolveBotAvatar(previewData, { mode: 'static', size: 48, surface: 'bot-editor-preview' }));
     if (notify && typeof onChange === 'function') onChange(getAvatar());
   }
 
@@ -1102,15 +851,13 @@ function openBotFormModal(opts = {}) {
     const ring = document.createElement('span');
     ring.className = 'bot-profile-avatar-ring';
     if (uploadedAvatarDataUrl) {
-      const img = document.createElement('img');
-      img.className = 'bot-avatar-img';
-      img.src = uploadedAvatarDataUrl;
-      img.alt = '待上传头像预览';
-      img.width = 72;
-      img.height = 72;
-      ring.appendChild(img);
+      // 草稿上传预览（尚未落盘）：同一解析器的上传图分支（dataURL 不走网络）。
+      ring.appendChild(resolveBotAvatar(
+        { name: '待上传头像预览', avatarUrl: uploadedAvatarDataUrl, avatar: pixelEditor.getAvatar() },
+        { mode: 'static', size: 72, alt: '待上传头像预览', surface: 'bot-create-card' },
+      ));
     } else {
-      ring.appendChild(renderBotAvatarNode({ avatar: pixelEditor.getAvatar() }, 72));
+      ring.appendChild(resolveBotAvatar({ avatar: pixelEditor.getAvatar() }, { mode: 'static', size: 72, surface: 'bot-create-card' }));
     }
     const badge = document.createElement('span');
     badge.className = 'bot-profile-avatar-badge';
@@ -1548,7 +1295,7 @@ export async function cropSquareAvatarDataUrl(file) {
 
 /**
  * #5465 H1「落地柔影」：Bot 资料卡头部头像环的宠物标记。
- * 判据与 js/petAvatar.js 同一条（GET /api/bots/:id 的 pet 过 normalizePet 且能解析
+ * 判据与 js/botAvatar.js 同一条（GET /api/bots/:id 的 pet 过 normalizePet 且能解析
  * idle），且头像为图片（img）时给环加 `bot-profile-avatar-ring--pet` 并清掉 inline
  * 圆角/cover，让 CSS 走无边框 + 落地柔影；无形象 / 像素头像（svg）/ 网络失败一律不动
  * （保持原圆框）。普通头像与无形象 Bot 零命中。
@@ -1651,7 +1398,7 @@ export function openBotProfileModal(bot) {
   const renderAvatar = () => {
     const ring = document.createElement('span');
     ring.className = 'bot-profile-avatar-ring';
-    ring.appendChild(renderBotAvatarNode(currentBot, 72));
+    ring.appendChild(resolveBotAvatar(currentBot, { mode: 'auto', size: 72, surface: 'bot-profile-card' }));
     const badge = document.createElement('span');
     badge.className = 'bot-profile-avatar-badge';
     badge.setAttribute('aria-hidden', 'true');
@@ -3270,7 +3017,7 @@ let lastSyncedSessionId = null;
 
 /* ── 头像宠物的实时状态同步（作者 2026-12-16）──────────────────────────────
    状态源 = composerCapsules.sessionStatusSnapshot 单源；这里只订阅与
-   composerCapsules 同族的既有事件/WS 帧，微任务合并后调 petAvatar.syncPetAvatars()。
+   composerCapsules 同族的既有事件/WS 帧，微任务合并后调 botAvatar.syncPetAvatars()。
    整页生命周期只装一次（syncMainSessionChrome 在启动与会话切换时必然调到）。 */
 const PET_AVATAR_SYNC_EVENTS = [
   EVENTS.SESSION_BUSY,
@@ -3375,20 +3122,19 @@ export function syncMainSessionChrome() {
     avatarEl.replaceChildren();
     if (isBotSession && botMatch) {
       avatarEl.hidden = false;
-      const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
-      avatarEl.appendChild(fallbackAvatar);
-      // 宠物形象（作者 2026-12-16）：头像面之一 =「对话头像」（本窗头这枚 Bot 头像）。
-      // 尺寸取槽位内径（桌面 38 / 手机 46），让单帧盒贴合圆框内缘。
+      // 动态头像（作者 2026-12-19）：本窗头这枚 Bot 头像走唯一解析器 `resolveBotAvatar`。
+      // 尺寸取槽位内径（桌面 38 / 手机 46），让单帧盒贴合圆框内缘；状态源 =
+      // composerCapsules.petStateKeyForSession（经 uiBridge 注入，未注入/未到首帧 ⇒ idle）。
       const petSize = Math.max(24, Math.round(avatarEl.clientWidth || 40));
-      attachPetAvatar(fallbackAvatar, botMatch, {
+      avatarEl.appendChild(resolveBotAvatar(botMatch, {
+        mode: 'auto',
         size: petSize,
         // 分档输入（#5512）= 槽位外径（桌面 40 / 手机 48）→ ≥40 恒为 full 档（=H1 同参）；
         // 内径 38 只是旧圆框时代的贴合余量，不作档位依据。
         tierSize: Math.round(avatarEl.getBoundingClientRect().width) || undefined,
-        // 状态源 = composerCapsules.petStateKeyForSession（经 uiBridge 注入，见该文件）；
-        // 未注入/未到首帧 ⇒ idle。
+        surface: 'session-header',
         getStateKey: () => /** @type {any} */ (uiBridge).petStateKeyForSession?.(state.activeSessionId || '') || 'idle',
-      });
+      }));
       avatarEl.title = 'Bot 资料与 Soul';
       avatarEl.classList.add('bot-avatar-clickable', 'chat-avatar-clickable');
       avatarEl.setAttribute('role', 'button');
@@ -3476,7 +3222,6 @@ uiBridge.getBotById = (botId) => {
   if (!botId) return null;
   return getCachedBots().find((b) => b && b.id === botId) || null;
 };
-uiBridge.renderBotAvatarNode = renderBotAvatarNode;
 uiBridge.getCachedBots = getCachedBots;
 uiBridge.getBotBySessionId = getBotBySessionId;
 uiBridge.ensureBotsLoaded = ensureBotsLoaded;
