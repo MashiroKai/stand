@@ -144,7 +144,7 @@ function createFieldCommitter(spec) {
         emit(window, EVENTS.FM_REMARK_CHANGED, { userId: current.id, remark: fresh || null });
       }
       spec.onCommitted?.(spec.input.value);
-      window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_FRIENDS_CHANGED));
       void refreshSyncBadges();
       return true;
     } catch (err) {
@@ -177,7 +177,7 @@ function buildSwitchRow(spec) {
       await spec.onSave(next);
       const truth = await readFieldValue(spec.field);
       setToggleState(btn, truth === 'true');
-      window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_FRIENDS_CHANGED));
       if (spec.field === 'pinned' && current) {
         window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, {
           detail: {

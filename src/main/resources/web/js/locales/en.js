@@ -247,7 +247,6 @@ export default {
   'profile.close': 'Close',
   'profile.deleteBot': 'Delete Bot',
   'profile.deleteFriend': 'Delete Friend',
-  'profile.leaveGroup': 'Leave Group',
   'profile.save': 'Save',
   'profile.saved': 'Saved',
   'profile.sendMessage': 'Send message',
@@ -577,8 +576,6 @@ export default {
   'messages.botGroupReadonlyHint': 'This chat is read-only · tap to go to the group and @ it',
   'messages.botGroupReadonlyCard': '{bot} joined a group chat; this chat is now read-only',
   // Merge batch 2026-12-20: dead key `messages.groupSettings` deleted — the group
-  // panel entry/heading wording is single-sourced from `profile.groupTitle`.
-  'messages.groupTitleLabel': 'Group name',
   'messages.groupChatName': 'Group chat name',
   'messages.groupAnnouncement': 'Announcement',
   'messages.groupAnnouncementPlaceholder': 'Write an announcement (up to 64 characters)',

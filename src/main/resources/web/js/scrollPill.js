@@ -92,7 +92,7 @@ const livePills = new Set();
  *   ariaLive?: 'polite'|'off',
  *   persistAtBottom?: boolean,                    // 贴底**不清零**（见下方 unreadjump 段）
  * }} opts
- * @returns {{el: HTMLElement, sync: (o: {count?: number, atBottom?: boolean}) => void,
+ * @returns {{el: HTMLElement, sync: (o: {count?: number, atBottom?: boolean, allowReturn?: boolean}) => void,
  *            show: () => void, hide: () => void, refresh: () => void, label: () => void,
  *            scrollToBottom: (o?: {smooth?: boolean}) => void,
  *            count: () => number, destroy: () => void}}

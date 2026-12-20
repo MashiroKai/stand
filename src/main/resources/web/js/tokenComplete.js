@@ -34,7 +34,7 @@ import { pinyinScore, hasHan } from './pinyin.js';
  *   （纯文本徽标 = 项目只读等；`render()` 徽标 = 携带自有 DOM 的身份胶囊，如项目归属 Bot）
  * @property {string} [kind]     候选分类（用于行内徽标样式区分）
  * @property {boolean} [readOnly] 是否为未划分给当前 Bot 的只读项目
- * @property {() => HTMLElement} [renderAvatar] 行内头像渲染器（Bot 补全用）
+ * @property {() => HTMLElement | SVGElement} [renderAvatar] 行内头像渲染器（Bot 补全用；名册腿 renderBotAvatar 可回 SVG）
  * @property {string} [detail]   排序用的详情文本（待办 = detail）
  * @property {number} [createdAt] 同级排序用（最近创建优先）
  * @property {number} [activeAt]  同级排序用（最近活跃优先，缺省退回 createdAt）

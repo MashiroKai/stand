@@ -8281,7 +8281,7 @@ function groupMentionMissesOf(conv, body) {
 
 /** S3 就地解释卡（右对齐系统卡）：消息**照发**（服务端只裁决命中项），发送确认后
  *  挂一张本地呈现卡——「没有叫「X」的群 Bot · 消息已发送，但不会触发任何 Bot ·
- *  本群可 @：A、B」。不进 chatMsgs 持久层（回显/重开窗不带它），附着在发送气泡
+ *  本群可 ＠提及：A、B」。不进 chatMsgs 持久层（回显/重开窗不带它），附着在发送气泡
  *  之后即走；窗口已关/已切会话 ⇒ 静默 no-op。 */
 function appendGroupMentionMissCard(win, conv, body) {
   if (!win || !win.flow || !win.flow.isConnected) return;
@@ -8297,11 +8297,13 @@ function appendGroupMentionMissCard(win, conv, body) {
   icon.setAttribute('viewBox', '0 0 24 24');
   icon.setAttribute('class', 'fm-mention-miss-icon');
   icon.setAttribute('aria-hidden', 'true');
-  for (const [tag, attrs] of [
+  /** @type {Array<[string, Record<string, string>]>} */
+  const iconParts = [
     ['circle', { cx: '12', cy: '12', r: '10', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' }],
     ['line', { x1: '12', y1: '7', x2: '12', y2: '13', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }],
     ['line', { x1: '12', y1: '16.5', x2: '12', y2: '17', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }],
-  ]) {
+  ];
+  for (const [tag, attrs] of iconParts) {
     const node = document.createElementNS(svgNS, tag);
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
     icon.appendChild(node);

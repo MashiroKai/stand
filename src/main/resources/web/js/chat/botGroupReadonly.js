@@ -23,6 +23,7 @@ import { createIconsIn } from '../utils.js';
 /** @type {HTMLElement|null} 只读栈（系统卡 + 跳转条，挂 #input-bar 尾部）。 */
 let stackEl = null;
 /** @type {HTMLElement|null} 只读跳转条（栈内）。 */
+/** @type {HTMLButtonElement | null} */
 let barEl = null;
 /** @type {HTMLElement|null} 只读系统卡（栈内，跳转条上方）。 */
 let cardEl = null;
@@ -61,7 +62,7 @@ export function unmountBotGroupReadonly() {
   const bar = document.getElementById('input-bar');
   if (bar) bar.classList.remove('is-bot-group-readonly');
   if (ownsInputDisabled) {
-    const input = document.getElementById('input');
+    const input = /** @type {HTMLInputElement} */ (document.getElementById('input'));
     if (input) input.disabled = false;
     ownsInputDisabled = false;
   }
@@ -85,7 +86,7 @@ export function syncBotGroupReadonlyChrome(botMatch) {
   // 🔴 强制认领（ownsInputDisabled 恒 true）：冻结引擎（main/freeze.js）解冻腿会清
   // #input.disabled——认领后由 freeze 让位（isBotGroupReadonlyEngaged 判据）+ 本属主
   // 标记卸载时归还，两条所有权路径各自闭合，禁竞态抹闸。
-  const input = document.getElementById('input');
+  const input = /** @type {HTMLInputElement} */ (document.getElementById('input'));
   if (input && !input.disabled) { input.disabled = true; }
   ownsInputDisabled = true;
   host.classList.add('is-bot-group-readonly');

@@ -11,6 +11,7 @@
  * @returns {Array<{kind:'bot', id:string, name:string, ownerUserId:string, raw:any, fromRoster:boolean, avatarUrl?:any, avatar?:any}>}
  */
 export function mergeGroupMentionTargets(rosterBots, localBots) {
+  /** @type {Array<{kind:'bot', id:string, name:string, ownerUserId:string, raw:any, fromRoster:boolean, avatarUrl?:any, avatar?:any}>} */
   const out = [];
   const seen = new Set();
   for (const b of Array.isArray(rosterBots) ? rosterBots : []) {

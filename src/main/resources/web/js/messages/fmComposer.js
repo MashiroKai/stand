@@ -56,6 +56,8 @@ import { bindTokenComplete, handleTokenKeydown, closeTokenDropdown } from '../to
 import { syncComposerBotChips, findBotMentionEndingAt } from '../composerBotChips.js';
 import { EVENTS } from '../events.js';
 
+/** @typedef {import('../tokenComplete.js').CompleteItem} CompleteItem */
+
 /**
  * 装配一条 fm 输入条（三面同款）。返回引用给宿主（messages.js）挂状态收敛。
  *
@@ -65,15 +67,14 @@ import { EVENTS } from '../events.js';
  *   onFiles: (files: FileList | File[]) => void, // 附件动作（= 宿主 queueFmFiles 单点：闸位判定后入队）
  *   onTextChange?: () => void,                // 文本/语音写入后的可用态收敛（= 宿主 syncComposerSend）
  *   toast?: (msg: string) => void,            // 语音错误面（= 宿主 modalToast；缺省静默降级到 console）
- *   mentionLoader?: () => CompleteItem[] | Promise<CompleteItem[]>,
- *                                             // 群窗 @ 弹层数据面（= 宿主 groupMentionCompleteItemsOf；
- *                                             // 缺席 = 好友/设备窗不绑补全，主会话全局候选不受影响）
+ *   mentionLoader?: () => CompleteItem[] | Promise<CompleteItem[]>, // 群窗 @ 弹层数据面（= 宿主 groupMentionCompleteItemsOf；缺席 = 好友/设备窗不绑补全，主会话全局候选不受影响）
  *   mentionTargets?: () => Array<any>,        // 群 @ 同步候选（= 宿主 groupMentionTargetsOf；chips/整块退格用）
  * }} opts
  * @returns {{
  *   bar: HTMLElement,
  *   input: HTMLInputElement,
  *   attStrip: HTMLElement,                    // 预发送附件条宿主（.fm-att-strip，与主会话 #attachment-preview 同块）
+ *   chipsHost: HTMLElement,                   // 群 @ Bot chip 条宿主（composerBotChips 单点装配）
  *   sendBtn: HTMLButtonElement,
  *   stopVoice: () => void,
  *   dispose: () => void,

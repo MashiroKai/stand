@@ -234,7 +234,6 @@ export default {
   'profile.close': '关闭',
   'profile.deleteBot': '删除 Bot',
   'profile.deleteFriend': '删除好友',
-  'profile.leaveGroup': '退出群聊',
   'profile.save': '保存',
   'profile.saved': '已保存',
   'profile.sendMessage': '发消息',
@@ -593,8 +592,6 @@ export default {
   'messages.botGroupReadonlyHint': '此会话已只读 · 点按前往群里 @ 它',
   'messages.botGroupReadonlyCard': '{bot} 已加入群聊，此会话转为只读',
   // 群资料单面板批（2026-12-20，方案①）：`messages.groupSettings` 死键已删——
-  // 群面板入口/面板头文案统一单源 `profile.groupTitle`（「群资料」）。
-  'messages.groupTitleLabel': '群名称',
   'messages.groupChatName': '群聊名称',
   'messages.groupAnnouncement': '群公告',
   'messages.groupAnnouncementPlaceholder': '写一条群公告（最多 64 字）',
