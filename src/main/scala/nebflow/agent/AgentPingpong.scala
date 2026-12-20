@@ -317,9 +317,10 @@ private[agent] object AgentPingpong:
         tools = None, // §B1：影子腿无工具
         thinking = None,
         systemStable = Some(ShadowSystemFrame),
-        // 时钟简化批（作者令 2026-11-06 22:26）：动态段时钟整体退役，**永不主动
-        // 注入**——影子摘要腿同样零时钟（空转/摘要轮被每请求时钟反复叫醒、无法
-        // 收轮正是本批病根）。摘要里的相对时间由 systemStable 时间纪律段兜底。
+        // 时钟简化批（作者令 2026-11-06 22:26）：影子摘要腿零持久时钟。时间感知
+        // 方案 A 批（2026-12-20）给主推理请求回归了请求尾锚（systemDynamic），但
+        // 本腿按设计仍是排除面（纯 compact 摘要单发腿，不需要行为时间锚）——
+        // systemDynamic = None 保持不变。摘要里的相对时间由 systemStable 时间纪律段兜底。
         systemDynamic = None,
         agentModel = shadowModel
           .map(m => AgentModelConfig(preferred = Some(m)))

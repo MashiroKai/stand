@@ -558,7 +558,9 @@ object PromptSections:
     // 段序 379 = 紧跟 order-378 后；静态体落 systemStable（生命周期节点重建时携带）——
     // 🔴 **纪律**（静态文本）进 stable 是对的，**锚**（「现在」的值）绝不能进：
     // 值一旦固化进 systemStable，长会话就停在装配那一刻。
-    // 锚的唯一注入面 = 真用户轮的持久化时钟行（[[nebflow.shared.TimeAnchor]]；请求级 systemDynamic 已退役）。
+    // 锚的两个携带面 = 真用户轮的持久化时钟行（[[nebflow.shared.TimeAnchor.userLine]]）
+    // + 每次主推理请求的 request-only 尾锚（[[nebflow.shared.TimeAnchor.requestLine]]，
+    // 时间感知方案 A 批 2026-12-20；不落 stable / 持久历史）。
     PromptSection(
       379,
       condition = _ => true,

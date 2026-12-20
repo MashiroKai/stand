@@ -29,8 +29,10 @@ import scala.concurrent.duration.{FiniteDuration, *}
  *      `requestOnlyContext`（适配器再排在持久历史断点之后）。
  *   C-CHAIN-2 持久历史不变量保持：最后一条 user 消息 = 本轮输入（既有
  *      lastUserSource 语义）、上一轮输入在本轮 messages 里（历史只追加）。
- *   C-CHAIN-3 时钟零残留（时钟简化批 2026-11-06）：systemDynamic / requestOnlyContext
- *      均不带时钟（动态段时钟退役「永不主动注入」；真用户轮时钟随消息持久化）。
+ *   C-CHAIN-3 请求尾锚（时间感知方案 A 批，作者令 2026-12-20「只做方案 A」）：
+ *      systemDynamic 恰带一条当次请求尾锚（`[request clock] Now: …`，request-only、
+ *      永不进持久历史）；提醒段 requestOnlyContext 仍零时钟；持久历史与 SessionStore
+ *      落盘零尾锚残留（真用户轮的持久化时钟不受影响，见 C-CHAIN-2）。
  *
  * 缺陷史：修复前这族提醒直接拼进 messages（尾断点落提醒上 ⇒ 缓存写到
  * H+R ⇒ 下一轮必 miss）；变异红线 = 把拼接改回 messages ⇒ 本规格当场红。
@@ -126,6 +128,12 @@ class RequestContextAssemblySpec extends CatsEffectSuite:
       .findAllIn(text)
       .size
 
+  /** 恰一条请求尾锚（方案 A 批：`<system-reminder>[request clock] Now: …</system-reminder>`）。 */
+  private def requestClockLineCount(text: String): Int =
+    raw"<system-reminder>\[request clock\] Now: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (?:[+-]\d{2}:\d{2}|Z) (?:周[一二三四五六日]|[A-Za-z]+) \| epoch_ms \d+</system-reminder>".r
+      .findAllIn(text)
+      .size
+
   /** 种一个真实 active 定时自动任务 ⇒ 真用户轮 `collectAllIO` 产 schedule 类提醒。 */
   private def seedPendingSchedule(resources: SharedResources, sid: String): IO[Unit] =
     val now = System.currentTimeMillis()
@@ -183,6 +191,9 @@ class RequestContextAssemblySpec extends CatsEffectSuite:
         _ <- actorRef ! AgentCommand.ImmediateInput("second turn", fromUser = true)
         _ <- waitUntil(20.seconds)(requests.get.map(_.length >= 2))
         reqs <- requests.get
+        // 持久化不变量采样：强制落盘后读回 SessionStore（request 尾锚绝不落盘）。
+        _ <- resources.sessionStore.flushPendingMessages
+        persisted <- resources.sessionStore.loadMessagesForSession(sid)
       yield
         val req2 = reqs(1)
         // C-CHAIN-1: schedule 提醒绝不进持久历史（两轮）
@@ -228,17 +239,40 @@ class RequestContextAssemblySpec extends CatsEffectSuite:
         assert(!lastUserText(req1).contains("── Clock"), "旧裸块（── Clock 分隔块）必须零残留")
         assert(!lastUserText(req1).contains("Derive every relative date"), "旧裸块推导段必须零残留")
         assert(stripClock(textOf(req2)).contains("first turn"), "turn2: persisted history must retain turn1 input")
-        // C-CHAIN-3: 时钟简化批（2026-11-06）——动态段时钟退役：systemDynamic /
-        // requestOnlyContext 零时钟（「永不主动注入」）；真用户轮时钟改走持久化消息。
-        assert(
-          !req1.systemDynamic.exists(_.contains("epoch_ms")),
-          "turn1: systemDynamic must carry NO clock (retired, never proactively injected)"
-        )
+        // C-CHAIN-3: 时间感知方案 A 批（2026-12-20）——systemDynamic 恰带一条当次
+        // 请求尾锚（`[request clock] Now: …`，request-only，两轮都如此）；提醒段
+        // requestOnlyContext 仍零时钟；持久历史与 SessionStore 零尾锚残留。
+        List(req1, req2).zipWithIndex.foreach { case (req, i) =>
+          val dyn = req.systemDynamic.getOrElse("")
+          assert(
+            req.systemDynamic.isDefined,
+            s"turn${i + 1}: main reasoning request must carry the request-tail clock (systemDynamic)"
+          )
+          assertEquals(
+            requestClockLineCount(dyn),
+            1,
+            s"turn${i + 1}: systemDynamic must carry EXACTLY ONE request-tail clock: $dyn"
+          )
+          assert(
+            !req.messages.exists(_.textContent.contains("[request clock]")),
+            s"turn${i + 1}: request-tail clock must never leak into persisted messages"
+          )
+        }
         assert(
           !req1.requestOnlyContext.exists(m =>
-            m.textContent.contains("epoch_ms") || m.textContent.contains("Current time")
+            m.textContent.contains("epoch_ms") ||
+              m.textContent.contains("Current time") ||
+              m.textContent.contains("[request clock]")
           ),
           "turn1: requestOnlyContext must carry NO clock"
+        )
+        assert(
+          !persisted.exists(_.textContent.contains("[request clock]")),
+          "request-tail clock must never be persisted into SessionStore"
+        )
+        assert(
+          persisted.map(_.textContent).mkString("\n").contains("first turn"),
+          "sanity: real turns must persist (guard against vacuous SessionStore read)"
         )
       program.unsafeRunSync()
     finally

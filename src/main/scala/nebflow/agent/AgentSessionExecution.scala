@@ -641,11 +641,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
    * 现行判据（时钟简化批，作者令 2026-11-06 22:26/22:29）= **只随真用户轮**
    * （`isRealUserTurn`：source=None 的真人输入）注入（[[SystemReminders.collectAllIO]]
    * 内的 `isRealUserTurn` 闸）——Mail / 节点消息 / 定时任务 / 外部事件驱动的
-   * system-event 轮与工具往返轮**零时钟**（「永不主动注入」）。
+   * system-event 轮与工具往返轮**零持久时钟**。
    *
-   * 请求级锚已**整体退役**（原 `LlmRequest.systemDynamic = TimeAnchor.block()`，
-   * 2026-11-05 批引入）：空转/pingpong 轮被每请求时钟反复叫醒、无法收轮是本批病根
-   * （多租户 delegate 实证）。全仓唯一注入面 = 真用户轮的持久化时钟行
+   * 请求级锚的形态变迁（2026-12-20 时间感知方案 A 批，作者令「只做方案 A」）：
+   * 旧 `LlmRequest.systemDynamic = TimeAnchor.block()`（2026-11-05 批）因空转/
+   * pingpong 轮无法收轮退役（多租户 delegate 实证）；方案 A 以**信息尾锚**回归——
+   * 每次实际主推理请求在临时尾段附当次 `TimeAnchor.requestLine()`（见下方
+   * `requestClock` 绑定），compact/辅助腿排除、行为文案明令「不是新任务、不触发
+   * 额外交互」。全仓持久注入面仍只有真用户轮的持久化时钟行
    * （[[nebflow.shared.TimeAnchor.userLine]]，append-only 进历史）。
    */
 
@@ -1132,7 +1135,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case None =>
                     nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
             // 时间锚闸（时间感知修复批 2026-11-05）：见 `TimeAnchorInjection` 头注——
-            // 起始轮一律注入，不再有 1 小时 gap；工具往返轮靠请求级 systemDynamic 锚。
+            // 持久时钟只随真用户轮（时钟简化批 2026-11-06）；工具往返轮的「现在」
+            // 靠请求尾锚（时间感知方案 A 批 2026-12-20，见下方 requestClock 绑定）。
             // Plugin surface live convergence (plugins-live 批 2026-09-12). The Plugin
             // Catalog enters the session ONLY via its first message
             // (ProjectActor.pluginCatalogText → newTaskPrompt/newPrompt), so an
@@ -1322,8 +1326,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             loggedReminders <- SystemReminders.logAndReturn(
               reminders ++ msgTokenReminder.toList ++ passiveTaskReminder.toList ++ chainLossReminder.toList
             )
-            // Clock is attached once at explicit real-user input conversion; this
-            // request/reminder assembly path never creates or injects one.
+            // Clock is attached once at explicit real-user input conversion (persisted
+            // with the message); the request-only tail clock (TimeAnchor.requestLine)
+            // is attached later, at the LlmRequest construction below — this reminder
+            // assembly path itself still never creates one.
             // Plugins-live (2026-09-12): the plugin-surface reminder is PERSISTED (like
             // the time reminder) instead of request-only — the stale catalog sits in
             // the first message for the whole session, so the retraction has to stay
@@ -1585,6 +1591,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case Some(bot) if bot.plugins.nonEmpty =>
                     BotIdentityResolver.buildBotTailContext(stateForLlm.sessionId, bot.plugins.toSet)
                   case _ => Nil
+            // 时间感知方案 A 批（作者令 2026-12-20「只做方案 A」）：每次实际 agent
+            // 主推理请求生成**当次**请求尾锚（[[nebflow.shared.TimeAnchor.requestLine]]，
+            // 现取永不缓存），经 `systemDynamic` 走既有 request-only 临时尾段——两
+            // 适配器都把它排在完整持久历史断点之后（AnthropicAdapter.bodyOf /
+            // OpenAiAdapter.requestMessages 既有接缝，RequestContextCacheSpec 钉语义）。
+            // 与 2026-11-06 退役的旧机制（TimeAnchor.block 进 systemDynamic）三点区别：
+            // ①信息锚不是任务——纪律文案（TimeDisciplineRule）明令「不回复、不续跑、
+            // 不追问」；②compact 摘要轮排除（isCompactTurn ⇒ None；标题生成 / search
+            // 探针 / mail 评审 / pingpong 影子摘要等辅助单发腿本就不经本构造点）；
+            // ③只在「已经要执行」的请求上搭载——不新增 actor message / wakeup /
+            // pingpong / idle 轮 / scheduler，无新请求时零唤醒。持久历史、SessionStore、
+            // systemStable 三处零写入（requestOnlyContext 提醒段同批不变）。
+            requestClock = Option.unless(isCompactTurn)(nebflow.shared.TimeAnchor.requestLine())
             request = LlmRequest(
               // cache-warmup 批（2026-11-06）：messages 只装**持久历史**（会与
               // stateWithReminder 一起落盘/下一轮重放的序列），REQUEST-ONLY 提醒段
@@ -1600,12 +1619,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               thinking = Some(askThinkingJson),
               subagentThinkingBudgetCap = Option.when(depth > 0)(nebflow.shared.Defaults.SubagentThinkingBudgetCap),
               systemStable = Some(systemStable),
-              // 时钟简化批（作者令 2026-11-06 22:26/22:29）：动态段时钟整体退役——
-              // **永不主动注入**（空转/pingpong/工具往返轮被每请求时钟反复叫醒、无法
-              // 收轮是本批病根，多租户 delegate 实证）。时钟只随真用户轮的消息持久化
-              // 进历史（SystemReminders time 提醒，append-only）；requestOnlyContext
-              // 临时段保持 REQUEST-ONLY 提醒语义，断点位置与命中率不受影响。
-              systemDynamic = None,
+              // 时钟简化批（2026-11-06）退役的动态段时钟，由时间感知方案 A 批
+              // （作者令 2026-12-20「只做方案 A」）以**信息尾锚**形态回归：上面的
+              // `requestClock` 只在非 compact 的主推理请求上携带当次锚，走本字段
+              // 下线（持久历史之后、缓存断点之外的临时尾段）。空转/pingpong 收轮
+              // 的旧病根按设计三点排除（见 requestClock 注释）：尾锚只是信息、
+              // compact/辅助腿零携带、无新增调度面。requestOnlyContext 临时段保持
+              // REQUEST-ONLY 提醒语义，断点位置与命中率不受影响。
+              systemDynamic = requestClock,
               // 派发时刻链快照下发（provider-concurrency 批，2026-11-06）：本 actor 的
               // agentModel = spawn 时钉死的 (preferred=链首, fallbacks=尾链)——运行期
               // llm.fallback / agent.json 变化 / 储备层追加都**不再改变链首**（缓存键
