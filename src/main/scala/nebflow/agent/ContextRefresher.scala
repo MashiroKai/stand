@@ -48,7 +48,7 @@ object ContextRefresher:
   private val logger = nebflow.shared.NebflowLogger.forName("stand.agent")
 
   /** E.2 长度护栏：>16KB（16*1024 字节）截断 + 尾注（提示词膨胀防护）。 */
-  val AgentsMdMaxBytes: Int = 16 * 1024
+  val AgentsMdMaxBytes: Int = AgentsMd.MaxBytes
 
   /**
    * E.2 接收面 gating：注入对象 = project 分发器 + 全部 node 会话；Nebula 与
@@ -90,28 +90,28 @@ object ContextRefresher:
    * 字符串）→ None，不中断 turn。
    */
   def resolveAgentsMd(projectRoot: Option[String]): IO[Option[String]] =
-    projectRoot.filter(_.trim.nonEmpty) match
-      case None => IO.pure(None)
-      case Some(root) =>
-        IO.blocking {
-          scala.util.Try(os.Path(root)).toOption.flatMap { base =>
-            val legacy = base / ".nebflow" / "Agent.md"
-            if os.exists(legacy) then
-              logger.warnSync(
-                s"[agents-md] '$legacy' still present (migration runs at ProjectStore.load) — reading workspace-root AGENTS.md"
-              )
-            val p = base / "AGENTS.md"
-            if os.exists(p) then
-              val bytes = java.nio.file.Files.readAllBytes(p.toNIO)
-              val text =
-                if bytes.length > AgentsMdMaxBytes then
-                  new String(bytes, 0, AgentsMdMaxBytes, java.nio.charset.StandardCharsets.UTF_8) +
-                    "\n\n[AGENTS.md truncated]"
-                else new String(bytes, java.nio.charset.StandardCharsets.UTF_8)
-              Option(text.trim).filter(_.nonEmpty)
-            else None
-          }
-        }
+    IO.blocking(AgentsMd.resolve(projectRoot))
+
+  /**
+   * AGENTS.md 清理提醒（M1b，作者 2026-12-19 令）：超软线（2KB / 32 行，含超硬顶）时注入
+   * 清理提醒——AGENTS.md 是很短的规则目录，不是记忆，长内容拆分到链接文档。
+   * 未超软线 ⇒ 空串（注入字节零变化）。阈值单源 = MemoryBudget.agents_doc。
+   */
+  def agentsMdHygieneNotice(content: String): String =
+    MemoryBudget.agentsDocContentVerdict(content) match
+      case MemoryBudget.Warn(_, _, _) | MemoryBudget.Exceeded(_, _) =>
+        val bytes = MemoryBudget.utf8Bytes(content)
+        val lines = MemoryBudget.agentsDocLineCount(content)
+        s"""## AGENTS.md hygiene — cleanup due
+           |
+           |AGENTS.md is over the soft line ($bytes bytes / $lines lines; soft line ${MemoryBudget.AgentsDocSoftBytes} bytes / ${MemoryBudget.AgentsDocSoftLines} lines; hard cap ${MemoryBudget.AgentsDocHardBytes} bytes / ${MemoryBudget.AgentsDocHardLines} lines — writes past the hard cap are refused).
+           |AGENTS.md is a short rule catalog, not memory: keep only short rule entries or links, move long explanations into linked docs, and delete work notes, lessons or task status. Trim it this turn.""".stripMargin
+      case _ => ""
+
+  /** Append the AGENTS.md hygiene notice to the injected body only when over the soft line. */
+  def withAgentsMdHygieneNotice(content: String): String =
+    val notice = agentsMdHygieneNotice(content)
+    if notice.isEmpty then content else s"$content\n\n$notice"
 
   /**
    * Always returns the projects directory: ~/.nebflow/projects/<folderName>/
@@ -589,7 +589,7 @@ object ContextRefresher:
       // 2026-09-10）。随 systemStable 在 lifecycle 节点生效。
       agentsMd <-
         if agentsMdEnabledFor(state.projectSession, state.projectRoot, globalDef.name) then
-          resolveAgentsMd(state.projectRoot)
+          resolveAgentsMd(state.projectRoot).map(_.map(withAgentsMdHygieneNotice))
         else IO.pure(None)
       globalThinkingConfig <- resources.thinkingConfigRef.get
       sessionThinkingOverrides <- resources.sessionThinkingOverrides.get

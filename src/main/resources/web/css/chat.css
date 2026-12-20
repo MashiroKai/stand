@@ -6634,12 +6634,14 @@ body.nf-stack-dragging {
    stack column. Anchor each user card (and its footer) to the bubble edge. */
 .row.pop-artifact.user .pop-expanded-card { align-items: flex-end; }
 
-/* ── 展开态：图片卡整宽展示 + 「收起」落栈底右下角（两端同套，2026-12-15 作者令）──
+/* ── 手机端展开态：图片卡整宽展示 + 「收起」落栈底右下角（2026-12-15 作者令；
+   2026-12-19 23:08 作者改裁：桌面端不铺满，手机端保持铺满）──
    作者原话（14:00 网页控制台）：「关于这个叠卡，因为我想要图片展开时以最大尺寸
    展示，所以希望它在叠卡视角时保持不变；但展开时，收起按钮应该放到底部的右下角，
    这样就不会挡住图片的横向展宽，让每张图片能够以最大的宽度来展示」。
-   16:56 作者加裁（「桌面也改成整宽（推荐）」）：同一套布局手机层与桌面共用——不另造
-   第二套样式，不加 `body.mobile-layer` 作用域；两端的窄屏差异只剩 mobileLayer.css
+   16:56 作者加裁（「桌面也改成整宽（推荐）」）已由 2026-12-19 23:08 作者改裁收回
+   （「桌面端的 pop 还是不铺满比较好 手机端铺满」）：整宽布局仅 `body.mobile-layer`
+   生效，桌面回到 558088a26 之前的限宽/占比规则与胶囊位置（零变化）；两端的窄屏差异只剩 mobileLayer.css
    既有的 `body.mobile-layer .ds-media-stack__pill` 行高档（不动）。
    · 仅展开态 `:has(> .pop-expand-view.show)` 命中 ⇒ 叠卡（收起）视角的位置/外观/
      交互逐字不变（收起后选择器失配，回到 [展开 N 钮 | 叠卡脸] 既有横排）。
@@ -6654,32 +6656,32 @@ body.nf-stack-dragging {
      行高档），只改布局：栈底独立一行、右对齐（`align-self:flex-end`），与图片
      零重叠；`margin:0` 覆盖两端既有侧列间距（`.row.pop-artifact… > .pill` 的 32px、
      `.row.pop-artifact.user … > .pill` 的 margin-right 32px、friends 同值镜像）。 */
-.row.pop-artifact:has(.pop-expand-view.show),
-.row.fm-msg:has(.pop-expand-view.show) {
+body.mobile-layer .row.pop-artifact:has(.pop-expand-view.show),
+body.mobile-layer .row.fm-msg:has(.pop-expand-view.show) {
   width: 100%;
   max-width: 100%;
   align-items: stretch;
 }
 /* 选择器带 `> .pop-stack-area > .pop-expand-view.show`（0,4,0）⇒ 稳压
    `.row.user-media .pop-group { max-width: 80% }`（0,3,0，文件后段）与 friends 同族档。 */
-.pop-group:has(> .pop-stack-area > .pop-expand-view.show) {
+body.mobile-layer .pop-group:has(> .pop-stack-area > .pop-expand-view.show) {
   max-width: 100%;
 }
-.pop-group .pop-stack-area:has(> .pop-expand-view.show) {
+body.mobile-layer .pop-group .pop-stack-area:has(> .pop-expand-view.show) {
   width: 100%;
   max-width: 100%;
   flex-direction: column;
   align-items: stretch;
 }
-.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view {
+body.mobile-layer .pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view {
   width: 100%;
   order: 1;
 }
-.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view .media-layer {
+body.mobile-layer .pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view .media-layer {
   width: 100% !important;
   max-width: 100%;
 }
-.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pill {
+body.mobile-layer .pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pill {
   order: 2;
   align-self: flex-end;
   margin: 0;

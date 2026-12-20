@@ -30,7 +30,14 @@ object ExternalSessionRunner:
   val SessionPrefix = "external-"
 
   // ── 运行态（进程级）──────────────────────────────────────────────────
-  private final case class Execution(runId: String, decision: Ref[IO, String], gate: Mutex[IO], spec: SpawnSpec)
+  private final case class Execution(
+    runId: String,
+    decision: Ref[IO, String],
+    gate: Mutex[IO],
+    spec: SpawnSpec,
+    /** 外部 CLI 曾派生的子进程句柄（插件 MCP 服务端等），终态兜底回收防孤儿。 */
+    descendants: Ref[IO, Set[ProcessHandle]]
+  )
   private val executions: Ref[IO, Map[String, Execution]] = Ref.unsafe(Map.empty)
   private val gates: Ref[IO, Map[String, Mutex[IO]]] = Ref.unsafe(Map.empty)
 
@@ -61,7 +68,8 @@ object ExternalSessionRunner:
     for
       decision <- Ref.of[IO, String]("running")
       gate <- sessionGate(sessionId)
-      run = Execution(java.util.UUID.randomUUID().toString, decision, gate, spec)
+      descendants <- Ref.of[IO, Set[ProcessHandle]](Set.empty)
+      run = Execution(java.util.UUID.randomUUID().toString, decision, gate, spec, descendants)
       row = SubAgentTask(
         taskId = sessionId,
         parentSessionId = spec.parentSessionId,
@@ -135,7 +143,12 @@ object ExternalSessionRunner:
      */
     deviceProject: Boolean = false,
     model: Option[String] = None,
-    continuationInputId: Option[String] = None
+    continuationInputId: Option[String] = None,
+    /**
+     * 插件桥计划（外置执行器接插件一期）：任务书两块注入 + 单次只读 MCP 配置。
+     * spawn/续聊入口生成后填入；None = 无插件桥（旧调用面零变化）。
+     */
+    pluginPlan: Option[ExternalPluginBridge.Plan] = None
   )
 
   /** Delegate 外部腿入口。成功 = `(sessionId, ack)`（续聊地址行由调用方拼）。 */
@@ -157,88 +170,102 @@ object ExternalSessionRunner:
             // 内部腿同政策；引擎不再建分支/worktree（需要隔离检出时外部执行器
             // 自建自管）。
             val seatWs = spec.workspace
-            val seatedSpec = spec.copy(model = ExecutorRegistry.configuredModel(ex.id))
             val seatedTask = spec.task
-            withAdmission(sessionId, seatedSpec) { run =>
-              for
-                _ <- ExternalOutputStore.open(sessionId)
-                _ <- ExternalOutputStore.claimRun(sessionId, run.runId)
-                _ <- IO.blocking {
-                  DelegateRegistry.put(
-                    DelegateRegistry.Record(
-                      id = sessionId,
-                      executor = ex.id,
-                      cwd = seatWs,
-                      project = spec.project,
-                      taskId = spec.taskId,
-                      parentSessionId = spec.parentSessionId,
-                      title = spec.title,
-                      createdAt = System.currentTimeMillis(),
-                      // 面板命名批（2026-10-31）：批次短名落盘；续聊腿 spec.name 缺席时
-                      // 回读存量记录补保（复活/续起不丢名）。
-                      name = spec.name.orElse(DelegateRegistry.find(sessionId).flatMap(_.name)),
-                      // G1 编排模式初值（delegate-ui 批 2026-10-08）：外部执行器零平台
-                      // 工具注入（无 Subagent/AgentFlow 可调）⇒ 恒 single，无升级腿。
-                      orchestrationMode = Some(DelegateRegistry.ModeSingle),
-                      externalModel = seatedSpec.model
-                    )
-                  )
-                }
-                // 作者裁定4「登记 AgentKind.External」（2026-11-05 09:38）：内部腿有
-                // actor + 统一注册表行，外部腿此前**两样都没有**（AgentControlTool 自陈
-                // 「外部 delegate 无 actor / agentRegistry 行」）。此处在统一注册表补一条
-                // kind=External 记录（ref=null），只为关闭「所有 agent 都能被 list /
-                // cancel / 挂终态」这条不变式——**不参与监督与恢复**（恢复走
-                // ExternalOutputStore / CLI resume），终态首胜时由 settle 摘除。
-                _ <- nebflow.actor.ExternalAgentRecord.attach(
-                  spec.resources.agentRegistry,
-                  nebflow.actor.ExternalAgentRecord.build(
-                    sessionId = sessionId,
-                    rootSessionId = spec.rootSessionId,
-                    parentSessionId = spec.parentSessionId,
-                    startedAt = System.currentTimeMillis()
-                  )
-                )
-                _ <- persistUserTurn(spec.resources, sessionId, spec.title, seatedTask, run.runId)
-                // ⑤A 链存储：外部腿 spawn 行（与内部腿同账——cwd/执行器；branch/
-                // worktree 族键为空串形态，与历史无绑定行兼容）。
-                _ <- IO
-                  .blocking(
-                    ChainStore.appendSync(
-                      ChainStore.keyFor(spec.taskId, sessionId),
-                      "delegate-spawn",
-                      nebflow.core.delegate.ChainStore.delegateSpawnPayload(
-                        sessionId,
-                        ex.id,
-                        spec.project,
-                        seatWs
+            // 插件桥（一期）：同一分配链 → 两块注入 + 只读 MCP 计划；解析/展开失败 = 显式拒绝不派发。
+            ExternalPluginBridge.prepareForSpawn(sessionId, spec.task, spec.project, seatWs, ex.id).flatMap {
+              case Left(err) => IO.pure(Left(err))
+              case Right(plan) =>
+                val seatedSpec =
+                  spec.copy(model = ExecutorRegistry.configuredModel(ex.id), pluginPlan = Some(plan))
+                val recordedPlugins = Option.when(plan.allocationRecorded)(plan.pluginNames)
+                withAdmission(sessionId, seatedSpec) { run =>
+                  for
+                    _ <- ExternalOutputStore.open(sessionId)
+                    _ <- ExternalOutputStore.claimRun(sessionId, run.runId)
+                    _ <- IO.blocking {
+                      DelegateRegistry.put(
+                        DelegateRegistry.Record(
+                          id = sessionId,
+                          executor = ex.id,
+                          cwd = seatWs,
+                          project = spec.project,
+                          taskId = spec.taskId,
+                          parentSessionId = spec.parentSessionId,
+                          title = spec.title,
+                          createdAt = System.currentTimeMillis(),
+                          // 面板命名批（2026-10-31）：批次短名落盘；续聊腿 spec.name 缺席时
+                          // 回读存量记录补保（复活/续起不丢名）。
+                          name = spec.name.orElse(DelegateRegistry.find(sessionId).flatMap(_.name)),
+                          // G1 编排模式初值（delegate-ui 批 2026-10-08）：外部执行器零平台
+                          // 工具注入（无 Subagent/AgentFlow 可调）⇒ 恒 single，无升级腿。
+                          orchestrationMode = Some(DelegateRegistry.ModeSingle),
+                          externalModel = seatedSpec.model,
+                          // 插件桥一期：记录本次分配插件集（续聊轮按此重建单次只读 MCP 配置，不重复注入文本）。
+                          plugins = recordedPlugins
+                        )
+                      )
+                    }
+                    // 作者裁定4「登记 AgentKind.External」（2026-11-05 09:38）：内部腿有
+                    // actor + 统一注册表行，外部腿此前**两样都没有**（AgentControlTool 自陈
+                    // 「外部 delegate 无 actor / agentRegistry 行」）。此处在统一注册表补一条
+                    // kind=External 记录（ref=null），只为关闭「所有 agent 都能被 list /
+                    // cancel / 挂终态」这条不变式——**不参与监督与恢复**（恢复走
+                    // ExternalOutputStore / CLI resume），终态首胜时由 settle 摘除。
+                    _ <- nebflow.actor.ExternalAgentRecord.attach(
+                      spec.resources.agentRegistry,
+                      nebflow.actor.ExternalAgentRecord.build(
+                        sessionId = sessionId,
+                        rootSessionId = spec.rootSessionId,
+                        parentSessionId = spec.parentSessionId,
+                        startedAt = System.currentTimeMillis()
                       )
                     )
-                  )
-                  .handleErrorWith(e =>
-                    logger.warn(s"ChainStore delegate-spawn line (external) failed: ${e.getMessage}").void
-                  )
-                ack =
-                  s"""Delegate task started in the background${spec.taskId.map(n => s" (task #$n)").getOrElse("")}.
+                    _ <- persistUserTurn(spec.resources, sessionId, spec.title, seatedTask, run.runId)
+                    // ⑤A 链存储：外部腿 spawn 行（与内部腿同账——cwd/执行器；branch/
+                    // worktree 族键为空串形态，与历史无绑定行兼容）；插件桥一期并入
+                    // plugins/allocation 字段（与内置腿同口径）。
+                    _ <- IO
+                      .blocking(
+                        ChainStore.appendSync(
+                          ChainStore.keyFor(spec.taskId, sessionId),
+                          "delegate-spawn",
+                          nebflow.core.delegate.ChainStore.delegateSpawnPayload(
+                            sessionId,
+                            ex.id,
+                            spec.project,
+                            seatWs,
+                            plugins = recordedPlugins,
+                            allocation = plan.allocationMode
+                          )
+                        )
+                      )
+                      .handleErrorWith(e =>
+                        logger.warn(s"ChainStore delegate-spawn line (external) failed: ${e.getMessage}").void
+                      )
+                    pluginNote =
+                      if plan.pluginNames.nonEmpty then s"\nPlugin bridge: ${plan.evidenceLine}." else ""
+                    ack =
+                      s"""Delegate task started in the background${spec.taskId.map(n => s" (task #$n)").getOrElse("")}.
 Executor: ${ex.displayName} (external CLI); workspace: $seatWs${spec.project
                       .map(p => s" (project '$p')")
                       .getOrElse("")}.
-It runs in session $sessionId with no project context and no memory; the brief is its entire context. External executors receive the task text only — no platform tools or plugins are injected.
+It runs in session $sessionId with no project context and no memory; the brief is its entire context. External executors receive the task text plus at most injected plugin knowledge and read-only plugin MCP tools — no platform tools and no plugin builtin tool grants are exposed.$pluginNote
 The external executor does not run git closure (commit/merge/push are denied at the executor boundary); if you commit on its behalf, state the submitting channel (who committed, when, which commit) in your completion report.
 You will be notified when it completes via a system message. Do NOT duplicate this task — wait for the result or work on something unrelated."""
-                _ <- emitAgentStart(
-                  seatedSpec.wsSend,
-                  sessionId,
-                  seatedSpec.rootSessionId,
-                  seatedSpec.parentSessionId,
-                  ex,
-                  spec.title
-                )
-                _ <- launchTurn(sessionId, run, ex, seatedSpec, prompt = seatedTask, resumeSid = None)
-                _ = logger.info(
-                  s"External delegate spawned: $sessionId (executor=${ex.id}, workspace=$seatWs)"
-                )
-              yield Right((sessionId, ack))
+                    _ <- emitAgentStart(
+                      seatedSpec.wsSend,
+                      sessionId,
+                      seatedSpec.rootSessionId,
+                      seatedSpec.parentSessionId,
+                      ex,
+                      spec.title
+                    )
+                    _ <- launchTurn(sessionId, run, ex, seatedSpec, prompt = seatedTask, resumeSid = None)
+                    _ <- logger.info(
+                      s"External delegate spawned: $sessionId (executor=${ex.id}, workspace=$seatWs, ${plan.evidenceLine})"
+                    )
+                  yield Right((sessionId, ack))
+                }
             }
 
   /** Mail 续聊腿。live ⇒ mailbox 排队；终态 ⇒ CLI resume 续起（S15 注入通道）。 */
@@ -389,39 +416,58 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     message: String,
     spec: SpawnSpec
   ): IO[Either[String, String]] =
-    admissionLocked(record.id, spec) { run =>
-      for
-        resumeSid <- ExternalOutputStore.cliSessionIdOf(record.id).map(_.orElse(record.cliSessionId))
-        brief <- resumeSid match
-          case Some(_) => IO.pure(message) // CLI 自带会话持久化——消息即续轮输入
-          case None =>
-            // 无 CLI 会话锚点（旧记录/流未给出）：带前文终稿的续聊 brief（诚实降级，
-            // 仍在同一 delegate 地址、同一外部执行器内——零回落）。
-            priorFinalText(spec.resources, record.id).map { prior =>
-              val head =
-                if prior.nonEmpty then
-                  s"[continuation of delegate ${record.id} — the instance's last output follows]\n\n$prior\n\n[New instruction]\n"
-                else s"[continuation of delegate ${record.id} — no prior output captured]\n\n[New instruction]\n"
-              head + message
-            }
-        _ <- ExternalOutputStore.open(record.id)
-        _ <- ExternalOutputStore.resetForNewRun(record.id)
-        _ <- ExternalOutputStore.claimRun(record.id, run.runId)
-        _ <- persistUserTurn(spec.resources, record.id, record.title, message, run.runId)
-        _ <- nebflow.actor.ExternalAgentRecord.attach(
-          spec.resources.agentRegistry,
-          nebflow.actor.ExternalAgentRecord
-            .build(record.id, spec.rootSessionId, spec.parentSessionId, System.currentTimeMillis())
-        )
-        _ <- emitAgentStart(spec.wsSend, record.id, record.parentSessionId, record.parentSessionId, ex, record.title)
-        _ <- launchTurn(record.id, run, ex, spec, prompt = brief, resumeSid = resumeSid)
-        _ <- appendLedgerNote(
-          record.taskId,
-          s"Mail supplement → external resume turn (${ex.id}${resumeSid.fold("")(sid => s" cli=$sid")})"
-        )
-      yield Right(
-        s"[delegate #${record.id}] Instance was not live — your message CONTINUED the external ${ex.displayName} session (resume turn started). Its result is delivered back when it finishes."
-      )
+    // 续聊轮：不重复注入插件文本/项目上下文；按已记录的插件集重建单次只读 MCP 配置。
+    ExternalPluginBridge.prepareForResume(record.plugins.getOrElse(Nil), spec.workspace, ex.id).flatMap {
+      case Left(err) => IO.pure(Left(err))
+      case Right(plan) =>
+        admissionLocked(record.id, spec.copy(pluginPlan = Some(plan))) { run =>
+          for
+            resumeSid <- ExternalOutputStore.cliSessionIdOf(record.id).map(_.orElse(record.cliSessionId))
+            brief <- resumeSid match
+              case Some(_) => IO.pure(message) // CLI 自带会话持久化——消息即续轮输入
+              case None =>
+                // 无 CLI 会话锚点（旧记录/流未给出）：带前文终稿的续聊 brief（诚实降级，
+                // 仍在同一 delegate 地址、同一外部执行器内——零回落）。
+                priorFinalText(spec.resources, record.id).map { prior =>
+                  val head =
+                    if prior.nonEmpty then
+                      s"[continuation of delegate ${record.id} — the instance's last output follows]\n\n$prior\n\n[New instruction]\n"
+                    else s"[continuation of delegate ${record.id} — no prior output captured]\n\n[New instruction]\n"
+                  head + message
+                }
+            _ <- ExternalOutputStore.open(record.id)
+            _ <- ExternalOutputStore.resetForNewRun(record.id)
+            _ <- ExternalOutputStore.claimRun(record.id, run.runId)
+            _ <- persistUserTurn(spec.resources, record.id, record.title, message, run.runId)
+            _ <- nebflow.actor.ExternalAgentRecord.attach(
+              spec.resources.agentRegistry,
+              nebflow.actor.ExternalAgentRecord
+                .build(record.id, spec.rootSessionId, spec.parentSessionId, System.currentTimeMillis())
+            )
+            _ <- emitAgentStart(
+              spec.wsSend,
+              record.id,
+              record.parentSessionId,
+              record.parentSessionId,
+              ex,
+              record.title
+            )
+            _ <- launchTurn(
+              record.id,
+              run,
+              ex,
+              spec.copy(pluginPlan = Some(plan)),
+              prompt = brief,
+              resumeSid = resumeSid
+            )
+            _ <- appendLedgerNote(
+              record.taskId,
+              s"Mail supplement → external resume turn (${ex.id}${resumeSid.fold("")(sid => s" cli=$sid")})"
+            )
+          yield Right(
+            s"[delegate #${record.id}] Instance was not live — your message CONTINUED the external ${ex.displayName} session (resume turn started). Its result is delivered back when it finishes."
+          )
+        }
     }
 
   // ── 取消（AgentControl / 面板 cancelAgent 共用；原书：杀进程树）─────────
@@ -444,9 +490,12 @@ You will be notified when it completes via a system message. Do NOT duplicate th
                     .updateRun(run.spec.parentSessionId, id, run.runId, diagnostic = Some("Cancellation requested"))
                     .flatMap(requireCommit)
                 )
-                durable
-                  .guarantee(ExternalOutputStore.killRun(id, run.runId).void)
-                  .as(Right(s"Cancellation recorded for external delegate '$id'."))
+                // 插件桥一期：取消前先快照 CLI 的后代（插件 stdio 服务端），避免快速取消时周期跟踪
+                // 尚未捕获后代、killRun 只杀 CLI 本体而留下孤儿服务端进程。
+                snapshotDescendants(id, run).attempt.void *>
+                  durable
+                    .guarantee(ExternalOutputStore.killRun(id, run.runId).void)
+                    .as(Right(s"Cancellation recorded for external delegate '$id'."))
             })
     })
 
@@ -458,6 +507,7 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     prompt: String,
     resumeSid: Option[String]
   ): IO[Unit] =
+    val plan = spec.pluginPlan.getOrElse(ExternalPluginBridge.Plan.empty)
     (for
       // 外部执行器同链跟进（thinking-mode-gap 阶段 2 批，2026-12-14）：思考解析链
       // （会话手选 > Bot 面 > 槽位面 > 全局）——与内置子智能体腿同一解析面；
@@ -469,11 +519,27 @@ You will be notified when it completes via a system message. Do NOT duplicate th
         else IO.pure(None)
       decision = ExternalReasoning.decide(thinking, spec.model, catalog)
       _ <- if ex.id == "codex" then appendRaw(sessionId, run, decision.trace) else IO.unit
+      // 插件桥：每次 launch 落一份单次 mcp-config（仅只读 stdio 服务端；无则 None），
+      // 文件在 session 目录下、仅当前用户可读，终态/取消/失败统一清理（settle 兜底）。
+      mcpConfigPath <-
+        plan.configJson.filter(_ => ex.supportsSingleShotMcpConfig) match
+          case None => IO.pure(None)
+          case Some(json) =>
+            val path = mcpConfigPathFor(sessionId, run.runId)
+            ExternalSessionRunner.writeMcpConfigFile(path, json).as(Some(path.toString))
+      _ <- ExternalOutputStore.appendForRun(sessionId, run.runId, plan.evidenceLine)
+      fullPrompt = List(plan.promptPrefix, prompt).filter(_.nonEmpty).mkString("\n\n")
+      pluginLaunch = ExternalExecutor.PluginLaunchArgs(
+        mcpConfigPath = mcpConfigPath,
+        extraAllowedTools = if mcpConfigPath.isDefined then plan.allowedTools else Nil
+      )
       process <- IO.blocking {
-        val process = buildProcess(ex, spec, prompt, resumeSid, Option.when(ex.id == "codex")(decision)).start()
+        val process =
+          buildProcess(ex, spec, fullPrompt, resumeSid, Option.when(ex.id == "codex")(decision), pluginLaunch).start()
         sealChildStdin(process)
         process
       }
+      _ <- trackDescendants(run, process).start.void
     yield process).attempt
       .flatMap {
         case Left(error) =>
@@ -518,15 +584,92 @@ You will be notified when it completes via a system message. Do NOT duplicate th
               .void).onError { case _ => ExternalOutputStore.stopOwnedProcess(process) }
       }
 
+  /** 单次 mcp-config 文件路径（session 目录下、随终态清理）。 */
+  private[executor] def mcpConfigPathFor(sessionId: String, runId: String): os.Path =
+    nebflow.shared.PathUtil.dataRoot / "sessions" / sessionId / s"external-mcp-$runId.json"
+
+  /** 落盘单次 mcp-config（仅当前用户可读；已存在则覆盖）。 */
+  private[executor] def writeMcpConfigFile(path: os.Path, content: String): IO[Unit] = IO.blocking {
+    import java.nio.file.attribute.PosixFilePermissions
+    import java.nio.file.{Files, StandardOpenOption}
+    val parent = path.toNIO.getParent
+    Files.createDirectories(parent)
+    val posix = Files.getFileStore(parent).supportsFileAttributeView("posix")
+    if posix then Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwx------"))
+    Files.write(
+      path.toNIO,
+      content.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+      StandardOpenOption.CREATE,
+      StandardOpenOption.TRUNCATE_EXISTING,
+      StandardOpenOption.WRITE
+    )
+    if posix then Files.setPosixFilePermissions(path.toNIO, PosixFilePermissions.fromString("rw-------"))
+  }
+
+  /** 清理单次 mcp-config（幂等；终态/取消/失败均调用）。 */
+  private[executor] def cleanupMcpConfig(sessionId: String, runId: String): IO[Unit] = IO
+    .blocking {
+      java.nio.file.Files.deleteIfExists(mcpConfigPathFor(sessionId, runId).toNIO)
+      ()
+    }
+    .attempt
+    .void
+
+  /**
+   * 跟踪外部 CLI 的子进程句柄（插件 MCP stdio 服务端等）：会话进行中周期性快照，
+   * 终态/取消时统一回收，杜绝 CLI 退出后留下孤儿服务端进程。
+   */
+  private def snapshotDescendants(id: String, run: Execution): IO[Unit] =
+    ExternalOutputStore.processOf(id).flatMap {
+      case Some(process) =>
+        IO.blocking {
+          import scala.jdk.StreamConverters.*
+          try process.toHandle.descendants().toScala(List).toSet
+          catch case _: Throwable => Set.empty[ProcessHandle]
+        }.flatMap(handles => if handles.nonEmpty then run.descendants.update(_ ++ handles) else IO.unit)
+      case None => IO.unit
+    }
+
+  private def trackDescendants(run: Execution, process: java.lang.Process): IO[Unit] =
+    def snapshot: IO[List[ProcessHandle]] =
+      IO.blocking {
+        import scala.jdk.StreamConverters.*
+        try process.toHandle.descendants().toScala(List)
+        catch case _: Throwable => Nil
+      }
+    def loop: IO[Unit] =
+      snapshot.attempt.flatMap {
+        case Right(handles) if handles.nonEmpty =>
+          run.descendants.update(_ ++ handles) *> IO.sleep(50.millis) *>
+            (if process.isAlive then loop else IO.unit)
+        case Right(_) =>
+          if process.isAlive then IO.sleep(50.millis) *> loop else IO.unit
+        case Left(_) =>
+          if process.isAlive then IO.sleep(150.millis) *> loop else IO.unit
+      }
+    loop
+
+  /** 回收被跟踪的子进程（仍存活者逐个杀进程树）。 */
+  private def killTrackedDescendants(run: Execution): IO[Unit] =
+    run.descendants.get
+      .flatMap { handles =>
+        handles.toList.filter(h => h.isAlive && h.pid() != ProcessHandle.current().pid()).traverse_ { h =>
+          nebflow.core.util.ProcessTree.killProcessTree(h).attempt.void
+        }
+      }
+      .attempt
+      .void
+
   /** 构造 ProcessBuilder（cwd = 工作座位；stdout/stderr 分管）。 */
   private def buildProcess(
     ex: ExternalExecutor.ExternalExecutor,
     spec: SpawnSpec,
     prompt: String,
     resumeSid: Option[String],
-    reasoning: Option[ExternalReasoning.Decision]
+    reasoning: Option[ExternalReasoning.Decision],
+    pluginLaunch: ExternalExecutor.PluginLaunchArgs
   ): java.lang.ProcessBuilder =
-    val args = ex.launchArgsWithModel(prompt, resumeSid, spec.model)
+    val args = ex.launchArgsFor(prompt, resumeSid, spec.model, pluginLaunch)
     configureProcessBuilder(spec.binPath, spec.workspace, reasoning.fold(args)(ExternalReasoning.argv(args, _)))
 
   /**
@@ -817,7 +960,7 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     protocolFailed: Boolean = false,
     deniedTools: List[String] = Nil
   ): IO[Unit] =
-    run.decision
+    (run.decision
       .modify {
         case "running" => ("finishing", Some(false))
         case "cancelled" => ("finishing", Some(true))
@@ -873,6 +1016,10 @@ You will be notified when it completes via a system message. Do NOT duplicate th
               case Some("cancelled") => Outcome.Cancelled
               case _ => Outcome.Failed(row.terminalReason.getOrElse("External execution failed"))
             text <- storedRunText(spec.resources.sessionStore, sessionId, run.runId)
+            // 终态尾部再落一次事实行：详情实时输出条只呈现尾窗（#5366），首行在长输出时会被裁掉。
+            _ <- spec.pluginPlan
+              .filter(_.pluginNames.nonEmpty)
+              .fold(IO.unit)(plan => ExternalOutputStore.appendForRun(sessionId, run.runId, plan.evidenceLine))
             _ <- ExternalOutputStore.finalizeRun(sessionId, run.runId, row.status, exitCode, row.terminalReason)
             _ <- retryWrite(
               notifyParent(
@@ -920,7 +1067,8 @@ You will be notified when it completes via a system message. Do NOT duplicate th
               .handleErrorWith(error =>
                 logger.warn(s"External continuation remains pending for $sessionId: ${error.getMessage}")
               )
-      }
+      })
+      .guarantee(killTrackedDescendants(run) *> cleanupMcpConfig(sessionId, run.runId))
 
   private[executor] def reconstructRunText(messages: List[Message], runId: String): String =
     val groups = scala.collection.mutable.LinkedHashMap.empty[String, StringBuilder]

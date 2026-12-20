@@ -1,8 +1,10 @@
 package nebflow.core.eventtask
 
-import cats.effect.std.Dispatcher
+import cats.effect.std.{Dispatcher, Semaphore}
+import cats.effect.syntax.all.*
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
+import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
@@ -32,6 +34,7 @@ class EventTaskService(
   private val logger = NebflowLogger.forName("stand.event-task.service")
   private val wakeSignal = Ref.unsafe[IO, Boolean](false)
   private val timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+  private val timeFmtSecs = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
 
   private val ConditionRetryMs: Long = 30 * 60 * 1000L
   private val ConditionWatcherTtlMs: Long = 24 * 3_600_000L
@@ -39,12 +42,53 @@ class EventTaskService(
   private val ProbeFailureNotifyThreshold: Int = 3
   private val ProbeFailureSummaryPrefix: String = "探针运行失败"
   private val PollIntervalMs: Long = 10_000L
+  private val SpoolPollMs: Long = 1_000L
+  /** git-tip external-change fallback watch: never re-check slower than 60s (land push is immediate). */
+  private val GitTipFallbackMs: Long = 60_000L
   private val MaxInjectedProbeOutputChars: Int = 1000
+
+  /** Serializes tick / engine-event push / boot reconcile evaluations. */
+  private val tickLock: Semaphore[IO] =
+    Semaphore[IO](1).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+
+  private enum TriggerOrigin(val wire: String):
+    case Tick extends TriggerOrigin("tick")
+    case EventPush extends TriggerOrigin("event")
+    case BootReconcile extends TriggerOrigin("boot")
+
+  /** Evidence snapshot injected with every trigger (ledger #5527 §A). */
+  private final case class TriggerEvidence(
+    task: EventTask,
+    condition: String,
+    sourceLabel: String,
+    oldValue: String,
+    newValue: String,
+    reason: String,
+    probeOutput: Option[String],
+    checksSinceTrigger: Int,
+    priorFailures: Option[String],
+    catchupNote: Option[String],
+    fireAtMs: Long = 0L
+  ):
+    def render: String =
+      val lines = scala.collection.mutable.ListBuffer.empty[String]
+      lines += "── 触发证据 ──"
+      lines += s"规则：${task.id} · ${task.name.getOrElse(task.title)} · 条件：$condition"
+      lines += s"触发时刻：${timeFmtSecs.format(Instant.ofEpochMilli(if fireAtMs > 0L then fireAtMs else task.updatedAt))}"
+      lines += s"事件来源：$sourceLabel"
+      lines += s"变化：$oldValue → $newValue"
+      if reason.nonEmpty then lines += s"原因：$reason"
+      lines += s"自上次触发以来检查：$checksSinceTrigger 次"
+      priorFailures.foreach(p => lines += s"最近探针失败：$p")
+      catchupNote.foreach(n => lines += s"补触发标记：$n")
+      lines.mkString("\n")
+
+    def withFireTime(now: Long): TriggerEvidence = copy(fireAtMs = now)
 
   private final case class EvalOutcome(
     task: EventTask,
     fire: Boolean,
-    output: Option[String],
+    evidence: Option[TriggerEvidence],
     probeFailure: Option[String]
   )
 
@@ -71,7 +115,7 @@ class EventTaskService(
               )
             )
             _ <- (sidOpt, updatedOpt) match
-              case (Some(sid), Some(t)) => fireSingle(sid, t, now)
+              case (Some(sid), Some(t)) => fireSingle(sid, t, now, None)
               case _ => IO.unit
           yield updatedOpt
         }
@@ -88,17 +132,136 @@ class EventTaskService(
         _ <- wakeSignal.set(false)
         _ <- loop
       yield ()
-    store
-      .pruneCompleted()
-      .handleErrorWith(e => logger.warn(s"Startup pruneCompleted failed: ${e.getMessage}").as(0)) *> loop
+    val boot =
+      store
+        .pruneCompleted()
+        .handleErrorWith(e => logger.warn(s"Startup pruneCompleted failed: ${e.getMessage}").as(0)) *>
+        reconcileOnBoot().handleErrorWith(e =>
+          logger.warn(s"Boot condition reconcile failed: ${e.getMessage}")
+        )
+    boot *> spoolLoop.start.flatMap(_ => loop)
+
+  /**
+   * Startup reconciliation over every armed conditional rule (ledger #5527 §A 停机对账):
+   * one pass right after boot. Cursor-bearing rules (git-tip, task-ledger, device-online,
+   * probe templates, edge sh probes) that transitioned while the engine was down fire
+   * exactly once with a 「停机期间发生」 marker; legacy level probes keep their due-time
+   * timing (they are evaluated for state/audit only unless already due).
+   */
+  def reconcileOnBoot(): IO[Unit] =
+    tickLock.permit.use { _ =>
+      val now = clock()
+      store.listAll().flatMap { all =>
+        val armed = all.filter(t => t.isRunnable && t.triggerSpec.isInstanceOf[EventTriggerSpec.Conditional])
+        if armed.isEmpty then IO.unit
+        else
+          armed
+            .traverse { t =>
+              val c = t.triggerSpec.asInstanceOf[EventTriggerSpec.Conditional]
+              val eventOrEdge = isInherentEdge(c.probeKind) || c.edge.contains(true)
+              val due = t.nextTriggerAt.exists(at => at <= bootAtMs)
+              evalCondition(t, now, TriggerOrigin.BootReconcile, fireEligible = eventOrEdge || due)
+            }
+            .flatMap { evs =>
+              val fired = evs.count(_.fire)
+              processEvaluated(evs, now, TriggerOrigin.BootReconcile, allowFuture = true, deferUnmet = false) *>
+                (if fired > 0 then logger.info(s"Boot reconcile fired $fired conditional rule(s)") else IO.unit)
+            }
+      }
+    }
 
   def fireDueTasks(): IO[Unit] =
-    val now = clock()
-    for
-      due <- store.getDueTasks(now)
-      _ <- if due.isEmpty then IO.unit else processDueTasks(due, now)
-      _ <- fireTaskLedgerDueReminders(now)
-    yield ()
+    tickLock.permit.use { _ =>
+      val now = clock()
+      for
+        due <- store.getDueTasks(now)
+        _ <-
+          if due.isEmpty then IO.unit
+          else
+            due.traverse(t => evalCondition(t, now, TriggerOrigin.Tick, fireEligible = true)).flatMap { evs =>
+              processEvaluated(evs, now, TriggerOrigin.Tick, allowFuture = false, deferUnmet = true)
+            }
+        _ <- fireTaskLedgerDueReminders(now)
+      yield ()
+    }
+
+  /**
+   * Engine-native event push (ledger #5527 §B): evaluate matching rules immediately and
+   * deliver without waiting for the next poll tick. Called from GatewayMain hooks
+   * (ledger write listener / NebLink peer callback) and from the land spool watcher.
+   */
+  def onEngineEvent(event: EngineEvent): IO[Unit] =
+    tickLock.permit.use { _ =>
+      val now = clock()
+      store.listAll().flatMap { all =>
+        val candidates = all.filter(t => t.isRunnable && matchesEvent(t, event))
+        if candidates.isEmpty then IO.unit
+        else
+          candidates
+            .traverse(t => evalCondition(t, now, TriggerOrigin.EventPush, fireEligible = true))
+            .flatMap(evs =>
+              processEvaluated(evs, now, TriggerOrigin.EventPush, allowFuture = true, deferUnmet = false)
+            )
+      }.handleErrorWith(e => logger.warn(s"Engine event handling failed: ${e.getMessage}"))
+    }
+
+  private def matchesEvent(t: EventTask, event: EngineEvent): Boolean =
+    t.triggerSpec match
+      case c: EventTriggerSpec.Conditional =>
+        event match
+          case EngineEvent.LedgerChanged(id) =>
+            c.probeKind == ConditionalProbeKind.TaskLedger &&
+              TaskLedgerEvaluator.parse(c.probeParam).toOption.forall(_.taskId == id)
+          case EngineEvent.GitTipChanged(repo, branch) =>
+            c.probeKind == ConditionalProbeKind.GitTip && {
+              val (r, b) = GitTipChangeEvaluator.parseTarget(c.probeParam)
+              normalizePath(r) == normalizePath(repo) && b == branch
+            }
+          case EngineEvent.DevicePresenceChanged =>
+            c.probeKind == ConditionalProbeKind.DeviceOnline
+      case _ => false
+
+  private def normalizePath(p: String): String =
+    val s = p.trim.replace('\\', '/').stripSuffix("/")
+    if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then s.toLowerCase else s
+
+  private def isInherentEdge(kind: ConditionalProbeKind): Boolean =
+    kind match
+      case ConditionalProbeKind.GitTip | ConditionalProbeKind.TaskLedger | ConditionalProbeKind.DeviceOnline => true
+      case _ => false
+
+  /** Watches JSON files in `<dataRoot>/event-tasks/event-spool/` (e.g. `stand-wt.py land` pokes). */
+  private def spoolLoop: IO[Unit] =
+    def loop: IO[Unit] =
+      (IO.sleep(SpoolPollMs.millis) *> scanSpool().handleErrorWith(e =>
+        logger.warn(s"Event spool scan failed: ${e.getMessage}")
+      )) *> loop
+    loop
+
+  private[eventtask] def scanSpool(): IO[Unit] =
+    IO.blocking {
+      if os.exists(store.eventSpoolDir) then
+        os.list(store.eventSpoolDir).filter(_.last.endsWith(".json")).sortBy(_.last).toList
+      else Nil
+    }.flatMap { files =>
+      files.traverse_ { f =>
+        IO.blocking(parse(os.read(f)).toOption).flatMap {
+          case Some(json) =>
+            val typ = json.hcursor.get[String]("type").toOption.getOrElse("")
+            val handling: IO[Unit] = typ match
+              case "git-tip" =>
+                val repo = json.hcursor.get[String]("repo").toOption.getOrElse("")
+                val branch = json.hcursor.get[String]("branch").toOption.getOrElse("HEAD")
+                if repo.trim.nonEmpty then onEngineEvent(EngineEvent.GitTipChanged(repo, branch)) else IO.unit
+              case other =>
+                logger.warn(s"Unknown event spool type '$other' in ${f.last}").as(())
+            handling *> IO.blocking(try os.remove(f) catch case _: Exception => ())
+          case None =>
+            logger.warn(s"Invalid event spool JSON: ${f.last}") *>
+              IO.blocking(try os.remove(f) catch case _: Exception => ())
+        }
+      }
+    }
 
   private def fireTaskLedgerDueReminders(nowMs: Long): IO[Unit] =
     taskLedgerDueReminder.traverse_ { monitor =>
@@ -178,102 +341,210 @@ class EventTaskService(
             ) *> monitor.recordDeferred(route.botId, nowMs)
           }
 
-  private def processDueTasks(due: List[EventTask], now: Long): IO[Unit] =
+  private def processEvaluated(
+    evaluated: List[EvalOutcome],
+    now: Long,
+    origin: TriggerOrigin,
+    allowFuture: Boolean,
+    deferUnmet: Boolean
+  ): IO[Unit] =
+    val fireable = evaluated.filter(_.fire)
+    val evidences = fireable.flatMap(r => r.evidence.map(r.task.id -> _)).toMap
+    val evidencesWithTime = evidences.view.mapValues(_.withFireTime(now)).toMap
     for
-      evaluated <- due.traverse(t => evalCondition(t, now))
-      (fireable, deferred) = evaluated.partition(_.fire)
-      probeOutputs = fireable.flatMap(r => r.output.map(r.task.id -> _)).toMap
-      _ <- deferred.traverse_(r => deferTask(r.task, now, r.probeFailure))
-      claimed <- claimForFire(fireable.map(_.task), now)
+      _ <- evaluated
+        .filterNot(_.fire)
+        .traverse_(r => if deferUnmet then deferTask(r.task, now, r.probeFailure) else IO.unit)
+      claimed <- claimForFire(fireable.map(_.task), now, allowFuture)
       grouped <- claimed
         .traverse(t => resolveTargetSession(t, now).map(_.map(sid => (sid, t))))
         .map(_.flatten.groupBy(_._1).view.mapValues(_.map(_._2)).toList)
       _ <- grouped.traverse_ {
-        case (sid, single :: Nil) => fireSingle(sid, single, now, probeOutputs.get(single.id))
+        case (sid, single :: Nil) => fireSingle(sid, single, now, evidencesWithTime.get(single.id))
         case (sid, many) if many.size >= 2 =>
-          fireMergedGroup(sid, many.sortBy(t => (t.nextTriggerAt.getOrElse(0L), t.id)), now, probeOutputs)
+          fireMergedGroup(sid, many.sortBy(t => (t.nextTriggerAt.getOrElse(0L), t.id)), now, evidencesWithTime)
         case _ => IO.unit
       }
     yield ()
 
-  private def applyShellEdgeSemantics(c: EventTriggerSpec.Conditional, raw: ConditionOutcome): ConditionOutcome =
+  private def applyEdgeSemantics(c: EventTriggerSpec.Conditional, raw: ConditionOutcome): ConditionOutcome =
     raw.verdict match
       case _: ConditionVerdict.Failed => raw
+      case _ if isInherentEdge(c.probeKind) => raw
       case _ =>
         val isEdge =
-          c.probeKind == ConditionalProbeKind.ShellProbe &&
-            c.probeMode.exists(_.trim.equalsIgnoreCase("edge"))
+          c.edge.contains(true) ||
+            (c.probeKind == ConditionalProbeKind.ShellProbe && c.probeMode.exists(_.trim.equalsIgnoreCase("edge")))
         if !isEdge then raw
         else
           val curState = if raw.verdict == ConditionVerdict.Met then "met" else "unmet"
-          val shouldFire = curState == "met" && !c.conditionState.contains("met")
+          val prevState = c.conditionState
+          val shouldFire = curState == "met" && !prevState.contains("met")
+          val oldV = raw.oldValue.orElse(Some(if prevState.contains("met") then "成立" else "不成立"))
+          val newV = raw.newValue.orElse(Some(if curState == "met" then "成立" else "不成立"))
           ConditionOutcome(
             verdict = if shouldFire then ConditionVerdict.Met else ConditionVerdict.Unmet,
             nextState = Some(curState),
-            output = if shouldFire then raw.output else None
+            output = if shouldFire then raw.output else None,
+            exitCode = raw.exitCode,
+            oldValue = oldV,
+            newValue = newV,
+            reason = raw.reason
           )
 
-  private def evalCondition(task: EventTask, now: Long): IO[EvalOutcome] =
+  private def sourceLabel(c: EventTriggerSpec.Conditional): String =
+    c.probeKind match
+      case ConditionalProbeKind.GitTip => "内置事件 · 分支 tip 变化（land 推送 / 兜底巡查）"
+      case ConditionalProbeKind.TaskLedger => "内置事件 · 任务台账变化"
+      case ConditionalProbeKind.DeviceOnline => "内置事件 · 设备上下线"
+      case ConditionalProbeKind.Probe =>
+        val template = ProbeTemplates.tokenize(c.probeParam.stripPrefix("probe:").trim).headOption.getOrElse("?")
+        s"探针 · 模板 $template"
+      case ConditionalProbeKind.ShellProbe => "探针 · sh"
+      case ConditionalProbeKind.TaskTerminal => "探针 · task-terminal"
+
+  private def buildEvidence(
+    task: EventTask,
+    c: EventTriggerSpec.Conditional,
+    outcome: ConditionOutcome,
+    origin: TriggerOrigin,
+    checksSince: Int,
+    priorFailures: Option[String]
+  ): TriggerEvidence =
+    val reason = outcome.reason
+      .orElse(outcome.output.flatMap(ConditionOutcome.lastNonEmptyLine))
+      .getOrElse("")
+    val catchup =
+      if origin == TriggerOrigin.BootReconcile then Some("停机期间发生：引擎启动对账补触发一次")
+      else None
+    TriggerEvidence(
+      task = task,
+      condition = c.probeParam,
+      sourceLabel = sourceLabel(c),
+      oldValue = outcome.oldValue.getOrElse("不成立"),
+      newValue = outcome.newValue.getOrElse("成立"),
+      reason = reason,
+      probeOutput = outcome.output,
+      checksSinceTrigger = checksSince,
+      priorFailures = priorFailures,
+      catchupNote = catchup
+    )
+
+  private def audit(
+    task: EventTask,
+    c: EventTriggerSpec.Conditional,
+    origin: TriggerOrigin,
+    result: String,
+    reason: String,
+    fired: Boolean,
+    checksSince: Int,
+    now: Long
+  ): IO[Unit] =
+    IO.blocking(
+      EventTaskAudit.append(
+        store.auditLogPath,
+        EventTaskAuditRow(
+          ts = now,
+          taskId = task.id,
+          probeKind = c.probeKind.wire,
+          condition = c.probeParam,
+          result = result,
+          reason = reason,
+          fired = fired,
+          origin = origin.wire,
+          checksSinceTrigger = checksSince
+        )
+      )
+    )
+
+  private def evalCondition(
+    task: EventTask,
+    now: Long,
+    origin: TriggerOrigin,
+    fireEligible: Boolean
+  ): IO[EvalOutcome] =
     task.triggerSpec match
       case c: EventTriggerSpec.Conditional =>
         conditionEvaluator(c.probeParam)
           .evaluate(task.id, c.conditionState, c.probeParam)
           .flatMap { rawOutcome =>
             rawOutcome.verdict match
-              case ConditionVerdict.Failed(reason) => handleFailedProbe(task, reason, now)
+              case ConditionVerdict.Failed(reason) => handleFailedProbe(task, c, reason, now, origin)
               case _ =>
-                val outcome = applyShellEdgeSemantics(c, rawOutcome)
+                val outcome = applyEdgeSemantics(c, rawOutcome)
+                val nextChecks = task.checksSinceTrigger + 1
                 val nextSpec = c.copy(conditionState = outcome.nextState)
+                val priorFailures =
+                  if task.probeFailureStreak > 0 then
+                    Some(
+                      s"连续 ${task.probeFailureStreak} 次失败：${task.lastError.orElse(task.lastResultSummary).getOrElse("(unknown)")}"
+                    )
+                  else None
                 val clearFailureSummary = task.lastResultSummary.exists(_.startsWith(ProbeFailureSummaryPrefix))
                 val nextSummary = if clearFailureSummary then None else task.lastResultSummary
-                val failureFieldsChanged =
-                  task.lastError.nonEmpty || task.probeFailureStreak != 0 || task.probeFailureNotified ||
-                    clearFailureSummary
                 val updatedTask = task.copy(
                   triggerSpec = nextSpec,
                   lastError = None,
                   lastResultSummary = nextSummary,
                   probeFailureStreak = 0,
                   probeFailureNotified = false,
+                  checksSinceTrigger = nextChecks,
                   updatedAt = now
                 )
-                val saveState =
-                  if outcome.nextState != c.conditionState || failureFieldsChanged then
-                    store
-                      .updateById(task.id) { cur =>
-                        val updatedSpec = cur.triggerSpec match
-                          case cc: EventTriggerSpec.Conditional => cc.copy(conditionState = outcome.nextState)
-                          case other => other
+                val saveState = store
+                  .updateById(task.id) { cur =>
+                    cur.triggerSpec match
+                      case cc: EventTriggerSpec.Conditional =>
                         cur.copy(
-                          triggerSpec = updatedSpec,
+                          triggerSpec = cc.copy(conditionState = outcome.nextState),
                           lastError = None,
                           lastResultSummary =
                             if cur.lastResultSummary.exists(_.startsWith(ProbeFailureSummaryPrefix)) then None
                             else cur.lastResultSummary,
                           probeFailureStreak = 0,
                           probeFailureNotified = false,
+                          checksSinceTrigger = nextChecks,
                           updatedAt = now
                         )
-                      }
-                      .void
-                  else IO.unit
-                saveState.as(
-                  EvalOutcome(updatedTask, outcome.verdict == ConditionVerdict.Met, outcome.output, None)
-                )
+                      case _ =>
+                        cur.copy(checksSinceTrigger = nextChecks, updatedAt = now)
+                  }
+                  .void
+                val met = outcome.verdict == ConditionVerdict.Met
+                val fire = fireEligible && met
+                val reasonForAudit = outcome.reason
+                  .orElse(outcome.output.flatMap(ConditionOutcome.lastNonEmptyLine))
+                  .getOrElse("")
+                val evidence =
+                  if met then Some(buildEvidence(task, c, outcome, origin, nextChecks, priorFailures)) else None
+                saveState *>
+                  audit(
+                    task,
+                    c,
+                    origin,
+                    if met then "met" else "unmet",
+                    reasonForAudit,
+                    fired = fire,
+                    checksSince = nextChecks,
+                    now = now
+                  ) *> IO.pure(EvalOutcome(updatedTask, fire, evidence, None))
           }
           .handleErrorWith { e =>
             val reason = Option(e.getMessage).filter(_.trim.nonEmpty).getOrElse(e.getClass.getSimpleName)
             logger.error(s"Conditional probe failed unexpectedly for ${task.id}: $reason") *>
-              handleFailedProbe(task, reason, now)
+              handleFailedProbe(task, c, reason, now, origin)
           }
-      case _ => IO.pure(EvalOutcome(task, fire = true, None, None))
+      case _ => IO.pure(EvalOutcome(task, fire = fireEligible, None, None))
 
   private def handleFailedProbe(
     task: EventTask,
+    c: EventTriggerSpec.Conditional,
     reason: String,
-    now: Long
+    now: Long,
+    origin: TriggerOrigin
   ): IO[EvalOutcome] =
     val streak = task.probeFailureStreak + 1
+    val nextChecks = task.checksSinceTrigger + 1
     val shouldNotify = streak >= ProbeFailureNotifyThreshold && !task.probeFailureNotified
     val failureSummary = s"$ProbeFailureSummaryPrefix：$reason"
     val updatedTask = task.copy(
@@ -281,6 +552,7 @@ class EventTaskService(
       lastResultSummary = Some(failureSummary),
       probeFailureStreak = streak,
       probeFailureNotified = task.probeFailureNotified || shouldNotify,
+      checksSinceTrigger = nextChecks,
       updatedAt = now
     )
     val persist = store
@@ -290,11 +562,14 @@ class EventTaskService(
           lastResultSummary = Some(failureSummary),
           probeFailureStreak = streak,
           probeFailureNotified = cur.probeFailureNotified || shouldNotify,
+          checksSinceTrigger = nextChecks,
           updatedAt = now
         )
       }
       .void
+    val auditResult = if reason.toLowerCase.contains("timed out") then "timeout" else "failed"
     persist *>
+      audit(task, c, origin, auditResult, reason, fired = false, checksSince = nextChecks, now = now) *>
       broadcast(Json.obj("type" -> "eventTasksUpdated".asJson, "timestamp" -> now.asJson)).handleError(_ => ()) *>
       (if shouldNotify then
          logger.error(
@@ -357,7 +632,8 @@ class EventTaskService(
               case None =>
                 logger.info(s"Condition unmet for ${task.id} ($r) — skipped to ${formatTime(next)}"))
           case None =>
-            if now - task.createdAt > ConditionWatcherTtlMs then
+            val eventSource = isInherentEdge(c.probeKind)
+            if !eventSource && now - task.createdAt > ConditionWatcherTtlMs then
               val summary = probeFailure match
                 case Some(reason) => s"连续 24 小时探针运行失败，已自动暂停：$reason"
                 case None => "连续 24 小时未满足，已自动暂停"
@@ -377,7 +653,13 @@ class EventTaskService(
                     case None => s"Condition watcher ${task.id} unmet >24h — auto-PAUSED"
                 )
             else
-              val next = now + math.max(1000L, c.intervalMs.min(ConditionRetryMs))
+              // Event sources are armed indefinitely until fired or cancelled (no 24h auto-pause);
+              // probe templates keep the 24h TTL above, with configurable re-check interval.
+              val interval =
+                if c.probeKind == ConditionalProbeKind.GitTip then c.intervalMs.min(GitTipFallbackMs)
+                else if c.edge.contains(true) || eventSource then c.intervalMs
+                else c.intervalMs.min(ConditionRetryMs)
+              val next = now + math.max(1000L, interval)
               store
                 .updateById(task.id) { cur =>
                   cur.copy(
@@ -398,7 +680,7 @@ class EventTaskService(
    * Linearization point: atomically advance nextTriggerAt / status inside store lock
    * BEFORE delivering injection, guaranteeing zero duplicate fires across ticks/restarts.
    */
-  private def claimForFire(candidates: List[EventTask], now: Long): IO[List[EventTask]] =
+  private def claimForFire(candidates: List[EventTask], now: Long, allowFuture: Boolean): IO[List[EventTask]] =
     if candidates.isEmpty then IO.pure(Nil)
     else
       val candidateIds = candidates.map(_.id).toSet
@@ -411,7 +693,8 @@ class EventTaskService(
         claimed <- store.mutateAll { all =>
           val claimedBuf = scala.collection.mutable.ListBuffer.empty[EventTask]
           val nextAll = all.flatMap { t =>
-            if candidateIds.contains(t.id) && t.isRunnable && t.nextTriggerAt.exists(_ <= now) then
+            val dueNow = allowFuture || t.nextTriggerAt.exists(_ <= now)
+            if candidateIds.contains(t.id) && t.isRunnable && dueNow then
               val (streakOpt, crossed) = idleMap.getOrElse(t.id, (None, false))
               val updated = settleOnClaim(t, now, streakOpt, crossed)
               claimedBuf += t.copy(
@@ -432,7 +715,7 @@ class EventTaskService(
       case EventTaskKind.Scheduled => Some("定时到了已转发至 Bot 会话")
       case EventTaskKind.Conditional => Some("条件满足已转发至 Bot 会话")
       case EventTaskKind.Heartbeat => Some("心跳触发已转发至 Bot 会话")
-    t.triggerSpec match
+    val settled = t.triggerSpec match
       case s: EventTriggerSpec.Scheduled =>
         s.cron.map(_.trim).filter(_.nonEmpty) match
           case Some(expr) =>
@@ -531,6 +814,7 @@ class EventTaskService(
           updatedAt = now,
           revision = t.revision + 1
         )
+    settled.copy(checksSinceTrigger = 0)
 
   private def checkIdleStreak(task: EventTask, now: Long): IO[(Option[Int], Boolean)] =
     val isRecurring =
@@ -610,26 +894,44 @@ class EventTaskService(
     if t.length <= MaxInjectedProbeOutputChars then t
     else t.take(MaxInjectedProbeOutputChars) + "\n...(truncated)"
 
-  private def fireSingle(
-    resolvedSessionId: String,
-    task: EventTask,
-    now: Long,
-    probeOutput: Option[String] = None
-  ): IO[Unit] =
-    val note = catchupNote(task, now)
-    val refLine = task.referencePath.map(p => s"\n参考路径：$p").getOrElse("")
-    val probeLine = probeOutput
+  private def evidenceBlock(evidence: Option[TriggerEvidence]): String =
+    evidence.map(e => "\n" + e.render).getOrElse("")
+
+  private def probeBlock(output: Option[String]): String =
+    output
       .map(_.trim)
       .filter(_.nonEmpty)
       .map(o => s"\n探针输出：\n${truncateProbeOutput(o)}")
       .getOrElse("")
-    val payload = s"[事件任务 · ${task.kind.wire}] ${task.title}$note\n${task.content}$refLine$probeLine"
+
+  private def fireSingle(
+    resolvedSessionId: String,
+    task: EventTask,
+    now: Long,
+    evidence: Option[TriggerEvidence] = None
+  ): IO[Unit] =
+    val note = catchupNote(task, now)
+    val refLine = task.referencePath.map(p => s"\n参考路径：$p").getOrElse("")
+    val probeLine = probeBlock(evidence.flatMap(_.probeOutput))
+    val evLine = evidenceBlock(evidence)
+    val payload = s"[事件任务 · ${task.kind.wire}] ${task.title}$note\n${task.content}$refLine$evLine$probeLine"
     val meta = Json.obj(
       "taskId" -> task.id.asJson,
       "kind" -> task.kind.wire.asJson,
       "title" -> task.title.asJson,
       "firedAt" -> now.asJson
-    )
+    ) deepMerge evidence
+      .map(e =>
+        Json.obj(
+          "condition" -> e.condition.asJson,
+          "source" -> e.sourceLabel.asJson,
+          "oldValue" -> e.oldValue.asJson,
+          "newValue" -> e.newValue.asJson,
+          "reason" -> e.reason.asJson,
+          "checksSinceTrigger" -> e.checksSinceTrigger.asJson
+        )
+      )
+      .getOrElse(Json.obj())
     val event = AgentCommand.ExternalEvent(
       source = "event-task",
       eventType = "trigger",
@@ -643,18 +945,15 @@ class EventTaskService(
     resolvedSessionId: String,
     tasks: List[EventTask],
     now: Long,
-    probeOutputs: Map[String, String] = Map.empty
+    evidences: Map[String, TriggerEvidence] = Map.empty
   ): IO[Unit] =
     val body = tasks.zipWithIndex
       .map { case (t, idx) =>
         val note = catchupNote(t, now)
-        val probeLine = probeOutputs
-          .get(t.id)
-          .map(_.trim)
-          .filter(_.nonEmpty)
-          .map(o => s"\n探针输出：\n${truncateProbeOutput(o)}")
-          .getOrElse("")
-        s"${idx + 1}. [${t.kind.wire}] ${t.title}$note\n${t.content}$probeLine"
+        val ev = evidences.get(t.id)
+        val evLine = evidenceBlock(ev)
+        val probeLine = probeBlock(ev.flatMap(_.probeOutput))
+        s"${idx + 1}. [${t.kind.wire}] ${t.title}$note\n${t.content}$evLine$probeLine"
       }
       .mkString("\n\n")
     val payload = s"[事件任务合并触发 · ${tasks.size} 项]\n$body"

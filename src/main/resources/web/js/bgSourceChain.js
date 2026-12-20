@@ -236,7 +236,7 @@ export function chainForTask(task, bucketSid) {
 /**
  * 后台任务**开启会话**的执行者显示名（执行者标签跟会话批 · 作者令 2026-12-14
  * 「temp会话调用后台任务会出现spider…没有跟着你的botname走」）。此前 Bot/temp
- * 会话发起的任务一律读全局根名（rootDisplayName——本 home 落盘值 = Spider），
+ * 会话发起的任务一律读全局根名（rootDisplayName——本 home 落盘值 = 用户起的显示名），
  * 不跟会话所属 Bot 走；本读点按开启会话的身份解析：
  *
  *   · Bot 会话（清单行 `sessionKind === 'bot'` / `botId`）→ 所属 Bot 现名——活读

@@ -265,10 +265,14 @@ object StaticRoutes:
    * entity-encoder resolution entirely; pinned at the HTTP response
    * layer by IndexWithBrandServeSpec.
    */
-  def indexWithBrand(indexResource: String, inm: Option[String] = None): IO[Response[IO]] =
+  def indexWithBrand(
+    indexResource: String,
+    inm: Option[String] = None,
+    loginHintTag: String = loginHintTagDegraded
+  ): IO[Response[IO]] =
     IO.blocking(readClasspathResourceUtf8(indexResource)).flatMap {
       case None => NotFound()
-      case Some(html) => brandInjectedResponse(html, inm)
+      case Some(html) => brandInjectedResponse(html, inm, loginHintTag)
     }
   end indexWithBrand
 
@@ -279,9 +283,13 @@ object StaticRoutes:
    * A read failure (dist vanished mid-boot, permissions) degrades to 404
    * rather than a 500 — the entry must stay a clean miss.
    */
-  def indexWithBrandFile(file: os.Path, inm: Option[String] = None): IO[Response[IO]] =
+  def indexWithBrandFile(
+    file: os.Path,
+    inm: Option[String] = None,
+    loginHintTag: String = loginHintTagDegraded
+  ): IO[Response[IO]] =
     IO.blocking(new String(os.read.bytes(file), java.nio.charset.StandardCharsets.UTF_8))
-      .flatMap(html => brandInjectedResponse(html, inm))
+      .flatMap(html => brandInjectedResponse(html, inm, loginHintTag))
       .handleErrorWith(_ => NotFound())
   end indexWithBrandFile
 
@@ -300,7 +308,11 @@ object StaticRoutes:
    * 配置）ETag 即变，绝无陈旧服务。**弱**标签是必须的形态：GzipMiddleware 会
    * 把可压缩应答换成 gzip 表示，而弱比较（RFC 9110 §8.8.3）忽略内容编码。
    */
-  private def brandInjectedResponse(html: String, inm: Option[String] = None): IO[Response[IO]] =
+  private def brandInjectedResponse(
+    html: String,
+    inm: Option[String] = None,
+    loginHintTag: String = loginHintTagDegraded
+  ): IO[Response[IO]] =
     // 陈旧 SPA 指纹提示批（方案 B 小刀③，2026-10-28）：brand 脚本同点追加指纹
     // 注入——本页被 serve 时拿到引擎当前的前端资源指纹（webFingerprint 惰性单值，
     // 与此处注入值恒同源），serverConfig 帧下行新值后 ws/main 面比对不等 ⇒ 顶栏
@@ -311,9 +323,13 @@ object StaticRoutes:
     // 客户端版本握手批（2026-12-05）：第四个注入件同点同载体——`__NF_CLIENT_VERSION__`
     // 是前端自报版本的唯一取值来源（见 [[clientVersionScriptTag]]）；注入字节进出向
     // body ⇒ 进 ETag（下面按实际字节算），指纹判据仍取**规范源字节**不受影响。
+    // L1 引导读数批（2026-12-20）：第五个注入件同点同载体——`__NF_LOGIN_HINT__`
+    // 随页面下发腿事实/票面状态/官网入口（见 [[loginHintScriptTagOf]]）；
+    // request 腿真值由 serve 点（[[indexResponseFor]]）计算后传入，其余脸取
+    // 降级兜底形状。
     val served = injectBeforeHeadClose(
       html,
-      brandScriptTag + fingerprintScriptTag + homeScriptTag + assetCdnScriptTag + clientVersionScriptTag
+      brandScriptTag + fingerprintScriptTag + homeScriptTag + assetCdnScriptTag + clientVersionScriptTag + loginHintTag
     ).getOrElse(html)
     val bytes = served.getBytes(java.nio.charset.StandardCharsets.UTF_8)
     val etag = weakEtagOf(bytes)
@@ -411,6 +427,147 @@ object StaticRoutes:
    */
   private[gateway] def clientVersionScriptTag: String =
     s"""<script>window.__NF_CLIENT_VERSION__="${nebflow.Version.string}";</script>"""
+
+  // ── L1 引导读数注入（应用登录逻辑批 L1 · 台账 #5616，作者 2026-12-20 11:47 裁定
+  //    「四项全按推荐 + 派 L1 先行」）────────────────────────────────────────
+  //
+  // 未登录引导卡（L2）与回源跳转要的三类读数只有引擎侧机械可知：
+  //   · 官网三入口 URL（登录/注册/找回）＋门户正路径：Branding 单源。前端 brand.js
+  //     只有 profile/login 两项派生，注册/找回从未有过前端来源；官网路由 /register、
+  //     /forgot-password 为官网仓 app/ 树实证的既有路由（不新造鉴权面，只外跳）。
+  //   · 腿事实：本页是门户回环脸（隧道标记）还是引擎直连脸、对端是否环回 socket。
+  //     判据单点复用 [[nebflow.shared.TunnelOriginMark]] / [[LoopbackLeg]]，客户端
+  //     不可伪造；LAN 直连腿的降级兜底 = [[loginHintTagDegraded]]（无请求上下文的
+  //     serve 脸按 LAN 直连保守读数，绝不冒充环回）。
+  //   · 票面状态：本请求是否携带有效会话 cookie（GatewayAuth 静态面 rail，由
+  //     WebSocketRoutes 在 serve 点判定后传入；StaticRoutes 不持会话 store）。
+  //
+  // 载体与先例：[[clientVersionScriptTag]] 同点同族（<head> 关闭前、进 served
+  // 字节 ⇒ 进 ETag、no-cache 重验证）。旧网关 / 测试 harness 无键 ⇒ 消费侧按
+  // 「降级」处理（officialSite 隔离闸同款偏斜安全纪律：缺键不行为）。
+  //
+  // L2 消费契约（冻结；改字段 = 改这里 + L2 消费点两处同步）：
+  //   window.__NF_LOGIN_HINT__ = {
+  //     v: 1,                               // 契约版本，只增不改义
+  //     mode: "relay" | "direct",           // relay = 门户隧道脸（TunnelOriginMark）
+  //     loopback: true | false,             // LoopbackLeg socket 真值
+  //     access: "portal" | "loopback" | "lan", // 派生便捷值（裁定①：门户回环为正路径，
+  //                                            // LAN 直连降为高级模式）
+  //     sessionSeated?: true | false,       // 有效会话 cookie 在否；服务端判不了 ⇒ 键省略
+  //     urls?: {                            // Branding.loginUrl 不可解析 ⇒ urls 整体省略
+  //       login: "…/login?next=%2Fportal",  // 🔴 跨仓契约 `next=%2Fportal`（brand.js
+  //                                         // getWebsiteLoginUrl 同款逐字）：登录完成 →
+  //                                         // 官网 /portal 铸票 → consoleUrl 回座控制台
+  //       register: "…/register",
+  //       recover: "…/forgot-password",
+  //       portal: "…/portal"
+  //     }
+  //   }
+  //
+  // 边界申报（L2 必读）：
+  //   · relay 脸上 sessionSeated 只反映**引擎座**（host 会话 cookie，桥二腿转发）；
+  //     ingress（中继侧会话面）对引擎不可见——ingress 死时本值可为 true，该面的
+  //     权威判定腿仍是 ws.js 的静默重座链（remintPortalSessionOutcome）。
+  //   · 壳（Capacitor/Tauri）无独立读数：壳直连在本批读数里 = 它的 socket 腿
+  //     （loopback/lan）＋ mode=direct；壳自身的识别（Capacitor 全局/UA）属 L2/L4。
+  //   · 读数与视口无关：同一 index 注入喂 390/1440 两种宽度（手机交互层
+  //     js/mobile/bootstrap.js 不改写 head 注入），两端读数正确性由同一注入点
+  //     结构性保证；视口相关的呈现差异属 L2/T3。
+  //   · 缓存面：sessionSeated 进 served 字节 ⇒ seated/未 seated 标签页各持各的
+  //     弱验证器（no-cache 重验证语义不变）。读数不含凭据——cookie 值、票据值
+  //     永不入注入。
+  //   · 回环契约不动（统一登录定稿⑤）：portal 铸票 → ingress 登录腿 → file-token
+  //     三腿零改动，本批只**读**腿事实，不加任何鉴权面/登录 UI。
+
+  /** 引导读数的请求腿事实＋票面状态（spec 直读形状；字段顺序 = 契约文档顺序）。 */
+  final case class LoginHintLeg(mode: String, loopback: Boolean, sessionSeated: Option[Boolean])
+
+  private[gateway] object LoginHint:
+
+    /** 契约版本（只增不改义）。 */
+    val V: Int = 1
+
+    /**
+     * 请求腿事实读数。判据单点：TunnelOriginMark（进程自签标记）/ LoopbackLeg
+     *  （socket 对端），两者都是客户端不可伪造的机械信号。
+     */
+    def legOf(req: Request[?], sessionSeated: Option[Boolean]): LoginHintLeg =
+      LoginHintLeg(
+        mode = if nebflow.shared.TunnelOriginMark.isMarked(req) then "relay" else "direct",
+        loopback = LoopbackLeg.isLoopback(req),
+        sessionSeated = sessionSeated
+      )
+
+    /** 派生便捷值：L2 引导卡按它选正路径（裁定①：门户回环正路径，LAN 直连降级）。 */
+    def accessOf(leg: LoginHintLeg): String =
+      if leg.mode == "relay" then "portal"
+      else if leg.loopback then "loopback"
+      else "lan"
+
+    /**
+     * 官网入口读数。Branding 单源：login = Branding.loginUrl 补 `next=%2Fportal`
+     *  （幂等：已带 next 参数不重复加）；register/recover 由 loginUrl origin 派生
+     *  （官网既有路由）；portal = Branding.portalUrl（缺省回退 loginUrl origin 的
+     *  /portal）。loginUrl 非绝对 http(s) ⇒ None = urls 整体省略（消费侧回退
+     *  brand.js 的派生面，绝不注入残缺 URL）。
+     */
+    def urlsJson: Option[Json] =
+      try
+        val login = java.net.URI.create(Branding.loginUrl.trim)
+        val scheme = Option(login.getScheme).getOrElse("")
+        val authority = Option(login.getRawAuthority).getOrElse("")
+        if !(scheme == "https" || scheme == "http") || authority.isEmpty then None
+        else
+          val origin = s"$scheme://$authority"
+          val hasNext =
+            Option(login.getRawQuery).getOrElse("").split('&').exists(_.takeWhile(_ != '=') == "next")
+          val joiner = if Option(login.getRawQuery).exists(_.nonEmpty) then "&" else "?"
+          val loginUrl =
+            if hasNext then login.toString
+            else s"${login.toString}$joiner" + "next=%2Fportal"
+          val portal =
+            Option(Branding.portalUrl).map(_.trim).filter(_.nonEmpty).getOrElse(s"$origin/portal")
+          Some(
+            Json.obj(
+              "login" -> Json.fromString(loginUrl),
+              "register" -> Json.fromString(s"$origin/register"),
+              "recover" -> Json.fromString(s"$origin/forgot-password"),
+              "portal" -> Json.fromString(portal)
+            )
+          )
+      catch case _: Throwable => None
+    end urlsJson
+
+    /** 完整读数 JSON（字段顺序 = 契约文档顺序；sessionSeated 未知 ⇒ 键省略）。 */
+    def jsonOf(leg: LoginHintLeg): Json =
+      val base = List(
+        "v" -> Json.fromInt(V),
+        "mode" -> Json.fromString(leg.mode),
+        "loopback" -> Json.fromBoolean(leg.loopback),
+        "access" -> Json.fromString(accessOf(leg))
+      )
+      val withSession = leg.sessionSeated.fold(base)(s => base :+ ("sessionSeated" -> Json.fromBoolean(s)))
+      val fields = urlsJson.fold(withSession)(u => withSession :+ ("urls" -> u))
+      Json.obj(fields*)
+    end jsonOf
+
+  end LoginHint
+
+  /**
+   * 引导读数注入脚本（brand/版本注入同点；circe 编码＋`</` 突破加固，与
+   *  [[homeScriptTagOf]] 同族纪律）。
+   */
+  private[gateway] def loginHintScriptTagOf(leg: LoginHintLeg): String =
+    val literal = LoginHint.jsonOf(leg).noSpaces.replace("</", "<\\/")
+    s"<script>window.__NF_LOGIN_HINT__=$literal;</script>"
+
+  /**
+   * 降级兜底形状（LAN 直连腿读数兜底）：无请求上下文的 serve 脸（测试直调、
+   * 内部分支缺省）按 LAN 直连保守读数——绝不冒充环回/门户；sessionSeated
+   * 未知 ⇒ 键省略。真实 serve 脸一律经 [[indexResponseFor]] 覆写为请求真值。
+   */
+  private[gateway] val loginHintTagDegraded: String =
+    loginHintScriptTagOf(LoginHintLeg("direct", loopback = false, sessionSeated = None))
 
   private[gateway] def configuredCdnBase: Option[String] =
     sys.props
@@ -549,11 +706,14 @@ object StaticRoutes:
    * classpath dist, fresh disk dist, or the dev tree. Same brand injection
    * and response contract on every branch.
    */
-  def indexResponse(inm: Option[String] = None): IO[Response[IO]] = staticSource match
-    case StaticSource.BundledDist => indexWithBrand("web-dist/index.html", inm)
-    case StaticSource.DiskDist(root) => indexWithBrandFile(root / "index.html", inm)
+  def indexResponse(
+    inm: Option[String] = None,
+    loginHintTag: String = loginHintTagDegraded
+  ): IO[Response[IO]] = staticSource match
+    case StaticSource.BundledDist => indexWithBrand("web-dist/index.html", inm, loginHintTag)
+    case StaticSource.DiskDist(root) => indexWithBrandFile(root / "index.html", inm, loginHintTag)
     // 缓存击穿批：dev 树 index 走版本化改写（dist 树已是内容寻址形态，不动）。
-    case StaticSource.DevTree => devIndexWithBrand(inm)
+    case StaticSource.DevTree => devIndexWithBrand(inm, loginHintTag)
   end indexResponse
 
   // ── 隧道首开内联打包面（console-fastpath 批 2026-10-23·腿②「请求打包」）─────
@@ -583,22 +743,34 @@ object StaticRoutes:
   //   - script/style 突破加固：`</script` `</style` 字面量转义（与
   //     [[brandScriptJson]] 同族纪律；vendor 树实扫无该字面量，纯保险）。
 
-  /** `/` 与 `/index.html` 的请求分派面：隧道脸打包、直连脸原应答。 */
-  def indexResponseFor(req: Request[IO]): IO[Response[IO]] =
+  /**
+   * `/` 与 `/index.html` 的请求分派面：隧道脸打包、直连脸原应答。
+   *
+   * L1 引导读数批（2026-12-20）：腿事实（mode/loopback）在此从请求读出、票面
+   * 状态（sessionSeated）由持有会话 store 的 serve 点（WebSocketRoutes）判定后
+   * 传入——两个判据单点复用（TunnelOriginMark / LoopbackLeg / GatewayAuth
+   * 静态面 rail），本面不新增第二实现。`sessionSeated = None`（未知）⇒ 注入
+   * 省略该键（消费侧偏斜安全）。
+   */
+  def indexResponseFor(req: Request[IO], sessionSeated: Option[Boolean] = None): IO[Response[IO]] =
     val inm = req.headers.get(org.typelevel.ci.CIString("If-None-Match")).map(_.head.value)
-    if nebflow.shared.TunnelOriginMark.isMarked(req) then packedIndexResponse(inm)
-    else indexResponse(inm)
+    val hintTag = loginHintScriptTagOf(LoginHint.legOf(req, sessionSeated))
+    if nebflow.shared.TunnelOriginMark.isMarked(req) then packedIndexResponse(inm, hintTag)
+    else indexResponse(inm, hintTag)
 
-  private def packedIndexResponse(inm: Option[String] = None): IO[Response[IO]] =
+  private def packedIndexResponse(
+    inm: Option[String] = None,
+    loginHintTag: String = loginHintTagDegraded
+  ): IO[Response[IO]] =
     staticSource match
       case StaticSource.DevTree =>
         IO.blocking(readClasspathResourceUtf8("web/index.html")).flatMap {
           case None => NotFound()
           // 打包在前（干净路径供 Pack*Re 捕获），版本化在后（css/vendor 已内联，
           // 只剩 module 入口 src 可版本化 —— 与 dev 脸同一改写函数，幂等形状类）。
-          case Some(html) => brandInjectedResponse(versionedIndexHtml(packedIndexHtml(html)), inm)
+          case Some(html) => brandInjectedResponse(versionedIndexHtml(packedIndexHtml(html)), inm, loginHintTag)
         }
-      case _ => indexResponse(inm)
+      case _ => indexResponse(inm, loginHintTag)
   end packedIndexResponse
 
   private val PackStylesheetRe = """<link rel="stylesheet" href="((?:css|vendor)/[^"]+)"([^>]*)>""".r
@@ -714,10 +886,13 @@ object StaticRoutes:
   end versionedIndexHtml
 
   /** dev 树 index 应答：版本化 + brand 注入（响应契约同 [[indexWithBrand]]）。 */
-  private[gateway] def devIndexWithBrand(inm: Option[String] = None): IO[Response[IO]] =
+  private[gateway] def devIndexWithBrand(
+    inm: Option[String] = None,
+    loginHintTag: String = loginHintTagDegraded
+  ): IO[Response[IO]] =
     IO.blocking(readClasspathResourceUtf8("web/index.html")).flatMap {
       case None => NotFound()
-      case Some(html) => brandInjectedResponse(versionedIndexHtml(html), inm)
+      case Some(html) => brandInjectedResponse(versionedIndexHtml(html), inm, loginHintTag)
     }
   end devIndexWithBrand
 

@@ -1322,6 +1322,13 @@ object GatewayMain extends IOApp:
                                                             )
                                                         )
                                                       ) *>
+                                                      // F（作者 2026-12-19 16:02 裁定）：判定腿 LLM 调用失败 → 出人工卡
+                                                      // （复用 llmFailure 帧，全量 WS 广播到前端卡面，不另造卡）。
+                                                      IO(
+                                                        nebflow.core.processor.KillGate.setDecisionLegFailureSink(
+                                                          Some((json: io.circe.Json) => wsHub.broadcast(json))
+                                                        )
+                                                      ) *>
                                                       // kill-gate P2：转人工卡的装配（复用 InteractionHub；
                                                       // 卡号 = requestId，hub 落 Answered 时记进已答卡台账）。
                                                       IO(
@@ -1624,7 +1631,14 @@ object GatewayMain extends IOApp:
                                                       appendReceipt = (rootSid, msg) =>
                                                         sessionStore.appendUiMessages(rootSid, List(msg)),
                                                       retireAskTodo = (_: String) => IO.unit,
-                                                      requesterGone = gate
+                                                      requesterGone = gate,
+                                                      // C/R5（作者 2026-12-19 裁定）：来源会话已不在的历史
+                                                      // pending 提问不再重放（一次性清理 + 丢弃清单日志）。
+                                                      staleSession =
+                                                        nebflow.agent.PendingAskSessionGate.liveSessionProbe(sharedResources),
+                                                      // boot 期 hub 刚 spawn 为空槽（无在飞等待），且台账接口
+                                                      // 对 true / 探测异常按「正在被等待」保守保留。
+                                                      isPendingLive = (_: String) => IO.pure(false)
                                                     )
                                                   }
                                                   .attempt
@@ -3189,6 +3203,55 @@ object GatewayMain extends IOApp:
                                                               )
                                                             )
                                                           dispatcher.unsafeRunAndForget(eventTaskService.start())
+                                                          // 事件驱动接线（台账 #5527）：三个内置事件源即时唤醒。
+                                                          // 1) 任务台账状态/phase 变化：TaskLedgerStore 写盘后同步回调
+                                                          //    （listener 在文件锁内，只做非阻塞派发）。
+                                                          nebflow.core.project.TaskLedgerStore.setChangeListener(Some { changes =>
+                                                            changes.foreach { ch =>
+                                                              dispatcher.unsafeRunAndForget(
+                                                                eventTaskService
+                                                                  .onEngineEvent(
+                                                                    nebflow.core.eventtask.EngineEvent.LedgerChanged(ch.taskId)
+                                                                  )
+                                                                  .handleErrorWith(e =>
+                                                                    IO.delay(
+                                                                      logger.warn(
+                                                                        s"[event-task] ledger event handling failed: ${e.getMessage}"
+                                                                      )
+                                                                    )
+                                                                  )
+                                                              )
+                                                            }
+                                                          })
+                                                          // 2) 设备上线/下线：provider 读 NeblinkService 在线名册；
+                                                          //    peer 变更回调触发即时评估（无 NebLink 时名册为空）。
+                                                          nebflow.core.eventtask.DevicePresenceProbe.setProvider(Some { () =>
+                                                            for
+                                                              peers <- neblinkService.peers
+                                                              sync <- neblinkService.syncIntervalSec
+                                                              now <- IO.realTime.map(_.toMillis)
+                                                            yield peers.map { p =>
+                                                              nebflow.core.eventtask.DevicePresence(
+                                                                p.deviceId,
+                                                                p.deviceName,
+                                                                nebflow.neblink.core.NeblinkService
+                                                                  .isPeerOnline(p, now, sync)
+                                                              )
+                                                            }
+                                                          })
+                                                          dispatcher.unsafeRunAndForget(
+                                                            neblinkService
+                                                              .addPeerChangeCallback(
+                                                                eventTaskService.onEngineEvent(
+                                                                  nebflow.core.eventtask.EngineEvent.DevicePresenceChanged
+                                                                )
+                                                              )
+                                                              .handleErrorWith(e =>
+                                                                IO.delay(
+                                                                  logger.warn(s"[event-task] peer callback wiring failed: ${e.getMessage}")
+                                                                )
+                                                              )
+                                                          )
                                                           val sharedResourcesFinal = sharedResourcesWithBridge.copy(
                                                             eventTaskService = Some(eventTaskService)
                                                           )

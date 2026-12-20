@@ -332,7 +332,8 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     summary: String,
     message: String,
     avatarUrl: Option[String] = None,
-    attachments: List[os.Path] = Nil
+    attachments: List[os.Path] = Nil,
+    extra: Json = Json.obj()
   ): String =
     val now = System.currentTimeMillis()
     val receiptObj = Json.obj(
@@ -348,7 +349,7 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
       "attachmentsCount" -> attachments.size.asJson,
       "attachmentNames" -> attachments.map(_.last).asJson,
       "deliveredAt" -> now.asJson
-    )
+    ).deepMerge(extra)
     val outPayload = Json.obj(
       "status" -> "delivered".asJson,
       "handoffReceipt" -> receiptObj
@@ -460,7 +461,10 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
               targetName = groupLabel(group),
               targetSubtitle = group.groupId,
               summary = summary,
-              message = message
+              message = message,
+              // 群目标头像 = 成员九宫格；成员名单在上游 `/api/groups/{id}/members`（本端口
+              // 无成员读面）⇒ 回执带 memberCount 供 `+N` 与前端按 targetId 现查名册补显。
+              extra = Json.obj("memberCount" -> group.memberCount.asJson)
             )
           )
         case Left(err) => Left(ToolError(err))
@@ -577,7 +581,11 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     targetDir: Option[String],
     ctx: ToolContext
   ): IO[Either[ToolError, String]] =
-    dbx.sendText(peer.deviceId, message, nebflow.shared.DropboxMessage.OriginAgent).flatMap { textDelivered =>
+    // 代发 Bot 身份（会话窗与回执卡 #5509）：设备链路补齐 —— 与好友/群同一点解析，
+    // 随消息落台账/上 wire ⇒ footer 显示实际代发 Bot 的真实头像（历史消息同源）。
+    val deviceReceiptExtra = Json.obj("platform" -> peer.platform.asJson)
+    senderBotOf(ctx).flatMap { bot =>
+      dbx.sendText(peer.deviceId, message, nebflow.shared.DropboxMessage.OriginAgent, bot).flatMap { textDelivered =>
       if !textDelivered then
         IO.pure(
           Left(
@@ -596,7 +604,8 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
               targetName = peer.deviceName,
               targetSubtitle = peer.platform,
               summary = summary,
-              message = message
+              message = message,
+              extra = deviceReceiptExtra
             )
           )
         )
@@ -604,7 +613,7 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
         // U-2：一条审计行（每次逻辑下发一次，首次网络尝试前；失败绝不影响发送）。
         auditAttachSend(ns, peer, attachments, ctx) *>
           dbx
-            .sendLocalFiles(peer.deviceId, attachments, targetDir, origin = nebflow.shared.DropboxMessage.OriginAgent)
+            .sendLocalFiles(peer.deviceId, attachments, targetDir, origin = nebflow.shared.DropboxMessage.OriginAgent, senderBot = bot)
             .map {
               case Left(err) =>
                 Left(ToolError(s"Text was delivered, but the attachments were rejected: ${err.render}"))
@@ -623,7 +632,8 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
                       targetSubtitle = peer.platform,
                       summary = summary,
                       message = message,
-                      attachments = attachments
+                      attachments = attachments,
+                      extra = deviceReceiptExtra
                     )
                   )
                 else
@@ -635,6 +645,7 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
                     )
                   )
             }
+      }
     }
 
   /**

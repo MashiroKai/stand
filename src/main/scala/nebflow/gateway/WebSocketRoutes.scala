@@ -1359,6 +1359,24 @@ class WebSocketRoutes(
     }
   end installHandoffToBotFace
 
+  /**
+   * L1 引导读数（应用登录逻辑批 · 台账 #5616，2026-12-20）——本请求是否携带
+   * **有效会话 cookie**（`window.__NF_LOGIN_HINT__.sessionSeated` 的票面状态，
+   * StaticRoutes 在 serve index 时注入）。
+   *
+   * 判据 = [[GatewayAuth]] 静态面 rail **单点复用**（session only）：与 uploads /
+   * js 静态消费面同一判据，零第二实现。刻意不含 Bearer 腿——文件令牌是 REST
+   * 凭据，不是浏览器座席（顶栏导航不携带 Authorization 头）；L2 未登录引导卡
+   * 针对的正是「无会话 cookie」形态。store 判定异常 ⇒ None（读数键省略，偏斜
+   * 安全：消费侧把「未知」当降级，不当已登录/未登录）。边界：relay 隧道脸的
+   * ingress（中继侧）会话面对引擎不可见，本值只反映引擎座。
+   */
+  private def loginHintSessionSeated(req: Request[IO]): IO[Option[Boolean]] =
+    tokenRef.get
+      .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.StaticAuth))
+      .map(cred => Some(cred.exists(_.isInstanceOf[Credential.ViaSession])))
+      .handleError(_ => None)
+
   def routes: HttpRoutes[IO] =
     StaticRoutes.uploadsRoutes(
       tokenRef,
@@ -3126,14 +3144,19 @@ class WebSocketRoutes(
           // (静态面重验证批 2026-11-18: no-cache + If-None-Match ⇒ 304).
           // console-fastpath 批 2026-10-23·腿②：隧道脸（TunnelOriginMark）分发到
           // 首开内联打包面（[[StaticRoutes.indexResponseFor]]），直连脸逐字原应答。
-          StaticRoutes.indexResponseFor(req)
+          // L1 引导读数批（2026-12-20）：票面状态（有效会话 cookie 在否）由本类
+          // 判定后随注入下发（[[loginHintSessionSeated]]）；腿事实由 StaticRoutes
+          // 从请求读出。
+          loginHintSessionSeated(req).flatMap(seated => StaticRoutes.indexResponseFor(req, seated))
 
         case req @ HEAD -> Root =>
           // Headers-only parity with the pre-rebrand StaticFile route (curl -I,
           // health/link checkers). The GET case above does not match HEAD
           // requests, and the body-stripped variant must go through the same
           // content generation so validators never diverge between the verbs.
-          StaticRoutes.indexResponseFor(req).map(_.withBodyStream(Stream.empty))
+          loginHintSessionSeated(req)
+            .flatMap(seated => StaticRoutes.indexResponseFor(req, seated))
+            .map(_.withBodyStream(Stream.empty))
 
         // 卡窗白屏修复批（2026-10-22）：/index.html 入口别名 —— 与 `/` 同一
         // brand 注入应答。独立卡窗（UI 批⑧）曾以 `/index.html?card-window=1`
@@ -3141,12 +3164,15 @@ class WebSocketRoutes(
         // ⇒ 404 空 Content-Length 体 ⇒ 独立窗整页空白（作者实测根因）。别名让
         // 一切历史/深链入口落在真应用而非空白体；现役打开链已改 `/`
         // （canvas.js popoutCardWindow），别名是兜底面。query 原样保留
-        // （http4s 只按 path 匹配），card-window 参数不丢。
+        // （http4s 只按 path 匹配），card-window 参数不丢。L1 引导读数批：与 `/`
+        // 同一票面状态判定（[[loginHintSessionSeated]]），两入口读数恒同源。
         case req @ GET -> Root / "index.html" =>
-          StaticRoutes.indexResponseFor(req)
+          loginHintSessionSeated(req).flatMap(seated => StaticRoutes.indexResponseFor(req, seated))
 
         case req @ HEAD -> Root / "index.html" =>
-          StaticRoutes.indexResponseFor(req).map(_.withBodyStream(Stream.empty))
+          loginHintSessionSeated(req)
+            .flatMap(seated => StaticRoutes.indexResponseFor(req, seated))
+            .map(_.withBodyStream(Stream.empty))
 
         case req @ GET -> Root / "css" / file =>
           StaticFile
@@ -6101,7 +6127,7 @@ object WebSocketRoutes:
       }.asJson,
       // BU 按需围观入口批 · 支1：围观钮三态块随行出帧（引擎单点投影，前端零推导）。
       "browserWatch" -> browserWatch.json,
-      // 归属 Bot 标识与名称：沿父链追溯至根归属 Bot，空串 = 未归属（前端不得盲目回退 Spider）。
+      // 归属 Bot 标识与名称：沿父链追溯至根归属 Bot，空串 = 未归属（前端不得盲目回退写死的显示名）。
       "ownerBotId" -> ownerBotId.orElse(rec.ownerBotId).getOrElse("").asJson,
       "ownerBotName" -> ownerBotName.getOrElse("").asJson
     )

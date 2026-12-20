@@ -53,7 +53,15 @@ final case class RecordingRecord(
   /** 火山远端任务号；OpenAI 兼容腿为 None。 */
   remoteTaskId: Option[String],
   /** 最近一次探测/连通成功的时间戳（引擎胶囊在线点的缓存读数）。 */
-  lastProbeOkMs: Option[Long]
+  lastProbeOkMs: Option[Long],
+  /** 「整理」成稿（Markdown）；与原文 segments 并存，永不改写原文。 */
+  summaryMarkdown: Option[String] = None,
+  /** 整理状态：`ready` = 已有成稿；尚无成稿/失败回落时缺席（在飞去重只在内存）。 */
+  summaryStatus: Option[String] = None,
+  /** 成稿生成时间戳（毫秒）。 */
+  summaryAtMs: Option[Long] = None,
+  /** 生成成稿的模型名（用量/追溯读数，不在界面展示技术参数）。 */
+  summaryModel: Option[String] = None
 ):
 
   /** 列表投影（契约 §4）：不含分段与向量。 */
@@ -101,7 +109,11 @@ final case class RecordingRecord(
           )
           .asJson,
         "remoteTaskId" -> remoteTaskId.asJson,
-        "lastProbeOkMs" -> lastProbeOkMs.asJson
+        "lastProbeOkMs" -> lastProbeOkMs.asJson,
+        "summaryMarkdown" -> summaryMarkdown.asJson,
+        "summaryStatus" -> summaryStatus.asJson,
+        "summaryAtMs" -> summaryAtMs.asJson,
+        "summaryModel" -> summaryModel.asJson
       )
     )
 
@@ -159,7 +171,11 @@ object RecordingRecord:
       speakerProfiles = Nil,
       autoNamedBy = Map.empty,
       remoteTaskId = None,
-      lastProbeOkMs = None
+      lastProbeOkMs = None,
+      summaryMarkdown = None,
+      summaryStatus = None,
+      summaryAtMs = None,
+      summaryModel = None
     )
 
   def toJson(r: RecordingRecord): Json =
@@ -233,7 +249,11 @@ object RecordingRecord:
           },
         autoNamedBy = mapOf(c.downField("autoNamedBy").as[Json].toOption),
         remoteTaskId = optStr("remoteTaskId"),
-        lastProbeOkMs = c.downField("lastProbeOkMs").as[Long].toOption
+        lastProbeOkMs = c.downField("lastProbeOkMs").as[Long].toOption,
+        summaryMarkdown = optStr("summaryMarkdown"),
+        summaryStatus = optStr("summaryStatus"),
+        summaryAtMs = c.downField("summaryAtMs").as[Long].toOption,
+        summaryModel = optStr("summaryModel")
       )
 
   private def mapOf(j: Option[Json]): Map[String, String] =

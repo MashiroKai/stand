@@ -105,6 +105,56 @@ object MemoryBudget:
     )
 
   // ---------------------------------------------------------------
+  // AGENTS.md 规则目录预算（M1b，作者 2026-12-19 令）
+  //
+  // AGENTS.md 是很短的规则目录，不是记忆：软线 2KB / 32 行（放行 + WARN
+  // 清理提醒），硬顶 4KB / 40 行（写入拒绝；执行器 Bash 写入超限回滚审计）。
+  // 字节与行双阈值，任一超出即命中对应档。
+  // ---------------------------------------------------------------
+
+  /** AGENTS.md 硬顶 4KB —— 超出 = 写入拒绝。 */
+  val AgentsDocHardBytes: Long = 4L * 1024
+
+  /** AGENTS.md 软线 2KB —— 超出 = 放行但 WARN 清理。 */
+  val AgentsDocSoftBytes: Long = 2L * 1024
+
+  /** AGENTS.md 硬顶 40 行 —— 超出 = 写入拒绝。 */
+  val AgentsDocHardLines: Int = 40
+
+  /** AGENTS.md 软线 32 行 —— 超出 = 放行但 WARN 清理。 */
+  val AgentsDocSoftLines: Int = 32
+
+  /** UTF-8 byte length of a file body (null = 0). */
+  def utf8Bytes(content: String): Long =
+    if content == null then 0L
+    else content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong
+
+  /** Line count for the AGENTS.md budget (empty/null content = 0 lines). */
+  def agentsDocLineCount(content: String): Int =
+    if content == null || content.isEmpty then 0 else content.linesIterator.size
+
+  /** AGENTS.md verdict over a projected/current body (bytes + lines). */
+  def agentsDocContentVerdict(content: String): Verdict =
+    agentsDocVerdict(utf8Bytes(content), agentsDocLineCount(content))
+
+  def agentsDocVerdict(bytes: Long, lines: Int): Verdict =
+    if bytes > AgentsDocHardBytes || lines > AgentsDocHardLines then Exceeded(bytes, AgentsDocHardBytes)
+    else if bytes > AgentsDocSoftBytes || lines > AgentsDocSoftLines then
+      Warn(bytes, AgentsDocSoftBytes, AgentsDocHardBytes)
+    else Within
+
+  /** AGENTS.md hard-cap refusal / rollback message (shared by guard + REST route). */
+  def agentsDocExceededMessage(content: String): String =
+    val bytes = utf8Bytes(content)
+    val lines = agentsDocLineCount(content)
+    s"""AGENTS.md exceeds the hard cap: $bytes bytes / $lines lines (hard ${AgentsDocHardBytes} bytes / ${AgentsDocHardLines} lines; soft ${AgentsDocSoftBytes} bytes / ${AgentsDocSoftLines} lines).
+       |AGENTS.md is a short rule catalog, not memory: move detailed explanations into linked docs and keep only short rule entries or links; never write work notes, lessons or task status into it. (AGENTS_DOC_BUDGET)""".stripMargin
+
+  /** AGENTS.md soft-line reading (WARN logs / reminders). */
+  def agentsDocSizeLine(content: String): String =
+    s"${utf8Bytes(content)} bytes / ${agentsDocLineCount(content)} lines (soft line ${AgentsDocSoftBytes} bytes / ${AgentsDocSoftLines} lines; hard ${AgentsDocHardBytes} bytes / ${AgentsDocHardLines} lines)"
+
+  // ---------------------------------------------------------------
   // 注入预算 × 上下文窗口联动（personal-agent 批 ⑥，2026-10-04）
   // ---------------------------------------------------------------
 
@@ -208,6 +258,10 @@ object MemoryBudget:
       case "index" =>
         if newSizeBytes > IndexHardBytes then Exceeded(newSizeBytes, IndexHardBytes)
         else if newSizeBytes > IndexSoftBytes then Warn(newSizeBytes, IndexSoftBytes, IndexHardBytes)
+        else Within
+      case "agents_doc" =>
+        if newSizeBytes > AgentsDocHardBytes then Exceeded(newSizeBytes, AgentsDocHardBytes)
+        else if newSizeBytes > AgentsDocSoftBytes then Warn(newSizeBytes, AgentsDocSoftBytes, AgentsDocHardBytes)
         else Within
       case other => throw new IllegalArgumentException(s"unknown memory target '$other'")
 

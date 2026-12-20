@@ -179,7 +179,7 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
       override def presenceServiceOpt: Option[PresenceServicePort] = None
       override def syncIntervalSec: IO[Int] = IO.pure(30)
     val dbx = new DropboxServicePort[Unit]:
-      override def sendText(deviceId: String, text: String, origin: String): IO[Boolean] = IO.pure(true)
+      override def sendText(deviceId: String, text: String, origin: String, senderBot: Option[nebflow.neblink.core.SenderBotIdentity]): IO[Boolean] = IO.pure(true)
       override def sendLocalFiles(
         deviceId: String,
         files: List[os.Path],
@@ -187,7 +187,8 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
         transportOverride: Option[Unit],
         acceptWait: scala.concurrent.duration.FiniteDuration,
         uploadWait: scala.concurrent.duration.FiniteDuration,
-        origin: String
+        origin: String,
+        senderBot: Option[nebflow.neblink.core.SenderBotIdentity]
       ): IO[Either[AttachContract.AttachError, List[LocalFileOutcome]]] = IO.pure(Right(Nil))
       override def getHistory(deviceId: String): IO[List[DropboxMessage]] =
         IO.pure(

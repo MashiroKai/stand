@@ -450,7 +450,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
     try
       val botStore = new BotStore(tmpDir / "bots.json")
       val spider = botStore
-        .create("Spider", intro = "Web research bot")
+        .create("TestBot", intro = "Web research bot")
         .unsafeRunSync()
         .toOption
         .get

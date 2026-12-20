@@ -32,11 +32,11 @@ object ScheduleTool extends Tool:
 ## Key fields
 - **content** (create): self-contained instruction to execute or todo description.
 - **triggerAt** (create, kind="task"): JSON integer (epoch ms) or quoted string in the future — ISO 8601 with zone (`"2026-10-10T14:00:00+08:00"`), local ISO (`"2026-10-10 14:00"`), or relative/natural (`"in 30 minutes"`, `"21:30"`, `"tomorrow at 09:00"`, `"friday 21:00"`, `"明天下午3点"`). Never invent today's date — use relative forms or check the newest clock line / `date '+%s %z'`. Only bare `"HH:mm"`/`"H点"`/am-pm auto-roll to tomorrow; past absolute timestamps are rejected.
-- **condition** (create, kind="task"): conditional trigger — fires only when true:
-  1. `sh -c` probe (exits 0 = true, 60s timeout = unmet);
-  2. `"git-tip:<abs-repo-path>[#<branch>]"` (fires when branch tip changes after baseline);
-  3. `"task-terminal:<project>:<nodeId>"` (fires when node reaches terminal state).
-  Unmet repeating tasks skip to next cycle; one-shots re-check every 30m up to 24h then auto-PAUSE.
+- **condition** (create, kind="task"): conditional trigger — edge-triggered (fires once on false→true, with a trigger evidence snapshot):
+  1. Built-in event sources (instant wake): `"task-ledger:<taskId>:status=<open|completed|closed>"` / `"task-ledger:<taskId>:phase=<phase>"` / `"task-ledger:<taskId>:change"`; `"git-tip:<abs-repo-path>[#<branch>]"` (branch tip changed after baseline); `"device-online:<deviceId|name>"` / `"device-offline:<deviceId|name>"`;
+  2. Probe templates (`stand probe list` / `stand probe guide`): `"probe:<template> [args...] [--timeout <sec>]"` — exit 0 = met, 1 = unmet, 2 = error, timeout = unmet (default 60s);
+  3. Legacy forms kept: bare `sh -c` probe (exits 0 = true, 60s timeout = unmet); `"task-terminal:<project>:<nodeId>"` (node reaches terminal state).
+  Unmet repeating tasks skip to next cycle; one-shot event-type tasks re-check every 60s (`intervalSeconds`, min 60) and never auto-PAUSE, probe-type auto-PAUSE after 24h; probe errors/timeouts = unmet + audit row; boot reconciles and fires missed transitions once (「停机期间发生」).
 - **repeat** (create, kind="task"): `"hourly"` | `"daily"` | `"weekly"` (omit for one-shot). Adds +1h/+24h/+7d from previous `triggerAt` (not cron). Downtime skips missed periods and marks first recovery fire 补跑.
 - **name** (create): stable upsert key (required practice for routines).
 - **project** (create/edit): project tag for inbox grouping (`""` clears on edit).
@@ -102,7 +102,7 @@ object ScheduleTool extends Tool:
         ),
         "condition" -> Json.obj(
           "type" -> "string".asJson,
-          "description" -> "(create, kind=\"task\" only) conditional trigger — fires only when TRUE at trigger time. Forms: bare `sh -c` probe (exit 0 = true; fast, absolute paths, 60s timeout = unmet); \"git-tip:<repoPath>[#<branch>]\" (stateful sentinel — fires when branch tip changed since last check); \"task-terminal:<project>:<nodeId>\" (fires when that flow-map node reaches a terminal state). Scenario: \"X 之后提醒我 / 做某事\" (a state appears, a file exists, a repo gets a new commit, a node finishes) → pick the matching probe (sh / git-tip / task-terminal); plain time or daily/weekly repetition → omit `condition` and use `triggerAt` + `repeat` (or cron). Unmet: repeating tasks skip silently to the next cycle; one-shots re-check every 30 min for up to 24h then auto-PAUSE. Nothing is injected while unmet.".asJson
+          "description" -> "(create, kind=\"task\" only) conditional trigger — EDGE-triggered: fires once when the condition transitions false→true, with a trigger evidence snapshot (rule, time, source, old→new, reason, checks since last trigger). Forms: (1) built-in event sources (instant wake): \"task-ledger:<taskId>:status=<open|completed|closed>\" / \"task-ledger:<taskId>:phase=<phase>\" / \"task-ledger:<taskId>:change\"; \"git-tip:<repoPath>[#<branch>]\" (fires when branch tip changed since baseline); \"device-online:<deviceId|name>\" / \"device-offline:<deviceId|name>\"; (2) probe templates (`stand probe list` / `stand probe guide`): \"probe:<template> [args...] [--timeout <sec>]\" — exit 0 = met, 1 = unmet, 2 = error, timeout = unmet (default 60s), e.g. probe:file-present / probe:port-listening / probe:http-health / probe:process-alive / probe:log-pattern-count / probe:worktree-clean / probe:branch-contains / probe:task-status; (3) legacy: bare `sh -c` probe (exit 0 = true; absolute paths; 60s timeout = unmet) and \"task-terminal:<project>:<nodeId>\" (that flow-map node reaches a terminal state). Scenario: \"X 之后提醒我 / 做某事\" → pick event source or template; plain time or daily/weekly repetition → omit `condition` and use `triggerAt` + `repeat` (or cron). Unmet: repeating tasks skip to the next cycle; one-shot event-type tasks re-check every 60s (intervalSeconds configurable, min 60) and never auto-PAUSE; probe-type one-shots auto-PAUSE after 24h. Probe errors/timeouts = unmet + audit row; boot reconciliation fires missed transitions once marked 「停机期间发生」. Nothing is injected while unmet.".asJson
         ),
         "creationZone" -> Json.obj(
           "type" -> "string".asJson,

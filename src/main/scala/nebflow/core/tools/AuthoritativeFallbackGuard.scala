@@ -2,7 +2,7 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.syntax.all.*
-import nebflow.shared.{MemoryPaths, NebflowLogger, PathUtil, ToolCall, ToolExecResult}
+import nebflow.shared.{MemoryBudget, MemoryPaths, NebflowLogger, PathUtil, ToolCall, ToolExecResult}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.attribute.FileTime
@@ -40,6 +40,14 @@ object AuthoritativeFallbackGuard:
     afterMtimeMs: Option[Long],
     deleted: Boolean,
     message: String
+  )
+
+  /** Pre-execution state for the AGENTS.md length gate (M1b). */
+  final case class AgentsDocPreState(
+    path: Path,
+    existed: Boolean,
+    content: Array[Byte],
+    mtimeMs: Long
   )
 
   def sha256Hex(bytes: Array[Byte]): String =
@@ -133,6 +141,150 @@ object AuthoritativeFallbackGuard:
 
     seen.values.toList
 
+  // ---------------------------------------------------------------
+  // AGENTS.md 长度闸（M1b，作者 2026-12-19 令）：AGENTS.md 是很短的规则目录，
+  // 不是记忆。软线 2KB / 32 行（放行 + WARN），硬顶 4KB / 40 行（Bash 写入超限
+  // 回滚 + 审计）。阈值单源 = MemoryBudget，不另立数值。
+  // ---------------------------------------------------------------
+
+  private def resolveAgentsDocCandidates(
+    command: String,
+    config: AuthoritativeFilesConfig,
+    cwdOpt: Option[String],
+    projectRoot: Option[String]
+  ): List[Path] =
+    val mentions = AuthoritativeFiles
+      .allCommandMentionsProtected(command, config)
+      .filter(_.kind == AuthoritativeFiles.ProtectedKind.AgentsDoc)
+    if mentions.isEmpty then Nil
+    else
+      val bases = List(cwdOpt, projectRoot).flatten.map(_.trim).filter(_.nonEmpty).distinct
+      val seen = scala.collection.mutable.LinkedHashMap.empty[String, Path]
+      def add(p: Path): Unit =
+        Try {
+          val abs = p.toAbsolutePath.normalize
+          val key =
+            if AuthoritativeFiles.isWindows then abs.toString.toLowerCase(Locale.ROOT) else abs.toString
+          if !seen.contains(key) then seen.put(key, abs)
+        }
+      bases.foreach(b => add(Paths.get(b, "AGENTS.md")))
+      command
+        .replace('\\', '/')
+        .split("""[\s'"`;|&()<>]+""")
+        .iterator
+        .map(_.trim)
+        .filter(t => t.nonEmpty && t.toLowerCase(Locale.ROOT).endsWith("agents.md"))
+        .foreach { tok =>
+          val p = Paths.get(tok)
+          if p.isAbsolute then add(p)
+          else bases.foreach(b => add(Paths.get(b).resolve(tok)))
+        }
+      seen.values.toList
+
+  /** Snapshot (or record absence of) AGENTS.md candidates a Bash command targets. */
+  def captureAgentsDocPreState(
+    call: ToolCall,
+    config: AuthoritativeFilesConfig,
+    cwdOpt: Option[String],
+    projectRoot: Option[String]
+  ): IO[List[AgentsDocPreState]] =
+    if call.name != "Bash" then IO.pure(Nil)
+    else
+      call.input("command").flatMap(_.asString).filter(_.trim.nonEmpty) match
+        case None => IO.pure(Nil)
+        case Some(cmd) =>
+          val candidates = resolveAgentsDocCandidates(cmd, config, cwdOpt, projectRoot)
+          if candidates.isEmpty then IO.pure(Nil)
+          else
+            IO.blocking {
+              candidates.flatMap { path =>
+                try
+                  if Files.isRegularFile(path) && Files.size(path) <= MaxSnapshotBytes then
+                    Some(
+                      AgentsDocPreState(
+                        path,
+                        existed = true,
+                        Files.readAllBytes(path),
+                        Files.getLastModifiedTime(path).toMillis
+                      )
+                    )
+                  else if !Files.exists(path) then
+                    Some(AgentsDocPreState(path, existed = false, Array.emptyByteArray, 0L))
+                  else None
+                catch case _: Throwable => None
+              }
+            }
+
+  /**
+   * Post-execution AGENTS.md length check for an approved Bash write:
+   *   - hard cap exceeded ⇒ restore the pre-execution state (or delete a newly
+   *     created over-cap file), audit, emit a RollbackEvent;
+   *   - soft line exceeded ⇒ WARN log only (cleanup reminder rides
+   *     MemoryDirectWriteGuard.postWriteReminder in the wrapper).
+   */
+  def verifyAgentsDocCap(
+    preStates: List[AgentsDocPreState],
+    sessionId: String,
+    agentName: String,
+    onRollback: RollbackEvent => IO[Unit] = _ => IO.unit
+  ): IO[List[RollbackEvent]] =
+    if preStates.isEmpty then IO.pure(Nil)
+    else
+      preStates
+        .traverse { pre =>
+          IO.blocking {
+            if !Files.exists(pre.path) then None
+            else
+              val afterBytes = Files.readAllBytes(pre.path)
+              val afterSha = sha256Hex(afterBytes)
+              val beforeSha = sha256Hex(pre.content)
+              val changed = !pre.existed || afterSha != beforeSha
+              if !changed then None
+              else
+                val text = new String(afterBytes, StandardCharsets.UTF_8)
+                MemoryBudget.agentsDocContentVerdict(text) match
+                  case MemoryBudget.Exceeded(_, _) =>
+                    val afterMtime = Files.getLastModifiedTime(pre.path).toMillis
+                    if pre.existed then
+                      Files.write(pre.path, pre.content)
+                      Try(Files.setLastModifiedTime(pre.path, FileTime.fromMillis(pre.mtimeMs)))
+                    else Try(Files.deleteIfExists(pre.path))
+                    val msg =
+                      s"会话 $agentName ($sessionId) 的 Bash 命令写入了超限 AGENTS.md（${pre.path}）：${MemoryBudget.agentsDocSizeLine(text)}；已回滚并记审计。AGENTS.md 只当很短的规则目录，长内容请拆分到文档。"
+                    Some(
+                      RollbackEvent(
+                        path = pre.path.toString,
+                        protectedLabel = "AGENTS.md",
+                        beforeSha256 = beforeSha,
+                        afterSha256 = Some(afterSha),
+                        beforeMtimeMs = pre.mtimeMs,
+                        afterMtimeMs = Some(afterMtime),
+                        deleted = false,
+                        message = msg
+                      )
+                    )
+                  case MemoryBudget.Warn(_, _, _) =>
+                    NebflowLogger
+                      .forName("stand.memory.writegate")
+                      .warnSync(
+                        s"[agents-doc-cap-warn] session=$sessionId agent=$agentName path=${pre.path} size=${MemoryBudget.agentsDocSizeLine(text)} — cleanup due"
+                      )
+                    None
+                  case MemoryBudget.Within => None
+          }.flatMap {
+            case None => IO.pure(None)
+            case Some(ev) =>
+              val auditIo = NebflowLogger
+                .forName("stand.audit")
+                .warn(
+                  s"[agents-doc-cap-rollback] session=$sessionId agent=$agentName path=${ev.path} beforeSha=${ev.beforeSha256} afterSha=${ev.afterSha256.getOrElse("deleted")} ${ev.message}"
+                )
+                .handleErrorWith(_ => IO.unit)
+              auditIo *> onRollback(ev).handleErrorWith(_ => IO.unit) *> IO.pure(Some(ev))
+          }
+        }
+        .map(_.flatten)
+
   def verifyAndRollback(
     snapshots: List[FileSnapshot],
     sessionId: String,
@@ -169,12 +321,20 @@ object AuthoritativeFallbackGuard:
               val invalidMemoryIndex =
                 snap.protectedMatch.kind == AuthoritativeFiles.ProtectedKind.MemoryIndex &&
                   MemoryDirectWriteGuard.validateIndex(new String(afterBytes, StandardCharsets.UTF_8)).isLeft
-              if afterSha != snap.sha256 || afterMtime != snap.mtimeMs || invalidMemoryIndex then
+              val agentsDocOverHard =
+                (afterSha != snap.sha256 || afterMtime != snap.mtimeMs) &&
+                  snap.protectedMatch.kind == AuthoritativeFiles.ProtectedKind.AgentsDoc &&
+                  (MemoryBudget.agentsDocContentVerdict(new String(afterBytes, StandardCharsets.UTF_8)) match
+                    case MemoryBudget.Exceeded(_, _) => true
+                    case _ => false)
+              if afterSha != snap.sha256 || afterMtime != snap.mtimeMs || invalidMemoryIndex || agentsDocOverHard then
                 if afterSha != snap.sha256 then Files.write(snap.path, snap.content)
                 Try(Files.setLastModifiedTime(snap.path, FileTime.fromMillis(snap.mtimeMs)))
                 val msg =
                   if invalidMemoryIndex then
                     s"会话 $agentName ($sessionId) 的 Bash 命令写入了非法 Memory.md（${snap.path}），case 校验失败，已回滚并记审计。"
+                  else if agentsDocOverHard then
+                    s"会话 $agentName ($sessionId) 的 Bash 命令写入了超限 AGENTS.md（${snap.path}），超过硬顶（${MemoryBudget.AgentsDocHardBytes} 字节 / ${MemoryBudget.AgentsDocHardLines} 行），已回滚并记审计。"
                   else
                     s"会话 $agentName ($sessionId) 在未审批命令中修改了权威文件 ${snap.protectedMatch.label}（${snap.path}），已撤回（从执行前副本恢复）。"
                 Some(
@@ -219,8 +379,31 @@ object AuthoritativeFallbackGuard:
     if role == AuthoritativeWritePolicy.SessionRole.HumanConsole then exec
     else
       gateDecision match
-        case AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) |
-            AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(_) =>
+        case AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) =>
+          // 审批放行的 Bash 写（卡已批）仍需 AGENTS.md 长度闸（M1b）：超硬顶回滚 + 审计，
+          // 超软线 WARN + 清理提醒；其它受保护文件原样直通（exec 本身零变化）。
+          for
+            preStates <- captureAgentsDocPreState(call, config, cwdOpt, projectRoot)
+            out <-
+              if preStates.isEmpty then exec
+              else
+                for
+                  outcome <- exec.attempt
+                  rollbacks <- verifyAgentsDocCap(preStates, sessionId, agentName, onRollback)
+                  result <- outcome match
+                    case Right(r) =>
+                      val notices = rollbacks.map(ev => s"[权威文件守卫兜底] ${ev.message}")
+                      val reminders = preStates
+                        .filter(_.existed)
+                        .map(p => MemoryDirectWriteGuard.postWriteReminder(p.path.toString))
+                        .filter(_.nonEmpty)
+                      val extra = (notices ::: reminders).filter(_.nonEmpty)
+                      val content = (r.content :: extra).filter(_.nonEmpty).mkString("\n\n")
+                      IO.pure(r.copy(content = content, isError = r.isError || rollbacks.nonEmpty))
+                    case Left(err) => IO.raiseError(err)
+                yield result
+          yield out
+        case AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(_) =>
           exec
         case AuthoritativeWritePolicy.WritePolicyDecision.Allow =>
           for

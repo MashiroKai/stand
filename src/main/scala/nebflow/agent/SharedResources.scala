@@ -1381,11 +1381,29 @@ case class SharedResources(
           .filter(_ > 0L)
           .getOrElse(5000L)
       catch case _: Throwable => 5000L
+    // E 项（作者 2026-12-19 裁定）：AGENTS.md 写入判定灰度模式
+    // `supervision.ruleGuard.writeGateJudgeMode` = off | shadow（缺省）| enforce。
+    // 影子模式：照常调判定腿并记「若生效会放行/拦截」，但仍然出卡（零行为变更）；
+    // enforce：仅 allow 放行，deny/unavailable 出卡（fail-closed）；红线保持硬卡。
+    val writeGateMode =
+      try
+        io.circe.parser
+          .parse(os.read(nebflow.shared.PathUtil.configJsonReadPath(nebflow.shared.PathUtil.dataRoot)))
+          .toOption
+          .flatMap(root =>
+            root.hcursor.downField("supervision").downField("ruleGuard").get[String]("writeGateJudgeMode").toOption
+          )
+          .map(nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.fromWire)
+          .getOrElse(nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Shadow)
+      catch case _: Throwable => nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Shadow
     if assist && providerRegistry != null then
       nebflow.llm.decision.RuleJudgeLeg.fromRegistry(providerRegistry, timeoutMs).foreach { leg =>
-        nebflow.core.tools.RuleGuardJudge.install(Some(nebflow.core.tools.RuleGuardJudge.Face(leg)))
+        nebflow.core.tools.RuleGuardJudge.install(
+          Some(nebflow.core.tools.RuleGuardJudge.Face(leg)),
+          writeGateMode
+        )
       }
-    else nebflow.core.tools.RuleGuardJudge.install(None)
+    else nebflow.core.tools.RuleGuardJudge.install(None, nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Off)
   }
 
 end SharedResources

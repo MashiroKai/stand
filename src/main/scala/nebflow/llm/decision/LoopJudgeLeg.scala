@@ -130,8 +130,13 @@ final class LoopJudgeLeg private[decision] (
 
   // ── 生产调用（统一内核；超时即 Unavailable） ────────────────────
 
-  /** 裁决入口：证据包 → 判词。任何失败都折叠为 Unavailable（fail-open）。 */
-  def judge(evidence: Evidence): IO[LoopVerdict] =
+  /**
+   * 裁决入口（带失败事实）：证据包 → 判词 + 失败信息。任何失败都折叠为 Unavailable
+   * （fail-open 放行不冻结），同时回「错误摘要 / 耗时 / 模型 / 分类」供失败卡使用。
+   */
+  def judgeDetailed(evidence: Evidence): IO[(LoopVerdict, Option[LegFailureInfo])] =
+    val started = System.currentTimeMillis()
+    val elapsed = () => System.currentTimeMillis() - started
     val call = LlmKernel.KernelCall(
       site = KernelCallSites.LoopJudge,
       systemPrefix = LlmKernel.SystemPrefix.Stable(JudgeSystemTemplate),
@@ -151,23 +156,37 @@ final class LoopJudgeLeg private[decision] (
           parseVerdict(reply.reply, evidence) match
             case Unavailable =>
               val excerpt = reply.reply.trim.take(160).replaceAll("\\s+", " ")
-              IO(logger.warnSync(s"loop-judge: verdict unusable (raw head: $excerpt) — fail-open release")) *>
-                IO.pure(Unavailable)
+              val modelRef = s"${reply.providerId}/${reply.model}"
+              val info =
+                if reply.reply.trim.isEmpty then
+                  DecisionLegInfo.unusableReplyInfo("空回文（empty reply）", elapsed(), modelRef)
+                else DecisionLegInfo.unusableReplyInfo(s"回文不可解析（raw head: $excerpt）", elapsed(), modelRef)
+              IO(logger.warnSync(s"loop-judge: verdict unusable (raw head: $excerpt) — fail-open release"))
+                .as((Unavailable, Some(info)))
             case v =>
-              IO(logger.infoSync(s"loop-judge: verdict=${wire(v)} session=${evidence.sessionId}")) *> IO.pure(v)
+              IO(logger.infoSync(s"loop-judge: verdict=${wire(v)} session=${evidence.sessionId}"))
+                .as((v, None))
         case Right(None) =>
           // 429/限流类瞬时错误在链遍历内已表现为候选失败——全链耗尽 = None，
           // 不记录判词（下一轮确定性阶梯照常），fail-open 放行（作者裁定②）。
+          val info = LegFailureInfo(
+            summary = s"判定模型无回文（候选链耗尽或超时，耗时 ${elapsed()}ms）",
+            elapsedMs = elapsed(),
+            modelRef = "small-llm",
+            failureClass = "llm-timeout"
+          )
           IO(
             logger.warnSync(
               "loop-judge: candidate chain exhausted (provider transient?) — fail-open release, no verdict recorded"
             )
-          ) *>
-            IO.pure(Unavailable)
+          ).as((Unavailable, Some(info)))
         case Left(e) =>
-          IO(logger.warnSync(s"loop-judge: call failed (${LlmKernel.describe(e)}) — fail-open release")) *>
-            IO.pure(Unavailable)
+          IO(logger.warnSync(s"loop-judge: call failed (${LlmKernel.describe(e)}) — fail-open release"))
+            .as((Unavailable, Some(DecisionLegInfo.infoOf(e, elapsed()))))
       }
+
+  /** 裁决入口：证据包 → 判词。任何失败都折叠为 Unavailable（fail-open）。 */
+  def judge(evidence: Evidence): IO[LoopVerdict] = judgeDetailed(evidence).map(_._1)
 
 end LoopJudgeLeg
 

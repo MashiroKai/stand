@@ -231,7 +231,7 @@ function buildSlot() {
  * 的logo」）。brand 双主题 picture（亮档 logoUrl / 暗档 logoDarkUrl），与手机层
  * 三面（chatChrome 会话头注入档 / .g2-msg-logo / dock .dock-center-logo）同货源
  * 同类——零新图。桌面腿 2026-11-01 补齐：原实现只落了手机层，桌面 paintSlot 的
- * 首字母牌/人形字形两档未覆盖（主 agent Spider 有名无头像 ⇒ 显示「S」首字母牌，
+ * 首字母牌/人形字形两档未覆盖（主 agent 有名无头像 ⇒ 显示首字母牌，
  * 作者实指不生效点）；今两端统一：无自定义头像一律回退 stand logo。
  * 类名 = `agent-avatar-stand-logo`（chatChrome 空态注入档同名 ⇒ 手机层守望见
  * logo 已在场即跳过注入，两端互不叠绘；尺寸档 chat.css 桌面 / mobileLayer.css 手机）。

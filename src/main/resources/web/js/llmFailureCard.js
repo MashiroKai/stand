@@ -31,6 +31,8 @@ const LAYER = {
   root: { label: '主代理', icon: 'orbit' },
   team: { label: '团队成员', icon: 'users' },
   subtask: { label: '子任务', icon: 'network' },
+  // F 项（作者 2026-12-19 16:02 裁定）：判定腿失败卡——同一张 llmFailure 卡面。
+  decision: { label: '判定腿', icon: 'triangle-alert' },
 };
 
 /** 错误摘要截断上限（卡片只给一行摘要，完整原文在面板错误帧与日志里）。 */
@@ -38,20 +40,49 @@ export const SUMMARY_MAX = 120;
 /** 代理名列表最多直接展示的个数，超出折叠为「等 N 个」。 */
 export const AGENTS_SHOW_MAX = 3;
 
-/** 聚合键：层级 + 模型（与后端 LlmFailureCard 的组键同构）。 */
-export function llmFailureKey(layer, modelRef) {
+/** 判定腿失败原因中文标签（与后端 LlmFailureCard.decisionFrame 同映射；缺省回落 reasonKind）。 */
+const DECISION_REASON = {
+  model_failure: '模型调用失败',
+  judge_escalation: '判定要求转人工',
+};
+
+/**
+ * 聚合键：层级 + 模型（与后端 LlmFailureCard 的组键同构）。
+ * 判定腿失败卡（第三参 decisionLeg 非空）按「判定腿」聚合：`decision|<leg>`，
+ * 同腿重复失败合并一张卡；两参旧调用形态逐字不变。
+ */
+export function llmFailureKey(layer, modelRef, decisionLeg) {
+  if (decisionLeg) return `decision|${decisionLeg}`;
   return `${layer || 'root'}|${modelRef || ''}`;
 }
 
 /**
  * 纯视图模型：把 llmFailure 组快照帧映射为卡片展示字段（无 DOM）。
- * @param {{layer?: string, modelRef?: string, noAttempt?: boolean, agents?: string[], summary?: string, rawError?: string, error?: string, detail?: string, failureClass?: string, windowDesc?: string, httpStatus?: number|string, statusCode?: number|string, status?: number|string, sessionId?: string, runId?: string, timestamp?: number|string, time?: number|string, ts?: number|string, createdAt?: number|string}} msg
+ * @param {{layer?: string, modelRef?: string, noAttempt?: boolean, agents?: string[], summary?: string, rawError?: string, error?: string, detail?: string, failureClass?: string, windowDesc?: string, httpStatus?: number|string, statusCode?: number|string, status?: number|string, sessionId?: string, runId?: string, timestamp?: number|string, time?: number|string, ts?: number|string, createdAt?: number|string,
+ *   decisionLeg?: string, decisionLegLabel?: string, reasonKind?: string, reasonLabel?: string, elapsedMs?: number|string, occurrences?: number|string, roundKey?: string, contextKey?: string}} msg
  */
 export function buildLlmFailureModel(msg) {
-  const layer = LAYER[msg && msg.layer] ? msg.layer : 'root';
+  const decisionLeg = String((msg && msg.decisionLeg) || '');
+  const decision = Boolean(decisionLeg);
+  const layer = LAYER[msg && msg.layer] ? msg.layer : (decision ? 'decision' : 'root');
   const modelRef = String((msg && msg.modelRef) || '');
   const noAttempt = Boolean(msg && msg.noAttempt);
   const agents = Array.isArray(msg && msg.agents) ? msg.agents.map(String).filter(Boolean) : [];
+  const decisionLegLabel = String((msg && msg.decisionLegLabel) || decisionLeg);
+  const reasonKind = String((msg && msg.reasonKind) || '');
+  const reasonLabel = String(
+    (msg && msg.reasonLabel) || DECISION_REASON[reasonKind] || reasonKind || ''
+  );
+  const rawElapsed = msg && msg.elapsedMs;
+  const elapsedMs = rawElapsed !== undefined && rawElapsed !== null && !Number.isNaN(Number(rawElapsed))
+    ? Number(rawElapsed)
+    : 0;
+  const rawOcc = msg && msg.occurrences;
+  const occurrences = rawOcc !== undefined && rawOcc !== null && !Number.isNaN(Number(rawOcc))
+    ? Math.max(1, Number(rawOcc))
+    : 1;
+  const roundKey = String((msg && msg.roundKey) || '');
+  const contextKey = String((msg && msg.contextKey) || '');
   const rawOriginal = String((msg && (msg.rawError ?? msg.error ?? msg.detail ?? msg.summary)) || '');
   const raw = String((msg && msg.summary) || rawOriginal).replace(/\s+/g, ' ').trim();
   const summary = raw.length > SUMMARY_MAX ? raw.slice(0, SUMMARY_MAX - 1) + '…' : raw;
@@ -78,8 +109,11 @@ export function buildLlmFailureModel(msg) {
   const timestamp = rawTime !== undefined && rawTime !== null && String(rawTime).trim() !== ''
     ? String(rawTime).trim()
     : '';
+  const decisionTitle = decision
+    ? `${decisionLegLabel || '判定腿'}：${reasonLabel || '调用失败'}`
+    : '';
   return {
-    key: llmFailureKey(layer, modelRef),
+    key: llmFailureKey(layer, modelRef, decisionLeg),
     layer,
     layerLabel: LAYER[layer].label,
     layerIcon: LAYER[layer].icon,
@@ -88,9 +122,20 @@ export function buildLlmFailureModel(msg) {
     noAttempt,
     isWindow,
     windowDesc,
-    title: noAttempt ? '未发起请求：候选模型暂不可用' : `${modelRef || '未知模型'} 调用失败`,
+    decision,
+    decisionLeg,
+    decisionLegLabel,
+    reasonKind,
+    reasonLabel,
+    elapsedMs,
+    occurrences,
+    roundKey,
+    contextKey,
+    title: decision
+      ? decisionTitle
+      : (noAttempt ? '未发起请求：候选模型暂不可用' : `${modelRef || '未知模型'} 调用失败`),
     failureClass: cls,
-    failureLabel: meta.label,
+    failureLabel: decision ? (reasonLabel || meta.label) : meta.label,
     level: meta.level,
     agents,
     agentsText,
@@ -103,6 +148,8 @@ export function buildLlmFailureModel(msg) {
     timestamp,
     waitLabel: '等待',
     switchLabel: '换模型',
+    retryLabel: '重试',
+    ackLabel: '人工处理后继续',
   };
 }
 
@@ -121,6 +168,12 @@ export function formatLlmFailureCopyText(msg) {
   lines.push(`错误类别：${m.failureLabel}${clsSuffix}`);
   if (m.httpStatus) lines.push(`HTTP 状态：${m.httpStatus}`);
   lines.push(`层级：${m.layerLabel}`);
+  if (m.decision) {
+    lines.push(`判定腿：${m.decisionLegLabel}`);
+    if (m.reasonLabel) lines.push(`失败原因：${m.reasonLabel}${m.reasonKind ? ` (${m.reasonKind})` : ''}`);
+    if (m.elapsedMs > 0) lines.push(`耗时：${m.elapsedMs}ms`);
+    if (m.occurrences > 1) lines.push(`同轮合并次数：${m.occurrences}`);
+  }
   if (m.agents.length) lines.push(`受影响代理：${m.agents.join('、')}`);
   if (m.isWindow && m.windowDesc) lines.push(`受限窗口：${m.windowDesc}`);
   if (m.sessionId) lines.push(`会话标识：${m.sessionId}`);
@@ -235,7 +288,8 @@ function iconEl(name, cls) {
  *   copyText?: (text: string) => Promise<boolean | void> | boolean | void,
  *   showToast?: (message: string, type?: string) => void,
  *   getWindows?: (provider: string) => Array<{from:string, to:string, days?:number[]}>,
- *   saveWindows?: (provider: string, windows: Array<{from:string, to:string, days?:number[]}>) => Promise<boolean>}} deps
+ *   saveWindows?: (provider: string, windows: Array<{from:string, to:string, days?:number[]}>) => Promise<boolean>,
+ *   retryLeg?: (msg: object) => void, ackLeg?: (msg: object) => void}} deps
  * @returns {HTMLElement}
  */
 export function renderLlmFailureCard(msg, deps) {
@@ -427,6 +481,45 @@ export function renderLlmFailureCard(msg, deps) {
   right.append(pick, bSwitch);
 
   row.append(bWait, right);
+
+  if (m.decision) {
+    // 判定腿失败卡（作者 2026-12-19 16:02 裁定 · F 项）：同一张 llmFailure 卡面，写明
+    // 判定腿 / 模型 / 原因 / 耗时 / 错误摘要；动作 = 重试 · 人工处理后继续 · 换模型。
+    // 换模型写 small-llm 槽位（deps.saveModel 由宿主对判定腿改投 saveSlotPreferredModel）。
+    const info = document.createElement('div');
+    info.className = 'llm-failure-summary llm-failure-decision-info';
+    const parts = [`判定腿：${m.decisionLegLabel}`, `模型：${m.modelRef || '未知模型'}`];
+    if (m.elapsedMs > 0) parts.push(`耗时：${m.elapsedMs}ms`);
+    if (m.occurrences > 1) parts.push(`已合并 ${m.occurrences} 次`);
+    info.textContent = parts.join(' · ');
+
+    status.textContent = '';
+    status.append(iconEl('triangle-alert', ''), document.createTextNode(m.reasonLabel || '判定腿调用失败，请人工处理'));
+
+    const dRow = document.createElement('div');
+    dRow.className = 'option-btn-row llm-failure-actions llm-failure-decision-actions';
+    const bRetry = document.createElement('button');
+    bRetry.type = 'button';
+    bRetry.className = 'option-confirm llm-failure-retry';
+    bRetry.append(iconEl('repeat'), document.createTextNode(m.retryLabel));
+    bRetry.onclick = (e) => {
+      e.stopPropagation();
+      if (deps && typeof deps.retryLeg === 'function') deps.retryLeg(msg);
+      setStatus('repeat', '已请求重试判定腿（下一次命中将重新判定）');
+    };
+    const bAck = document.createElement('button');
+    bAck.type = 'button';
+    bAck.className = 'option-cancel llm-failure-ack';
+    bAck.append(iconEl('check'), document.createTextNode(m.ackLabel));
+    bAck.onclick = (e) => {
+      e.stopPropagation();
+      if (deps && typeof deps.ackLeg === 'function') deps.ackLeg(msg);
+      setStatus('check', '已确认人工处理，继续');
+    };
+    dRow.append(bRetry, bAck, right);
+    box.append(q, reason, info, agents, sum, dRow, status);
+    return box;
+  }
 
   if (m.isWindow) {
     // 窗口受限·等待恢复型：不给等待/换模型（规则 = 等待不降级，时间闸等不来但窗口

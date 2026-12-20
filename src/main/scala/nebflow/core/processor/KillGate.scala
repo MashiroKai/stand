@@ -98,6 +98,46 @@ object KillGate:
    * 转人工卡装配面（P2）：出卡是 `agent` 层的事（InteractionHub），`core` 只认一个「出卡并回卡号」
    * 的函数。未装配 ⇒ `Escalated("")`：仍然零动作，只是没卡可看（审计行照落，诚实标注）。
    */
+  /**
+   * 转人工原因（作者 2026-12-19 16:02 裁定 · B+F 合并）：
+   *   - `ModelFailure`   判定腿模型调用失败（空回文 / 超时 / HTTP 错误）——卡面写清是模型出错；
+   *   - `JudgeEscalate`  判官明确要求转人工（escalate_human / undecided / 判词要求人定）；
+   *   - `JudgeAbsent`    判官腿未装配（会话踢等用户可感知路径）。
+   * 两种原因都必须有卡，且卡面写明是哪一种。
+   */
+  enum EscalationCause:
+    case ModelFailure(detail: String, elapsedMs: Long, modelRef: String, failureClass: String)
+    case JudgeEscalate(reason: String)
+    case JudgeAbsent(detail: String)
+
+    def kind: String = this match
+      case _: ModelFailure => "model_failure"
+      case _: JudgeEscalate => "judge_escalation"
+      case _: JudgeAbsent => "judge_absent"
+
+    def label: String = this match
+      case ModelFailure(_, _, _, _) => "模型调用失败"
+      case JudgeEscalate(_) => "判官要求转人工"
+      case JudgeAbsent(_) => "判官不可用"
+
+    def detailText: String = this match
+      case ModelFailure(d, _, model, _) => s"$d（模型 ${if model.nonEmpty then model else "small-llm"}）"
+      case JudgeEscalate(r) => r
+      case JudgeAbsent(d) => d
+
+  object EscalationCause:
+    def kindOf(c: EscalationCause): String = c.kind
+
+  /**
+   * 判定腿失败卡的输出口（F 项）：由装配层注入（GatewayMain 注入 wsHub.broadcast），
+   * core 不 import agent。未注入 ⇒ 只落记录不出帧（测试/极早期）。
+   */
+  private val decisionLegFailureSink =
+    new java.util.concurrent.atomic.AtomicReference[Option[io.circe.Json => IO[Unit]]](None)
+
+  def setDecisionLegFailureSink(sink: Option[io.circe.Json => IO[Unit]]): Unit =
+    decisionLegFailureSink.set(sink)
+
   trait CardFace:
 
     /**
@@ -111,6 +151,15 @@ object KillGate:
       reason: String,
       onApprove: (String, String) => IO[Unit]
     ): IO[String]
+
+    /** 带转人工原因的出卡（默认转发 escalate，既有测试卡面零改动）。 */
+    def escalateWithCause(
+      suspect: Suspect,
+      ladder: List[KillPermit.Action],
+      reason: String,
+      onApprove: (String, String) => IO[Unit],
+      cause: EscalationCause
+    ): IO[String] = escalate(suspect, ladder, reason, onApprove)
 
   private val cardFace = new java.util.concurrent.atomic.AtomicReference[Option[CardFace]](None)
 
@@ -169,6 +218,11 @@ object KillGate:
 
     /** 该段键是否挂出过卡（Some(cardId) = 曾挂出/仍在等；None = 从未挂出）。 */
     def cardOf(key: String): Option[String] = Option(cards.get(key))
+
+    def clearKey(key: String): Unit =
+      if key.nonEmpty then
+        ledger.remove(key)
+        cards.remove(key)
 
     def clear(): Unit =
       ledger.clear()
@@ -234,7 +288,16 @@ object KillGate:
             // 静默零动作，转人工卡；卡面也没装配时 `escalate` 自己落审计行并零动作。
             logger
               .info(s"kill-gate-trigger suspect=${suspect.suspectId} (judge leg not assembled - escalate to human)")
-              .flatMap(_ => escalate(suspect, normalized, "judge leg not assembled (O-13)", nowMs, port))
+              .flatMap(_ =>
+                escalate(
+                  suspect,
+                  normalized,
+                  "judge leg not assembled (O-13)",
+                  nowMs,
+                  port,
+                  EscalationCause.JudgeAbsent("judge leg not assembled (O-13)")
+                )
+              )
           else
             logger
               .info(s"kill-gate-trigger suspect=${suspect.suspectId} (judge leg not assembled - zero action)")
@@ -243,11 +306,16 @@ object KillGate:
           (if !bypassDedup then SegmentLedger.hit(key) else None) match
             case Some(entry) => dedupHit(entry)
             case None =>
+              val startedAt = System.currentTimeMillis()
+              val elapsed = () => math.max(0L, System.currentTimeMillis() - startedAt)
               face.verdict(suspect, normalized, KillGateJudge.WatchdogTimeoutMs).attempt.flatMap {
                 case Left(err) =>
-                  val why = s"judge unavailable: ${err.getClass.getSimpleName}"
+                  val info = nebflow.llm.decision.DecisionLegInfo.infoOf(err, elapsed())
+                  val cause = EscalationCause.ModelFailure(info.summary, info.elapsedMs, info.modelRef, info.failureClass)
+                  val why = s"judge unavailable: ${err.getClass.getSimpleName} (${info.summary.take(120)})"
                   SegmentLedger.record(key, "escalate_human", None)
-                  escalate(suspect, normalized, why, nowMs, port)
+                  emitDecisionLegFailureCard(suspect, key, info, EscalationCause.kindOf(cause)) *>
+                    escalate(suspect, normalized, why, nowMs, port, cause)
                 case Right(raw) =>
                   val verdict = KillGateJudge.parseVerdict(raw, normalized)
                   val decisionName = verdict.decision match
@@ -272,7 +340,29 @@ object KillGate:
                     (verdict.decision match
                       case KillGateJudge.Decision.Pass => IO.pure(Outcome.Allowed)
                       case KillGateJudge.Decision.Escalate =>
-                        escalate(suspect, normalized, verdict.reason, nowMs, port)
+                        if verdict.modelFailure then
+                          val info = nebflow.llm.decision.DecisionLegInfo.unusableReplyInfo(
+                            if verdict.reason == "empty reply" then "空回文（empty reply）" else verdict.reason,
+                            elapsed(),
+                            "small-llm"
+                          )
+                          val cause = EscalationCause.ModelFailure(
+                            info.summary,
+                            info.elapsedMs,
+                            info.modelRef,
+                            info.failureClass
+                          )
+                          emitDecisionLegFailureCard(suspect, key, info, EscalationCause.kindOf(cause)) *>
+                            escalate(suspect, normalized, verdict.reason, nowMs, port, cause)
+                        else
+                          escalate(
+                            suspect,
+                            normalized,
+                            verdict.reason,
+                            nowMs,
+                            port,
+                            EscalationCause.JudgeEscalate(verdict.reason)
+                          )
                       case KillGateJudge.Decision.Act =>
                         val action = verdict.action.getOrElse(normalized.head)
                         val overreachNote =
@@ -323,13 +413,48 @@ object KillGate:
            .as(Outcome.Allowed)
        else judgeDecision)
 
+  /**
+   * 判定腿失败卡（F 项）：「同一轮里同一条腿的重复失败合并成一张卡」——按
+   * `(rootSessionId, kill_gate)` 聚合（同轮重复失败 occurrences 递增，不刷屏）。
+   */
+  private def emitDecisionLegFailureCard(
+    suspect: Suspect,
+    roundKey: String,
+    info: nebflow.llm.decision.LegFailureInfo,
+    reasonKind: String
+  ): IO[Unit] =
+    val rootSid = suspect
+      .evidence("rootSessionId")
+      .flatMap(_.asString)
+      .filter(_.nonEmpty)
+      .getOrElse(suspect.sessionId)
+    val frame = nebflow.llm.LlmFailureCard.recordDecisionLegFailure(
+      sessionId = rootSid,
+      leg = nebflow.llm.decision.DecisionLegInfo.LegKillGate,
+      legLabel = nebflow.llm.decision.DecisionLegInfo.LegLabelKillGate,
+      roundKey = roundKey,
+      modelRef = info.modelRef,
+      summary = info.summary,
+      failureClass = info.failureClass,
+      elapsedMs = info.elapsedMs,
+      reasonKind = reasonKind,
+      contextKey = roundKey
+    )
+    decisionLegFailureSink.get() match
+      case Some(send) =>
+        send(frame).handleErrorWith(e =>
+          logger.warn(s"kill-gate decision-leg-failure card send failed suspect=${suspect.suspectId}: ${e.getClass.getSimpleName}")
+        )
+      case None => IO.unit
+
   /** 转人工（卡面装配未装 ⇒ 仍然零动作，审计行如实标注「无卡可看」）。 */
   private def escalate(
     suspect: Suspect,
     ladder: List[KillPermit.Action],
     reason: String,
     nowMs: Long,
-    port: Option[Port]
+    port: Option[Port],
+    cause: EscalationCause = EscalationCause.JudgeEscalate("")
   ): IO[Outcome] =
     // 等卡期间要暂停哪些会话：证据包 `children`（逗号分隔的子会话 id）——作者裁定 O-12
     // 「在飞子代理先暂停，人点继续再恢复」。没有该字段 ⇒ 不暂停任何人（零行为变化）。
@@ -402,36 +527,58 @@ object KillGate:
               IO.whenA(added.nonEmpty)(logger.info(s"kill-gate-paused key=$pauseKey sessions=$targets"))
             )
         pauseNow *>
-          IO.defer(face.escalate(suspect, ladder, reason, onApprove))
+          IO.defer(face.escalateWithCause(suspect, ladder, reason, onApprove, cause))
             .handleErrorWith(e =>
               logger
-                .error(s"kill-gate-card FAILED suspect=${suspect.suspectId}: ${e.getClass.getSimpleName}")
+                .error(
+                  s"kill-gate-card FAILED suspect=${suspect.suspectId} cause=${cause.kind}: " +
+                    s"${e.getClass.getSimpleName}"
+                )
                 .as("")
             )
             .flatMap { cardId =>
-              // 卡**没真的挂出来**（`cardId` 空 = 没有卡可看 ⇒ 没人会点「继续」）⇒ 立即解除暂停：
-              // 宁可按旧行为继续跑，也不制造无人能解的等待。
+              // 卡**没真的挂出来**（`cardId` 空 = 没有卡可看 ⇒ 没人会点「继续」）⇒ 立即解除暂停，
+              // 并且**必落一行显式失败日志**（R4：escalate 之后要么有卡，要么有显式失败日志；
+              // 哪怕没有暂停任何子会话也要落，绝不静默）。
+              val rootSid = suspect
+                .evidence("rootSessionId")
+                .flatMap(_.asString)
+                .filter(_.nonEmpty)
+                .getOrElse(suspect.sessionId)
               if cardId.isEmpty then
-                KillGatePauses
-                  .resume(pauseKey)
-                  .flatMap(freed =>
-                    IO.whenA(freed.nonEmpty)(
-                      logger
-                        .info(s"kill-gate-resumed key=$pauseKey (no card was created) sessions=${freed.mkString(",")}")
+                KillGatePauses.resume(pauseKey).flatMap { freed =>
+                  val freedNote = if freed.isEmpty then "-" else freed.mkString(",")
+                  logger
+                    .error(
+                      s"kill-gate-card-missing suspect=${suspect.suspectId} session=${suspect.sessionId} " +
+                        s"root=$rootSid cause=${cause.kind} reason=${reason.take(120)} " +
+                        s"pausedFreed=$freedNote — escalate produced NO card (explicit failure line)"
                     )
-                  )
-                  .as(Outcome.Escalated(""))
+                    .flatMap(_ =>
+                      IO.whenA(freed.nonEmpty)(
+                        logger.info(
+                          s"kill-gate-resumed key=$pauseKey (no card was created) sessions=${freed.mkString(",")}"
+                        )
+                      )
+                    )
+                    .as(Outcome.Escalated(""))
+                }
               else
                 // #5247：卡真的挂出来了 ⇒ 记下「本段有过人裁决卡」——后续同段去重拍
                 // 据此维持「继续等人」，不自动越过人工裁决。
-                SegmentLedger.markCard(SegmentLedger.keyOf(suspect), cardId)
-                IO.pure(Outcome.Escalated(cardId))
+                IO(SegmentLedger.markCard(SegmentLedger.keyOf(suspect), cardId)) *>
+                  logger
+                    .info(
+                      s"kill-gate-card-raised suspect=${suspect.suspectId} cardId=$cardId root=$rootSid " +
+                        s"cause=${cause.kind} reason=${reason.take(120)}"
+                    )
+                    .as(Outcome.Escalated(cardId))
             }
       case None =>
         logger
-          .info(
-            s"kill-gate-judge-failure suspect=${suspect.suspectId} reason=${reason.take(120)} " +
-              "escalate_human (card leg not assembled - zero action, no card)"
+          .error(
+            s"kill-gate-card-missing suspect=${suspect.suspectId} cause=${cause.kind} reason=${reason.take(120)} " +
+              "escalate_human (card face not assembled — zero action, no card; explicit failure line)"
           )
           .as(Outcome.Escalated(""))
 

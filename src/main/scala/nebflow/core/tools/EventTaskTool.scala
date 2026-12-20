@@ -178,9 +178,18 @@ object EventTaskTool:
                             .flatMap(_.asNumber)
                             .flatMap(_.toLong)
                             .map(_ * 1000L)
-                            .getOrElse(30 * 60 * 1000L)
+                            .getOrElse(60 * 1000L)
                           parseTriggerAt(input, now).map { at =>
-                            EventTriggerSpec.Conditional(pk, pp, math.max(1000L, intervalMs), at, repeat, None, refPath)
+                            EventTriggerSpec.Conditional(
+                              pk,
+                              pp,
+                              math.max(60_000L, intervalMs),
+                              at,
+                              repeat,
+                              None,
+                              refPath,
+                              edge = Some(true)
+                            )
                           }
                     case EventTaskKind.Heartbeat =>
                       val intervalSec = input("intervalSeconds").flatMap(_.asNumber).flatMap(_.toLong).getOrElse(1800L)

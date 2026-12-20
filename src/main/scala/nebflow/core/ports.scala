@@ -490,7 +490,12 @@ end FriendServicePort
  */
 // 严格DAG第⑥步第二批裁定(2026-09-27):窄口倒置,签名镜像现实现(传输缝以类型参数抽象,core 零 dropbox 符号),行为保持
 trait DropboxServicePort[Transport]:
-  def sendText(deviceId: String, text: String, origin: String = DropboxMessage.OriginUser): IO[Boolean]
+  def sendText(
+    deviceId: String,
+    text: String,
+    origin: String = DropboxMessage.OriginUser,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Boolean]
 
   def sendLocalFiles(
     deviceId: String,
@@ -499,7 +504,8 @@ trait DropboxServicePort[Transport]:
     transportOverride: Option[Transport] = None,
     acceptWait: scala.concurrent.duration.FiniteDuration = 20.seconds,
     uploadWait: scala.concurrent.duration.FiniteDuration = 15.minutes,
-    origin: String = DropboxMessage.OriginUser
+    origin: String = DropboxMessage.OriginUser,
+    senderBot: Option[SenderBotIdentity] = None
   ): IO[Either[AttachContract.AttachError, List[LocalFileOutcome]]]
 
   def getHistory(deviceId: String): IO[List[DropboxMessage]] = IO.pure(Nil)

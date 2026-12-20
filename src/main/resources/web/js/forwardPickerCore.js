@@ -51,7 +51,8 @@ function timestampOf(item) {
  * @param {object} opts
  * @param {Array} [opts.conversations] - friend, group, device conversations
  * @param {Array} [opts.bots] - self-built bots from `botMode.getCachedBots()`
- * @param {Array} [opts.sessions] - sessions from `state.sessions` (Spider main + temp)
+ * @param {Array} [opts.sessions] - sessions from `state.sessions` (main bot + temp)
+ * @param {string|null} [opts.mainBotName] - current main-bot display name (falls back to a generic label)
  * @param {string|null} [opts.currentConvId] - exclude current social conversation
  * @param {string|null} [opts.currentSessionId] - exclude current bot/chat session
  * @param {number} [opts.recentLimit=8]
@@ -61,6 +62,7 @@ export function buildForwardTargets({
   conversations = [],
   bots = [],
   sessions = [],
+  mainBotName = '',
   currentConvId = null,
   currentSessionId = null,
   recentLimit = 8,
@@ -68,7 +70,7 @@ export function buildForwardTargets({
   const botItems = [];
   const seenSessionIds = new Set();
 
-  // 1. Spider (main session) & Temp sessions from `sessions`
+  // 1. Main bot (main session) & Temp sessions from `sessions`
   for (const s of (Array.isArray(sessions) ? sessions : [])) {
     if (!s || !s.id) continue;
     const sid = String(s.id);
@@ -82,16 +84,16 @@ export function buildForwardTargets({
     const rawName = normalizeText(s.name);
     const displayName = isTemp
       ? (rawName || 'Temp Chat')
-      : (rawName || 'Spider');
+      : (rawName || normalizeText(mainBotName) || 'Main bot');
     botItems.push({
       id: `bot:${sid}`,
       targetKind: 'bot',
-      botSubKind: isTemp ? 'temp' : 'spider',
+      botSubKind: isTemp ? 'temp' : 'main',
       groupKey: 'bot',
       sessionId: sid,
       displayName,
-      subtitle: isTemp ? 'temp' : 'spider',
-      searchText: `${displayName} ${sid} ${isTemp ? 'temp' : 'spider'}`.toLowerCase(),
+      subtitle: isTemp ? 'temp' : 'main',
+      searchText: `${displayName} ${sid} ${isTemp ? 'temp' : 'main'}`.toLowerCase(),
       updatedAt: timestampOf(s),
       session: s,
     });

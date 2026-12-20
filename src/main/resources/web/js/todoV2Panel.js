@@ -1,4 +1,4 @@
-// todoV2Panel.js — 自动任务（面向 Spider）独立面板组件
+// todoV2Panel.js — 自动任务（面向主 Bot）独立面板组件
 
 import { todoStore } from './todoStore.js';
 import { t as tr } from './i18n.js';

@@ -6,7 +6,7 @@ import nebflow.core.entity.BuiltinAgents
 /**
  * 马斯克五步法提示词防退化单测（任务 #3272）：
  *
- *  1. Root / Nebula（Spider）：强化 Step 1 质疑需求 + 收集信息
+ *  1. Root / Nebula（主 Bot）：强化 Step 1 质疑需求 + 收集信息
  *     （`stand-profile` / `stand-recall` 查证、不盲从模糊假设、复述对齐边界）。
  *  2. 执行面（Flow Node & Delegate）：共享单源 `PromptCatalog.Shared.ExecutionFiveStepDiscipline`，
  *     强化 Step 2 删除为第一原则（"Don't optimize things that should not exist."、git 兜底不怕删、

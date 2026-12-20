@@ -778,6 +778,13 @@ function devEntry(convId, m) {
   const atts = slimAttachments(m.attachments);
   if (atts.length) out.attachments = atts;
   if (m.ts !== undefined) out.ts = m.ts;
+  // 代发 Bot 身份（会话窗与回执卡 #5509）：随本地条目落盘，历史首帧与现查补显同源。
+  if (m.senderBot && typeof m.senderBot === 'object' && m.senderBot.id) {
+    const sb = { id: String(m.senderBot.id) };
+    if (m.senderBot.name) sb.name = String(m.senderBot.name);
+    if (m.senderBot.owner && typeof m.senderBot.owner === 'object') sb.owner = m.senderBot.owner;
+    out.senderBot = sb;
+  }
   return out;
 }
 

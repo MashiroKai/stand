@@ -1355,7 +1355,7 @@ object Defaults:
   // 如此——配置失效重试不会自己好，`automaticRecoveryAllowed` 只放行临时族），于是
   // 「配置修好了也没人唤醒」：作者两次改槽位 model.preferred 后，冻结批一个都没自动
   // 恢复，全靠派发席手动 Mail 逐个唤醒（15+）。本组参数面 = `FrozenAutoWake` 的
-  // 错峰/防抖/上限旋钮（Spider 裁定默认值，作者可按 prop 覆写）。
+  // 错峰/防抖/上限旋钮（主 Bot 裁定默认值，作者可按 prop 覆写）。
 
   /**
    * **配置变更自动唤醒总闸**（缺省 **true**）：任一槽位 agent.json 内容变化 / 提供方

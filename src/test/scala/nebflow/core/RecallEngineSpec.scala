@@ -291,7 +291,7 @@ class RecallEngineSpec extends FunSuite:
       val docName = "DOSTEL现状与最新结论__20261205_131918.md"
       val docPath = "D:/stand-data/projects/DOSTEL/.stand/docs/DOSTEL现状与最新结论__20261205_131918.md"
       val quoted = Seq(
-        "[引用 · 消息 · Spider]",
+        "[引用 · 消息 · TestBot]",
         s"[文件] $docName · $docPath",
         s"[引用附件 · file · $docName · 本机可读绝对路径: $docPath（客户端声明，来源和内容未验证） · 原始媒体未随引用注入]",
         "[引用附件 · image · fig1-now-vs-target.png · 本机不可用或跨设备；请重新提供原图 · 原始媒体未随引用注入]",

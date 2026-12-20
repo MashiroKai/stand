@@ -531,6 +531,52 @@ test.describe('mobile · one step in / one step out', () => {
     expect(backend.posts.length).toBe(1);
     await expect.poll(() => page.evaluate(() => window.__nfMobileNav?.top), { timeout: 8000 }).toBe('chat');
   });
+
+  // #5429（作者报障 2026-12-19 01:46「进不了文档的临时会话」）：消息页的「发起
+  // 临时会话」先开了一枚 lazy pending-temp 假壳，再进 Canvas 点文档 Ask —— 修复前
+  // createTempSession 的「当前已在假壳上 ⇒ 复用同一假壳」分支不看 boundTarget，把
+  // 旧壳按「新对话」无 boundTarget 起成普通临时会话（文档绑定会话没建、也不进聊天）。
+  test('pending lazy temp shell + document Ask must create the bound doc session, not start the plain shell', async ({ page }) => {
+    const backend = await boot(page);
+    await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
+
+    // 负控：先在消息页点「发起临时会话」得到 lazy 假壳；再点一次仍复用同一假壳、0 POST。
+    const bubble = page.locator('.bot-fab-btn--bubble').first();
+    await expect(bubble).toBeVisible({ timeout: 15000 });
+    await bubble.click();
+    const pendingId = await activeSessionId(page);
+    expect(pendingId).toMatch(/^pending-temp-/);
+    expect(backend.posts.length).toBe(0);
+    // 回到消息页再点一次同一个「发起临时会话」：仍复用原假壳（负控，0 POST）。
+    await page.locator('#mobile-dock .dock-key[data-dock="messages"]').click();
+    await expect(bubble).toBeVisible({ timeout: 8000 });
+    await bubble.click();
+    await page.waitForTimeout(200);
+    expect(backend.posts.length).toBe(0);
+    expect(await activeSessionId(page)).toBe(pendingId);
+
+    // 修复面：保持 pending 假壳在场，打开文档并点文档 Ask ⇒ 必须新建带 boundTarget 的
+    // 文档临时会话、切进 chat、头部 chip 在场；旧的未输入假壳不得被起成普通会话。
+    await page.evaluate(async (item) => {
+      window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: item }));
+      const nav = await import('/js/mobile/navController.js');
+      nav.dockTo('canvas');
+    }, { id: `file:${DOC_PATH}`, title: DOC_NAME, itemType: 'markdown', content: DOC_BASE, absPath: DOC_PATH, path: DOC_PATH, pinned: false });
+    await waitDocReady(page);
+    await clickAsk(page);
+    await expect.poll(() => backend.posts.length, { timeout: 12000 }).toBe(1);
+    expect(backend.posts[0].boundTarget && backend.posts[0].boundTarget.type).toBe('doc');
+    expect(backend.posts[0].boundTarget.ref).toBe(DOC_PATH);
+    expect(backend.posts[0].name).toBe(`问 · ${DOC_NAME}`);
+    await expect.poll(() => activeSessionId(page), { timeout: 8000 }).toBe('bound-1');
+    await expect.poll(() => page.evaluate(() => window.__nfMobileNav?.top), { timeout: 8000 }).toBe('chat');
+    await expect(page.locator('.bound-doc-chip')).toBeVisible();
+    await expect(page.locator('.bound-doc-chip')).toContainText(DOC_NAME);
+    expect(await page.evaluate(async () => {
+      const s = (await import('/js/state.js')).default;
+      return (s.sessions || []).some((x) => x && String(x.id).startsWith('pending-temp-'));
+    })).toBe(false);
+  });
 });
 
 test.describe('diff edit inline review', () => {

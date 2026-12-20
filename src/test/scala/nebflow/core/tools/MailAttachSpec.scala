@@ -49,8 +49,10 @@ import scala.concurrent.duration.*
  * text, schema, `call`'s `Either`, the real LLM request body) - no implementation-detail
  * snapshots; the face-(5) end-to-end fixture reuses the `MailDeliveryRetireSpec` technique
  * (real ActorSystem + real session fixtures), zero network, zero real delivery.
- * 团队功能删除批阶段 3 起，face-(5) 的投递目标是 `Nebula`（delegate → root 同机腿）+
+ * 团队功能删除批阶段 3 起，face-(5) 的投递目标是 `Nebula`（dispatcher → root 同机腿）+
  * 接受方 actor 实收命令的正文——原「团队内置短名 + LLM 请求体」夹具随团队地址面退休。
+ * #5516（2026-12-19 作者裁定）：delegate 会话不持有 Mail ⇒ e2e 发送方改为 dispatcher，
+ * 另加 delegate 显式拒绝断言（MAIL_DELEGATE_NO_MAIL，零投递）。
  */
 class MailAttachSpec extends FunSuite:
 
@@ -371,10 +373,12 @@ class MailAttachSpec extends FunSuite:
   // 「团队内置短名 `address -> "member"` + MailTool.activateAgent 冷激活」——
   // 那条地址解析腿已随团队地址面硬删。附注本体的**单点**（`call()` 内的
   // `withAttachmentsNote`，先于一切路由副作用）不变，因此改钉**仍然可寻址**的那条
-  // 同机腿：`address="Nebula"`（delegate 会话 → root 议会话，`deliverToRootAgent`
+  // 同机腿：`address="Nebula"`（project dispatcher → root 议会话，`deliverToRootAgent`
   // → `sendMail`）。判据面从「接受方 LLM 请求文本」改为「接受方 actor 实收的
   // `AgentCommand.ImmediateInput` 正文」——两者都是「附注真实到达接受方会话」，
   // 但后者不依赖 team def / LLM 回路（更窄、更直接）。
+  // #5516 起 delegate 不持有 Mail ⇒ 发送方身份改回可路由的 dispatcher（Nebula 腿
+  // 对 dispatcher 仍开放，deliverToRootAgent 单点不变）。
 
   private def mkResources(
     system: ActorSystem,
@@ -451,10 +455,22 @@ class MailAttachSpec extends FunSuite:
       (ii.text :: ii.blocks.toList.flatten.collect { case ContentBlock.Text(t) => t }).mkString("\n")
     }.mkString("\n")
 
+  /** sender context for the e2e attachment leg: project dispatcher → Nebula (`deliverToRootAgent`). */
+  private def dispatcherCtx(resources: SharedResources, system: ActorSystem): ToolContext =
+    ToolContext(
+      projectRoot = os.pwd.toString,
+      sessionId = Some(s"disp-${java.util.UUID.randomUUID().toString.take(8)}"),
+      isDispatcher = true,
+      projectName = Some("mailattach-e2e"),
+      agentDef = Some(AgentDef(name = "Tester", description = "attach e2e sender", tools = Nil)),
+      sharedResources = Some(resources),
+      actorSystem = Some(system)
+    )
+
+  /** #5516: delegate sessions hold no Mail — the refusal gate still runs before any delivery. */
   private def delegateCtx(resources: SharedResources, system: ActorSystem): ToolContext =
     ToolContext(
       projectRoot = os.pwd.toString,
-      // delegate 会话身份（roleOf ⇒ SenderRole.Delegate，Nebula 腿对 delegate 开放）
       sessionId = Some(s"delegate-${java.util.UUID.randomUUID().toString.take(8)}"),
       agentDef = Some(AgentDef(name = "Tester", description = "attach e2e sender", tools = Nil)),
       sharedResources = Some(resources),
@@ -477,7 +493,7 @@ class MailAttachSpec extends FunSuite:
       received <- mkRootFixture(system, resources, sessionStore)
       res <- MailTool.call(
         withArr(qIn("address" -> "Nebula", "message" -> "MAILATTACH_NOTE_MARKER"), "attachments", file.toString),
-        delegateCtx(resources, system)
+        dispatcherCtx(resources, system)
       )
       cmds <- awaitCommands(received, System.currentTimeMillis() + 8000)
       // 🔴 零搬字节：源件内容在投递后逐字节不变（附件只以「路径 + 读数」形式进文本）
@@ -508,7 +524,7 @@ class MailAttachSpec extends FunSuite:
       received <- mkRootFixture(system, resources, sessionStore)
       res <- MailTool.call(
         qIn("address" -> "Nebula", "message" -> "MAILATTACH_PLAIN_MARKER"),
-        delegateCtx(resources, system)
+        dispatcherCtx(resources, system)
       )
       cmds <- awaitCommands(received, System.currentTimeMillis() + 8000)
     yield (res, cmds)
@@ -521,5 +537,37 @@ class MailAttachSpec extends FunSuite:
     assert(all.contains("MAILATTACH_PLAIN_MARKER"), s"正文必须到达: ${all.take(400)}")
     assert(!all.contains("[Mail 附件]"), "未请求附件时不得出现附注（字节级零改动）")
     system.stopAll.unsafeRunSync()
+
+  test("⑤ #5516：delegate 会话调用 Mail（含 attachments）⇒ MAIL_DELEGATE_NO_MAIL，零投递"):
+    val system = ActorSystem(s"mailattach-delegatenomail-${java.util.UUID.randomUUID().toString.take(6)}")
+    val tmp = os.temp.dir(prefix = "mailattach-delegatenomail")
+    PathUtil.setDataRoot(tmp / "data")
+    val file = tmp / "report.bin"
+    os.write(file, Array[Byte](1, 2, 3))
+
+    val io = for
+      sessionStore <- IO.pure(SessionStore(tmp / "sessions", tmp / "tasks"))
+      resources <- mkResources(system, tmp, null, sessionStore)
+      received <- mkRootFixture(system, resources, sessionStore)
+      res <- MailTool.call(
+        withArr(qIn("address" -> "Nebula", "message" -> "DELEGATE_NO_MAIL_MARKER"), "attachments", file.toString),
+        delegateCtx(resources, system)
+      )
+      _ <- IO.sleep(200.millis)
+      cmds <- received.get
+    yield (res, cmds)
+
+    val (res, cmds) = io.unsafeRunSync()
+    try
+      res match
+        case Left(err) =>
+          assert(err.message.contains(MailTool.ErrDelegateNoMail), s"must carry DELEGATE_NO_MAIL: ${err.message}")
+          assert(
+            err.message.contains("AskHost") && err.message.contains("Finish"),
+            s"refusal must point at AskHost / the Finish receipt: ${err.message}"
+          )
+        case Right(v) => fail(s"delegate Mail must be refused, got: $v")
+      assertEquals(cmds, Nil, "a refused delegate call must deliver nothing to the recipient")
+    finally system.stopAll.unsafeRunSync()
 
 end MailAttachSpec

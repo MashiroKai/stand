@@ -42,7 +42,9 @@ import scala.concurrent.duration.*
  *    pluginMcp.acquire（grant 随会话）＋ DelegateRegistry.plugins 集 ＋ ChainStore
  *    delegate-spawn 行 plugins/allocation 字段（task 行结构帧可查）；
  *  - 失败语义分层：分配 fail-open（空集照常 spawn）；解析失败 = 显式拒 spawn；
- *  - **外部执行器零注入**（硬约束）：SpawnSpec 字段面零插件位——外部腿结构性不可注入。
+ *  - **外部执行器接插件一期**（作者 2026-12-18 五拍板修订旧「零注入」硬约束）：
+ *    SpawnSpec 只带 `pluginPlan` 一个桥位（由 runner 调 `ExternalPluginBridge` 生成），
+ *    不暴露任何插件注入/分配字段；分配链不在 DelegateTool 侧提前运行。
  */
 class DelegatePluginAllocationSpec extends CatsEffectSuite:
 
@@ -540,9 +542,11 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
       assertEquals(capture.size, 0, "no session was ever started for a refused spawn")
   }
 
-  test("external executor zero injection (硬约束): the SpawnSpec face has no plugin position at all") {
-    // 结构性钉：外部腿的契约面（SpawnSpec）不存在插件位——注入面不存在的腿不可能
-    // 被注入；stub 分配面在外部腿路径零调用（externalSpawn 不经 spawnBackground）。
+  test("external executor plugin bridge (author ruling 2026-12-18): SpawnSpec carries pluginPlan only") {
+    // 修订说明：旧「外置执行器零注入」硬约束已被作者 2026-12-18 五拍板修订为
+    // 「任务书注入插件知识 + 项目上下文 + 只读 MCP 单次配置」。结构性钉仍在：
+    // SpawnSpec 只携带插件桥计划（pluginPlan），不携带原始 plugins 集合 / MCP 管理器
+    // 句柄 / 内建工具授予；DelegateTool.externalSpawn 自身仍不触碰分配面与内部 MCP 管理器。
     val spec = ExternalSessionRunner.SpawnSpec(
       executorId = "claude",
       binPath = "/usr/bin/true",
@@ -558,8 +562,9 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
       resources = null
     )
     val fields = spec.productElementNames.toSet
+    assert(fields.contains("pluginPlan"), s"SpawnSpec must carry pluginPlan: $fields")
     assertEquals(fields.intersect(Set("plugins", "allocatedPlugins", "injectedBlock", "pluginMcp")), Set.empty)
-    // DelegateTool 源面钉：外部腿（externalSpawn）不触碰分配面。
+    // DelegateTool 源面钉：外部腿（externalSpawn）不触碰分配面与内部 MCP 管理器（桥接在 runner 侧）。
     val src = os.read(os.pwd / "src" / "main" / "scala" / "nebflow" / "core" / "tools" / "DelegateTool.scala")
     val externalLeg = src.substring(src.indexOf("private def externalSpawn"), src.indexOf("private def spawnKernel"))
     assert(!externalLeg.contains("PluginInjection"), "the external leg must not consult the allocation face")

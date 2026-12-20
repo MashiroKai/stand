@@ -19,7 +19,7 @@ import scala.concurrent.duration.*
 
 /**
  * ask-mail 批（2026-11-16 · 作者令「canvas Ask 目前无双向通信通道；应给 ASK · INJECTED
- * 加上地址，使编排方（Spider）可通过 Mail 向该地址继续通信」）——ask 腿的机械钉。
+ * 加上地址，使编排方（主 Bot）可通过 Mail 向该地址继续通信」）——ask 腿的机械钉。
  *
  * 地址形态：`ask:<sessionId>`（= `ask:ask-<8hex>`，前缀 + sessionId 零变换，单源
  * `MailAddress.AskPrefix`）。本 spec 钉住腿的三态与授权面：
@@ -284,9 +284,9 @@ class MailAskChannelSpec extends FunSuite:
     finally system.stopAll.handleErrorWith(_ => IO.unit).unsafeRunSync()
     end try
 
-  // ── 4. 非授权发送方：EXCLUSIVE（delegate 续聊同面）───────────
+  // ── 4. 非授权发送方：delegate 不持有 Mail（#5516）/ standalone 仍 EXCLUSIVE ──
 
-  test("delegate / standalone senders → MAIL_ASK_EXCLUSIVE (the delegate-continuation face)"):
+  test("delegate → MAIL_DELEGATE_NO_MAIL (#5516); standalone sender → MAIL_ASK_EXCLUSIVE"):
     val system = ActorSystem(s"mail-ask-excl-${java.util.UUID.randomUUID().toString.take(6)}")
     try
       val (_, askId, _) = mountAskFace()
@@ -304,11 +304,22 @@ class MailAskChannelSpec extends FunSuite:
         yield (resDelegate, resPlain)
 
       val (resDelegate, resPlain) = program.unsafeRunSync()
-      for (label, res) <- List("delegate" -> resDelegate, "standalone" -> resPlain) do
-        res match
-          case Left(err) =>
-            assert(err.message.contains(MailTool.ErrAskExclusive), s"$label: must carry EXCLUSIVE, got: ${err.message}")
-          case Right(v) => fail(s"$label: must be refused, got: $v")
+      resDelegate match
+        case Left(err) =>
+          assert(
+            err.message.contains(MailTool.ErrDelegateNoMail),
+            s"delegate: must carry DELEGATE_NO_MAIL, got: ${err.message}"
+          )
+          assert(err.message.contains("AskHost"), s"delegate refusal must point at AskHost: ${err.message}")
+          assert(err.message.contains("Finish"), s"delegate refusal must point at the Finish receipt: ${err.message}")
+        case Right(v) => fail(s"delegate: must be refused, got: $v")
+      resPlain match
+        case Left(err) =>
+          assert(
+            err.message.contains(MailTool.ErrAskExclusive),
+            s"standalone: must carry EXCLUSIVE, got: ${err.message}"
+          )
+        case Right(v) => fail(s"standalone: must be refused, got: $v")
       assertEquals(pendingFiles(askId), Nil, "a refused sender must leave no mailbox entry")
     finally system.stopAll.handleErrorWith(_ => IO.unit).unsafeRunSync()
     end try

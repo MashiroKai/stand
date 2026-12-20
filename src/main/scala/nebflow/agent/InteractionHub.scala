@@ -117,6 +117,56 @@ object InteractionHub:
       ledger.foreach(_.attachReinstallSink(ctx.self))
       // Hub behavior never changes state internally — the two Refs hold all
       // mutable state — so the same behavior object is returned for every msg.
+      def acceptRequest(
+        req: InteractionRequest,
+        ack: Option[cats.effect.Deferred[IO, Boolean]]
+      ): IO[Behavior[InteractionHubCommand]] =
+        // 重启孤儿对账批：槽位注册随行记账（best-effort，绝不阻断提问链）。
+        def ledgerRecord(r: InteractionRequest): IO[Unit] =
+          ledger.fold(IO.unit)(l => l.record(PendingAskLedger.Entry.of(r, firstQuestionExcerpt(r.payload))))
+        // permission-landing 批 P0（2026-11-18）：落点解析前置。目标 root 不可达
+        // （项目节点的挂载根常无本进程客户端：rootWsSend 只登记经 WS spawn 的
+        // root——WebSocketRoutes.doSpawnRootAgent ⇒ registerRootInteraction）时
+        // **不再**全 root 扇出 fallback 帧（前端全局 toast = 原生弹窗形态，弹窗
+        // 禁令），而是把整张卡**重定锚**到字典序最小的可达 root：pending 槽 /
+        // 台账 / 待办镜像 / 渲染帧全部使用同一个落点 root ⇒ 权限请求总能落到
+        // 真实可达的会话。零可达 ⇒ 保持原落点（槽位仍注册，迟到作答仍能收口；
+        // 等待方的有界超时是唯一兜底，绝不再无限挂起）。
+        val resolveLanding: IO[(InteractionRequest, Option[String])] = rootWsSend.get.map { m =>
+          if m.contains(req.rootSessionId) then (req, None)
+          else
+            m.keySet.filterNot(_ == req.rootSessionId).toList.sorted.headOption match
+              case Some(landing) => (req.copy(rootSessionId = landing), Some(req.rootSessionId))
+              case None => (req, None)
+        }
+        // 落点解析 + FIFO 取号 + **槽位注册**一律在分支处理时同步完成（= 邮箱序）；
+        // 只有渲染 / 台账 / 待办镜像 fork。理由：原来的「Register BEFORE rendering
+        // so a fast answer can never miss the slot」三步全在 fork 内 ⇒ 邮箱里紧随
+        // 其后的 Answered / CloseRequest 完全可能抢在注册之前落地（答复 ⇒
+        // unknown-request-id 静默丢、取消 ⇒ 空命中），次序全凭调度运气
+        // （InteractionHubCancelSpec ② 的 «答复未落地» 即这一面）。
+        for
+          seq <- nextFifoSeq.modify(n => (n + 1L, n))
+          (landing, retargetedFrom) <- resolveLanding
+          // model-fallback-card 批（2026-11-18）：`reportOnly` 帧（超时回报卡）无人在等
+          // ⇒ 不登记待答槽位（否则会永久滞留一张无人可答的卡在待办镜像/重放快照里）。
+          // 注册本就是分支处理同步完成（见 registerPending 注），故此处按 payload 判。
+          _ <-
+            if landing.payload.hcursor.downField("reportOnly").as[Boolean].toOption.contains(true) then
+              logger
+                .info(
+                  s"InteractionRequest kind=${landing.kind} reportOnly — rendered without registering a pending slot"
+                )
+                .void
+            else registerPending(pending, landing, seq)
+          _ <- ctx.forkTurn(
+            handleRequest(rootWsSend, landing, retargetedFrom)
+              .flatTap(ok => ack.traverse_(_.complete(ok).attempt.void)) *>
+              ledgerRecord(landing)
+          )
+        yield behavior
+        end for
+
       lazy val behavior: Behavior[InteractionHubCommand] =
         Behaviors.receiveMessage { msg =>
           msg match
@@ -125,50 +175,9 @@ object InteractionHub:
             case InteractionHubCommand.UnregisterRoot(rootSessionId) =>
               rootWsSend.update(_ - rootSessionId) *> IO.pure(behavior)
             case InteractionHubCommand.Request(req) =>
-              // 重启孤儿对账批：槽位注册随行记账（best-effort，绝不阻断提问链）。
-              def ledgerRecord(r: InteractionRequest): IO[Unit] =
-                ledger.fold(IO.unit)(l => l.record(PendingAskLedger.Entry.of(r, firstQuestionExcerpt(r.payload))))
-              // permission-landing 批 P0（2026-11-18）：落点解析前置。目标 root 不可达
-              // （项目节点的挂载根常无本进程客户端：rootWsSend 只登记经 WS spawn 的
-              // root——WebSocketRoutes.doSpawnRootAgent ⇒ registerRootInteraction）时
-              // **不再**全 root 扇出 fallback 帧（前端全局 toast = 原生弹窗形态，弹窗
-              // 禁令），而是把整张卡**重定锚**到字典序最小的可达 root：pending 槽 /
-              // 台账 / 待办镜像 / 渲染帧全部使用同一个落点 root ⇒ 权限请求总能落到
-              // 真实可达的会话。零可达 ⇒ 保持原落点（槽位仍注册，迟到作答仍能收口；
-              // 等待方的有界超时是唯一兜底，绝不再无限挂起）。
-              val resolveLanding: IO[(InteractionRequest, Option[String])] = rootWsSend.get.map { m =>
-                if m.contains(req.rootSessionId) then (req, None)
-                else
-                  m.keySet.filterNot(_ == req.rootSessionId).toList.sorted.headOption match
-                    case Some(landing) => (req.copy(rootSessionId = landing), Some(req.rootSessionId))
-                    case None => (req, None)
-              }
-              // 落点解析 + FIFO 取号 + **槽位注册**一律在分支处理时同步完成（= 邮箱序）；
-              // 只有渲染 / 台账 / 待办镜像 fork。理由：原来的「Register BEFORE rendering
-              // so a fast answer can never miss the slot」三步全在 fork 内 ⇒ 邮箱里紧随
-              // 其后的 Answered / CloseRequest 完全可能抢在注册之前落地（答复 ⇒
-              // unknown-request-id 静默丢、取消 ⇒ 空命中），次序全凭调度运气
-              // （InteractionHubCancelSpec ② 的 «答复未落地» 即这一面）。
-              for
-                seq <- nextFifoSeq.modify(n => (n + 1L, n))
-                (landing, retargetedFrom) <- resolveLanding
-                // model-fallback-card 批（2026-11-18）：`reportOnly` 帧（超时回报卡）无人在等
-                // ⇒ 不登记待答槽位（否则会永久滞留一张无人可答的卡在待办镜像/重放快照里）。
-                // 注册本就是分支处理同步完成（见 registerPending 注），故此处按 payload 判。
-                _ <-
-                  if landing.payload.hcursor.downField("reportOnly").as[Boolean].toOption.contains(true) then
-                    logger
-                      .info(
-                        s"InteractionRequest kind=${landing.kind} reportOnly — rendered without registering a pending slot"
-                      )
-                      .void
-                  else registerPending(pending, landing, seq)
-                _ <- ctx.forkTurn(
-                  handleRequest(rootWsSend, landing, retargetedFrom) *>
-                    ledgerRecord(landing)
-                )
-              yield behavior
-              end for
+              acceptRequest(req, None)
+            case InteractionHubCommand.RequestAck(req, ack) =>
+              acceptRequest(req, Some(ack))
             case InteractionHubCommand.Answered(ans) =>
               ctx.forkTurn(
                 handleAnswered(pending, rootWsSend, ans, ledger, latePermissionDeliverer, lateAskDeliverer)
@@ -274,7 +283,7 @@ object InteractionHub:
     rootWsSend: Ref[IO, Map[String, Json => IO[Unit]]],
     req: InteractionRequest,
     retargetedFrom: Option[String]
-  ): IO[Unit] =
+  ): IO[Boolean] =
     val render = req.kind match
       case InteractionKind.Permission => renderPermission(req)
       case InteractionKind.AskUser => renderAskUser(req)
@@ -310,36 +319,40 @@ object InteractionHub:
       // model-fallback-card 批（2026-11-18）：`reportOnly` 帧（超时回报卡）的「不注册」
       // 判定同样已挪到分支处理（同步、按 payload 判），见 InteractionHubCommand.Request 注。
       send <- rootWsSend.get
-      _ <- send.get(req.rootSessionId) match
+      ok <- send.get(req.rootSessionId) match
         case Some(ws) =>
           // roundComplete first: flush any in-flight text buffer into the root
           // session's ui.json before the interactive card (matches P1 root behavior).
-          (ws(Json.obj("type" -> "roundComplete".asJson, "sessionId" -> req.rootSessionId.asJson)).handleErrorWith(_ =>
-            IO.unit
-          ) *>
-            ws(frame).handleErrorWith { e =>
-              logger.warn(
-                s"InteractionRequest render failed: ${e.getClass.getSimpleName}"
-              ) *> IO.unit
-            }).void *>
-            // permission-landing 批 P0：重定锚日志（可归因——落点会话、原目标、
-            // requestId 全落一行）。
+          val wrote: IO[Boolean] =
+            ws(Json.obj("type" -> "roundComplete".asJson, "sessionId" -> req.rootSessionId.asJson))
+              .handleErrorWith(_ => IO.unit) *>
+              ws(frame).attempt.flatMap {
+                case Right(_) => IO.pure(true)
+                case Left(e) =>
+                  logger
+                    .warn(s"InteractionRequest render failed: ${e.getClass.getSimpleName}")
+                    .as(false)
+              }
+          wrote.flatTap(ok =>
             retargetedFrom.traverse_(from =>
               logger.warn(
                 s"InteractionRequest root unreachable (rootSessionId=$from) — card retargeted to reachable root " +
                   s"${req.rootSessionId} (requestId=${req.requestId})"
               )
             )
+          )
         case None =>
           // permission-landing 批 P0：零可达（解析与渲染之间 root 恰好全部掉线）。
           // 槽位保留：迟到的 requestId 作答仍能收口；等待方一律持有界超时
           // （AgentCore.awaitPermissionDecisionBounded）失败关闭——不扇出 fallback
           // 帧（弹窗禁令）、不无限挂起。
-          logger.warn(
-            s"InteractionRequest has no reachable root wsSend (rootSessionId=${req.rootSessionId}) — " +
-              "slot retained for a late answer; the requester's bounded wait is the backstop"
-          )
-    yield ()
+          logger
+            .warn(
+              s"InteractionRequest has no reachable root wsSend (rootSessionId=${req.rootSessionId}) — " +
+                "slot retained for a late answer; the requester's bounded wait is the backstop"
+            )
+            .as(false)
+    yield ok
 
     end for
 

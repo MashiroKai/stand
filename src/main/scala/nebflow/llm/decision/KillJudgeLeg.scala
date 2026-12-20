@@ -56,20 +56,30 @@ final class KillJudgeLeg private[decision] (
       retrySameCandidateOnTransportError = false,
       timeout = Some(timeoutMs.millis)
     )
+    val started = System.currentTimeMillis()
+    val elapsed = () => System.currentTimeMillis() - started
     kernelCall(call)
       .timeoutTo(timeoutMs.millis, IO.pure(None))
       .attempt
       .flatMap {
         case Right(Some(reply)) => IO.pure(reply.reply)
         case Right(None) =>
+          val info = DecisionLegCallFailure(
+            summary = s"判定模型无回文（候选链耗尽或超时，耗时 ${elapsed()}ms）",
+            elapsedMs = elapsed(),
+            modelRef = "small-llm",
+            failureClass = "llm-timeout"
+          )
           IO(
             logger.warnSync(
               "kill-judge: no verdict (candidate chain exhausted / timed out) — the gate escalates to a human"
             )
-          ) *> IO.raiseError(new RuntimeException("kill-judge: no verdict"))
+          ) *> IO.raiseError(info)
         case Left(e) =>
+          val base = DecisionLegInfo.infoOf(e, elapsed())
+          val failure = DecisionLegCallFailure(base.summary, base.elapsedMs, base.modelRef, base.failureClass)
           IO(logger.warnSync(s"kill-judge: call failed (${LlmKernel.describe(e)}) — the gate escalates to a human")) *>
-            IO.raiseError(e)
+            IO.raiseError(failure)
       }
 
 end KillJudgeLeg

@@ -124,6 +124,40 @@ class MailToolRootSenderSpec extends FunSuite:
       actorSystem = Some(system)
     )
 
+  test(
+    "#5516 delegate session holds no Mail: Nebula / node: / delegate: / kernel / ask: / bare-name legs all refuse with MAIL_DELEGATE_NO_MAIL and point at AskHost + Finish"
+  ):
+    val system = ActorSystem(s"mail-r2-delrefuse-${java.util.UUID.randomUUID().toString.take(6)}")
+    try
+      val legs = List(
+        "Nebula",
+        "node:n-1",
+        "delegate:delegate-ab12cd34",
+        "kernel:delegate-kernel-ab12cd34",
+        "kernel",
+        "ask:ask-12345678",
+        "member"
+      )
+      for addr <- legs do
+        val res = MailTool
+          .call(
+            JsonObject("address" -> Json.fromString(addr), "message" -> Json.fromString("hi")),
+            delegateCtx(system)
+          )
+          .unsafeRunSync()
+        res match
+          case Left(err) =>
+            assert(
+              err.message.contains(MailTool.ErrDelegateNoMail),
+              s"$addr: must carry MAIL_DELEGATE_NO_MAIL, got: ${err.message}"
+            )
+            assert(err.message.contains("AskHost"), s"$addr: refusal must point at AskHost, got: ${err.message}")
+            assert(err.message.contains("Finish"), s"$addr: refusal must point at the Finish receipt, got: ${err.message}")
+            assert(err.message.contains("Nothing was sent"), s"$addr: fail-closed declaration required, got: ${err.message}")
+          case Right(v) => fail(s"$addr: delegate Mail must be refused, got: $v")
+    finally system.stopAll.unsafeRunSync()
+    end try
+
   private def dispatcherCtx(system: ActorSystem): ToolContext =
     ToolContext(
       projectRoot = tempRoot.toString,
@@ -280,7 +314,7 @@ class MailToolRootSenderSpec extends FunSuite:
         )
         .unsafeRunSync()
 
-      // 1. Spider (Bot with Root agentDef) replies to sourceSessionId (replyTo)
+      // 1. Main bot (Bot with Root agentDef) replies to sourceSessionId (replyTo)
       val spiderRootCtx = ToolContext(
         projectRoot = tempRoot.toString,
         sessionId = Some(botSid),
