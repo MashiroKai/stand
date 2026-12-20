@@ -211,17 +211,28 @@ let selected = 0;
 let fetchSeq = 0;
 let lastRenderKey = '';
 
-function ensureDropdownEl() {
-  if (ddEl) return ddEl;
+function ensureDropdownEl(host) {
+  // 群资料单面板批（2026-12-20，FIX-1）：支持 view 级锚点重定位 —— fm 群窗的弹层
+  // 要锚进自己的 composer（`.fm-input-wrap`），主会话锚 #input-area；单例弹层在
+  // 两个宿主间搬移（parentElement 不同即 remove + 重建挂到新锚）。
+  if (ddEl && (!host || ddEl.parentElement === host)) return ddEl;
+  if (ddEl) ddEl.remove();
   ddEl = document.createElement('div');
   ddEl.id = 'mention-dropdown';
   ddEl.className = 'mention-dropdown';
   ddEl.setAttribute('role', 'listbox');
   // 覆盖层目标与 #slash-dropdown 同一层（#input-area 里 position:absolute；
-  // 弹层自身 pointer-events:auto）。
-  const area = document.getElementById('input-area') || document.body;
+  // 弹层自身 pointer-events:auto）。fm 窗传 view 级宿主（.fm-input-wrap）。
+  const area = host || document.getElementById('input-area') || document.body;
   area.appendChild(ddEl);
   return ddEl;
+}
+
+/** view 级弹层宿主（缺省 undefined = 既有 #input-area 兜底）。 */
+function dropdownAnchorOf(view) {
+  const h = view && view.dom && view.dom.dropdownHost;
+  if (typeof h !== 'function') return undefined;
+  try { return h() || undefined; } catch { return undefined; }
 }
 
 function syncActiveRow() {
@@ -364,15 +375,19 @@ function renderDropdown(view, input, token, spec, source) {
     closeTokenDropdown();
     return;
   }
-  const dd = ensureDropdownEl();
+  const dd = ensureDropdownEl(dropdownAnchorOf(view));
   ctx = { view, input, spec };
   selected = 0;
   dd.textContent = '';
   // 分组标题纯呈现：aria-hidden，不参与 option 序列（键盘导航零影响）。
+  // view 级 titleKey 覆盖（群资料单面板批 2026-12-20，FIX-1/S1）：fm 群窗弹层标题
+  // = 「本群可 @ 的 Bot」（at-mention 样稿词），主会话仍用 provider 既有 titleKey。
+  const titleKeyOf = (view.dom && typeof view.dom.titleKey === 'string' && view.dom.titleKey)
+    ? view.dom.titleKey : spec.titleKey;
   const title = document.createElement('div');
   title.className = 'dd-group-title';
   title.setAttribute('aria-hidden', 'true');
-  title.textContent = t(spec.titleKey);
+  title.textContent = t(titleKeyOf);
   dd.appendChild(title);
   if (items.length === 0) {
     const empty = document.createElement('div');
@@ -385,7 +400,7 @@ function renderDropdown(view, input, token, spec, source) {
     items.forEach((item, i) => { dd.appendChild(buildItem(item, i)); });
   }
   dd.classList.add('on');
-  dd.setAttribute('aria-label', t(spec.ariaLabelKey || spec.titleKey));
+  dd.setAttribute('aria-label', t(titleKeyOf));
   input.setAttribute('aria-expanded', 'true');
   input.setAttribute('aria-controls', 'mention-dropdown');
   syncActiveRow();
@@ -412,7 +427,14 @@ function updateTokenDropdown(view) {
     return;
   }
   const seq = ++fetchSeq;
-  Promise.resolve(spec.load()).then((source) => {
+  // 群资料单面板批（2026-12-20，FIX-1）：view 级数据源（tokenLoad）优先于 provider
+  // 全局 load —— fm 群窗的候选 = 本群 Bot（名册腿 + 本机腿，messages 构建），不能
+  // 复用 botComplete 的全局快照；主会话视图不设 tokenLoad ⇒ 零改动。
+  const hasViewLoad = !!(view.dom && typeof view.dom.tokenLoad === 'function');
+  const load = hasViewLoad
+    ? () => Promise.resolve(view.dom.tokenLoad())
+    : () => Promise.resolve(spec.load());
+  load().then((source) => {
     if (seq !== fetchSeq) return; // 被更新的输入/关闭取代
     const current = parseToken(input, spec, isComposingNow(input)); // await 期间文本/组字状态可能已变
     if (!current) {

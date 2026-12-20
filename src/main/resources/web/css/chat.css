@@ -7883,3 +7883,114 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 @media (prefers-reduced-motion: reduce) {
   .nf-igph-dot { transform: scale(0.92); opacity: calc(var(--o, 0.6) * 0.55); }
 }
+
+/* ── Bot 入群只读跳转条（方案 A · 2026-12-20 追加范围 · GBP-REQ-006）────────────
+   Bot 在群里 active（bot.group 绑定在）⇒ 原会话输入族隐藏、chips 胶囊带保留，
+   输入位换只读跳转条：Users 图标圆 + 「{Bot} 在「{群}」待命」+ 副句 + 28px 绿圆箭头。
+   判据与装配单点 = js/chat/botGroupReadonly.js（syncMainSessionChrome 每拍同步）。 */
+#input-bar.is-bot-group-readonly > #mic-orb-wrap,
+#input-bar.is-bot-group-readonly > #input-wrap,
+#input-bar.is-bot-group-readonly > #skip-freeze-btn,
+#input-bar.is-bot-group-readonly > #attach-btn,
+#input-bar.is-bot-group-readonly > #send-btn,
+#input-bar.is-bot-group-readonly > #stop-btn {
+  display: none;
+}
+#input-bar.is-bot-group-readonly .bot-group-readonly-stack {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* 底部让位既有胶囊带（.composer-chips 绝对定位贴底，几何常量同源 input.css）。 */
+  padding-bottom: calc(var(--nf-conc-inset, 9px) + var(--nf-conc-band-h, 22px) + 2px);
+}
+#input-bar.is-bot-group-readonly .bot-group-readonly-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  max-width: 86%;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: var(--etched-bg, rgba(127, 127, 127, 0.06));
+  font-size: var(--ds-fs-hint, 12px);
+  line-height: 1.45;
+  color: var(--color-text-muted, #8a8a8a);
+}
+#input-bar.is-bot-group-readonly .bot-group-readonly-card [data-lucide] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.bot-group-readonly-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bot-group-readonly-bar:hover { background: var(--etched-bg, rgba(127, 127, 127, 0.06)); }
+.bot-group-readonly-bar .bgr-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text, inherit);
+  background: var(--etched-bg, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--color-border, rgba(127, 127, 127, 0.22));
+}
+.bot-group-readonly-bar .bgr-ic [data-lucide] {
+  width: 16px;
+  height: 16px;
+}
+.bot-group-readonly-bar .bgr-tx {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bot-group-readonly-bar .bgr-t1 {
+  font-size: var(--ds-fs-body, 13px);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-text, inherit);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-group-readonly-bar .bgr-t2 {
+  font-size: var(--ds-fs-hint, 11px);
+  line-height: 1.35;
+  margin-top: 1px;
+  color: var(--color-text-muted, #8a8a8a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-group-readonly-bar .bgr-go {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: var(--color-primary, #07c160);
+  box-shadow: 0 2px 6px rgb(7 193 96 / 0.35);
+}
+.bot-group-readonly-bar .bgr-go [data-lucide] {
+  width: 15px;
+  height: 15px;
+}

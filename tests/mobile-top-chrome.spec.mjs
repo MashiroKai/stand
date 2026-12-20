@@ -446,16 +446,20 @@ const SCENARIOS = [
     },
   },
   {
+    // 方案① 合并面板批（friendGroups.js 手机档）：群资料单面板走 buildPanelPageHeader
+    // 共享页头（.mobile-back-btn + .mobile-panel-capsule），宿主是 body 级
+    // .mobile-subpage[data-subpage="group-settings"]（openGroupProfile 已转发到
+    // friendGroups.openGroupSettings，不再开 #profile-face-overlay）。
     id: 'group-profile-modal',
-    left: '#profile-face-overlay .mobile-back-btn',
-    capsule: '#profile-face-overlay .mobile-panel-capsule',
-    forbidden: '#profile-face-overlay .pf-close, #profile-face-overlay .profile-modal-title',
+    left: '.mobile-subpage[data-subpage="group-settings"] .mobile-back-btn',
+    capsule: '.mobile-subpage[data-subpage="group-settings"] .mobile-panel-capsule',
+    forbidden: '.mobile-subpage[data-subpage="group-settings"] .pf-close, .mobile-subpage[data-subpage="group-settings"] .profile-modal-title',
     open: async (page) => {
       await page.evaluate(async () => {
         const { openGroupProfile } = await import('/js/profileFace.js');
         await openGroupProfile({ groupId: 'g1', name: '测试群聊LongGroupNameWrappingCheck', members: [{ userId: 'f1', name: 'Alice' }] });
       });
-      await page.waitForSelector('#profile-face-overlay .pf-modal', { timeout: 10000 });
+      await page.waitForSelector('.mobile-subpage[data-subpage="group-settings"] .mobile-panel-capsule', { timeout: 10000 });
     },
   },
   {

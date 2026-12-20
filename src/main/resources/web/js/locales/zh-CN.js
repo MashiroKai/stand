@@ -256,8 +256,8 @@ export default {
   'profile.friendBioPlaceholder': '对方的自我介绍（留空清除）',
   'profile.groupRemarkLabel': '我的群备注',
   'profile.groupRemarkPlaceholder': '我给这个群起的备注（留空清除）',
-  'profile.groupDescriptionLabel': '群介绍',
-  'profile.groupDescriptionPlaceholder': '群介绍（留空清除）',
+  // 群介绍两键已随 pf 群面退役（群资料单面板批 2026-12-20）：面板内介绍文案单源
+  // `messages.groupAnnouncement`（群公告），检索命中分类同取该键（socialSearchCore）。
   // 云同步徽标三态（profile-sync 徽标批 2026-11-06 作者令 3(a)）：写死的
   // 「本地缓存·未同步」徽标退役，改读 GET /api/profile/sync-status
   // （ProfileSync.status）真数据源，开面 / 保存后 / profileDescriptionsChanged
@@ -575,7 +575,25 @@ export default {
   'messages.draftTag': '[草稿]',
   'messages.groupUntitled': '群聊',
   'messages.memberCount': '{n} 名成员',
-  'messages.groupSettings': '群设置',
+  // 群资料单面板批（2026-12-20，方案①）：Hero 副题「N 名成员 · M 个 Bot」（M = 名册
+  // active Bot 数；名册不可用 ⇒ 退回上一行单段，不对未知清单伪造 0）。
+  'messages.memberCountWithBots': '{n} 名成员 · {m} 个 Bot',
+  // FIX-1 / S3（群 @ 优化 2026-12-20）：@ 弹层与本面板使用提示、未命中解释卡文案。
+  'messages.groupMentionHint': '输入框打 @ 可提及 Bot',
+  'messages.groupMentionTitle': '本群可 @ 的 Bot',
+  'messages.pendingServer': '待服务端',
+  'messages.groupBotPendingCount': '待批准 {n}',
+  // S3 未命中就地解释卡（右对齐系统卡；消息照发后挂出，纯本地呈现不落持久层）。
+  'messages.groupMentionMiss': '没有叫「{name}」的群 Bot',
+  'messages.groupMentionMissNote': '消息已发送，但不会触发任何 Bot',
+  'messages.groupMentionMissPrefix': '本群可 @：',
+  // 方案 A（2026-12-20 追加范围 · GBP-REQ-006「原会话只读」红线）：Bot 入群后原
+  // 1:1 会话的只读跳转条 + 流内系统卡文案。
+  'messages.botGroupStandingBy': '{bot} 在「{group}」待命',
+  'messages.botGroupReadonlyHint': '此会话已只读 · 点按前往群里 @ 它',
+  'messages.botGroupReadonlyCard': '{bot} 已加入群聊，此会话转为只读',
+  // 群资料单面板批（2026-12-20，方案①）：`messages.groupSettings` 死键已删——
+  // 群面板入口/面板头文案统一单源 `profile.groupTitle`（「群资料」）。
   'messages.groupTitleLabel': '群名称',
   'messages.groupChatName': '群聊名称',
   'messages.groupAnnouncement': '群公告',

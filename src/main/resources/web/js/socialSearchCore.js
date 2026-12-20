@@ -150,7 +150,7 @@ export function buildDescHitRow(conv, log = logEvent) {
   const kind = document.createElement('span');
   kind.className = 'mh-sr-time';
   kind.textContent = conv.kind === 'group'
-    ? (conv.remark ? t('profile.groupRemarkLabel') : t('profile.groupDescriptionLabel'))
+    ? (conv.remark ? t('profile.groupRemarkLabel') : t('messages.groupAnnouncement'))
     : (conv.friend && conv.friend.remark ? t('profile.friendRemarkLabel') : t('profile.friendBioLabel'));
   meta.appendChild(kind);
   row.appendChild(meta);

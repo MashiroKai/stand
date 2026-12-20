@@ -49,6 +49,12 @@ import { isImeComposing } from '../imeGuard.js';
 // （js/chat/attachmentFace.js 单源 `.att-thumb`/`.att-file`/`.att-remove`）。
 // 队列/发送时机是本面行为；通道与闸位仍在宿主（dispatchFiles / attachAvailable 单点）。
 import { renderAttachmentFace, attachmentRemoveButton } from '../chat/attachmentFace.js';
+// 群资料单面板批（2026-12-20，FIX-1）：群窗 @ 弹层 = tokenComplete 引擎 + view 级
+// 数据面（tokenLoad/dropdownHost/titleKey 由宿主注入）；chips 同步与 @Bot 整块
+// 退格 = composerBotChips 既有单点（主会话同款，禁第二份实现）。
+import { bindTokenComplete, handleTokenKeydown, closeTokenDropdown } from '../tokenComplete.js';
+import { syncComposerBotChips, findBotMentionEndingAt } from '../composerBotChips.js';
+import { EVENTS } from '../events.js';
 
 /**
  * 装配一条 fm 输入条（三面同款）。返回引用给宿主（messages.js）挂状态收敛。
@@ -59,6 +65,10 @@ import { renderAttachmentFace, attachmentRemoveButton } from '../chat/attachment
  *   onFiles: (files: FileList | File[]) => void, // 附件动作（= 宿主 queueFmFiles 单点：闸位判定后入队）
  *   onTextChange?: () => void,                // 文本/语音写入后的可用态收敛（= 宿主 syncComposerSend）
  *   toast?: (msg: string) => void,            // 语音错误面（= 宿主 modalToast；缺省静默降级到 console）
+ *   mentionLoader?: () => CompleteItem[] | Promise<CompleteItem[]>,
+ *                                             // 群窗 @ 弹层数据面（= 宿主 groupMentionCompleteItemsOf；
+ *                                             // 缺席 = 好友/设备窗不绑补全，主会话全局候选不受影响）
+ *   mentionTargets?: () => Array<any>,        // 群 @ 同步候选（= 宿主 groupMentionTargetsOf；chips/整块退格用）
  * }} opts
  * @returns {{
  *   bar: HTMLElement,
@@ -77,6 +87,8 @@ export function buildFmComposer(opts) {
   const onSend = opts.onSend;
   const onTextChange = typeof opts.onTextChange === 'function' ? opts.onTextChange : () => {};
   const toast = typeof opts.toast === 'function' ? opts.toast : (() => {});
+  /** 关窗解绑腿（window 级监听等 DOM 回收不到的资源；dispose 时逐条执行）。 */
+  const disposeFns = [];
 
   // 输入条结构单源 = js/chatUi.js 的 composer() compact 变体（chat-ui-package
   // 批③，2026-11-16）：外壳/输入件/麦克风键/纸夹键/发送键的类名、属性与子序
@@ -92,7 +104,7 @@ export function buildFmComposer(opts) {
   //     只留字与 caret —— 与主会话 `#input` 同档，禁「框里套框」。
   // 禁第二个类名/第二份材质：换个名字再画一遍就是「第二种输入面」（check-input-surface
   // 的 I2 与 check-glass-unify 的 G1 都会红）。
-  const { bar, input, attStrip, micBtn, micWrap, sendBtn, attachBtn, attachInput } = composer({
+  const { bar, input, attStrip, chipsHost, micBtn, micWrap, sendBtn, attachBtn, attachInput } = composer({
     variant: 'compact',
     micLabel: t('messages.voiceInput'),
     placeholder: composerPlaceholder({ baseToken: 'messages.inputPlaceholder' }),
@@ -100,6 +112,24 @@ export function buildFmComposer(opts) {
     attachLabel: t('dropbox.attachFile'),
     canAttach: opts.canAttach === true,
   });
+
+  // ── 群 @ 补全视图（FIX-1，群资料单面板批 2026-12-20）────────────────────────
+  // 仅群窗（宿主传 mentionLoader）绑 tokenComplete：候选 = **本群 active Bot**
+  // （tokenLoad view 级替换 provider 全局 load —— 修掉全局候选混入好友/群/设备行
+  // 的问题）；弹层锚进本窗 `.fm-input-wrap`；标题用群域词条。好友/设备窗零改动。
+  const mentionTargets = typeof opts.mentionTargets === 'function' ? opts.mentionTargets : null;
+  const mentionView = typeof opts.mentionLoader === 'function'
+    ? {
+        id: 'fm-group',
+        dom: {
+          input,
+          dropdownHost: () => input.closest('.fm-input-wrap'),
+          tokenLoad: opts.mentionLoader,
+          titleKey: 'messages.groupMentionTitle',
+        },
+      }
+    : null;
+  if (mentionView) bindTokenComplete(mentionView);
 
   // ── 预发送附件条（③的「跟主会话一个标准」面，社交同标准批 2026-11-30）──────
   // 改前：纸夹/粘贴选中文件 ⇒ 宿主 dispatchFiles **立即**上传发送 —— 与主会话
@@ -325,43 +355,91 @@ export function buildFmComposer(opts) {
   // ── 发送 + 键盘契约（④；三面同款）────────────────────────────────────────
   sendBtn.addEventListener('click', () => triggerSend());
   // ③ 输入非空 ↔ 发送键可用态即时同步（含发送后清空 ⇒ 回禁用态；禁两态分叉）
+  //    + 群 @ chips 就地同步（FIX-1：候选 = 本群 Bot，与弹层同一份 targets）。
   input.addEventListener('input', () => {
     // 显示缺陷批 2026-11-21：塌陷由量高原语自理（见 js/input/composer.js ④）。
     growComposerInput(input);
+    if (mentionTargets) syncComposerBotChips(input, mentionTargets());
     onTextChange();
   });
-  input.addEventListener('keydown', (e) => {
-    if (isImeComposing(e, input)) return;
-    if (e.key === 'ArrowUp' && input.selectionStart === 0 && input.selectionEnd === 0) {
-      const hist = readFmHistory();
-      if (!hist.length) return;
-      e.preventDefault();
-      if (historyIdx < 0) {
-        historyDraft = input.value;
-        historyIdx = hist.length - 1;
-      } else if (historyIdx > 0) {
-        historyIdx -= 1;
-      }
-      setComposerText(input, hist[historyIdx]);
-      onTextChange();
-    } else if (e.key === 'ArrowDown' && input.selectionStart === input.value.length && input.selectionEnd === input.selectionStart) {
-      if (historyIdx < 0) return;
-      const hist = readFmHistory();
-      e.preventDefault();
-      if (historyIdx >= hist.length - 1) {
-        historyIdx = -1;
-        setComposerText(input, historyDraft);
-      } else {
-        historyIdx += 1;
-        setComposerText(input, hist[historyIdx]);
-      }
-      onTextChange();
-    }
-  });
+  if (mentionTargets) {
+    // 程序化写值（语音终稿 / 历史回溯 / setComposerText）也补一次 chips 同步。
+    input.addEventListener('composer-text-set', () => { syncComposerBotChips(input, mentionTargets()); });
+  }
   // ⑤ 键盘契约 = 主会话**同一份**（js/input/composer.js bindComposerKeys）：组字
   // 期间每一个键都属于输入法（中文 IME 确认候选的 Enter 绝不触发发送），裸 Enter
   // 提交、Shift+Enter 走浏览器默认换行 —— 与主输入条逐条同序，禁本面另写一份判定。
-  bindComposerKeys(input, { onSend: () => triggerSend() });
+  // 面级 cascade（FIX-1，群资料单面板批 2026-12-20；与主会话 input.js 的
+  // surfaceKeydownCascade 同构，仅保留本面用得着的三段）：
+  //   ① @ 弹层导航（弹层开着才消费：↑↓ 选择、Enter/Tab 拾取、Esc 关弹层）——
+  //      Esc 消费时 stopPropagation：escClose 只在 inMain 检查 defaultPrevented，
+  //      桌面 fm 窗不吃那道闸，弹层开着的一击 Esc 必须止于弹层，禁顺手关窗；
+  //   ② Backspace 整块删 @Bot（与主会话 input.js 同款，候选 = 本群 targets）；
+  //   ③ 输入历史 ↑↓（原独立 keydown 监听移入 cascade —— 弹层开着时历史让位导航）。
+  bindComposerKeys(input, {
+    cascade: (e) => {
+      if (mentionView && handleTokenKeydown(e, mentionView)) {
+        if (e.key === 'Escape') e.stopPropagation();
+        return true;
+      }
+      if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        const start = input.selectionStart;
+        const end = input.selectionEnd;
+        if (typeof start === 'number' && start === end) {
+          const hit = findBotMentionEndingAt(input.value, start, mentionTargets ? mentionTargets() : undefined);
+          if (hit) {
+            e.preventDefault();
+            input.value = input.value.slice(0, hit.start) + input.value.slice(hit.end);
+            try { input.setSelectionRange(hit.start, hit.start); } catch (_) { /* ignore */ }
+            growComposerInput(input);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+          }
+        }
+      }
+      if (e.key === 'ArrowUp' && input.selectionStart === 0 && input.selectionEnd === 0) {
+        const hist = readFmHistory();
+        if (!hist.length) return false;
+        e.preventDefault();
+        if (historyIdx < 0) {
+          historyDraft = input.value;
+          historyIdx = hist.length - 1;
+        } else if (historyIdx > 0) {
+          historyIdx -= 1;
+        }
+        setComposerText(input, hist[historyIdx]);
+        onTextChange();
+        return true;
+      }
+      if (e.key === 'ArrowDown' && input.selectionStart === input.value.length && input.selectionEnd === input.selectionStart) {
+        if (historyIdx < 0) return false;
+        const hist = readFmHistory();
+        e.preventDefault();
+        if (historyIdx >= hist.length - 1) {
+          historyIdx = -1;
+          setComposerText(input, historyDraft);
+        } else {
+          historyIdx += 1;
+          setComposerText(input, hist[historyIdx]);
+        }
+        onTextChange();
+        return true;
+      }
+      return false;
+    },
+    onSend: () => triggerSend(),
+  });
+  if (mentionTargets) {
+    // Bot 缓存/会话切换 ⇒ chips 就地重打（群 Bot 名册腿来自缓存推送，随帧同步）。
+    const onBotChipsCache = () => { syncComposerBotChips(input, mentionTargets()); };
+    window.addEventListener(EVENTS.BOT_CACHE_UPDATED, onBotChipsCache);
+    window.addEventListener(EVENTS.SESSION_CHANGE, onBotChipsCache);
+    // 关窗解绑：window 级监听不随 DOM 回收，dispose 显式摘除（禁跨窗残留累加）。
+    disposeFns.push(() => {
+      window.removeEventListener(EVENTS.BOT_CACHE_UPDATED, onBotChipsCache);
+      window.removeEventListener(EVENTS.SESSION_CHANGE, onBotChipsCache);
+    });
+  }
   // ⑥ 粘贴附件 = 与主会话 / Ask 对话框同一底层原语（js/input/pasteDrop.js）：
   //    纯文本粘贴零拦截（browser default → input 事件自增高 + onTextChange）；
   //    剪贴板含图片/文件 ⇒ 走宿主 opts.onFiles（= queueFmFiles 单点：闸位判定后
@@ -374,11 +452,15 @@ export function buildFmComposer(opts) {
 
   // 关窗收敛：光球面注销（渲染器 pause、contextlost 监听解绑）+ 附件队列字节回收
   // —— 与 stopVoice 同拍由宿主 closeChat 调用，零跨窗残留（渲染上下文/对象 URL 不累积）。
+  // FIX-1：群窗补全弹层随窗收口（closeTokenDropdown 幂等，非群窗为 no-op）。
   const dispose = () => {
     if (voiceActive) stopVoice();
     if (orb) orb.unregisterSurface(micWrap);
     clearPendingFiles();
+    closeTokenDropdown();
+    for (const fn of disposeFns) { try { fn(); } catch { /* 收口腿互不阻塞 */ } }
+    disposeFns.length = 0;
   };
 
-  return { bar, input, attStrip, sendBtn, stopVoice, dispose, queueFiles, takePendingFiles, clearPendingFiles, hasPendingFiles };
+  return { bar, input, attStrip, chipsHost, sendBtn, stopVoice, dispose, queueFiles, takePendingFiles, clearPendingFiles, hasPendingFiles };
 }

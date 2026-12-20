@@ -83,6 +83,11 @@
 #input-wrap,
 .fm-input-wrap {
   flex: 1;
+  /* 群资料单面板批（2026-12-20，FIX-1）：@ 弹层锚点 —— tokenComplete 的
+     #mention-dropdown 以 absolute 挂进 wrap（fm 侧 view 级 dropdownHost =
+     .fm-input-wrap）。主会话壳本有 inline `position:relative`（chatUi.js
+     MAIN_COMPOSER_SHELL），此处给两宿主统一声明 = 同一对齐语义单点。 */
+  position: relative;
   /* A flex item's default min-width:auto keeps its content's min-content
      width. A reference block (.att-ref) inside #attachment-preview sets a
      wide min-content, so #input-wrap refuses to shrink and the flex row

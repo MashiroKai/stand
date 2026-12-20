@@ -23,7 +23,11 @@ import { attachPetAvatar } from './petAvatar.js';
 // 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
 // 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
 import { extractBotMentions } from './composerBotChips.js';
-import { getMentionTargetsSnapshot } from './botComplete.js';
+import { getMentionTargetsSnapshot, createBotMentionAvatarElement } from './botComplete.js';
+import { mentionKindLabel } from './mentionKindLabels.js';
+import { renderBotAvatar } from './components/botIdentityPill.js';
+// 群资料单面板批（2026-12-20，FIX-1）：群 @ 候选合并纯函数单点（名册优先去重）。
+import { mergeGroupMentionTargets } from './messages/groupMentionTargets.js';
 // 批3（群内问题卡）：聚合卡唯一装配/解析/签名单点（js/chat/groupAskCard.js）——
 // messages.js 只做「行 → 卡视图」的数据面交接（friendRowSpec / keyedDiff /
 // appendMessage / sendGroupAskAnswer），禁复制卡内逻辑。
@@ -3478,7 +3482,9 @@ function renderChatModal(conv) {
     if (isGroupHead) {
       paintGroupAvatarInto(headAvatarSlot, conv, groupMemberAvatars.get(String(conv.conversationId)));
       bindClickableAvatar(headAvatarSlot, `${convTitleLabel(conv)} ${t('profile.open')}`, () => {
-        void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {});
+        // 群资料单面板批（2026-12-20，方案①）：头像入口并入同一「群资料」面板
+        // （openSettingsPanel = openGroupSettings 唯一开合腿，声明见下方群窗分支）。
+        openSettingsPanel?.();
       });
     } else if (isDeviceHead) {
       headAvatarSlot.appendChild(deviceAvatarEl(conv.device, 40));
@@ -3536,18 +3542,19 @@ function renderChatModal(conv) {
     title.appendChild(el('span', 'fm-modal-id', conv.friend?.neblinkId || ''));
   }
   header.appendChild(title);
-  // 群聊配置面板入口（仅群窗；friendGroups.openGroupSettings 唯一属主，#4810 阶段 2）：
-  // 面板 = Bot 资料卡同壳（主页 / 移出模式 / 群 Bot / 成员），取代旧下拉抽屉与旧浮层。
+  // 群资料面板入口（仅群窗；friendGroups.openGroupSettings 唯一属主，#4810 阶段 2；
+  // 群资料单面板批 2026-12-20 方案①：面板头统一叫「群资料」）。
   // 入口位置不变：① 窗头 `.fm-gs-open` 图标钮；② 窗头群名热区（点击 / Enter|Space）；
-  // ③ 手机层右上三点菜单「群设置」——三处共用同一个 `openSettingsPanel`。
+  // ③ 窗头组合头像；④ 手机层右上三点菜单「群资料」（原「查看资料」+「群设置」两项
+  // 并成一项）——四处共用同一个 `openSettingsPanel`。
   /** @type {null | (() => void)} 群聊配置面板的唯一开合腿（群窗才赋值）。 */
   let openSettingsPanel = null;
   if (conv.kind === 'group') {
     const settingsBtn = el('button', 'fm-gs-open');
     settingsBtn.type = 'button';
     setHtmlTree(settingsBtn, '<i data-lucide="users"></i>');
-    settingsBtn.title = t('messages.groupSettings');
-    settingsBtn.setAttribute('aria-label', t('messages.groupSettings'));
+    settingsBtn.title = t('profile.groupTitle');
+    settingsBtn.setAttribute('aria-label', t('profile.groupTitle'));
     openSettingsPanel = () => {
       if (!modalEls) return;
       openGroupSettings(conv, {
@@ -3579,7 +3586,7 @@ function renderChatModal(conv) {
     nameEl.classList.add('fm-modal-title-btn');
     nameEl.setAttribute('role', 'button');
     nameEl.setAttribute('tabindex', '0');
-    nameEl.title = t('messages.groupSettings');
+    nameEl.title = t('profile.groupTitle');
     nameEl.addEventListener('click', () => { openSettingsPanel?.(); });
     nameEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSettingsPanel?.(); }
@@ -3646,13 +3653,10 @@ function renderChatModal(conv) {
         const r = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect();
         const items = [];
         if (conv.kind === 'group') {
+          // 群资料单面板批（2026-12-20，方案①）：三点菜单原「查看资料」+「群设置」
+          // 两项并成一项「群资料」——与窗头三入口同一 openSettingsPanel，无第二面板。
           items.push({
-            label: t('profile.open'),
-            onClick: () => { void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {}); },
-          });
-          // ② 群设置（与窗头 `.fm-gs-open` / 群名热区**共用同一个 openSettingsPanel**）。
-          items.push({
-            label: t('messages.groupSettings'),
+            label: t('profile.groupTitle'),
             onClick: () => { openSettingsPanel?.(); },
           });
         } else if (conv.kind === 'device') {
@@ -3809,6 +3813,13 @@ function renderChatModal(conv) {
       setDraft(convDraftKey(conv), composer.input.value);
     },
     toast: modalToast,
+    // 群资料单面板批（2026-12-20，FIX-1）：仅群窗挂 @ 弹层数据面 —— 候选 = 本群
+    // active Bot（tokenLoad view 级替换），chips / 整块退格用同一份同步 targets；
+    // 好友/设备窗不传 ⇒ fmComposer 不绑补全（主会话全局候选零影响）。
+    ...(conv.kind === 'group' ? {
+      mentionLoader: () => groupMentionCompleteItemsOf(conv),
+      mentionTargets: () => groupMentionTargetsOf(conv),
+    } : {}),
   });
   const bar = composer.bar;
   const input = composer.input;
@@ -8205,20 +8216,112 @@ function groupMentionRefsOf(conv, body) {
 
 /** 群 @ 候选集（发送组装腿专用；**禁**改全局 `getMentionTargetsSnapshot` 的既有形状）：
  *  · 名册腿 = `{kind:'bot', id:botId, name:displayName, ownerUserId}`（服务端权威）；
- *  · 既有快照腿 = 本机 Bot（ownerUserId 由组装函数按 viewer 身份补 —— 此处不造）。 */
+ *  · 既有快照腿 = 本机 Bot（ownerUserId 由组装函数按 viewer 身份补 —— 此处不造）。
+ *  群资料单面板批（2026-12-20，FIX-1）：合并/去重收口到 `messages/groupMentionTargets.js`
+ *  纯函数（名册优先、按 botId 去重），发送腿与 @ 弹层同源。 */
 function groupMentionTargetsOf(conv) {
-  const out = [];
-  for (const b of cachedGroupBotRoster(conv && conv.conversationId)) {
-    if (b && b.botId && b.displayName) {
-      out.push({ kind: 'bot', id: String(b.botId), name: String(b.displayName), ownerUserId: String(b.ownerUserId || ''), raw: b });
+  return mergeGroupMentionTargets(
+    cachedGroupBotRoster(conv && conv.conversationId),
+    getMentionTargetsSnapshot()
+  );
+}
+
+// ── 群 @ 弹层与未命中解释卡（群资料单面板批 2026-12-20，FIX-1/S3）──────────────
+/** 群窗 @ 弹层候选（tokenComplete `CompleteItem` 形状）：**只含本群** Bot（S1——
+ *  修掉全局候选混入好友/群/设备行的问题）。头像两条腿各走既有单点：
+ *  · 名册腿 = `renderBotAvatar`（botId 实时解析，与群资料面板 Bot 格同一渲染器）；
+ *  · 本机 Bot 腿 = `createBotMentionAvatarElement`（与主会话 @ 选择器同一渲染器）。 */
+function groupMentionCompleteItemsOf(conv) {
+  if (!conv || conv.kind !== 'group') return [];
+  return groupMentionTargetsOf(conv).map((tgt) => {
+    const raw = tgt.raw || {};
+    const intro = typeof raw.intro === 'string' ? raw.intro.trim() : '';
+    const subParts = [];
+    if (intro) subParts.push(intro);
+    if (tgt.fromRoster && raw.hostDeviceId) {
+      subParts.push(t(raw.hostDeviceOnline ? 'messages.groupBotHostOnline' : 'messages.groupBotHostOffline'));
     }
+    return {
+      kind: 'bot',
+      name: tgt.name,
+      badges: [{ text: mentionKindLabel('bot'), kind: 'bot' }],
+      subtitle: subParts.join(' · '),
+      detail: tgt.name,
+      createdAt: 0,
+      renderAvatar: () => (tgt.fromRoster
+        ? renderBotAvatar(tgt.id, 20, { name: tgt.name })
+        : createBotMentionAvatarElement(raw, 20)),
+      ref: tgt,
+    };
+  });
+}
+
+/** S3 未命中候选扫描（@ 了**本群不存在**的 Bot 名字）：取正文中每个 `@` 起始词
+ *  （前置字符非字母/数字 = 与 composer 分词同一开口），未命中本群候选（大小写
+ *  不敏感）⇒ 记为未命中名。返回去重后的名字列表（保留首现顺序）。 */
+function groupMentionMissesOf(conv, body) {
+  if (!conv || conv.kind !== 'group' || typeof body !== 'string' || !body) return [];
+  const known = new Set(groupMentionTargetsOf(conv).map((x) => String(x.name || '').toLowerCase()));
+  const misses = [];
+  const seen = new Set();
+  for (let at = body.indexOf('@'); at >= 0; at = body.indexOf('@', at + 1)) {
+    if (at > 0 && /[a-zA-Z0-9]/.test(body[at - 1])) continue; // 词中 @（邮件等）不是提及
+    let end = at + 1;
+    while (end < body.length && !/\s/.test(body[end])) end++;
+    const name = body.slice(at + 1, end).trim();
+    if (!name) continue;
+    if (known.has(name.toLowerCase())) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    misses.push(name);
   }
-  for (const tgt of getMentionTargetsSnapshot()) {
-    if (tgt && tgt.kind === 'bot' && tgt.id) {
-      out.push({ kind: 'bot', id: String(tgt.id), name: String(tgt.name || ''), ownerUserId: '', avatarUrl: tgt.avatarUrl, avatar: tgt.avatar, raw: tgt.raw });
-    }
+  return misses;
+}
+
+/** S3 就地解释卡（右对齐系统卡）：消息**照发**（服务端只裁决命中项），发送确认后
+ *  挂一张本地呈现卡——「没有叫「X」的群 Bot · 消息已发送，但不会触发任何 Bot ·
+ *  本群可 @：A、B」。不进 chatMsgs 持久层（回显/重开窗不带它），附着在发送气泡
+ *  之后即走；窗口已关/已切会话 ⇒ 静默 no-op。 */
+function appendGroupMentionMissCard(win, conv, body) {
+  if (!win || !win.flow || !win.flow.isConnected) return;
+  const misses = groupMentionMissesOf(conv, body);
+  if (!misses.length) return;
+  const names = groupMentionTargetsOf(conv).map((x) => x.name).filter(Boolean);
+  const card = el('div', 'fm-mention-miss-card');
+  card.setAttribute('role', 'status');
+  const line1 = el('span', 'fm-mention-miss-title');
+  // amber 感叹图标（样稿 S3 卡；内联 SVG 单点装配，零 lucide 依赖、零 innerHTML）。
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(svgNS, 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('class', 'fm-mention-miss-icon');
+  icon.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of [
+    ['circle', { cx: '12', cy: '12', r: '10', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' }],
+    ['line', { x1: '12', y1: '7', x2: '12', y2: '13', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }],
+    ['line', { x1: '12', y1: '16.5', x2: '12', y2: '17', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }],
+  ]) {
+    const node = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    icon.appendChild(node);
   }
-  return out;
+  line1.appendChild(icon);
+  line1.appendChild(document.createTextNode(t('messages.groupMentionMiss', { name: misses.join('」「') })));
+  card.appendChild(line1);
+  card.appendChild(el('span', 'fm-mention-miss-note', t('messages.groupMentionMissNote')));
+  if (names.length) {
+    // 可 @ 清单：前缀 + 逐个 <b>名字</b>（bot 名是服务端数据，禁拼 innerHTML）。
+    const avail = el('span', 'fm-mention-miss-avail', t('messages.groupMentionMissPrefix'));
+    names.forEach((nm, i) => {
+      if (i) avail.appendChild(document.createTextNode('、'));
+      const b = el('b', '', nm);
+      avail.appendChild(b);
+    });
+    card.appendChild(avail);
+  }
+  win.flow.appendChild(card);
+  win.flow.scrollTop = win.flow.scrollHeight;
 }
 
 /** 群发 extras（sendCurrent 第五位；命中空 ⇒ undefined = 请求体逐字节同形）。 */
@@ -8282,6 +8385,9 @@ async function sendCurrent(conv, opts) {
     // S6 送达（uxconsist Phase B）：摘载面 = 既有 `fm-sending`（**无痕**，无「已发送」残条）
     // ＋ `data-send-phase="confirmed"` —— 单一槽位由 `applyPhase` 收口（禁各处手改类）。
     applyPhase(wrap, PHASE.SENT);
+    // S3 未命中解释卡（群 @ 优化 2026-12-20）：群腿发送确认后就地挂卡（消息照发、
+    // 名字没命中任何本群 Bot ⇒ 明示「不会触发任何 Bot」并列出可 @ 清单）。
+    if (conv.kind === 'group') appendGroupMentionMissCard(win, conv, body);
     // U-b 唯一锚定点：回显已先到时此处**幂等**（同一后置条件，节点/条目数不变）；
     // 回显未到时即既有的「temp id → 服务端 id」换键。
     if (!anchorSendToRealId(pending, realId)) {

@@ -45,6 +45,11 @@ import { renderBotAvatar } from './components/botIdentityPill.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { createUiButton, createUiCloseButton, createUiPanel } from './uiKit.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
+// 置顶开关（群资料单面板批 2026-12-20：聊天卡并入群资料面板；toggle 三件套与
+// conv 置顶真源 = profileFace 好友面同款原语，单点在 toggle.js / convSwipeActions.js）。
+import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
+import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
+import { canUseChatSearch } from './deviceTier.js';
 import {
   createProfileSectionCard,
   createProfileSettingRow,
@@ -608,6 +613,7 @@ export function openGroupSettings(conv, hooks = {}) {
   const state = {
     title: groupTitleOf(conv),
     description: typeof conv.description === 'string' ? conv.description : '',
+    remark: typeof conv.remark === 'string' ? conv.remark : '',
     myRole: conv.myRole || 'member',
     memberCount: Number(conv.memberCount) || 0,
     members: [],
@@ -642,8 +648,10 @@ export function openGroupSettings(conv, hooks = {}) {
     finally { suppressGroupsChanged = false; }
   };
 
-  // ── 壳（Bot 资料卡同壳：真实产品类名 + 产品样式表；不设 data-profile-card ⇒
-  //    不进 profile-card 标准登记表，只是消费同一套壳样式）────────────────────
+  // ── 壳（Bot 资料卡同壳：真实产品类名 + 产品样式表）。群资料单面板批
+  //    （2026-12-20，方案①）：本面板接管 `group-profile` 登记位（profile-card
+  //    标准 §1 登记表已改指本函数），`data-profile-card` 挂 here —— 反绕过扫描
+  //    （check-profile-card-standard §5）与对比度机检（dark-input-contrast）都按它寻址。
   const host = el('div', isMobile ? 'mobile-subpage profile-mobile-subpage' : 'bot-modal-backdrop fm-gs-backdrop');
   if (isMobile) host.dataset.subpage = 'group-settings';
   host.setAttribute('role', 'dialog');
@@ -655,6 +663,7 @@ export function openGroupSettings(conv, hooks = {}) {
     ? 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell profile-card-ap-shell fm-gs-modal fm-group-settings'
     : 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell fm-gs-modal fm-group-settings');
   modal.dataset.fmGsPanel = 'group-settings';
+  modal.dataset.profileCard = 'group-profile';
   modal.dataset.state = 'default';
   if (isMobile) {
     host.appendChild(modal);
@@ -663,7 +672,9 @@ export function openGroupSettings(conv, hooks = {}) {
     host.appendChild(frame);
   }
 
-  const titleEl = el('h3', 'bot-profile-modal-title', state.title);
+  // 面板名 = 「群资料」（方案① 样稿：桌面 p-title / 手机 capsule 同词；群名只住
+  // Hero —— 一名一处，窗头已有群名，面板头不再复读）。
+  const titleEl = el('h3', 'bot-profile-modal-title', t('profile.groupTitle'));
   let mobileCapsule = null;
   if (!isMobile) {
     const header = el('div', 'bot-profile-modal-header');
@@ -701,7 +712,14 @@ export function openGroupSettings(conv, hooks = {}) {
 
   function paintHeroSub() {
     const n = Math.max(Number(state.memberCount) || 0, state.members.length || 0);
-    heroSub.textContent = `${t('messages.groupUntitled')} · ${t('messages.memberCount', { n })}`;
+    // 群资料单面板批（2026-12-20，方案①）：副题 = 「N 名成员 · M 个 Bot」（M = 名册
+    // active Bot 数）；名册不可用（旧服务端 / 取数失败，fail-quiet 面）⇒ 退回既有
+    // 「N 名成员」单段，不对未知清单伪造 0。
+    if (state.roster.available) {
+      heroSub.textContent = t('messages.memberCountWithBots', { n, m: state.roster.bots.length });
+    } else {
+      heroSub.textContent = t('messages.memberCount', { n });
+    }
   }
   paintHeroSub();
 
@@ -765,6 +783,17 @@ export function openGroupSettings(conv, hooks = {}) {
     dataset: { fmGsNav: 'announcement' },
   });
   infoCard.group.appendChild(descNav.btn);
+  // 我的群备注行（群资料单面板批 2026-12-20）：profileFace 群资料面并项带来的字段
+  // （本地备注，服务端 PUT /api/groups/{id}/remark），子内页 textarea，与群公告同一套。
+  const remarkNav = createProfileNavRow({
+    icon: 'tag',
+    title: t('profile.groupRemarkLabel'),
+    value: summarize(state.remark),
+    onClick: () => openRemarkSubPage(),
+    extraClass: 'fm-gs-remark-nav',
+    dataset: { fmGsNav: 'group-remark' },
+  });
+  infoCard.group.appendChild(remarkNav.btn);
   config.appendChild(infoCard.sec);
 
   function updateDescNav() {
@@ -773,9 +802,14 @@ export function openGroupSettings(conv, hooks = {}) {
     descNav.valEl.title = s;
   }
 
+  function updateRemarkNav() {
+    const s = summarize(state.remark);
+    remarkNav.valEl.textContent = s;
+    remarkNav.valEl.title = s;
+  }
+
   function paintTitle() {
-    titleEl.textContent = state.title;
-    if (mobileCapsule) mobileCapsule.textContent = state.title;
+    // 面板头恒「群资料」（方案① 一名一处）；群名只刷 Hero / 头像 / 输入行 / dialog 标签。
     host.setAttribute('aria-label', state.title);
     heroName.textContent = state.title;
     avatarRing.replaceChildren(createAvatarElement({ name: state.title }, 72));
@@ -848,6 +882,27 @@ export function openGroupSettings(conv, hooks = {}) {
       });
       memberGrid.appendChild(cell);
     }
+    // ── Bot 成员格（群资料单面板批 2026-12-20，方案① 成员网格含 Bot）：__________
+    //  数据 = 群 Bot 名册 active 腿（state.roster.bots，服务端权威）；非交互展示件
+    //  （span，非 button）：Bot 的移出/批准走紧随其后的「群 Bot」行（管理动作只有
+    //  一处入口，U3），点格不开半档 Bot 详情（本批范围外，申报见批报告）。
+    //  🔴 不带 data-user-id：既有断言面 `.fm-gs-mem[data-user-id]` 计的是**人**数，
+    //  Bot 格携 data-bot-id 自成一档（group-bot-web.spec P9o 依赖该口径）。
+    if (state.roster.available) {
+      for (const b of state.roster.bots) {
+        if (!b || !b.botId) continue;
+        const cell = el('span', 'fm-gs-mem fm-gs-mem-bot');
+        cell.dataset.botId = String(b.botId);
+        cell.dataset.ownerUserId = String(b.ownerUserId || '');
+        cell.title = String(b.displayName || '');
+        const avWrap = el('span', 'fm-gs-mem-avwrap');
+        avWrap.appendChild(renderBotAvatar(b.botId, 40, { name: b.displayName }));
+        avWrap.appendChild(el('span', 'fm-role-tag fm-gs-bot-flag', t('messages.groupBotBadge')));
+        cell.appendChild(avWrap);
+        cell.appendChild(el('span', 'fm-member-name', String(b.displayName || '')));
+        memberGrid.appendChild(cell);
+      }
+    }
     if (canInvite()) {
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
@@ -857,6 +912,18 @@ export function openGroupSettings(conv, hooks = {}) {
       setHtmlTree(addBtn, statusIcon('plus', 18));
       addBtn.addEventListener('click', () => openAddMemberSubPage());
       memberGrid.appendChild(addBtn);
+    }
+    // 「添加 Bot」格（方案①：所有人可见；成员也可申请自己名下 Bot 入群 —— 与
+    // 群 Bot 子页的添加入口同一条 openAddBotSubPage 单点，禁第二套申请面）。
+    if (state.roster.available) {
+      const addBotBtn = document.createElement('button');
+      addBotBtn.type = 'button';
+      addBotBtn.className = 'g2-fab fm-gs-add-bot';
+      addBotBtn.title = t('messages.groupBotAdd');
+      addBotBtn.setAttribute('aria-label', t('messages.groupBotAdd'));
+      setHtmlTree(addBotBtn, statusIcon('bot', 18));
+      addBotBtn.addEventListener('click', () => openAddBotSubPage());
+      memberGrid.appendChild(addBotBtn);
     }
     if (state.members.some((m) => canKick(m))) {
       const minusBtn = document.createElement('button');
@@ -881,22 +948,10 @@ export function openGroupSettings(conv, hooks = {}) {
     modal.dataset.state = state.removeMode ? 'remove' : 'default';
   }
 
-  // ── 导航卡：群资料（兼容入口，面本体仍是 profileFace.openGroupProfile）/ 群 Bot ──
+  // ── 「群 Bot」行卡（群资料单面板批 2026-12-20）：原导航卡的「群资料」兼容行整行
+  //  退役 —— 本面板**就是**群资料面（方案① 入口三合一），面板内再挂一个开自己的
+  //  入口 = 自指死链。卡内只剩群 Bot 行 + @ 使用提示行。────────────────────────────
   const navCard = createProfileSectionCard('fm-gs-nav-card');
-  const profileNav = createProfileNavRow({
-    icon: 'info',
-    title: t('profile.groupTitle'),
-    onClick: () => {
-      const target = conv;
-      closePanel();
-      void import('./profileFace.js')
-        .then((m) => m.openGroupProfile(target))
-        .catch((err) => console.debug('[friendGroups] open group profile failed', err && err.message));
-    },
-    extraClass: 'fm-gs-profile',
-    dataset: { fmGsNav: 'group-profile' },
-  });
-  navCard.group.appendChild(profileNav.btn);
   const botNav = createProfileNavRow({
     icon: 'bot',
     title: t('messages.groupBotsTitle'),
@@ -906,7 +961,75 @@ export function openGroupSettings(conv, hooks = {}) {
   });
   botNav.btn.hidden = true;
   navCard.group.appendChild(botNav.btn);
+  // 使用提示（设计 §五）：「群 Bot」行下补一行「输入框打 @ 可提及 Bot」—— 面是
+  // 展示件不是导航（非 button），随群 Bot 行同拍显隐（名册不可用 = 整卡静默缺席）。
+  const mentionHint = createProfileSettingRow({
+    title: t('messages.groupMentionHint'),
+    extraClass: 'fm-gs-mention-hint',
+  });
+  mentionHint.row.hidden = true;
+  navCard.group.appendChild(mentionHint.frag);
   config.appendChild(navCard.sec);
+
+  // ── 聊天卡（群资料单面板批 2026-12-20，方案①：置顶 / 免打扰[待服务端] / 搜索）──
+  // 数据与动作 = profileFace 群资料面同款单点：置顶真源 = convItemKey('conv', groupId)
+  // 的本地 + 服务端双写（setConvPinnedLocal + api.setConversationPinned），变更广播
+  // FM_CONV_PINNED_CHANGED（列表排序与窗头同拍）。免打扰 = **服务端尚无群会话级
+  // 能力**（friendsApi.js 会话免打扰只挂好友腿）：本批只留 UI 空位 —— 开关禁用态 +
+  // 「待服务端」内联提示，**不发任何无效请求**（作者令，方案① 样稿同款）。
+  const chatCard = createProfileSectionCard('fm-gs-chat-card');
+  const pinnedHolder = el('span', 'pf-switch-ctl');
+  const pinnedToggle = createToggle({ on: isConvPinnedLocal(convItemKey('conv', groupId)), label: t('profile.pinLabel') });
+  pinnedToggle.dataset.fmGsToggle = 'pinned';
+  pinnedToggle.setAttribute('aria-label', t('profile.pinLabel'));
+  pinnedToggle.addEventListener('click', async () => {
+    const next = !pinnedToggle.classList.contains('on');
+    setToggleState(pinnedToggle, next);
+    setToggleBusy(pinnedToggle, true);
+    try {
+      setConvPinnedLocal(convItemKey('conv', groupId), next);
+      await api.setConversationPinned(convItemKey('conv', groupId), next);
+      setToggleState(pinnedToggle, isConvPinnedLocal(convItemKey('conv', groupId)));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, {
+        detail: { friendUserId: '', key: convItemKey('conv', groupId), pinned: next },
+      }));
+    } catch (err) {
+      setToggleState(pinnedToggle, !next);
+      groupErrToast(err);
+    } finally {
+      setToggleBusy(pinnedToggle, false);
+    }
+  });
+  pinnedHolder.appendChild(pinnedToggle);
+  chatCard.group.appendChild(createProfileSettingRow({
+    icon: 'pin',
+    title: t('profile.pinLabel'),
+    ctrlEl: pinnedHolder,
+    dataset: { fmGsField: 'pinned' },
+  }).frag);
+  // 免打扰空位行：禁用开关 + 待服务端提示（不挂假行为；批 2 服务端能力落地后再接）。
+  const muteHolder = el('span', 'fm-gs-mute-ctl');
+  muteHolder.appendChild(el('span', 'fm-gs-pending-hint', t('messages.pendingServer')));
+  const muteToggle = createToggle({ on: false, label: t('profile.muteLabel') });
+  muteToggle.disabled = true;
+  muteToggle.setAttribute('aria-disabled', 'true');
+  muteToggle.dataset.fmGsToggle = 'muted-pending';
+  muteHolder.appendChild(muteToggle);
+  chatCard.group.appendChild(createProfileSettingRow({
+    icon: 'bell-off',
+    title: t('profile.muteLabel'),
+    ctrlEl: muteHolder,
+    dataset: { fmGsField: 'muted-pending' },
+  }).frag);
+  if (canUseChatSearch()) {
+    chatCard.group.appendChild(createProfileNavRow({
+      icon: 'search',
+      title: t('profile.searchMessages'),
+      onClick: () => openGroupChatSearch(),
+      dataset: { fmGsNav: 'search' },
+    }).btn);
+  }
+  config.appendChild(chatCard.sec);
 
   // ── 危险卡（owner = 解散群聊；其他人 = 退出群聊；createProfileDangerCard 标准）──
   let dangerSec = null;
@@ -1023,6 +1146,79 @@ export function openGroupSettings(conv, hooks = {}) {
       },
       onLeave: () => { updateDescNav(); },
     });
+  }
+
+  // ── 我的群备注子页（群资料单面板批 2026-12-20 并项；与群公告子页同一套骨架）──
+  function openRemarkSubPage() {
+    if (closed) return;
+    const input = document.createElement('textarea');
+    input.className = 'bot-input bot-textarea profile-subpage-textarea fm-gs-remark-input';
+    input.rows = 2;
+    input.maxLength = GROUP_DESC_MAX;
+    input.value = state.remark;
+    input.placeholder = t('profile.groupRemarkPlaceholder');
+    input.setAttribute('aria-label', t('profile.groupRemarkLabel'));
+    input.dataset.fmGsInput = 'remark';
+    bindImeGuard(input);
+    const card = createProfileSectionCard('fm-gs-remark-card');
+    const field = el('div', 'profile-subpage-field');
+    field.appendChild(input);
+    card.group.appendChild(field);
+    let saving = false;
+    const normalized = () => input.value.trim().slice(0, GROUP_DESC_MAX);
+    const saveRemark = async () => {
+      if (saving || closed) return;
+      const next = normalized();
+      if (next === String(state.remark || '').trim()) return;
+      saving = true;
+      try {
+        await api.setGroupRemark(groupId, next);
+        state.remark = next;
+        conv.remark = next;
+        updateRemarkNav();
+        toast(t('profile.saved'));
+        emitGroupsChanged();
+        changed();
+      } catch (err) { groupErrToast(err); }
+      finally { saving = false; }
+    };
+    const saveIsDisabled = () => saving || normalized() === String(state.remark || '').trim();
+    openGroupSubPage({
+      id: 'group-remark',
+      title: t('profile.groupRemarkLabel'),
+      mountBody: (hostEl) => { hostEl.appendChild(card.sec); },
+      saveFab: isMobile ? null : { label: t('profile.save'), onClick: saveRemark, isDisabled: saveIsDisabled },
+      onEnter: (hostEl) => {
+        if (!isMobile) return null;
+        return mountCornerFabs(hostEl, {
+          br: [{
+            id: 'fm-gs-remark-save',
+            icon: 'check',
+            label: t('profile.save'),
+            title: t('profile.save'),
+            className: 'profile-subpage-save-fab ui-fab-primary',
+            onClick: () => { if (saveIsDisabled()) return; void saveRemark(); },
+          }],
+        });
+      },
+      onLeave: () => { updateRemarkNav(); },
+    });
+  }
+
+  // ── 搜索聊天记录（并项自 profileFace 群资料面；同一条 chatSearch 单源通路）────
+  function openGroupChatSearch() {
+    const scope = { convId: groupId, convName: state.title };
+    closePanel();
+    if (isMobile) {
+      void import('./chatSearch.js')
+        .then((m) => { m.stageConvScope(scope); return import('./mobile/navController.js'); })
+        .then((nav) => { nav.pushPage('search'); })
+        .catch((err) => console.debug('[friendGroups] open search failed', err && err.message));
+      return;
+    }
+    void import('./chatSearch.js')
+      .then((m) => m.openSearchModal(scope))
+      .catch((err) => console.debug('[friendGroups] open search failed', err && err.message));
   }
 
   // ── 添加成员子页（候选好友沿用 buildFriendPicker；上限 50 仅 UX 预检）────────
@@ -1181,9 +1377,19 @@ export function openGroupSettings(conv, hooks = {}) {
   }
   function paintRosterNav() {
     botNav.btn.hidden = !state.roster.available;
-    const n = botPageCount();
-    botNav.valEl.textContent = n ? String(n) : '';
-    botNav.valEl.title = n ? String(n) : '';
+    mentionHint.row.hidden = !state.roster.available;
+    // 行值 = 「active 数 · 待批准 N」（方案① 样稿；active=0 且待批=0 ⇒ 空串 =
+    // 既有空名册口径，group-bot-web.spec P10l 断言面）。待批准数 = 服务端待批腿 +
+    // 本机在途申请（botPageCount 同源口径，去 active 已批腿）。
+    if (state.roster.available) {
+      const pendingN = state.roster.pendingBots.filter((b) => String(b.state) !== 'active').length + visibleOwnPending().length;
+      const parts = [];
+      if (state.roster.bots.length > 0) parts.push(String(state.roster.bots.length));
+      if (pendingN > 0) parts.push(t('messages.groupBotPendingCount', { n: pendingN }));
+      const val = parts.join(' · ');
+      botNav.valEl.textContent = val;
+      botNav.valEl.title = val;
+    }
   }
   function updateBotsSubTitle() {
     if (botsSubTitleEl) botsSubTitleEl.textContent = botsPageTitle();
@@ -1550,6 +1756,12 @@ export function openGroupSettings(conv, hooks = {}) {
     };
     state.rosterLoaded = true;
     paintRosterNav();
+    // 名册晚于成员到达的面板竞态（group-panel-merge.spec A3c/A5b 钉住）：Hero 副题
+    // （「N 名成员 · M 个 Bot」）与成员网格的 Bot 格 / 「添加 Bot」钮都挂在
+    // roster.available 上，refreshRoster 只刷导航行会让两者停在与名册矛盾的旧态。
+    // 就地重打两块（幂等重渲，与 refreshMembers 的收尾同一套）。
+    paintHeroSub();
+    renderMembers();
     if (botsSubHost && botsSubHost.isConnected) {
       renderBotsInto(botsSubHost);
       updateBotsSubTitle();
@@ -1576,6 +1788,12 @@ export function openGroupSettings(conv, hooks = {}) {
         conv.description = nextDesc;
         updateDescNav();
       }
+      const nextRemark = typeof row.remark === 'string' ? row.remark : '';
+      if (nextRemark !== state.remark) {
+        state.remark = nextRemark;
+        conv.remark = nextRemark;
+        updateRemarkNav();
+      }
       const nextRole = row.myRole || row.role || '';
       if (nextRole && nextRole !== state.myRole) {
         state.myRole = nextRole;
@@ -1599,7 +1817,8 @@ export function openGroupSettings(conv, hooks = {}) {
 
   // ── 组装挂载 / 收口 ───────────────────────────────────────────────────────
   if (isMobile) {
-    const mobileHeader = buildPanelPageHeader({ label: state.title, onBack: () => closePanel() });
+    // 手机层页头胶囊 = 「群资料」（方案① 样稿；群名在 Hero，页头不复读）。
+    const mobileHeader = buildPanelPageHeader({ label: t('profile.groupTitle'), onBack: () => closePanel() });
     mobileCapsule = mobileHeader.querySelector('.mobile-panel-capsule');
     host.replaceChildren(mobileHeader, modal);
   }
